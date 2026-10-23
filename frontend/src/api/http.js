@@ -290,6 +290,8 @@ export async function trialConsult({
   message,
   sessionId = null,
   jurisdiction = null,
+  provider_id = null,
+  providerId = null,
 }) {
   const body = { message };
   if (sessionId !== null) {
@@ -298,6 +300,10 @@ export async function trialConsult({
   }
   if (jurisdiction !== null) {
     body.jurisdiction = jurisdiction;
+  }
+  const pId = provider_id || providerId;
+  if (pId !== null && pId !== undefined) {
+    body.provider_id = pId;
   }
   return requestConsultJson(
     "/api/trial/consult",
@@ -418,6 +424,8 @@ export async function consult({
   attachmentIds = [],
   custom_provider = null,
   customProvider = null,
+  provider_id = null,
+  providerId = null,
 }) {
   validateAttachmentIds(attachmentIds);
   const body = {
@@ -429,8 +437,15 @@ export async function consult({
     body.session_id = sessionId;
   }
   const custom = custom_provider || customProvider;
+  const pId = provider_id || providerId;
+  if (custom && pId) {
+    throw invalidRequestError("平台模型和自有API不能同时选择。");
+  }
   if (custom !== null && custom !== undefined) {
     body.custom_provider = custom;
+  }
+  if (pId !== null && pId !== undefined) {
+    body.provider_id = pId;
   }
   return requestConsultJson(
     "/api/consult",
@@ -1690,11 +1705,61 @@ export async function testCustomProvider(profile) {
   );
 }
 
+function validateProviderList(value) {
+  const payload = expectObject(value);
+  if (!Array.isArray(payload.providers) || payload.providers.length === 0) {
+    throw invalidResponseError();
+  }
+  const ids = new Set();
+  let defaultCount = 0;
+  for (const item of payload.providers) {
+    const provider = expectObject(item);
+    expectString(provider.id);
+    expectString(provider.display_name);
+    expectString(provider.model);
+    if (
+      typeof provider.available !== "boolean" ||
+      typeof provider.offline !== "boolean" ||
+      typeof provider.is_default !== "boolean"
+    ) {
+      throw invalidResponseError();
+    }
+    if (provider.available && provider.unavailable_reason !== null && provider.unavailable_reason !== undefined) {
+      throw invalidResponseError();
+    }
+    if (!provider.available && !isNonBlankString(provider.unavailable_reason)) {
+      throw invalidResponseError();
+    }
+    if (ids.has(provider.id)) {
+      throw invalidResponseError();
+    }
+    ids.add(provider.id);
+    if (provider.is_default) {
+      defaultCount++;
+    }
+  }
+  if (defaultCount !== 1) {
+    throw invalidResponseError();
+  }
+  return payload;
+}
+
+export async function listProviders() {
+  return requestJson(
+    "/api/providers",
+    {},
+    validateProviderList,
+  );
+}
+
 export async function regenerateTurn(sessionId, turnId, payload) {
   assertUuid(sessionId);
   assertUuid(turnId);
   const options = { method: 'POST' };
   if (payload !== undefined && payload !== null) {
+    if (payload.custom_provider && payload.provider_id) {
+      throw invalidRequestError("平台模型和自有API不能同时选择。");
+    }
     options.body = JSON.stringify(payload);
   }
   const result = await requestConsultJson(

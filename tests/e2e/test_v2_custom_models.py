@@ -108,7 +108,7 @@ def test_custom_settings_need_consent_do_not_auto_call_and_clear_on_reload(
         dialog.get_by_role('button', name='取消', exact=True).click()
         expect(dialog).to_have_count(0)
         expect(field).to_have_value('DRAFT TO KEEP WHILE CLEARING KEY')
-        expect(page.get_by_role('button', name='模型设置', exact=True).first).to_contain_text('DeepSeek')
+        expect(page.get_by_role('button', name='选择咨询模型', exact=True).first).to_contain_text('离线演示')
         assert len(custom_calls) == 2
         assert not errors
     finally:

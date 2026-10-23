@@ -5,6 +5,7 @@ import type {
   CustomProviderConfigResponse,
   CustomProviderRequest,
   CustomProviderTestResponse,
+  ProviderListResponse,
 } from './types';
 import type { RuntimeConfig, CaptchaConfig, PrivacyPolicy, Account, TrialStart, AttachmentReview } from './account-types';
 export class ApiError extends Error {
@@ -34,12 +35,34 @@ export function uploadAttachment(file: File): Promise<AttachmentReview>;
 export function getAttachment(id: string): Promise<AttachmentReview>;
 export function confirmAttachment(id: string, confirmedText: string): Promise<AttachmentReview>;
 export function deleteAttachment(id: string): Promise<void>;
-export function consult(input: {message: string; sessionId?: string | null; attachmentIds?: string[]; customProvider?: CustomProviderRequest | null; custom_provider?: CustomProviderRequest | null}): Promise<ConsultResponse>;
-export function trialConsult(input: {message: string; sessionId?: string | null; jurisdiction?: string | null}): Promise<ConsultResponse>;
+export function listProviders(): Promise<ProviderListResponse>;
+export function consult(input: {
+  message: string;
+  sessionId?: string | null;
+  attachmentIds?: string[];
+  customProvider?: CustomProviderRequest | null;
+  custom_provider?: CustomProviderRequest | null;
+  providerId?: string | null;
+  provider_id?: string | null;
+}): Promise<ConsultResponse>;
+export function trialConsult(input: {
+  message: string;
+  sessionId?: string | null;
+  jurisdiction?: string | null;
+  providerId?: string | null;
+  provider_id?: string | null;
+}): Promise<ConsultResponse>;
 export function safeFetch(path: string, options: RequestInit): Promise<Response>;
 export function responseError(response: Response): Promise<ApiError>;
 export function validateConsultResponse(value: unknown): ConsultResponse;
 
 export function getCustomProviderConfig(): Promise<CustomProviderConfigResponse>;
 export function testCustomProvider(profile: CustomProviderRequest): Promise<CustomProviderTestResponse>;
-export function regenerateTurn(sessionId: string, turnId: string, payload?: { custom_provider?: CustomProviderRequest | null }): Promise<ConsultResponse>;
+export function regenerateTurn(
+  sessionId: string,
+  turnId: string,
+  payload?: {
+    custom_provider?: CustomProviderRequest | null;
+    provider_id?: string | null;
+  }
+): Promise<ConsultResponse>;

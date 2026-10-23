@@ -74,8 +74,8 @@ function clearKeyInput() {
       <div class="live-notice-box">
         <h3>自有API仅对登录用户开放</h3>
         <p>
-          当前正在使用<strong>平台默认服务（DeepSeek）</strong>。
-          使用你自有的 API Key、第三方端点或千问模型等功能，仅面向已登录账号及本地测试模式开放。
+          当前正在使用<strong>平台服务</strong>（具体当前模型见咨询模型菜单，千问平台可用性由服务端配置）。
+          使用自有 API Key 或第三方自定义端点（BYOK）仅面向已登录账号及本地测试模式开放，访客与试用模式暂不开放自有 API。
         </p>
       </div>
       <div class="live-dialog-actions">
@@ -108,7 +108,7 @@ function clearKeyInput() {
           :aria-selected="formProviderType === 'platform'"
           @click="selectProviderType('platform')"
         >
-          <span class="tab-title">平台默认 (DeepSeek)</span>
+          <span class="tab-title">平台服务</span>
           <span class="tab-desc">本地规则核验 · 消耗平台额度</span>
         </button>
         <button
@@ -127,9 +127,9 @@ function clearKeyInput() {
       <!-- Platform Default Description Panel -->
       <div v-if="formProviderType === 'platform'" class="live-model-panel platform-panel">
         <div class="model-info-card">
-          <h4>平台默认服务 (DeepSeek)</h4>
+          <h4>平台服务</h4>
           <p>
-            系统默认由 DeepSeek 模型辅助进行描述理解与文字成文；案件事实核对、适用法条检索与结论判断由本地规则引擎核验。
+            由平台托管模型辅助进行描述理解与文字成文（具体当前模型见咨询模型菜单，千问平台可用性由服务端配置）；案件事实核对、适用法条检索与结论判断由本地规则引擎核验。
           </p>
           <ul class="model-feature-list">
             <li>支持劳动纠纷、租房维权等已登记维权场景</li>

@@ -199,9 +199,15 @@ export function createConsultation(client: ConsultationClient = network) {
 
   async function send(
     message = draft.value,
-    options: { custom_provider?: CustomProviderRequest | null } = {}
+    options: {
+      custom_provider?: CustomProviderRequest | null;
+      provider_id?: string | null;
+    } = {}
   ): Promise<ConsultResponse> {
     ensureIdle();
+    if (options.custom_provider && options.provider_id) {
+      throw failure('平台模型和自有API不能同时选择。');
+    }
     if (!initialized.value || identity.value === 'guest') {
       throw failure('请先登录，或同意隐私政策后开始试用。');
     }
@@ -231,6 +237,7 @@ export function createConsultation(client: ConsultationClient = network) {
           ...(sessionId.value ? { session_id: sessionId.value } : {}),
           ...(identity.value === 'trial' ? {} : { attachment_ids: sentAttachments.map(item => item.id) }),
           ...(options.custom_provider ? { custom_provider: options.custom_provider } : {}),
+          ...(options.provider_id ? { provider_id: options.provider_id } : {}),
         },
         {
           trial: identity.value === 'trial',
@@ -268,15 +275,24 @@ export function createConsultation(client: ConsultationClient = network) {
     }
   }
 
-  async function regenerateLatest(options: { custom_provider?: CustomProviderRequest | null } = {}) {
+  async function regenerateLatest(options: {
+    custom_provider?: CustomProviderRequest | null;
+    provider_id?: string | null;
+  } = {}) {
     if (!canUseHistory.value) throw failure('试用模式暂不支持重新生成，请登录后使用。');
     const latest = turns.value.at(-1);
     const id = sessionId.value;
     if (!id || !latest?.response.degraded) throw failure('只有最新一轮的降级答复可以重新生成。');
+    if (options.custom_provider && options.provider_id) {
+      throw failure('平台模型和自有API不能同时选择。');
+    }
+    const payload: { custom_provider?: CustomProviderRequest | null; provider_id?: string | null } = {};
+    if (options.custom_provider) payload.custom_provider = options.custom_provider;
+    if (options.provider_id) payload.provider_id = options.provider_id;
     const result = await client.regenerateTurn(
       id,
       latest.turn_id,
-      options.custom_provider ? { custom_provider: options.custom_provider } : undefined
+      Object.keys(payload).length > 0 ? payload : undefined
     );
     if (result.session_id !== id || result.turn_id !== latest.turn_id) {
       throw failure('答复记录不一致，请刷新历史记录。');

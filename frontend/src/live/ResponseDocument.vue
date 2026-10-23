@@ -125,8 +125,16 @@ const actualModelBadge = computed(() => {
     if (model === 'recursive/flint-v1.0:free') return 'Flint/免费';
     if (model === 'nvidia/nemotron-3.5-super-vl:free') return 'Nemotron/免费';
     if (model === 'deepseek-flash') return 'DeepSeek (自有)';
+    if (model === 'qwen3.8-27b') return 'Qwen3.8-27B (自有)';
     if (model === 'gpt-6.1-sol') return 'GPT-6.1 / 自有';
     return model ? `自有: ${model.length > 12 ? model.slice(0, 10) + '…' : model}` : '自有API';
+  }
+  if (
+    usage.provider === 'qwen' &&
+    Number.isFinite(usage.total_tokens) &&
+    (usage.total_tokens ?? 0) > 0
+  ) {
+    return 'Qwen3.8-27B';
   }
   return '';
 });
@@ -139,6 +147,13 @@ const actualModelTitle = computed(() => {
     (usage.total_tokens ?? 0) > 0
   ) {
     return `实际调用自有模型: ${usage.model || '自定义模型'}`;
+  }
+  if (
+    usage?.provider === 'qwen' &&
+    Number.isFinite(usage.total_tokens) &&
+    (usage.total_tokens ?? 0) > 0
+  ) {
+    return `实际调用平台模型: ${usage.model || 'Qwen3.8-27B'}`;
   }
   return '';
 });

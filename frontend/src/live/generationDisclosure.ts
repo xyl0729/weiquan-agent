@@ -11,9 +11,9 @@ export function generationDisclosure(response: DisclosureInput) {
       detail: '这条答复来自模拟服务，用于演示页面与流程，不代表真实大模型的回答效果。',
     };
   }
-  // Positive usage from deepseek or custom provider counts as model participation.
+  // Positive usage from deepseek, qwen or custom provider counts as model participation.
   // Zero usage, missing usage, or unverified configurations cannot establish whether a model was executed.
-  const isRealProvider = usage?.provider === 'deepseek' || usage?.provider === 'custom';
+  const isRealProvider = usage?.provider === 'deepseek' || usage?.provider === 'qwen' || usage?.provider === 'custom';
   const recorded = isRealProvider && Number.isFinite(usage.total_tokens) && (usage.total_tokens ?? 0) > 0;
   if (response.degraded) {
     return recorded

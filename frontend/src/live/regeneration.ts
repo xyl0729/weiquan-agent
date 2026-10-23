@@ -12,7 +12,7 @@ export function eligibleForRegeneration(response: ConsultResponse | null): boole
 /** All HTTP, serialization and same-turn replacement belong to the shared state. */
 export async function regenerateLatest(
   session: Pick<ConsultationState, 'identity' | 'busy' | 'working' | 'account' | 'regenerateLatest'>,
-  options?: { custom_provider?: CustomProviderRequest | null },
+  options?: { custom_provider?: CustomProviderRequest | null; provider_id?: string | null },
 ) {
   if (session.busy.value || session.working.value) throw new UiError('正在处理，请稍后再操作。');
   if (!['account', 'local'].includes(session.identity.value)) throw new UiError('请登录后使用同轮重新生成。');

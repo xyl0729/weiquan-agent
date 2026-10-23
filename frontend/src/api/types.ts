@@ -192,6 +192,22 @@ export interface CustomProviderTestResponse {
   model: string;
 }
 
+export type PlatformProviderId = "deepseek" | "qwen" | "fake";
+
+export interface ProviderItem {
+  id: string;
+  display_name: string;
+  model: string;
+  available: boolean;
+  unavailable_reason: string | null;
+  offline: boolean;
+  is_default: boolean;
+}
+
+export interface ProviderListResponse {
+  providers: ProviderItem[];
+}
+
 export type ProviderErrorCode =
   | "provider_rate_limited"
   | "provider_rejected"
@@ -234,6 +250,7 @@ export interface ConsultRequest {
   jurisdiction?: string;
   attachment_ids?: string[];
   custom_provider?: CustomProviderRequest | null;
+  provider_id?: PlatformProviderId | string | null;
 }
 
 export type HistoryStatus = ConsultStatus;

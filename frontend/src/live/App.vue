@@ -26,7 +26,9 @@ import {
 } from './composerKeyboard';
 import { ArrowLeft, FileText } from 'lucide-vue-next';
 import { createCustomModelManager } from '@/composables/useCustomModel';
+import { createPlatformModelsManager } from '@/composables/usePlatformModels';
 import ModelDialog from './ModelDialog.vue';
+import ModelPicker from '@/components/business/ModelPicker.vue';
 import './live.css';
 
 const session = createConsultation();
@@ -71,7 +73,21 @@ const compositionTracker = createCompositionTracker();
 const isComposing = ref(false);
 
 const customModel = createCustomModelManager();
+const platformModels = createPlatformModelsManager();
 const modelDialogOpen = ref(false);
+
+function onSelectPlatformModel(id: string) {
+  if (locked.value) return;
+  const ok = platformModels.selectProvider(id);
+  if (ok) {
+    if (customModel.isCustomActive.value) {
+      customModel.providerType.value = 'platform';
+      customModel.activeCustomProfile.value = null;
+    }
+    const target = platformModels.providers.value.find(p => p.id === id);
+    notice.value = `已切换咨询模型为 ${target?.display_name || id}。`;
+  }
+}
 
 function openModelDialog() {
   if (locked.value) return;
@@ -86,7 +102,7 @@ function onSaveModelSettings() {
     modelDialogOpen.value = false;
     notice.value = customModel.isCustomActive.value
       ? `已启用自有API模式（${customModel.shortLabel.value}），本次会话生效。`
-      : '已切换为平台默认服务（DeepSeek）。';
+      : `已切换为平台服务（${platformModels.shortLabel.value}）。`;
   } else if (res.error) {
     customModel.testError.value = res.error;
   }
@@ -245,6 +261,7 @@ onBeforeUnmount(() => {
 onMounted(async () => {
   resetSecret.value = consumeResetFragment(window.location, window.history);
   void customModel.loadConfig();
+  void platformModels.loadProviders();
   await initialize();
   if (resetSecret.value && initialized.value && identity.value !== 'local') authOpen.value = true;
 });
@@ -405,8 +422,9 @@ async function send() {
   pendingMessage.value = draft.value.trim();
   recoveryNeeded.value = false;
   const snapshot = customModel.getSnapshot();
+  const providerId = snapshot ? null : platformModels.selectedProviderId.value;
   const ok = await perform(
-    () => session.send(draft.value, { custom_provider: snapshot }),
+    () => session.send(draft.value, { custom_provider: snapshot, provider_id: providerId }),
     '未收到完整答复。草稿已保留，请先查看历史记录，避免重复发送。'
   );
   pendingMessage.value = '';
@@ -499,7 +517,8 @@ async function regenerate() {
   regenerating.value = true;
   recoveryNeeded.value = false;
   const snapshot = customModel.getSnapshot();
-  const ok = await perform(() => regenerateLatest(session, { custom_provider: snapshot }), '重新生成未完成，请先查看历史记录。');
+  const providerId = snapshot ? null : platformModels.selectedProviderId.value;
+  const ok = await perform(() => regenerateLatest(session, { custom_provider: snapshot, provider_id: providerId }), '重新生成未完成，请先查看历史记录。');
   regenerating.value = false;
   if (ok) {
     await jumpToTurn(turns.value.at(-1)?.turn_id);
@@ -524,18 +543,16 @@ async function regenerate() {
       </a>
 
       <div class="live-header-center">
-        <button
-          type="button"
-          class="live-model-pill live-header-model-pill"
+        <ModelPicker
+          :platform-manager="platformModels"
+          :custom-active="customModel.isCustomActive.value"
+          :custom-label="customModel.shortLabel.value"
+          :custom-title="customModel.fullTitle.value"
           :disabled="locked"
-          :title="customModel.fullTitle.value"
-          aria-label="切换模型或配置自有API"
-          @click="openModelDialog"
-        >
-          <span class="live-model-pill-dot" :class="{ 'is-custom': customModel.isCustomActive.value }"></span>
-          <span class="live-model-pill-text">{{ customModel.shortLabel.value }}</span>
-          <span class="live-model-pill-gear" aria-hidden="true">⚙</span>
-        </button>
+          placement="bottom"
+          @select-platform="onSelectPlatformModel"
+          @open-settings="openModelDialog"
+        />
       </div>
 
       <nav aria-label="主要操作">
@@ -610,18 +627,18 @@ async function regenerate() {
             <span v-if="account?.user.status && account.user.status !== 'active'" class="live-badge">未验证</span>
           </p>
           <div class="live-sidebar-model-wrap">
-            <button
-              type="button"
-              class="live-model-pill live-sidebar-model-pill"
+            <ModelPicker
+              :platform-manager="platformModels"
+              :custom-active="customModel.isCustomActive.value"
+              :custom-label="customModel.shortLabel.value"
+              :custom-title="customModel.fullTitle.value"
               :disabled="locked"
-              :title="customModel.fullTitle.value"
-              aria-label="模型设置"
-              @click="openModelDialog"
-            >
-              <span class="live-model-pill-dot" :class="{ 'is-custom': customModel.isCustomActive.value }"></span>
-              <span class="live-model-pill-text">{{ customModel.shortLabel.value }}</span>
-              <span class="live-model-pill-gear" aria-hidden="true">⚙</span>
-            </button>
+              placement="bottom"
+              full-width
+              compact
+              @select-platform="onSelectPlatformModel"
+              @open-settings="openModelDialog"
+            />
           </div>
           <p class="live-quota">{{ quotaText }}</p>
           <button
@@ -759,18 +776,17 @@ async function regenerate() {
 
               <div class="live-composer-toolbar">
                 <div class="live-composer-toolbar-left">
-                  <button
-                    type="button"
-                    class="live-model-pill live-composer-model-pill"
+                  <ModelPicker
+                    :platform-manager="platformModels"
+                    :custom-active="customModel.isCustomActive.value"
+                    :custom-label="customModel.shortLabel.value"
+                    :custom-title="customModel.fullTitle.value"
                     :disabled="locked"
-                    :title="customModel.fullTitle.value"
-                    aria-label="模型设置"
-                    @click="openModelDialog"
-                  >
-                    <span class="live-model-pill-dot" :class="{ 'is-custom': customModel.isCustomActive.value }"></span>
-                    <span class="live-model-pill-text">{{ customModel.shortLabel.value }}</span>
-                    <span class="live-model-pill-gear" aria-hidden="true">⚙</span>
-                  </button>
+                    placement="top"
+                    compact
+                    @select-platform="onSelectPlatformModel"
+                    @open-settings="openModelDialog"
+                  />
                   <input
                     id="live-file-input"
                     ref="fileInput"
@@ -979,18 +995,17 @@ async function regenerate() {
 
                 <div class="live-composer-toolbar">
                   <div class="live-composer-toolbar-left">
-                    <button
-                      type="button"
-                      class="live-model-pill live-composer-model-pill"
+                    <ModelPicker
+                      :platform-manager="platformModels"
+                      :custom-active="customModel.isCustomActive.value"
+                      :custom-label="customModel.shortLabel.value"
+                      :custom-title="customModel.fullTitle.value"
                       :disabled="locked"
-                      :title="customModel.fullTitle.value"
-                      aria-label="模型设置"
-                      @click="openModelDialog"
-                    >
-                      <span class="live-model-pill-dot" :class="{ 'is-custom': customModel.isCustomActive.value }"></span>
-                      <span class="live-model-pill-text">{{ customModel.shortLabel.value }}</span>
-                      <span class="live-model-pill-gear" aria-hidden="true">⚙</span>
-                    </button>
+                      placement="top"
+                      compact
+                      @select-platform="onSelectPlatformModel"
+                      @open-settings="openModelDialog"
+                    />
                     <input
                       id="live-file-input"
                       ref="fileInput"
