@@ -25,6 +25,8 @@ import {
   shouldSubmitComposer,
 } from './composerKeyboard';
 import { ArrowLeft, FileText } from 'lucide-vue-next';
+import { createCustomModelManager } from '@/composables/useCustomModel';
+import ModelDialog from './ModelDialog.vue';
 import './live.css';
 
 const session = createConsultation();
@@ -67,6 +69,28 @@ const regenerating = ref(false);
 const isComposerFocused = ref(false);
 const compositionTracker = createCompositionTracker();
 const isComposing = ref(false);
+
+const customModel = createCustomModelManager();
+const modelDialogOpen = ref(false);
+
+function openModelDialog() {
+  if (locked.value) return;
+  customModel.initForm();
+  void customModel.loadConfig();
+  modelDialogOpen.value = true;
+}
+
+function onSaveModelSettings() {
+  const res = customModel.saveSettings();
+  if (res.success) {
+    modelDialogOpen.value = false;
+    notice.value = customModel.isCustomActive.value
+      ? `已启用自有API模式（${customModel.shortLabel.value}），本次会话生效。`
+      : '已切换为平台默认服务（DeepSeek）。';
+  } else if (res.error) {
+    customModel.testError.value = res.error;
+  }
+}
 
 function onCompositionStart() {
   compositionTracker.onCompositionStart();
@@ -177,6 +201,7 @@ const blockReason = computed(() => {
     attachments: attachments.value,
     quota: quota.value,
     privacyRequired: Boolean(account.value?.privacy_acceptance_required),
+    isCustomProvider: customModel.isCustomActive.value,
   });
 });
 
@@ -214,10 +239,12 @@ onBeforeUnmount(() => {
   poller.stop();
   resetSecret.value = '';
   compositionTracker.destroy();
+  customModel.clearSecrets();
 });
 
 onMounted(async () => {
   resetSecret.value = consumeResetFragment(window.location, window.history);
+  void customModel.loadConfig();
   await initialize();
   if (resetSecret.value && initialized.value && identity.value !== 'local') authOpen.value = true;
 });
@@ -251,6 +278,7 @@ async function authenticated() {
   authOpen.value = false;
   resetSecret.value = '';
   error.value = '';
+  customModel.clearSecrets();
   if (account.value?.privacy_acceptance_required) policyMode.value = 'accept';
   await nextTick();
   composer.value?.focus();
@@ -359,6 +387,7 @@ async function confirmAction() {
   }
   if (action.kind === 'logout') {
     poller.stop();
+    customModel.clearSecrets();
     ok = await perform(session.logout, '退出请求未确认；本页已清空，请刷新页面核实账户状态。');
     confirmation.value = null;
     drawer.value = null;
@@ -375,13 +404,20 @@ async function send() {
   if (blockReason.value) return;
   pendingMessage.value = draft.value.trim();
   recoveryNeeded.value = false;
+  const snapshot = customModel.getSnapshot();
   const ok = await perform(
-    () => session.send(),
+    () => session.send(draft.value, { custom_provider: snapshot }),
     '未收到完整答复。草稿已保留，请先查看历史记录，避免重复发送。'
   );
   pendingMessage.value = '';
-  if (ok) await jumpToTurn(turns.value.at(-1)?.turn_id);
-  else recoveryNeeded.value = true;
+  if (ok) {
+    await jumpToTurn(turns.value.at(-1)?.turn_id);
+    if (session.draft.value && session.attachments.value.length) {
+      notice.value = '本次服务受限或未完成材料绑定，已保留未绑定材料与草稿，可手动再次发送。';
+    }
+  } else {
+    recoveryNeeded.value = true;
+  }
 }
 
 function shortcut(event: KeyboardEvent) {
@@ -462,7 +498,8 @@ async function regenerate() {
   if (locked.value || account.value?.privacy_acceptance_required) return;
   regenerating.value = true;
   recoveryNeeded.value = false;
-  const ok = await perform(() => regenerateLatest(session), '重新生成未完成，请先查看历史记录。');
+  const snapshot = customModel.getSnapshot();
+  const ok = await perform(() => regenerateLatest(session, { custom_provider: snapshot }), '重新生成未完成，请先查看历史记录。');
   regenerating.value = false;
   if (ok) {
     await jumpToTurn(turns.value.at(-1)?.turn_id);
@@ -485,6 +522,21 @@ async function regenerate() {
         <BrandMark size="md" />
         <span>维权助手<small>把事情说清，把下一步理清</small></span>
       </a>
+
+      <div class="live-header-center">
+        <button
+          type="button"
+          class="live-model-pill live-header-model-pill"
+          :disabled="locked"
+          :title="customModel.fullTitle.value"
+          aria-label="切换模型或配置自有API"
+          @click="openModelDialog"
+        >
+          <span class="live-model-pill-dot" :class="{ 'is-custom': customModel.isCustomActive.value }"></span>
+          <span class="live-model-pill-text">{{ customModel.shortLabel.value }}</span>
+          <span class="live-model-pill-gear" aria-hidden="true">⚙</span>
+        </button>
+      </div>
 
       <nav aria-label="主要操作">
         <button
@@ -557,6 +609,20 @@ async function regenerate() {
             <span>{{ identity === 'local' ? '本地测试环境' : account?.user.email || '未登录' }}</span>
             <span v-if="account?.user.status && account.user.status !== 'active'" class="live-badge">未验证</span>
           </p>
+          <div class="live-sidebar-model-wrap">
+            <button
+              type="button"
+              class="live-model-pill live-sidebar-model-pill"
+              :disabled="locked"
+              :title="customModel.fullTitle.value"
+              aria-label="模型设置"
+              @click="openModelDialog"
+            >
+              <span class="live-model-pill-dot" :class="{ 'is-custom': customModel.isCustomActive.value }"></span>
+              <span class="live-model-pill-text">{{ customModel.shortLabel.value }}</span>
+              <span class="live-model-pill-gear" aria-hidden="true">⚙</span>
+            </button>
+          </div>
           <p class="live-quota">{{ quotaText }}</p>
           <button
             v-if="privacy"
@@ -693,6 +759,18 @@ async function regenerate() {
 
               <div class="live-composer-toolbar">
                 <div class="live-composer-toolbar-left">
+                  <button
+                    type="button"
+                    class="live-model-pill live-composer-model-pill"
+                    :disabled="locked"
+                    :title="customModel.fullTitle.value"
+                    aria-label="模型设置"
+                    @click="openModelDialog"
+                  >
+                    <span class="live-model-pill-dot" :class="{ 'is-custom': customModel.isCustomActive.value }"></span>
+                    <span class="live-model-pill-text">{{ customModel.shortLabel.value }}</span>
+                    <span class="live-model-pill-gear" aria-hidden="true">⚙</span>
+                  </button>
                   <input
                     id="live-file-input"
                     ref="fileInput"
@@ -828,7 +906,7 @@ async function regenerate() {
                 <ResponseDocument
                   :response="turn.response"
                   :answered="index < turns.length - 1"
-                  :can-regenerate="eligibleForRegeneration(turn.response)"
+                  :can-regenerate="index === turns.length - 1 && canUseHistory && eligibleForRegeneration(turn.response)"
                   :busy="locked"
                   @regenerate="regenerate"
                   @new-case="requestNew"
@@ -901,6 +979,18 @@ async function regenerate() {
 
                 <div class="live-composer-toolbar">
                   <div class="live-composer-toolbar-left">
+                    <button
+                      type="button"
+                      class="live-model-pill live-composer-model-pill"
+                      :disabled="locked"
+                      :title="customModel.fullTitle.value"
+                      aria-label="模型设置"
+                      @click="openModelDialog"
+                    >
+                      <span class="live-model-pill-dot" :class="{ 'is-custom': customModel.isCustomActive.value }"></span>
+                      <span class="live-model-pill-text">{{ customModel.shortLabel.value }}</span>
+                      <span class="live-model-pill-gear" aria-hidden="true">⚙</span>
+                    </button>
                     <input
                       id="live-file-input"
                       ref="fileInput"
@@ -1096,6 +1186,38 @@ async function regenerate() {
         </div>
       </div>
     </Modal>
+
+    <!-- Model Settings Modal -->
+    <ModelDialog
+      v-if="modelDialogOpen"
+      :identity="identity"
+      :busy="locked"
+      :provider-type="customModel.providerType.value"
+      :form-provider-type="customModel.formProviderType.value"
+      :form-preset-id="customModel.formPresetId.value"
+      :form-base-url="customModel.formBaseUrl.value"
+      :form-model="customModel.formModel.value"
+      :form-api-key="customModel.formApiKey.value"
+      :form-reasoning-enabled="customModel.formReasoningEnabled.value"
+      :form-data-processing-accepted="customModel.formDataProcessingAccepted.value"
+      :available-presets="customModel.availablePresets.value"
+      :server-config="customModel.serverConfig.value"
+      :testing="customModel.testing.value"
+      :test-error="customModel.testError.value"
+      :test-success="customModel.testSuccess.value"
+      @close="modelDialogOpen = false"
+      @save="onSaveModelSettings"
+      @test="customModel.testConnection"
+      @clear-secrets="customModel.clearSecrets()"
+      @open-auth="openAuth"
+      @apply-preset="customModel.applyPreset"
+      @update:form-provider-type="customModel.formProviderType.value = $event"
+      @update:form-base-url="customModel.formBaseUrl.value = $event"
+      @update:form-model="customModel.formModel.value = $event"
+      @update:form-api-key="customModel.formApiKey.value = $event"
+      @update:form-reasoning-enabled="customModel.formReasoningEnabled.value = $event"
+      @update:form-data-processing-accepted="customModel.formDataProcessingAccepted.value = $event"
+    />
 
     <!-- Auth & Privacy Modals -->
     <AuthDialog

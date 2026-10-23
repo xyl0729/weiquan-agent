@@ -1,7 +1,7 @@
 /*
  * 维权咨询助手 v2 设计令牌。
  * 组件只引用语义令牌（--color-text、--color-status-ready 等），不直接写色值，
- * 以后调色只改这里。色值对白底的对比度均按 WCAG AA 校核（正文 ≥ 4.5:1）。
+ * 以后调色只改这里。色值对白底的对比度均按 WCAG AA 校验（正文 ≥ 4.5:1）。
  */
 :root {
   /* 墨蓝主色阶 */
@@ -141,6 +141,17 @@
   --summary-width: 340px;
   --content-max: 760px;
   --touch-target: 44px;
+
+  /* 模型状态药丸与 BYOK */
+  --color-model-pill-bg: var(--ink-50);
+  --color-model-pill-text: var(--ink-700);
+  --color-model-pill-border: var(--ink-200);
+  --color-model-pill-hover: var(--ink-100);
+  --color-model-free-dot: #10b981;
+  --desktop-header-height: 48px;
+  --desktop-sidebar-width: 260px;
+  --desktop-dossier-width: 380px;
+  --desktop-stream-max: 780px;
 
   /* 层级 */
   --z-header: 10;

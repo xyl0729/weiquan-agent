@@ -38,7 +38,15 @@ from scripts.smoke_v2 import instrument, readonly, safe_error, snapshot_statutes
 from contextlib import closing
 
 MODEL = "xingchen-agi/xing4.0-29b-a4b:free"
-MODELS = (MODEL, "recursive/flint-v1.0:free", "nvidia/nemotron-3.5-super-vl:free")
+MODELS = (
+    MODEL,
+    "recursive/flint-v1.0:free",
+    "nvidia/nemotron-3.5-super-vl:free",
+    "poolside/laguna-s-2.1:free",
+    "thinkingmachines/inkling:free",
+    "cohere/north-mini-code:free",
+    "nvidia/nemotron-3-ultra-550b-a55b:free",
+)
 BASE = "https://openrouter.ai/api/v1"
 
 

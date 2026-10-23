@@ -161,6 +161,47 @@ export interface RegisteredQuota {
 
 export type Quota = TrialQuota | RegisteredQuota;
 
+export interface CustomProviderConfigPreset {
+  id: string;
+  display_name: string;
+  base_url: string;
+  model: string;
+  reasoning_enabled: boolean;
+}
+
+export interface CustomProviderConfigResponse {
+  enabled: boolean;
+  allowed_hosts: string[];
+  default_model: string;
+  default_base_url: string;
+  protocol: "chat_completions";
+  presets: CustomProviderConfigPreset[];
+}
+
+export interface CustomProviderRequest {
+  base_url: string;
+  model: string;
+  api_key: string;
+  data_processing_accepted: true;
+  reasoning_enabled?: boolean;
+}
+
+export interface CustomProviderTestResponse {
+  connected: true;
+  provider: "custom";
+  model: string;
+}
+
+export type ProviderErrorCode =
+  | "provider_rate_limited"
+  | "provider_rejected"
+  | "provider_timeout"
+  | "provider_unavailable"
+  | "provider_busy"
+  | "provider_invalid_output"
+  | "provider_configuration"
+  | "provider_network";
+
 export interface ConsultResponse {
   session_id: string;
   turn_id: string;
@@ -180,6 +221,8 @@ export interface ConsultResponse {
   attachments: TurnAttachment[];
   /** 模型成文失败、改用规则整理时为 true；界面显示降级提示和“重新生成”。 */
   degraded: boolean;
+  regeneration_available?: boolean | null;
+  provider_error_code?: ProviderErrorCode | null;
   case_facts?: Array<{ key: string; label: string; value: string }>;
   usage: Usage;
   quota: Quota | null;
@@ -190,6 +233,7 @@ export interface ConsultRequest {
   message: string;
   jurisdiction?: string;
   attachment_ids?: string[];
+  custom_provider?: CustomProviderRequest | null;
 }
 
 export type HistoryStatus = ConsultStatus;

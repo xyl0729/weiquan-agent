@@ -1,0 +1,117 @@
+import assert from 'node:assert/strict';
+import { before, after, test } from 'node:test';
+import { createServer } from 'vite';
+import { createSSRApp } from 'vue';
+import { renderToString } from 'vue/server-renderer';
+import { readFile } from 'node:fs/promises';
+
+let server;
+before(async () => { server = await createServer({ server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom' }); });
+after(async () => { await server?.close(); });
+
+test('positive usage from a custom provider receives the same bounded participation disclosure', async () => {
+  const { generationDisclosure } = await server.ssrLoadModule('/src/live/generationDisclosure.ts');
+  assert.equal(generationDisclosure({ usage: { provider: 'custom', total_tokens: 23 } }).kind, 'participated');
+  assert.equal(generationDisclosure({ usage: { provider: 'custom', total_tokens: 23 }, degraded: true }).kind, 'degraded-participated');
+  assert.equal(generationDisclosure({ usage: { provider: 'custom', total_tokens: 0 } }).kind, 'unknown');
+});
+
+test('saving a custom profile respects operator disable before any consultation can use it', async () => {
+  const { createCustomModelManager } = await server.ssrLoadModule('/src/composables/useCustomModel.ts');
+  for (const config of [null, { enabled: false, allowed_hosts: [], presets: [] }]) {
+    const manager = createCustomModelManager();
+    manager.serverConfig.value = config;
+    manager.formProviderType.value = 'custom';
+    manager.formApiKey.value = 'offline-browser-key';
+    manager.formDataProcessingAccepted.value = true;
+    assert.equal(manager.saveSettings().success, false);
+    assert.equal(manager.getSnapshot(), null);
+  }
+});
+
+test('a configured model name does not assign a relay to an unrelated vendor', async () => {
+  const { formatModelShortLabel } = await server.ssrLoadModule('/src/composables/useCustomModel.ts');
+  const label = formatModelShortLabel('custom', {
+    base_url: 'https://ps.air-outer.com/v1', model: 'gpt-6.1-sol', api_key: 'offline-key',
+    data_processing_accepted: true, reasoning_enabled: false,
+  });
+  assert.match(label, /GPT-6\.1|gpt-6\.1/);
+  assert.doesNotMatch(label, /OpenAI/);
+});
+
+test('a degraded consultation explains the safe rate-limit code without requiring another test call', async () => {
+  const fixture = JSON.parse(await readFile(new URL('../src/preview/fixtures/initial_plan.json', import.meta.url), 'utf8')).response;
+  const component = (await server.ssrLoadModule('/src/live/ResponseDocument.vue')).default;
+  const html = await renderToString(createSSRApp(component, { response: {
+    ...fixture, degraded: true, provider_error_code: 'provider_rate_limited',
+    usage: { ...fixture.usage, provider: 'custom', total_tokens: 0 },
+  } }));
+  assert.match(html, /限流/);
+  assert.doesNotMatch(html, /实际调用自有模型/);
+});
+
+test('explicit connection checks distinguish rate limits from rejected credentials using safe codes', async () => {
+  const { responseError } = await server.ssrLoadModule('/src/api/http.js');
+  for (const [code, expected] of [
+    ['provider_rate_limited', /限流/], ['provider_rejected', /认证|访问.*拒绝/],
+  ]) {
+    const error = await responseError(Response.json({ detail: {
+      code, message: 'private-upstream-error-must-not-be-shown',
+    } }, { status: 503 }));
+    assert.match(error.userMessage, expected);
+    assert.doesNotMatch(error.userMessage, /private-upstream/);
+  }
+});
+
+test('a degraded response retains unbound materials and draft, without storing API credentials in turns', async () => {
+  const { createConsultation } = await server.ssrLoadModule('/src/composables/useConsultation.ts');
+  const fixture = JSON.parse(await readFile(new URL('../src/preview/fixtures/initial_plan.json', import.meta.url), 'utf8')).response;
+  for (const [bound, degraded] of [[false, true], [false, false], [true, true]]) {
+    const session = createConsultation({
+      getRuntimeConfig: async () => ({ identity_mode: 'local_full_test' }),
+      getPrivacyPolicy: async () => ({ version: 'v1', text: 'privacy' }),
+      listSessions: async () => ({ sessions: [] }),
+      clearCsrfToken() {},
+      consultStream: async () => ({
+        ...fixture, degraded, regeneration_available: bound,
+        attachments: bound ? [{ id: 'material-one', status: 'bound' }] : [],
+      }),
+    });
+    await session.initialize();
+    session.attachments.value = [{ id: 'material-one', status: 'confirmed', confirmed_text: 'synthetic receipt' }];
+    const profile = { base_url: 'https://openrouter.ai/api/v1', model: 'recursive/flint-v1.0:free', api_key: 'private-client-only-sentinel', data_processing_accepted: true };
+    await session.send('synthetic material followup', { custom_provider: profile });
+    assert.equal(session.draft.value, bound ? '' : 'synthetic material followup');
+    assert.equal(session.attachments.value.length, bound ? 0 : 1);
+    assert.doesNotMatch(JSON.stringify(session.turns.value), /private-client-only-sentinel|custom_provider/);
+  }
+});
+
+test('same-turn composition retry respects the server frozen-snapshot capability', async () => {
+  const { eligibleForRegeneration } = await server.ssrLoadModule('/src/live/regeneration.ts');
+  const response = { degraded: true, reply: { text: 'retained rule answer' } };
+  assert.equal(eligibleForRegeneration({ ...response, regeneration_available: false }), false);
+  assert.equal(eligibleForRegeneration({ ...response, regeneration_available: true }), true);
+});
+
+test('regeneration forwards current credentials without retaining them in a rewritten turn', async () => {
+  const { createConsultation } = await server.ssrLoadModule('/src/composables/useConsultation.ts');
+  const fixture = JSON.parse(await readFile(new URL('../src/preview/fixtures/initial_plan.json', import.meta.url), 'utf8')).response;
+  let forwarded;
+  const session = createConsultation({
+    getRuntimeConfig: async () => ({ identity_mode: 'local_full_test' }),
+    getPrivacyPolicy: async () => ({ version: 'v1', text: 'privacy' }),
+    listSessions: async () => ({ sessions: [] }), clearCsrfToken() {},
+    consultStream: async () => ({ ...fixture, degraded: true, regeneration_available: true }),
+    regenerateTurn: async (sessionId, turnId, body) => {
+      forwarded = body;
+      return { ...fixture, session_id: sessionId, turn_id: turnId, degraded: false, regeneration_available: false };
+    },
+  });
+  await session.initialize();
+  const profile = { base_url: 'https://openrouter.ai/api/v1', model: 'recursive/flint-v1.0:free', api_key: 'private-regeneration-only-key', data_processing_accepted: true };
+  await session.send('synthetic question', { custom_provider: profile });
+  await session.regenerateLatest({ custom_provider: profile });
+  assert.equal(forwarded.custom_provider.api_key, profile.api_key);
+  assert.doesNotMatch(JSON.stringify(session.turns.value), /private-regeneration-only-key|custom_provider/);
+});

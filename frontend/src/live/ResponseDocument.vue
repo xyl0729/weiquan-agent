@@ -112,6 +112,56 @@ const label = computed(() => {
   return map[kind] ?? '答复';
 });
 
+const actualModelBadge = computed(() => {
+  const usage = props.response.usage;
+  if (!usage) return '';
+  if (
+    usage.provider === 'custom' &&
+    Number.isFinite(usage.total_tokens) &&
+    (usage.total_tokens ?? 0) > 0
+  ) {
+    const model = (usage.model || '').trim();
+    if (model === 'xingchen-agi/xing4.0-29b-a4b:free') return '星辰4.0/免费';
+    if (model === 'recursive/flint-v1.0:free') return 'Flint/免费';
+    if (model === 'nvidia/nemotron-3.5-super-vl:free') return 'Nemotron/免费';
+    if (model === 'deepseek-flash') return 'DeepSeek (自有)';
+    if (model === 'gpt-6.1-sol') return 'GPT-6.1 / 自有';
+    return model ? `自有: ${model.length > 12 ? model.slice(0, 10) + '…' : model}` : '自有API';
+  }
+  return '';
+});
+
+const actualModelTitle = computed(() => {
+  const usage = props.response.usage;
+  if (
+    usage?.provider === 'custom' &&
+    Number.isFinite(usage.total_tokens) &&
+    (usage.total_tokens ?? 0) > 0
+  ) {
+    return `实际调用自有模型: ${usage.model || '自定义模型'}`;
+  }
+  return '';
+});
+
+const PROVIDER_ERROR_MESSAGES: Record<string, string> = {
+  provider_rate_limited: '模型服务触发请求限流，暂未完成自动生成，先展示规则整理的方案。',
+  provider_rejected: '模型服务认证或访问被拒绝，暂未完成自动生成，先展示规则整理的方案。',
+  provider_timeout: '模型服务请求超时，暂未完成自动生成，先展示规则整理的方案。',
+  provider_unavailable: '模型服务暂时不可用，暂未完成自动生成，先展示规则整理的方案。',
+  provider_busy: '模型服务当前繁忙，暂未完成自动生成，先展示规则整理的方案。',
+  provider_invalid_output: '模型服务返回内容未通过校验，暂未完成自动生成，先展示规则整理的方案。',
+  provider_configuration: '模型服务配置或端点不正确，暂未完成自动生成，先展示规则整理的方案。',
+  provider_network: '模型服务网络连接异常，暂未完成自动生成，先展示规则整理的方案。',
+};
+
+const degradedNotice = computed(() => {
+  const code = props.response.provider_error_code;
+  if (code && PROVIDER_ERROR_MESSAGES[code]) {
+    return PROVIDER_ERROR_MESSAGES[code];
+  }
+  return '自动生成暂未完成，先展示规则整理的方案。';
+});
+
 const copyStatus = ref('');
 async function copyLetter() {
   try {
@@ -136,6 +186,7 @@ async function copyLetter() {
       <BrandMark size="xs" />
       <span class="live-assistant-name">维权助手</span>
       <span class="live-kind-badge">{{ label }}</span>
+      <span v-if="actualModelBadge" class="live-kind-badge live-model-badge" :title="actualModelTitle">{{ actualModelBadge }}</span>
     </header>
 
     <GenerationDisclosure :response="response" />
@@ -144,7 +195,7 @@ async function copyLetter() {
     <div v-if="response.degraded" class="live-degraded" role="status">
       <div class="live-degraded-body">
         <FileClock :size="16" class="live-degraded-icon" aria-hidden="true" />
-        <p class="live-degraded-text">自动生成暂未完成，先展示规则整理的方案。</p>
+        <p class="live-degraded-text">{{ degradedNotice }}</p>
       </div>
       <button
         v-if="canRegenerate"
@@ -348,6 +399,7 @@ async function copyLetter() {
           <a v-if="legalSource(citation.source_url)" :href="legalSource(citation.source_url)" target="_blank" rel="noopener noreferrer">查看法条来源（新窗口）</a>
         </details>
       </section>
+
     </template>
 
     <!-- Questions Block (for fact_collection, followup, or emergency next_question) -->

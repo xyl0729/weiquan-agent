@@ -1,7 +1,7 @@
 import { computed, ref } from 'vue';
 import * as network from '@/api/client';
 import type { Account, AttachmentReview, PrivacyPolicy } from '@/api/account-types';
-import type { ConsultResponse, Quota, SessionSummary, SessionTurn, StageEvent } from '@/api/types';
+import type { ConsultResponse, CustomProviderRequest, Quota, SessionSummary, SessionTurn, StageEvent } from '@/api/types';
 
 type Identity = 'guest' | 'trial' | 'account' | 'local';
 export type ConsultationClient = Pick<typeof network,
@@ -9,15 +9,21 @@ export type ConsultationClient = Pick<typeof network,
   'listSessions' | 'getSession' | 'deleteSession' | 'consultStream' | 'startTrial' |
   'loginAccount' | 'logoutAccount' | 'acceptPrivacy' | 'uploadAttachment' | 'getAttachment' |
   'confirmAttachment' | 'deleteAttachment' | 'regenerateTurn'>;
-function failure(message: string): Error { return new Error(message); }
-function status(error: unknown): number { return typeof error === 'object' && error !== null && 'status' in error ? Number(error.status) : 0; }
+
+function failure(message: string): Error {
+  return new Error(message);
+}
+
+function status(error: unknown): number {
+  return typeof error === 'object' && error !== null && 'status' in error ? Number(error.status) : 0;
+}
 
 /** In-memory only. No preview fixtures or browser-persistent identity/conversation data. */
 export function createConsultation(client: ConsultationClient = network) {
   const identity = ref<Identity>('guest');
   const initialized = ref(false);
   const inputLimits = ref({ account: 4000, trial: 3000 });
-  const maxMessageLength = computed(() => identity.value === 'trial' ? inputLimits.value.trial : inputLimits.value.account);
+  const maxMessageLength = computed(() => (identity.value === 'trial' ? inputLimits.value.trial : inputLimits.value.account));
   const account = ref<Account | null>(null);
   const privacy = ref<PrivacyPolicy | null>(null);
   const quota = ref<Quota | null>(null);
@@ -32,35 +38,75 @@ export function createConsultation(client: ConsultationClient = network) {
   const historyError = ref<unknown>(null);
   let context = 0;
   let selection = 0;
+
   const canUseHistory = computed(() => identity.value === 'local' || identity.value === 'account');
   const latestPlan = computed(() => [...turns.value].reverse().find(turn => turn.response.plan || turn.response.verdict)?.response ?? null);
   const latestResponse = computed(() => turns.value.at(-1)?.response ?? null);
-  const ensureIdle = () => { if (busy.value || working.value) throw failure('正在处理本次咨询，请等待结果后再操作。'); };
+
+  const ensureIdle = () => {
+    if (busy.value || working.value) {
+      throw failure('正在处理本次咨询，请等待结果后再操作。');
+    }
+  };
+
   function exclusive<Args extends unknown[], Result>(action: (...args: Args) => Promise<Result>) {
     return async (...args: Args): Promise<Result> => {
-      ensureIdle(); working.value = true;
-      try { return await action(...args); } finally { working.value = false; }
+      ensureIdle();
+      working.value = true;
+      try {
+        return await action(...args);
+      } finally {
+        working.value = false;
+      }
     };
   }
+
   function clearConversation() {
-    selection++; sessionId.value = null; turns.value = []; attachments.value = []; draft.value = ''; stage.value = null;
+    selection++;
+    sessionId.value = null;
+    turns.value = [];
+    attachments.value = [];
+    draft.value = '';
+    stage.value = null;
   }
+
   function resetIdentity() {
-    context++; selection++; client.clearCsrfToken(); identity.value = 'guest'; account.value = null; quota.value = null;
-    sessions.value = []; clearConversation();
+    context++;
+    selection++;
+    client.clearCsrfToken();
+    identity.value = 'guest';
+    account.value = null;
+    quota.value = null;
+    sessions.value = [];
+    clearConversation();
   }
+
   async function refreshHistory() {
-    if (!canUseHistory.value) { sessions.value = []; return; }
+    if (!canUseHistory.value) {
+      sessions.value = [];
+      return;
+    }
     const version = context;
     try {
       const response = await client.listSessions();
-      if (version === context) { sessions.value = response.sessions; historyError.value = null; }
-    } catch (error) { if (version === context) historyError.value = error; }
+      if (version === context) {
+        sessions.value = response.sessions;
+        historyError.value = null;
+      }
+    } catch (error) {
+      if (version === context) {
+        historyError.value = error;
+      }
+    }
   }
+
   async function initialize() {
     initialized.value = false;
     const runtime = await client.getRuntimeConfig();
-    inputLimits.value = { account: runtime.max_message_length ?? 4000, trial: runtime.trial_max_message_length ?? 3000 };
+    inputLimits.value = {
+      account: runtime.max_message_length ?? 4000,
+      trial: runtime.trial_max_message_length ?? 3000,
+    };
     privacy.value = await client.getPrivacyPolicy();
     if (runtime.identity_mode === 'local_full_test') {
       identity.value = 'local';
@@ -68,106 +114,233 @@ export function createConsultation(client: ConsultationClient = network) {
       try {
         const projection = await client.getCurrentAccount();
         await client.refreshCsrfToken();
-        account.value = projection; quota.value = projection.quota; identity.value = 'account';
-      } catch (error) { if (status(error) !== 401) throw error; identity.value = 'guest'; }
+        account.value = projection;
+        quota.value = projection.quota;
+        identity.value = 'account';
+      } catch (error) {
+        if (status(error) !== 401) throw error;
+        identity.value = 'guest';
+      }
     }
     initialized.value = true;
     await refreshHistory();
   }
+
   async function beginTrial(accepted: boolean, captchaToken: string | null = null) {
     if (!accepted || !privacy.value) throw failure('请先阅读并同意隐私政策。');
     if (identity.value !== 'guest' && identity.value !== 'trial') throw failure('当前身份无需领取试用。');
-    const result = await client.startTrial({ privacyVersion: privacy.value.version, privacyAccepted: true, captchaToken });
-    identity.value = 'trial'; quota.value = result.quota;
+    const result = await client.startTrial({
+      privacyVersion: privacy.value.version,
+      privacyAccepted: true,
+      captchaToken,
+    });
+    identity.value = 'trial';
+    quota.value = result.quota;
   }
+
   async function login(email: string, password: string) {
     const projection = await client.loginAccount({ email, password });
     const shouldPreserveDraft = identity.value === 'guest' || identity.value === 'trial';
     const preservedDraft = shouldPreserveDraft ? draft.value : '';
-    // loginAccount refreshes CSRF. Clear old visible identity without clearing the new token.
-    context++; sessions.value = []; clearConversation();
+    context++;
+    sessions.value = [];
+    clearConversation();
     draft.value = preservedDraft;
-    account.value = projection; quota.value = projection.quota; identity.value = 'account';
+    account.value = projection;
+    quota.value = projection.quota;
+    identity.value = 'account';
     await refreshHistory();
   }
+
   async function logout() {
-    try { await client.logoutAccount(); } finally { resetIdentity(); }
+    try {
+      await client.logoutAccount();
+    } finally {
+      resetIdentity();
+    }
   }
+
   async function acceptPolicy() {
     if (!privacy.value || identity.value !== 'account') throw failure('请先登录并加载隐私政策。');
     const policy = await client.acceptPrivacy(privacy.value.version);
     privacy.value = policy;
-    if (account.value) account.value = { ...account.value, privacy_acceptance_required: false, privacy_version: policy.version };
+    if (account.value) {
+      account.value = {
+        ...account.value,
+        privacy_acceptance_required: false,
+        privacy_version: policy.version,
+      };
+    }
   }
-  function newCase() { ensureIdle(); clearConversation(); }
+
+  function newCase() {
+    ensureIdle();
+    clearConversation();
+  }
+
   async function openSession(id: string) {
     if (!canUseHistory.value) throw failure('登录后才能查看历史记录。');
-    const request = ++selection; const version = context;
+    const request = ++selection;
+    const version = context;
     const detail = await client.getSession(id);
     if (request !== selection || version !== context) return;
-    sessionId.value = detail.session.session_id; turns.value = detail.turns; attachments.value = []; draft.value = '';
+    sessionId.value = detail.session.session_id;
+    turns.value = detail.turns;
+    attachments.value = [];
+    draft.value = '';
   }
+
   async function deleteSession(id: string) {
     if (!canUseHistory.value) throw failure('登录后才能删除记录。');
     await client.deleteSession(id);
     if (sessionId.value === id) clearConversation();
     await refreshHistory();
   }
-  async function send(message = draft.value): Promise<ConsultResponse> {
+
+  async function send(
+    message = draft.value,
+    options: { custom_provider?: CustomProviderRequest | null } = {}
+  ): Promise<ConsultResponse> {
     ensureIdle();
-    if (!initialized.value || identity.value === 'guest') throw failure('请先登录，或同意隐私政策后开始试用。');
-    if (account.value?.privacy_acceptance_required) throw failure('请先确认当前隐私政策。');
-    if (Array.from(message.trim()).length > maxMessageLength.value) throw failure(`本轮咨询最多 ${maxMessageLength.value} 字，请精简后再发送。`);
-    const text = message.trim(); if (!text) throw failure('请填写咨询内容。');
-    if (identity.value === 'trial' && attachments.value.length) throw failure('试用模式不支持附件，请登录。');
-    if (attachments.value.some(item => item.status !== 'confirmed')) throw failure('请先逐项核对并确认附件文字，或移除未确认材料。');
-    draft.value = text; busy.value = true; stage.value = { step: 'understand', index: 0, label: '理解你的描述' };
+    if (!initialized.value || identity.value === 'guest') {
+      throw failure('请先登录，或同意隐私政策后开始试用。');
+    }
+    if (account.value?.privacy_acceptance_required) {
+      throw failure('请先确认当前隐私政策。');
+    }
+    if (Array.from(message.trim()).length > maxMessageLength.value) {
+      throw failure(`本轮咨询最多 ${maxMessageLength.value} 字，请精简后再发送。`);
+    }
+    const text = message.trim();
+    if (!text) throw failure('请填写咨询内容。');
+    if (identity.value === 'trial' && attachments.value.length) {
+      throw failure('试用模式不支持附件，请登录。');
+    }
+    if (attachments.value.some(item => item.status !== 'confirmed')) {
+      throw failure('请先逐项核对并确认附件文字，或移除未确认材料。');
+    }
+    draft.value = text;
+    busy.value = true;
+    stage.value = { step: 'understand', index: 0, label: '理解你的描述' };
+    const sentAttachments = [...attachments.value];
     const version = context;
     try {
-      const result = await client.consultStream({
-        message: text,
-        ...(sessionId.value ? { session_id: sessionId.value } : {}),
-        ...(identity.value === 'trial' ? {} : { attachment_ids: attachments.value.map(item => item.id) }),
-      }, { trial: identity.value === 'trial', onStage: value => { if (version === context) stage.value = value; } });
+      const result = await client.consultStream(
+        {
+          message: text,
+          ...(sessionId.value ? { session_id: sessionId.value } : {}),
+          ...(identity.value === 'trial' ? {} : { attachment_ids: sentAttachments.map(item => item.id) }),
+          ...(options.custom_provider ? { custom_provider: options.custom_provider } : {}),
+        },
+        {
+          trial: identity.value === 'trial',
+          onStage: value => {
+            if (version === context) stage.value = value;
+          },
+        }
+      );
       if (version !== context) throw failure('账户状态已改变，请重新查看记录。');
       sessionId.value = result.session_id;
-      turns.value = [...turns.value, { turn_id: result.turn_id, user_message: text, response: result, created_at: new Date().toISOString() }];
-      quota.value = result.quota ?? quota.value; draft.value = ''; attachments.value = [];
+      turns.value = [
+        ...turns.value,
+        {
+          turn_id: result.turn_id,
+          user_message: text,
+          response: result,
+          created_at: new Date().toISOString(),
+        },
+      ];
+      quota.value = result.quota ?? quota.value;
+      const boundIds = new Set((result.attachments || []).map(item => item.id));
+      const unboundAttachments = sentAttachments.filter(item => !boundIds.has(item.id));
+      if (unboundAttachments.length > 0) {
+        draft.value = text;
+        attachments.value = unboundAttachments;
+      } else {
+        draft.value = '';
+        attachments.value = [];
+      }
       await refreshHistory();
       return result;
-    } finally { busy.value = false; stage.value = null; }
+    } finally {
+      busy.value = false;
+      stage.value = null;
+    }
   }
-  async function regenerateLatest() {
+
+  async function regenerateLatest(options: { custom_provider?: CustomProviderRequest | null } = {}) {
     if (!canUseHistory.value) throw failure('试用模式暂不支持重新生成，请登录后使用。');
     const latest = turns.value.at(-1);
     const id = sessionId.value;
     if (!id || !latest?.response.degraded) throw failure('只有最新一轮的降级答复可以重新生成。');
-    const result = await client.regenerateTurn(id, latest.turn_id);
-    if (result.session_id !== id || result.turn_id !== latest.turn_id) throw failure('答复记录不一致，请刷新历史记录。');
-    turns.value = turns.value.map(turn => turn.turn_id === latest.turn_id ? { ...turn, response: result } : turn);
+    const result = await client.regenerateTurn(
+      id,
+      latest.turn_id,
+      options.custom_provider ? { custom_provider: options.custom_provider } : undefined
+    );
+    if (result.session_id !== id || result.turn_id !== latest.turn_id) {
+      throw failure('答复记录不一致，请刷新历史记录。');
+    }
+    turns.value = turns.value.map(turn =>
+      turn.turn_id === latest.turn_id
+        ? {
+            ...turn,
+            response: result,
+          }
+        : turn
+    );
     quota.value = result.quota ?? quota.value;
     await refreshHistory();
     return result;
   }
+
   async function upload(file: File) {
     if (!canUseHistory.value) throw failure('请登录后上传附件。');
     if (attachments.value.length >= 3) throw failure('每轮最多上传 3 份材料。');
     const result = await client.uploadAttachment(file);
-    attachments.value = [...attachments.value, result]; return result;
+    attachments.value = [...attachments.value, result];
+    return result;
   }
+
   async function refreshAttachment(id: string) {
     const result = await client.getAttachment(id);
-    attachments.value = attachments.value.map(item => item.id === id ? result : item); return result;
+    attachments.value = attachments.value.map(item => (item.id === id ? result : item));
+    return result;
   }
+
   async function confirmAttachment(id: string, text: string) {
     const result = await client.confirmAttachment(id, text);
-    attachments.value = attachments.value.map(item => item.id === id ? result : item); return result;
+    attachments.value = attachments.value.map(item => (item.id === id ? result : item));
+    return result;
   }
+
   async function removeAttachment(id: string) {
-    await client.deleteAttachment(id); attachments.value = attachments.value.filter(item => item.id !== id);
+    await client.deleteAttachment(id);
+    attachments.value = attachments.value.filter(item => item.id !== id);
   }
-  return { identity, initialized, maxMessageLength, account, privacy, quota, sessions, sessionId, turns, attachments, draft, busy, working, stage,
-    historyError, canUseHistory, latestPlan, latestResponse, refreshHistory, newCase, send,
+
+  return {
+    identity,
+    initialized,
+    maxMessageLength,
+    account,
+    privacy,
+    quota,
+    sessions,
+    sessionId,
+    turns,
+    attachments,
+    draft,
+    busy,
+    working,
+    stage,
+    historyError,
+    canUseHistory,
+    latestPlan,
+    latestResponse,
+    refreshHistory,
+    newCase,
+    send,
     regenerateLatest: exclusive(regenerateLatest),
     initialize: exclusive(initialize),
     beginTrial: exclusive(beginTrial),
@@ -179,6 +352,8 @@ export function createConsultation(client: ConsultationClient = network) {
     upload: exclusive(upload),
     refreshAttachment: exclusive(refreshAttachment),
     confirmAttachment: exclusive(confirmAttachment),
-    removeAttachment: exclusive(removeAttachment) };
+    removeAttachment: exclusive(removeAttachment),
+  };
 }
+
 export type ConsultationState = ReturnType<typeof createConsultation>;

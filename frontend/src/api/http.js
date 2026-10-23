@@ -416,6 +416,8 @@ export async function consult({
   message,
   sessionId = null,
   attachmentIds = [],
+  custom_provider = null,
+  customProvider = null,
 }) {
   validateAttachmentIds(attachmentIds);
   const body = {
@@ -425,6 +427,10 @@ export async function consult({
   if (sessionId !== null) {
     assertUuid(sessionId);
     body.session_id = sessionId;
+  }
+  const custom = custom_provider || customProvider;
+  if (custom !== null && custom !== undefined) {
+    body.custom_provider = custom;
   }
   return requestConsultJson(
     "/api/consult",
@@ -601,6 +607,13 @@ async function responseError(response) {
       "当前信息下没有新的处理步骤。请补充对方回复、新材料、新事件或风险变化后再继续。",
     consultation_conflict:
       "这条咨询刚刚有了更新，请重新提交本次追问。",
+    provider_rate_limited: "模型服务触发请求限流，请稍后重试。",
+    provider_rejected: "模型服务认证或访问被拒绝，请核对密钥或端点权限。",
+    provider_timeout: "模型服务请求超时，请稍后重试。",
+    provider_busy: "模型服务当前繁忙，请稍后重试。",
+    provider_invalid_output: "模型服务返回格式无法解析，请检查配置或更换模型。",
+    provider_configuration: "模型服务配置或端点不正确，请核对参数。",
+    provider_network: "模型服务网络连接异常，请稍后重试。",
   };
   if (Object.hasOwn(safeMessages, code)) {
     return new ApiError({
@@ -615,6 +628,10 @@ async function responseError(response) {
         "new_work_paused",
         "service_capacity_full",
         "consultation_conflict",
+        "provider_rate_limited",
+        "provider_busy",
+        "provider_timeout",
+        "provider_network",
       ].includes(code),
     });
   }
@@ -1617,12 +1634,72 @@ function invalidResponseError() {
 // Shared by the typed SSE transport; credentials and CSRF stay in one place.
 export { safeFetch, responseError, validateConsultResponse };
 
-export async function regenerateTurn(sessionId, turnId) {
+function validateCustomProviderConfig(value) {
+  const payload = expectObject(value);
+  if (typeof payload.enabled !== "boolean") throw invalidResponseError();
+  if (!Array.isArray(payload.allowed_hosts)) throw invalidResponseError();
+  for (const host of payload.allowed_hosts) {
+    expectString(host);
+  }
+  expectString(payload.default_model);
+  expectString(payload.default_base_url);
+  expectString(payload.protocol);
+  if (!Array.isArray(payload.presets)) throw invalidResponseError();
+  for (const preset of payload.presets) {
+    const p = expectObject(preset);
+    expectString(p.id);
+    expectString(p.display_name);
+    expectString(p.base_url);
+    expectString(p.model);
+    if (typeof p.reasoning_enabled !== "boolean") throw invalidResponseError();
+  }
+  return payload;
+}
+
+function validateCustomProviderTestResponse(value) {
+  const payload = expectObject(value);
+  if (payload.connected !== true || payload.provider !== "custom") {
+    throw invalidResponseError();
+  }
+  expectString(payload.model);
+  return payload;
+}
+
+export async function getCustomProviderConfig() {
+  return requestJson(
+    "/api/providers/custom/config",
+    {},
+    validateCustomProviderConfig,
+  );
+}
+
+export async function testCustomProvider(profile) {
+  if (!isObject(profile)) {
+    throw invalidRequestError("请填写模型配置。");
+  }
+  if (!profile.data_processing_accepted) {
+    throw invalidRequestError("请先同意数据处理条款。");
+  }
+  return requestJson(
+    "/api/providers/custom/test",
+    {
+      method: "POST",
+      body: JSON.stringify(profile),
+    },
+    validateCustomProviderTestResponse,
+  );
+}
+
+export async function regenerateTurn(sessionId, turnId, payload) {
   assertUuid(sessionId);
   assertUuid(turnId);
+  const options = { method: 'POST' };
+  if (payload !== undefined && payload !== null) {
+    options.body = JSON.stringify(payload);
+  }
   const result = await requestConsultJson(
     '/api/sessions/' + encodeURIComponent(sessionId) + '/turns/' + encodeURIComponent(turnId) + '/regenerate',
-    { method: 'POST' },
+    options,
   );
   if (result.session_id !== sessionId || result.turn_id !== turnId) throw invalidResponseError();
   return result;

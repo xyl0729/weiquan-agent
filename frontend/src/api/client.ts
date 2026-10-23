@@ -30,7 +30,10 @@ export async function consultStream(payload: ConsultRequest, options: StreamOpti
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   try {
     const body: ConsultRequest = { ...payload };
-    if (options.trial) delete body.attachment_ids;
+    if (options.trial) {
+      delete body.attachment_ids;
+      delete body.custom_provider;
+    }
     const response = await safeFetch(options.trial ? '/api/trial/consult/stream' : '/api/consult/stream', {
       method: 'POST', headers: { Accept: 'text/event-stream' }, body: JSON.stringify(body), signal: controller.signal,
     });
