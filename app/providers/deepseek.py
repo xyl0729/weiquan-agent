@@ -699,8 +699,9 @@ class DeepSeekProvider:
             "evidence_targets 中的项目，legal_explanation 只能逐字复制"
             "local_legal_explanation 中的项目，limitations 只能逐字复制"
             "limitations 中的项目。used_statute_ids 只能选择"
-            "verified_statutes.statute_id，next_question 只能等于"
-            "one_allowed_next_question 或 null。"
+            "verified_statutes.statute_id，next_question 必须逐字复制"
+            "one_allowed_next_question；该值为 null 时也必须输出 JSON null。"
+            "这是后端去重后允许的唯一追问，不得自行删去、改写或复问。"
             "letter_body 是用户将要发给对方的沟通正文，也是唯一允许你自己"
             "组织语言的字段：以 letter_draft 为唯一事实来源改写，只能让它"
             "更像真人书面陈述，可以调整语序、合并重复的句子、去掉生硬的"
@@ -715,6 +716,9 @@ class DeepSeekProvider:
             "确认，不能写成用户已经完成了相应动作。"
         )
         local_draft = build_local_answer(packet)
+        # The original candidate question may already have been asked. Send the
+        # post-deduplication value, including explicit null, used by validation.
+        bounded_packet["one_allowed_next_question"] = local_draft.next_question
         schema = GroundedAnswerComposition.model_json_schema()["properties"]
         bounded_packet["output_limits"] = {
             name: {key: spec[key] for key in ("minItems", "maxItems", "minLength", "maxLength") if key in spec}

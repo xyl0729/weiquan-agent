@@ -1275,6 +1275,28 @@ def test_deepseek_provider_sends_attachment_evidence_as_separate_user_json(
     }
 
 
+@pytest.mark.parametrize("question", [None, "是否已经收到书面回复？"])
+def test_composer_receives_actual_next_question_after_history_deduplication(question):
+    from app.agent.grounding import build_local_answer
+    from tests.test_grounding import packet as make_packet
+    packet = make_packet(one_allowed_next_question=question, previously_answered=[question] if question else [])
+    captured = {}
+    def handler(request):
+        captured.update(json.loads(request.content))
+        sent_packet = json.loads(captured["messages"][1]["content"])
+        answer = build_local_answer(packet).model_dump(mode="json")
+        answer["next_question"] = sent_packet.get("one_allowed_next_question", "missing-required-question")
+        return deepseek_response(json.dumps(answer, ensure_ascii=False))
+
+    async def exercise():
+        async with make_client(handler) as client:
+            return await DeepSeekProvider(api_key="test-secret", client=client).compose_grounded_answer(packet)
+
+    result = run(exercise())
+    assert result.next_question is None
+    assert json.loads(captured["messages"][1]["content"])["one_allowed_next_question"] is None
+
+
 def test_historical_material_stays_in_untrusted_user_payload() -> None:
     captured = {}
     def handler(request):
