@@ -16,6 +16,7 @@ from app.agent.errors import (
     StorageUnavailableError,
 )
 from app.agent.fact_summary import summarize_case_facts
+from app.cases.metadata import read_metadata
 from app.agent.grounding import GENERAL_BASIS_REF_SET
 from app.api.schemas import ConsultResponse
 from app.attachments.projection import attachment_turn_public
@@ -55,6 +56,9 @@ class HistorySession:
     created_at: datetime
     updated_at: datetime
     expires_at: datetime
+    pinned: bool = False
+    archived: bool = False
+    metadata_revision: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,14 +100,25 @@ class SessionHistoryService:
         self,
         *,
         owner_id: str,
+        q: str = "",
+        archived: str = "active",
     ) -> list[HistorySession]:
         try:
             records = self.store.list_sessions(owner_id=owner_id)
-            return [
-                _history_session(record)
-                for record in records
-                if record.status in _PUBLIC_STATUSES
-            ]
+            result = []
+            query = q.strip().casefold()
+            for record in records:
+                if record.status not in _PUBLIC_STATUSES:
+                    continue
+                item = _history_session(record)
+                if archived != "all" and item.archived != (archived == "archived"):
+                    continue
+                if query and query not in item.title.casefold():
+                    history = self.store.get_session_history(record.id, owner_id=owner_id)
+                    if history is None or not any(query in turn.turn.user_message.casefold() for turn in history.turns):
+                        continue
+                result.append(item)
+            return sorted(result, key=lambda item: not item.pinned)
         except DataIntegrityError:
             raise
         except (ValidationError, ValueError) as exc:
@@ -162,6 +177,13 @@ class SessionHistoryService:
             turns=public_turns,
         )
 
+    def update_metadata(self, session_id, *, owner_id, patch):
+        self.get_session(session_id, owner_id=owner_id)
+        self.store.update_case_metadata(session_id, owner_id=owner_id,
+            expected_revision=patch.expected_revision,
+            changes=patch.model_dump(exclude_unset=True, exclude={"expected_revision"}))
+        return self.get_session(session_id, owner_id=owner_id).session
+
     def delete_session(
         self,
         session_id: str,
@@ -196,14 +218,16 @@ def history_title(message: str) -> str:
 
 def _history_session(record: SessionListRecord) -> HistorySession:
     _validate_public_status(record.status)
+    meta = read_metadata(record.case_metadata)
     return HistorySession(
         session_id=record.id,
-        title=history_title(record.first_user_message),
+        title=meta.title or history_title(record.first_user_message),
         scenario_id=record.scenario_id,
         status=record.status,
         created_at=record.created_at,
         updated_at=record.updated_at,
         expires_at=record.expires_at,
+        pinned=meta.pinned, archived=meta.archived, metadata_revision=meta.revision,
     )
 
 
@@ -212,14 +236,16 @@ def _detail_session(
     first_turn: TurnRecord,
 ) -> HistorySession:
     _validate_public_status(session.status)
+    meta = read_metadata(session.case_metadata)
     return HistorySession(
         session_id=session.id,
-        title=history_title(first_turn.user_message),
+        title=meta.title or history_title(first_turn.user_message),
         scenario_id=session.scenario_id,
         status=session.status,
         created_at=session.created_at,
         updated_at=session.updated_at,
         expires_at=session.expires_at,
+        pinned=meta.pinned, archived=meta.archived, metadata_revision=meta.revision,
     )
 
 

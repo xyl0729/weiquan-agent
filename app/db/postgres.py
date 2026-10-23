@@ -184,6 +184,23 @@ class PostgresApplicationStore:
             raise SessionNotFoundError()
         return session
 
+    def update_case_metadata(self, session_id, *, owner_id, expected_revision, changes):
+        from app.cases.metadata import changed_metadata
+        normalized_id, normalized_owner = _uuid(session_id), _uuid(owner_id)
+        with self.engine.begin() as connection:
+            row = connection.execute(select(consultation_sessions).where(
+                consultation_sessions.c.id == normalized_id,
+                consultation_sessions.c.owner_id == normalized_owner,
+                consultation_sessions.c.expires_at > self._utc(None),
+                consultation_sessions.c.deleted_at.is_(None),
+            ).with_for_update()).mappings().one_or_none()
+            if row is None:
+                raise SessionNotFoundError()
+            value = changed_metadata(dict(row["case_metadata"]), expected_revision=expected_revision, changes=changes)
+            connection.execute(update(consultation_sessions).where(consultation_sessions.c.id == normalized_id,
+                consultation_sessions.c.owner_id == normalized_owner).values(case_metadata=value))
+        return self.require_session(normalized_id, owner_id=normalized_owner)
+
     def list_sessions(
         self,
         *,
@@ -213,6 +230,7 @@ class PostgresApplicationStore:
                 consultation_sessions.c.owner_id,
                 consultation_sessions.c.scenario_id,
                 consultation_sessions.c.status,
+                consultation_sessions.c.case_metadata,
                 consultation_sessions.c.created_at,
                 consultation_sessions.c.updated_at,
                 consultation_sessions.c.expires_at,
@@ -1563,6 +1581,7 @@ def _session_from_row(row: RowMapping) -> SessionRecord:
         owner_id=str(row["owner_id"]),
         scenario_id=row["scenario_id"],
         facts=dict(row["facts"]),
+        case_metadata=dict(row["case_metadata"]),
         followup_round=row["followup_round"],
         status=row["status"],
         jurisdiction=row["jurisdiction"],
@@ -1579,6 +1598,7 @@ def _session_list_from_row(row: RowMapping) -> SessionListRecord:
         scenario_id=row["scenario_id"],
         status=row["status"],
         first_user_message=row["first_user_message"],
+        case_metadata=dict(row["case_metadata"]),
         created_at=row["created_at"],
         updated_at=row["updated_at"],
         expires_at=row["expires_at"],

@@ -36,6 +36,16 @@ def has_historical_plan(turns: Sequence[TurnRecord]) -> bool:
     return any(_plan_parts(turn.response) is not None for turn in turns)
 
 
+def needs_fact_review_reanalysis(turns: Sequence[TurnRecord]) -> bool:
+    """A user review invalidates the old locked plan until rules run again."""
+    for turn in reversed(turns):
+        if _plan_parts(turn.response) is not None:
+            return False
+        if any(item.get("kind") == "user_fact_review" for item in turn.rule_matches):
+            return True
+    return False
+
+
 def build_case_continuation_context(
     *,
     playbook: Playbook,

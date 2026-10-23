@@ -39,7 +39,7 @@ def test_upgrade_head_is_repeatable_on_postgres() -> None:
     finally:
         engine.dispose()
 
-    assert first == "20261007_0007"
+    assert first == "20261023_0008"
     assert second == first
 
 
@@ -70,7 +70,7 @@ def test_audit_sequence_upgrade_preserves_existing_records():
     database_url = os.getenv('TEST_POSTGRES_URL')
     if not database_url:
         pytest.skip('TEST_POSTGRES_URL is not configured')
-    from datetime import datetime, UTC
+    from datetime import datetime, UTC, timedelta
     from uuid import uuid4
     from alembic import command
     from alembic.config import Config
@@ -102,7 +102,14 @@ def test_audit_sequence_upgrade_preserves_existing_records():
         with engine.begin() as connection:
             connection.execute(insert(users).values(id=owner, created_at=now))
         store = PostgresApplicationStore(engine)
-        session = store.create_session(owner_id=owner)
+        # Seed using the legacy schema, not the current store's newer columns.
+        from types import SimpleNamespace
+        session = SimpleNamespace(id=str(uuid4()))
+        with engine.begin() as connection:
+            connection.execute(text("""INSERT INTO consultation_sessions
+                (id, owner_id, facts, followup_round, status, created_at, updated_at, expires_at)
+                VALUES (:id, :owner, '{}'::jsonb, 0, 'collecting', :now, :now, :expiry)"""),
+                {"id":session.id,"owner":owner,"now":now,"expiry":now+timedelta(days=30)})
         with engine.begin() as connection:
             connection.execute(insert(content_audit_records).values(
                 id=record_id, owner_id=owner, session_id=session.id, audit_id=audit_id,

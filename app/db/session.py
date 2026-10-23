@@ -38,7 +38,7 @@ from app.db.models import (
 )
 
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 _UNSET = object()
 _PURGE_LIMIT = 100
 _SECRET_PATTERN = re.compile(
@@ -368,7 +368,7 @@ class SessionStore:
                 return
             if version == 0 and self._has_user_tables(connection):
                 raise RuntimeError("未识别的数据库 schema 版本")
-            if version not in {0, 1, 2}:
+            if version not in {0, 1, 2, 3}:
                 raise RuntimeError("不支持的数据库 schema 版本")
 
             schema = BASE_SCHEMA_SQL if version == 0 else ""
@@ -382,6 +382,7 @@ class SessionStore:
                     schema,
                     attachment_schema,
                     owner_schema,
+                    "ALTER TABLE sessions ADD COLUMN case_metadata_json TEXT NOT NULL DEFAULT '{}';",
                     f"PRAGMA user_version = {SCHEMA_VERSION};",
                 )
             )
@@ -492,6 +493,7 @@ class SessionStore:
                     sessions.owner_id,
                     sessions.scenario_id,
                     sessions.status,
+                    sessions.case_metadata_json,
                     sessions.created_at,
                     sessions.updated_at,
                     sessions.expires_at,
@@ -516,6 +518,16 @@ class SessionStore:
                 (normalized_owner_id,),
             ).fetchall()
         return [_session_list_from_row(row) for row in rows]
+
+    def update_case_metadata(self, session_id, *, owner_id, expected_revision, changes):
+        from app.cases.metadata import changed_metadata
+        normalized_id, normalized_owner = _uuid(session_id), _uuid(owner_id)
+        with self.transaction(immediate=True) as connection:
+            self._require_active(connection, normalized_id, normalized_owner, self._utc(None))
+            row = connection.execute("SELECT case_metadata_json FROM sessions WHERE id = ? AND owner_id = ?", (normalized_id, normalized_owner)).fetchone()
+            value = changed_metadata(_load_json(row["case_metadata_json"], dict), expected_revision=expected_revision, changes=changes)
+            connection.execute("UPDATE sessions SET case_metadata_json = ? WHERE id = ? AND owner_id = ?", (_json(value), normalized_id, normalized_owner))
+        return self.require_session(normalized_id, owner_id=normalized_owner)
 
     def get_session_history(
         self,
@@ -1491,6 +1503,7 @@ def _session_from_row(row: sqlite3.Row) -> SessionRecord:
         owner_id=row["owner_id"],
         scenario_id=row["scenario_id"],
         facts=_load_json(row["facts_json"], dict),
+        case_metadata=_load_json(row["case_metadata_json"], dict),
         followup_round=row["followup_round"],
         status=row["status"],
         jurisdiction=row["jurisdiction"],
@@ -1507,6 +1520,7 @@ def _session_list_from_row(row: sqlite3.Row) -> SessionListRecord:
         scenario_id=row["scenario_id"],
         status=row["status"],
         first_user_message=row["first_user_message"],
+        case_metadata=_load_json(row["case_metadata_json"], dict),
         created_at=row["created_at"],
         updated_at=row["updated_at"],
         expires_at=row["expires_at"],

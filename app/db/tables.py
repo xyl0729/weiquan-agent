@@ -535,6 +535,7 @@ consultation_sessions = Table(
         nullable=False,
     ),
     Column("scenario_id", String(100)),
+    Column("case_metadata", JSONB, nullable=False, server_default=_EMPTY_OBJECT),
     Column(
         "facts",
         JSONB,

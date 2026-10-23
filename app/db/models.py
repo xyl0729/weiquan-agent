@@ -36,6 +36,7 @@ class SessionRecord(BaseModel):
     owner_id: str = Field(min_length=36, max_length=36)
     scenario_id: str | None = Field(default=None, max_length=100)
     facts: dict[str, Any] = Field(default_factory=dict)
+    case_metadata: dict[str, Any] = Field(default_factory=dict)
     followup_round: int = Field(default=0, ge=0, le=2)
     status: SessionStatus = "collecting"
     jurisdiction: str | None = Field(default=None, max_length=100)
@@ -52,6 +53,7 @@ class SessionListRecord(BaseModel):
     scenario_id: str | None = Field(default=None, max_length=100)
     status: SessionStatus
     first_user_message: str = Field(min_length=1)
+    case_metadata: dict[str, Any] = Field(default_factory=dict)
     created_at: datetime
     updated_at: datetime
     expires_at: datetime

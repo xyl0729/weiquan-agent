@@ -641,12 +641,15 @@ class SessionSummaryResponse(BaseModel):
     )
 
     session_id: UUID
-    title: str = Field(min_length=1, max_length=25)
+    title: str = Field(min_length=1, max_length=80)
     scenario_id: str | None = Field(default=None, max_length=100)
     status: HistoryStatus
     created_at: datetime
     updated_at: datetime
     expires_at: datetime
+    pinned: bool = False
+    archived: bool = False
+    metadata_revision: int = Field(default=0, ge=0)
 
 
 class SessionListResponse(BaseModel):

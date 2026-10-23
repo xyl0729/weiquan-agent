@@ -55,6 +55,7 @@ from app.agent.grounding import (
 from app.agent.continuation import (
     build_case_continuation_context,
     has_historical_plan,
+    needs_fact_review_reanalysis,
 )
 from app.agent.guidance import GuidanceBuilder
 from app.agent.models import (
@@ -702,9 +703,17 @@ class ConsultationPipeline:
                         ),
                     }
 
+            from app.agent.case_switch import explicit_new_question
+            if (run.playbook is not None and turns and unverified_override is None
+                and explicit_new_question(normalized_message)
+                and self.topics.infer_from_text(normalized_message) is None):
+                return self._clarify_case_switch(run=run, message=normalized_message,
+                    turn_id=turn_id, audit_id=audit_id)
+
             if (
                 run.playbook is not None
                 and has_historical_plan(turns)
+                and not needs_fact_review_reanalysis(turns)
                 and unverified_override is None
             ):
                 return await self._continue_existing_case(
@@ -1494,6 +1503,30 @@ class ConsultationPipeline:
             return str(UUID(str(value)))
         except (ValueError, AttributeError, TypeError) as exc:
             raise RegistrationRequiredError() from exc
+
+    def _clarify_case_switch(self, *, run, message, turn_id, audit_id):
+        if run.session is None:
+            raise RuntimeError("换题澄清缺少当前会话")
+        # An explicit change request is not evidence about the old case.
+        # Ask whether to split the case; do not guess a new legal topic or
+        # let a generic model continuation recycle the previous answer.
+        question = "这是同一件事的其他问题，还是希望另开一项咨询？请说明新问题涉及的事情。"
+        result = PipelineResult(
+            session_id=run.session.id, turn_id=turn_id, audit_id=audit_id,
+            followup_round=run.session.followup_round, can_ask_more=True,
+            status="need_more_facts", turn_kind="fact_collection", questions=(question,),
+            limitations=("暂未确定本次问题与原案的关系，不套用此前事实和法律结论。",),
+            provider_name="local", provider_model="case-clarification-v1", provider_request_id=None,
+            usage=UsageInfo(), scenario_id=None,
+            coverage=CoverageResult(mode="unverified_guidance", topic_id="unknown",
+                topic_label="待确认的问题", confidence=None, playbook_id=None,
+                notice="请先确认当前问题是否属于另一项咨询。"),
+            reply=PipelineReply(text=question),
+        )
+        return self._persist_success(run, result, message=message, facts={}, rule_matches=[],
+            jurisdiction=run.session.jurisdiction, bind_attachments=False,
+            preserve_session_state=True, consume_quota=False)
+
 
     async def _continue_existing_case(
         self,
@@ -2967,6 +3000,7 @@ class ConsultationPipeline:
         if (
             run.playbook is not None
             and has_historical_plan(turns)
+            and not needs_fact_review_reanalysis(turns)
         ):
             run.begin("retrieval")
             statutes = self._retrieve_statutes(run.playbook)
@@ -3518,7 +3552,8 @@ class ConsultationPipeline:
         candidate = project_response(result.public_payload())
         # A newly reserved, confirmed upload is progress even if advice is unchanged.
         # Preserve expected_latest_turn_id so concurrent writes still conflict.
-        allow_duplicate = allow_duplicate or bool(bind_attachments and run.attachment_ids)
+        allow_duplicate = (allow_duplicate or bool(bind_attachments and run.attachment_ids)
+            or (result.draft is not None and needs_fact_review_reanalysis(run.turns)))
         if not allow_duplicate:
             duplicate = find_duplicate(
                 candidate,
