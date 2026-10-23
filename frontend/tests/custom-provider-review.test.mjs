@@ -29,6 +29,15 @@ test('saving a custom profile respects operator disable before any consultation 
   }
 });
 
+test('new custom settings do not recommend previously failed endpoints or keep their fallback presets', async () => {
+  const { createCustomModelManager } = await server.ssrLoadModule('/src/composables/useCustomModel.ts');
+  const manager = createCustomModelManager();
+  manager.initForm();
+  assert.equal(manager.formBaseUrl.value, 'https://api.deepseek.com');
+  assert.equal(manager.formModel.value, 'deepseek-flash');
+  assert.ok(manager.availablePresets.value.every(p => !/openrouter|ps\.air-outer/.test(p.base_url)));
+});
+
 test('a configured model name does not assign a relay to an unrelated vendor', async () => {
   const { formatModelShortLabel } = await server.ssrLoadModule('/src/composables/useCustomModel.ts');
   const label = formatModelShortLabel('custom', {

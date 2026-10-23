@@ -75,7 +75,7 @@ function clearKeyInput() {
         <h3>自有API仅对登录用户开放</h3>
         <p>
           当前正在使用<strong>平台默认服务（DeepSeek）</strong>。
-          使用你自有的 API Key、第三方端点或 OpenRouter 免费模型等功能，仅面向已登录账号及本地测试模式开放。
+          使用你自有的 API Key、第三方端点或千问模型等功能，仅面向已登录账号及本地测试模式开放。
         </p>
       </div>
       <div class="live-dialog-actions">
@@ -174,7 +174,6 @@ function clearKeyInput() {
               @click="selectPreset(preset.id)"
             >
               <span class="preset-name">{{ preset.display_name }}</span>
-              <span class="preset-tag" v-if="preset.id === 'openrouter' || preset.id === 'openrouter-flint' || preset.id === 'openrouter-nemotron'">公测</span>
             </button>
             <button
               type="button"
@@ -197,12 +196,12 @@ function clearKeyInput() {
             :value="formBaseUrl"
             type="url"
             class="live-input"
-            placeholder="https://openrouter.ai/api/v1"
+            placeholder="https://maas.qianwenaiapi.com/compatible-mode/v1"
             autocomplete="off"
             @input="onBaseUrlInput(($event.target as HTMLInputElement).value)"
           />
           <p class="form-hint">
-            支持 HTTPS 根地址、/v1 或 /api/v1。<template v-if="serverConfig?.allowed_hosts?.length">运营者许可域名：{{ serverConfig.allowed_hosts.join('、') }}。</template><template v-else-if="serverConfig && !serverConfig.allowed_hosts?.length">运营者未配置许可域名。</template><template v-else>未获取到运营许可域名。</template>
+            支持许可域名的 HTTPS 根地址、/v1、/api/v1；千问使用 /compatible-mode/v1。<template v-if="serverConfig?.allowed_hosts?.length">运营者许可域名：{{ serverConfig.allowed_hosts.join('、') }}。</template><template v-else-if="serverConfig && !serverConfig.allowed_hosts?.length">运营者未配置许可域名。</template><template v-else>未获取到运营许可域名。</template>
           </p>
         </div>
 
@@ -216,7 +215,7 @@ function clearKeyInput() {
             :value="formModel"
             type="text"
             class="live-input"
-            placeholder="xingchen-agi/xing4.0-29b-a4b:free"
+            placeholder="qwen3.8-27b"
             autocomplete="off"
             @input="onModelInput(($event.target as HTMLInputElement).value)"
           />
@@ -271,7 +270,7 @@ function clearKeyInput() {
               :checked="formReasoningEnabled"
               @change="emit('update:formReasoningEnabled', ($event.target as HTMLInputElement).checked)"
             />
-            <span>启用推理模式（仅适配 OpenRouter 兼容端点，其他端点可能忽略或不支持此参数）</span>
+            <span>启用可选推理（适配千问 Qwen；强制推理模型仍按供应商规则运行）</span>
           </label>
         </div>
 

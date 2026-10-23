@@ -11,7 +11,7 @@ from tests.e2e.test_v2_production_ui import (
 from tests.test_custom_provider_api import CustomFake
 
 KEY = 'browser-only-api-sentinel'
-MODEL = 'xingchen-agi/xing4.0-29b-a4b:free'
+MODEL = 'deepseek-flash'
 
 
 @pytest.fixture
@@ -69,7 +69,7 @@ def test_custom_settings_need_consent_do_not_auto_call_and_clear_on_reload(
         dialog.get_by_role('button', name='测试连接', exact=True).click()
         expect(dialog).to_contain_text('连接成功')
         assert len(custom_calls) == 1
-        assert custom_calls[0].reasoning_enabled is True
+        assert custom_calls[0].reasoning_enabled is False
         for key in ('Tab', 'Shift+Tab'):
             page.keyboard.press(key)
             assert dialog.evaluate('(element) => element.contains(document.activeElement)')
@@ -86,7 +86,7 @@ def test_custom_settings_need_consent_do_not_auto_call_and_clear_on_reload(
         assert len(requests) == 1 and len(custom_calls) == 2
         assert requests[0]['custom_provider']['model'] == MODEL
         assert requests[0]['custom_provider']['api_key'] == KEY
-        assert requests[0]['custom_provider']['reasoning_enabled'] is True
+        assert requests[0]['custom_provider']['reasoning_enabled'] is False
         assert requests[0]['attachment_ids'] == []
         assert KEY not in page.locator('body').inner_text()
         assert KEY not in page.evaluate('JSON.stringify([localStorage,sessionStorage])')
@@ -127,6 +127,39 @@ def test_guest_cannot_activate_custom_credentials(public_beta_server, browser, c
         assert custom_calls == []
         page.keyboard.press('Escape')
         expect(dialog).to_have_count(0)
+    finally:
+        context.close()
+
+
+def test_qianwen_preset_changes_destination_with_fresh_consent_and_preserves_draft(
+    local_full_test_server, browser, custom_calls,
+):
+    context = browser.new_context(viewport={'width': 390, 'height': 844})
+    page = context.new_page()
+    try:
+        page.goto(local.BASE_URL)
+        field = page.locator('#live-message')
+        expect(field).to_be_enabled()
+        field.fill(local.FOLLOWUP_MESSAGE)
+        dialog = configure(page)
+        dialog.locator('#custom-data-consent').check()
+        dialog.get_by_role('button', name='千问 Qwen3.8-27B', exact=True).click()
+        expect(dialog.locator('#custom-data-consent')).not_to_be_checked()
+        expect(dialog.locator('#custom-base-url')).to_have_value('https://maas.qianwenaiapi.com/compatible-mode/v1')
+        expect(dialog.locator('#custom-model')).to_have_value('qwen3.8-27b')
+        assert custom_calls == []
+        dialog.locator('#custom-data-consent').check()
+        dialog.get_by_role('button', name='保存设置', exact=True).click()
+        expect(dialog).to_have_count(0)
+        expect(field).to_have_value(local.FOLLOWUP_MESSAGE)
+        assert custom_calls == []
+        page.locator('#live-composer button[type=submit]').click()
+        expect(page.locator('.live-turn')).to_have_count(1, timeout=15000)
+        expect(field).to_be_enabled()
+        assert len(custom_calls) == 1
+        assert custom_calls[0].model == 'qwen3.8-27b'
+        assert custom_calls[0].base_url == 'https://maas.qianwenaiapi.com/compatible-mode/v1'
+        assert KEY not in page.locator('body').inner_text()
     finally:
         context.close()
 

@@ -10,43 +10,11 @@ import { safeMessage } from '@/live/presentation';
 
 export type ProviderType = 'platform' | 'custom';
 
-export const DEFAULT_OPENROUTER_PRESET: CustomProviderConfigPreset = {
-  id: 'openrouter',
-  display_name: 'OpenRouter (星辰4.0 免费)',
-  base_url: 'https://openrouter.ai/api/v1',
-  model: 'xingchen-agi/xing4.0-29b-a4b:free',
-  reasoning_enabled: true,
-};
-
-export const PRESET_OPENROUTER_FLINT: CustomProviderConfigPreset = {
-  id: 'openrouter-flint',
-  display_name: 'OpenRouter (Flint 免费)',
-  base_url: 'https://openrouter.ai/api/v1',
-  model: 'recursive/flint-v1.0:free',
-  reasoning_enabled: true,
-};
-
-export const PRESET_OPENROUTER_NEMOTRON: CustomProviderConfigPreset = {
-  id: 'openrouter-nemotron',
-  display_name: 'OpenRouter (Nemotron 免费)',
-  base_url: 'https://openrouter.ai/api/v1',
-  model: 'nvidia/nemotron-3.5-super-vl:free',
-  reasoning_enabled: true,
-};
-
 export const DEFAULT_DEEPSEEK_PRESET: CustomProviderConfigPreset = {
   id: 'deepseek',
   display_name: 'DeepSeek 官方 API',
   base_url: 'https://api.deepseek.com',
   model: 'deepseek-flash',
-  reasoning_enabled: false,
-};
-
-export const DEFAULT_OPENAI_PRESET: CustomProviderConfigPreset = {
-  id: 'openai',
-  display_name: 'OpenAI 兼容 API',
-  base_url: 'https://api.openai.com/v1',
-  model: 'gpt-6.1-sol',
   reasoning_enabled: false,
 };
 
@@ -59,6 +27,7 @@ export function getShortModelLabel(model: string): string {
   if (m === 'deepseek-chat') return 'DeepSeek-V3';
   if (m === 'deepseek-reasoner') return 'DeepSeek-R1';
   if (m === 'deepseek-flash') return 'DeepSeek (自有)';
+  if (m === 'qwen3.8-27b') return 'Qwen3.8-27B';
   if (m === 'gpt-6.1-sol') return 'GPT-6.1 / 自有';
   if (m.includes('/')) return m.split('/').pop() || m;
   return m;
@@ -88,6 +57,9 @@ export function formatModelCompactLabel(type: ProviderType, profile: CustomProvi
   if (model === 'deepseek-flash') {
     return 'DeepSeek';
   }
+  if (model === 'qwen3.8-27b') {
+    return 'Qwen27B';
+  }
   if (model === 'gpt-6.1-sol') {
     return 'GPT-6.1';
   }
@@ -102,7 +74,7 @@ export function formatModelTooltip(type: ProviderType, profile: CustomProviderRe
     '咨询引擎: 自有API',
     `完整模型: ${profile.model}`,
     `服务地址: ${profile.base_url}`,
-    profile.reasoning_enabled ? '深度推理: 已开启' : '深度推理: 未开启',
+    profile.reasoning_enabled ? '可选推理: 请求开启（以模型支持为准）' : '可选推理: 请求关闭（强制推理模型仍可能开启）',
     '计费模式: 自有凭据，不消耗平台咨询额度',
     '数据保护: 零本地持久化，仅在当前标签页内存中保留',
   ].join('\n');
@@ -122,11 +94,11 @@ export function createCustomModelManager(options?: {
 
   // Form state for editing inside modal
   const formProviderType = ref<ProviderType>('platform');
-  const formPresetId = ref<string>('openrouter');
-  const formBaseUrl = ref<string>(DEFAULT_OPENROUTER_PRESET.base_url);
-  const formModel = ref<string>(DEFAULT_OPENROUTER_PRESET.model);
+  const formPresetId = ref<string>('deepseek');
+  const formBaseUrl = ref<string>(DEFAULT_DEEPSEEK_PRESET.base_url);
+  const formModel = ref<string>(DEFAULT_DEEPSEEK_PRESET.model);
   const formApiKey = ref<string>('');
-  const formReasoningEnabled = ref<boolean>(DEFAULT_OPENROUTER_PRESET.reasoning_enabled);
+  const formReasoningEnabled = ref<boolean>(DEFAULT_DEEPSEEK_PRESET.reasoning_enabled);
   const formDataProcessingAccepted = ref<boolean>(false);
 
   const testing = ref(false);
@@ -144,11 +116,7 @@ export function createCustomModelManager(options?: {
       return serverConfig.value.presets;
     }
     return [
-      DEFAULT_OPENROUTER_PRESET,
-      PRESET_OPENROUTER_FLINT,
-      PRESET_OPENROUTER_NEMOTRON,
       DEFAULT_DEEPSEEK_PRESET,
-      DEFAULT_OPENAI_PRESET,
     ];
   });
 
@@ -192,7 +160,7 @@ export function createCustomModelManager(options?: {
       formPresetId.value = matched?.id || 'custom';
     } else {
       formProviderType.value = 'platform';
-      applyPreset('openrouter');
+      applyPreset('deepseek');
       formApiKey.value = '';
       formDataProcessingAccepted.value = false;
     }
