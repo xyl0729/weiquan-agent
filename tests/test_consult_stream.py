@@ -110,7 +110,7 @@ def test_stream_reports_steps_in_order_then_same_result_as_json(
 
     assert first.status_code == second.status_code == 200
     assert first.headers["content-type"].startswith("text/event-stream")
-    assert first.headers["cache-control"] == "no-cache, no-transform"
+    assert {"no-store", "no-transform"} <= set(first.headers["cache-control"].split(", "))
     assert first.headers["x-accel-buffering"] == "no"
     assert "content-security-policy" in first.headers
     assert stage_steps(first_events) == ["understand", "facts", "compose"]

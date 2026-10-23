@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from fastapi.testclient import TestClient
+import pytest
 
 from app.config import Settings
 from app.main import create_app
@@ -10,6 +11,45 @@ from app.main import create_app
 
 WEB_ROOT = Path(__file__).resolve().parents[1] / "app" / "web"
 CAPTCHA_SCRIPT_ORIGIN = "https://o.alicdn.com"
+
+
+@pytest.mark.parametrize("path,status_code", [
+    ("/api/sessions", 200),
+    ("/api/auth/me", 401),
+    ("/api/auth/csrf", 401),
+    ("/api/attachments/00000000-0000-0000-0000-000000000000", 404),
+])
+def test_api_results_and_errors_are_not_stored_by_http_caches(tmp_path, path, status_code):
+    from tests.test_consult_stream import local_client
+
+    client, _ = local_client(tmp_path)
+    response = client.get(path)
+    assert response.status_code == status_code
+    assert "no-store" in response.headers.get("cache-control", "").split(", ")
+
+
+def test_authenticated_account_and_csrf_responses_are_not_stored():
+    from tests.test_auth_api import _client, _register_and_verify
+
+    client, mailer = _client()
+    _register_and_verify(client, mailer)
+    logged_in = client.post("/api/auth/login", headers={"Origin": "http://testserver"}, json={
+        "email": "user@example.com", "password": "password-12345",
+    })
+    assert logged_in.status_code == 200
+    for path in ("/api/auth/me", "/api/auth/csrf"):
+        response = client.get(path)
+        assert response.status_code == 200
+        assert "no-store" in response.headers.get("cache-control", "").split(", ")
+
+
+def test_invalid_consultation_payload_is_not_stored(tmp_path):
+    from tests.test_consult_stream import local_client
+
+    client, _ = local_client(tmp_path)
+    response = client.post("/api/consult", json={})
+    assert response.status_code == 422
+    assert "no-store" in response.headers.get("cache-control", "").split(", ")
 
 
 def _csp_directives(value: str) -> dict[str, list[str]]:

@@ -163,7 +163,12 @@ def create_app(
     ) -> Response:
         response = await call_next(request)
         response.headers.update(security_headers)
-        if request.url.path == "/" or request.url.path.startswith("/static/"):
+        if request.url.path.startswith("/api/"):
+            existing_cache_control = response.headers.get("Cache-Control")
+            response.headers["Cache-Control"] = "no-store" + (
+                f", {existing_cache_control}" if existing_cache_control else ""
+            )
+        elif request.url.path == "/" or request.url.path.startswith("/static/"):
             response.headers["Cache-Control"] = (
                 "no-cache, max-age=0, must-revalidate"
             )
