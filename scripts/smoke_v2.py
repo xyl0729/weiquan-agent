@@ -33,8 +33,10 @@ from app.playbooks.registry import PlaybookRegistry
 from app.providers.deepseek import DeepSeekProvider
 from app.rendering.renderer import PlanRenderer
 from app.retrieval.database import get_statute_by_ref
+from scripts.live_budget import BudgetedTransport, LiveBudget
 
 ARTIFACT_ROOT = ROOT / ".tmp" / "v2-smoke"
+LIVE_BUDGET_PATH = ROOT / ".tmp" / "v2-live-budget.sqlite3"
 SCENARIOS = (
     ("deposit", "押金2000元，房东扣2000元，没理由，而且合同没写可以扣。", "formal", "initial_plan"),
     ("overtime", "公司拒付加班费8600元，拒付日期2026-03-15，我有考勤记录和工资条。", "formal", "initial_plan"),
@@ -45,6 +47,7 @@ ERRORS = {
     "provider_busy", "provider_timeout", "provider_network", "provider_rejected",
     "provider_rate_limited", "provider_server_error", "storage_unavailable",
     "dependency_integrity_failed",
+    "live_budget_exceeded",
 }
 
 
@@ -148,7 +151,7 @@ def instrument(provider, trace):
         setattr(provider, name, observed)
 
 
-async def run_live(settings, run_dir, timeout):
+async def run_live(settings, run_dir, timeout, budget=None):
     statute_copy = run_dir / "statutes.db"
     snapshot_statutes(settings.statute_database_path, statute_copy)
     isolated = settings.model_copy(update={
@@ -179,7 +182,8 @@ async def run_live(settings, run_dir, timeout):
         http_events.append(entry)
 
     rows = []
-    async with httpx.AsyncClient(event_hooks={"response": [response_hook]}, follow_redirects=False) as client:
+    budget = budget or LiveBudget(LIVE_BUDGET_PATH)
+    async with httpx.AsyncClient(transport=BudgetedTransport(budget), event_hooks={"response": [response_hook]}, follow_redirects=False) as client:
         provider = DeepSeekProvider(
             api_key=settings.deepseek_api_key, model=settings.deepseek_model,
             base_url=settings.deepseek_base_url,
@@ -272,11 +276,13 @@ def main(argv=None):
     summary["artifact_directory"] = run_dir.relative_to(ROOT).as_posix()
     summary["started_utc"] = datetime.now(timezone.utc).isoformat()
     summary["automatic_retries"] = 0
+    budget = LiveBudget(LIVE_BUDGET_PATH)
     try:
-        summary["scenarios"] = asyncio.run(run_live(settings, run_dir, args.timeout))
+        summary["scenarios"] = asyncio.run(run_live(settings, run_dir, args.timeout, budget))
     except Exception as exc:
         summary["blocker"] = safe_error(exc)
     summary["elapsed_seconds"] = round(monotonic()-started, 3)
+    summary["budget"] = budget.summary()
     success = len(summary.get("scenarios", [])) == 3 and all(r["real_writing_success"] for r in summary["scenarios"])
     summary["all_successful"] = success
     (run_dir / "summary.json").write_text(json.dumps(summary, ensure_ascii=True, indent=2), encoding="utf-8")
