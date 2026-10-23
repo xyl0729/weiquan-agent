@@ -39,6 +39,8 @@ def custom_config(settings: Settings = Depends(get_active_settings)):
         "presets": [
             {"id": "deepseek", "display_name": "DeepSeek", "base_url": "https://api.deepseek.com", "model": "deepseek-flash", "reasoning_enabled": False},
             {"id": "openrouter", "display_name": "OpenRouter 免费模型", "base_url": "https://openrouter.ai/api/v1", "model": "xingchen-agi/xing4.0-29b-a4b:free", "reasoning_enabled": True},
+            {"id": "openrouter-flint", "display_name": "Flint 免费模型", "base_url": "https://openrouter.ai/api/v1", "model": "recursive/flint-v1.0:free", "reasoning_enabled": True},
+            {"id": "openrouter-nemotron", "display_name": "Nemotron Super VL 免费模型", "base_url": "https://openrouter.ai/api/v1", "model": "nvidia/nemotron-3.5-super-vl:free", "reasoning_enabled": True},
             {"id": "openai", "display_name": "OpenAI", "base_url": "https://api.openai.com/v1", "model": "gpt-6.1-sol", "reasoning_enabled": False},
         ],
     }

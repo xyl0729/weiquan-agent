@@ -124,6 +124,7 @@ def test_custom_retry_requires_reprovided_key_and_never_switches_to_default(tmp_
     first = client.post("/api/consult", json={"message": MESSAGE, "custom_provider": PROFILE})
     assert first.status_code == 200 and first.json()["degraded"]
     assert first.json()["provider_error_code"] == "provider_timeout"
+    assert first.json()["regeneration_available"] is True
     body = first.json()
     endpoint = f"/api/sessions/{body['session_id']}/turns/{body['turn_id']}/regenerate"
     missing = client.post(endpoint)
@@ -132,6 +133,7 @@ def test_custom_retry_requires_reprovided_key_and_never_switches_to_default(tmp_
     fixed = client.post(endpoint, json={"custom_provider": PROFILE})
     assert fixed.status_code == 200 and not fixed.json()["degraded"]
     assert fixed.json()["provider_error_code"] is None
+    assert fixed.json()["regeneration_available"] is False
     assert fixed.json()["turn_id"] == body["turn_id"]
     assert fixed.json()["usage"]["provider"] == "custom"
     assert PROFILE["api_key"] not in fixed.text
@@ -173,7 +175,36 @@ def test_rate_limited_custom_model_returns_safe_reason_and_preserves_previous_ca
     body = response.json()
     assert body["degraded"] is True
     assert body["provider_error_code"] == "provider_rate_limited"
+    assert body["regeneration_available"] is False
     assert PROFILE["api_key"] not in response.text
     assert store.require_session(initial["session_id"]).facts == before
     history = client.get(f"/api/sessions/{initial['session_id']}").json()
     assert history["turns"][-1]["response"]["provider_error_code"] == "provider_rate_limited"
+
+
+def test_unbound_material_after_extraction_failure_can_be_explicitly_resubmitted(tmp_path, monkeypatch):
+    from app.agent.errors import ProviderError
+    from scripts.smoke_material_followups import confirmed_material
+    client, pipeline, _, _ = custom_client(tmp_path, monkeypatch)
+    material_id = confirmed_material(pipeline.attachments, "押金2000元，房东扣2000元，理由为正常损耗，合同没有约定扣款。")
+    class Limited(CustomFake):
+        async def extract_facts(self, *args, **kwargs):
+            raise ProviderError("provider_rate_limited")
+    failed = Limited()
+    failed.model = PROFILE["model"]
+    monkeypatch.setattr("app.api.providers.build_custom_provider", lambda *args, **kwargs: failed)
+    response = client.post("/api/consult", json={"message": "房东不退押金怎么办？", "attachment_ids": [material_id], "custom_provider": PROFILE})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["degraded"] and body["regeneration_available"] is False
+    assert body["attachments"] == []
+    assert client.get(f"/api/attachments/{material_id}").json()["status"] == "confirmed"
+    endpoint = f"/api/sessions/{body['session_id']}/turns/{body['turn_id']}/regenerate"
+    assert client.post(endpoint, json={"custom_provider": PROFILE}).status_code == 409
+    assert failed.composition_calls == 0
+    restored = CustomFake()
+    restored.model = PROFILE["model"]
+    monkeypatch.setattr("app.api.providers.build_custom_provider", lambda *args, **kwargs: restored)
+    recovered = client.post("/api/consult", json={"session_id": body["session_id"], "message": "房东不退押金怎么办？", "attachment_ids": [material_id], "custom_provider": PROFILE})
+    assert recovered.status_code == 200 and not recovered.json()["degraded"]
+    assert recovered.json()["attachments"][0]["id"] == material_id

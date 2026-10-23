@@ -446,6 +446,8 @@ class ConsultResponse(BaseModel):
     # 模型本轮未参与成文时为 true；旧记录没有该字段，按 false 读取。
     degraded: bool = False
     provider_error_code: PublicProviderErrorCode | None = None
+    # Old stored records omit this; current runs advertise frozen composition only.
+    regeneration_available: bool | None = None
     case_facts: list[CaseFactResponse] = Field(default_factory=list, max_length=20)
     usage: UsageResponse
     quota: TrialQuotaResponse | RegisteredQuotaResponse | None = None

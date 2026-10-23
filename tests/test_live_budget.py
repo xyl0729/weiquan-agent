@@ -128,3 +128,13 @@ def test_openrouter_smoke_defaults_to_no_credentials_or_network(monkeypatch, cap
     assert smoke.main([]) == 0
     result = json.loads(capsys.readouterr().out)
     assert result == {"mode": "dry-run", "model": "xingchen-agi/xing4.0-29b-a4b:free", "scenario_count": 10}
+
+
+def test_openrouter_smoke_can_select_only_reviewed_free_chat_models(monkeypatch, capsys):
+    from scripts import smoke_openrouter as smoke
+    monkeypatch.setattr(smoke.getpass, "getpass", lambda *args: pytest.fail("must not load a key in dry run"))
+    assert smoke.main(["--model", "recursive/flint-v1.0:free"]) == 0
+    assert json.loads(capsys.readouterr().out)["model"] == "recursive/flint-v1.0:free"
+    with pytest.raises(SystemExit) as error:
+        smoke.main(["--live", "--model", "a-paid-model"])
+    assert error.value.code == 2

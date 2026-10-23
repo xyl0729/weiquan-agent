@@ -202,6 +202,7 @@ class PipelineResult:
     # 整理。前端据此提示用户并提供重新生成入口，额度按降级规则退回。
     degraded: bool = False
     provider_error_code: str | None = None
+    regeneration_available: bool = False
     case_facts: tuple[dict[str, str], ...] = ()
 
     def public_payload(self) -> dict[str, Any]:
@@ -286,6 +287,7 @@ class PipelineResult:
             "case_facts": list(self.case_facts),
             "degraded": self.degraded,
             "provider_error_code": self.provider_error_code,
+            "regeneration_available": self.regeneration_available,
             "usage": {
                 "provider": self.provider_name,
                 "model": self.provider_model,
@@ -3505,6 +3507,9 @@ class ConsultationPipeline:
             code = next((event.error_category for event in reversed(run.events)
                          if event.status == "degraded" and event.error_category in PUBLIC_PROVIDER_ERROR_CODES), None)
             result = replace(result, degraded=True, provider_error_code=code)
+        result = replace(result, regeneration_available=bool(
+            run.persist and result.degraded and run.regeneration_snapshot
+        ))
         result = replace(result, case_facts=summarize_case_facts(self.registry, result.scenario_id, facts))
         candidate = project_response(result.public_payload())
         # A newly reserved, confirmed upload is progress even if advice is unchanged.

@@ -73,6 +73,7 @@ def immutable_response(value):
     result.pop("degraded", None)
     result.pop("usage", None)
     result.pop("provider_error_code", None)
+    result.pop("regeneration_available", None)
     for field, key in (("reply", "text"), ("guidance", "direct_answer"), ("plan", "summary")):
         if result.get(field):
             result[field].pop(key, None)
@@ -136,6 +137,7 @@ class RegenerationService:
                 replacement["plan"]["summary"] = text
             replacement["degraded"] = False
             replacement["provider_error_code"] = None
+            replacement["regeneration_available"] = False
             replacement["usage"] = usage
             ConsultResponse.model_validate(replacement)
         except TimeoutError:

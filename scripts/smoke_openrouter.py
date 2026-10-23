@@ -38,14 +38,15 @@ from scripts.smoke_v2 import instrument, readonly, safe_error, snapshot_statutes
 from contextlib import closing
 
 MODEL = "xingchen-agi/xing4.0-29b-a4b:free"
+MODELS = (MODEL, "recursive/flint-v1.0:free", "nvidia/nemotron-3.5-super-vl:free")
 BASE = "https://openrouter.ai/api/v1"
 
 
-def run_live(api_key, run_dir):
+def run_live(api_key, run_dir, model=MODEL):
     with httpx.Client(timeout=20, follow_redirects=False) as client:
         response = client.get(BASE + "/models")
         response.raise_for_status()
-        info = next((row for row in response.json().get("data", []) if row.get("id") == MODEL), None)
+        info = next((row for row in response.json().get("data", []) if row.get("id") == model), None)
     if info is None or any(Decimal(info["pricing"][key]) != 0 for key in ("prompt", "completion")):
         raise ValueError("Requested model must be listed at zero token price before calls")
     statutes = run_dir / "statutes.db"
@@ -70,7 +71,7 @@ def run_live(api_key, run_dir):
         original_post = provider._post
         async def observe_post(*, headers, payload):
             nonlocal http_count
-            if payload.get("model") != MODEL or provider._endpoint != BASE + "/chat/completions" or http_count >= 24:
+            if payload.get("model") != model or provider._endpoint != BASE + "/chat/completions" or http_count >= 24:
                 raise ValueError("Only bounded calls to the requested free model are authorized")
             http_count += 1
             response = await original_post(headers=headers, payload=payload)
@@ -79,8 +80,12 @@ def run_live(api_key, run_dir):
                 body = response.json()
                 usage = body.get("usage") or {}
                 message = (body.get("choices") or [{}])[0].get("message") or {}
+                choice = (body.get("choices") or [{}])[0]
                 event.update(usage={key: usage.get(key) for key in ("prompt_tokens", "completion_tokens", "total_tokens", "cost")},
-                    reasoning_details_present=bool(message.get("reasoning_details")))
+                    reasoning_details_present=bool(message.get("reasoning_details")),
+                    finish_reason=choice.get("finish_reason"),
+                    content_chars=len(message.get("content") or ""),
+                    reasoning_tokens=(usage.get("completion_tokens_details") or {}).get("reasoning_tokens"))
                 if usage.get("cost") is not None and Decimal(str(usage["cost"])) > 0:
                     raise ValueError("Unexpected nonzero free-model cost")
             except (KeyError, TypeError, json.JSONDecodeError):
@@ -103,7 +108,7 @@ def run_live(api_key, run_dir):
                     ids = [confirmed_material(attachments, case["material"])] if case.get("material") else []
                     response = client.post("/api/consult", json={
                         "message": case["message"], "session_id": sessions.get(case["case"]), "attachment_ids": ids,
-                        "custom_provider": {"base_url": BASE, "model": MODEL, "api_key": api_key,
+                        "custom_provider": {"base_url": BASE, "model": model, "api_key": api_key,
                             "data_processing_accepted": True, "reasoning_enabled": True},
                     })
                     if response.status_code != 200:
@@ -124,7 +129,7 @@ def run_live(api_key, run_dir):
                                 for citation in payload.get("citations", [])
                             )
                         checks = {
-                            "real_custom_model": payload["usage"]["provider"] == "custom" and payload["usage"]["model"] == MODEL,
+                            "real_custom_model": payload["usage"]["provider"] == "custom" and payload["usage"]["model"] == model,
                             "not_degraded": not payload["degraded"], "topic": coverage.get("topic_id") == case["topic"],
                             "kind": payload["turn_kind"] == case["kind"],
                             "facts": all(facts.get(key) == value for key, value in case["facts"].items()),
@@ -151,21 +156,22 @@ def run_live(api_key, run_dir):
 def main(argv=None, *, api_key=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--live", action="store_true")
+    parser.add_argument("--model", choices=MODELS, default=MODEL)
     args = parser.parse_args(argv)
     if not args.live:
-        print(json.dumps({"mode": "dry-run", "model": MODEL, "scenario_count": len(CASES)}))
+        print(json.dumps({"mode": "dry-run", "model": args.model, "scenario_count": len(CASES)}))
         return 0
     logging.disable(logging.CRITICAL)
     key = api_key or getpass.getpass("OpenRouter API key (hidden): ").strip()
     root = ROOT / ".tmp/v2-openrouter-smoke"
     root.mkdir(parents=True, exist_ok=True)
     run_dir = Path(tempfile.mkdtemp(prefix="run-", dir=root))
-    summary = {"mode": "live", "model": MODEL, "automatic_retries": 0,
+    summary = {"mode": "live", "model": args.model, "automatic_retries": 0,
         "artifact_directory": run_dir.relative_to(ROOT).as_posix(), "all_successful": False}
     try:
         if not key:
             raise ValueError("Missing credential")
-        rows, pricing = run_live(key, run_dir)
+        rows, pricing = run_live(key, run_dir, args.model)
         summary.update(scenarios=[{key: value for key, value in row.items() if key not in {"reply", "plan", "facts"}} for row in rows],
             catalog_pricing=pricing, all_successful=len(rows) == len(CASES) and all(row["accepted"] for row in rows))
     except Exception as exc:

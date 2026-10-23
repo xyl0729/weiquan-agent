@@ -19,6 +19,7 @@
 4. `POST /api/consult`及`/api/consult/stream`增加可选`custom_provider`。试用接口不增加此字段；给试用接口传入会422。
 5. `POST /api/sessions/{session}/turns/{turn}/regenerate`增加可选JSON体`{custom_provider?:...}`；无体保持旧行为。
 6. 降级答复增加可选`provider_error_code`，仅返回固定许可的限流、认证／拒绝、超时、不可用、繁忙、格式、配置或网络错误码，绝不返回上游原文。旧记录缺省null；成功重新生成清空旧错误码。
+7. 新增可选`regeneration_available:boolean|null`：仅有冻结成文快照的最新轮可以同轮重新成文；理解失败为false。旧记录缺省null兼容。理解失败未绑定材料时，前端保留本轮未绑定材料与草稿，允许用户在服务恢复后手动提交，不自动重发；已绑定材料不重复发送。turns和历史状态不得保存custom_provider密钥副本。
 
 ## 实施与验收
 
@@ -33,3 +34,5 @@ DeepSeek真实测试预算仍独立计账，累计保守上界0.449708元，本�
 用户后续提供OpenRouter免费模型并希望参考Codex／Claude Code／DeepSeek Harness／WorkBuddy等桌面端的布局与配色。新增OpenRouter预设、`/api/v1`合法路径和显式推理开关；最终用户可见回答只使用通过法律／事实校验的结构化content。原始reasoning_details仅可在合成协议探测中检查是否存在，不作为案情事实或法条、不得写入用户记录。独立API调用每轮由后端显式构造有界案情上下文，不进行工具调用续写，不能把思考文本混作聊天正文。
 
 实际测试：OpenRouter合成JSON连接探测曾成功，真实材料咨询首轮收到429并立即停止；未通过10轮材料验收，不能据此认定该免费服务稳定。`scripts/smoke_openrouter.py`默认不联网，显式启用后先核对指定模型价格为零，只允许该模型和最多24次请求，不自动重试或切到付费模型。
+
+用户随后授权试用其他免费模型，新增Flint与Nemotron Super VL聊天预设。它们启用推理的合成JSON连接均HTTP200、usage.cost=0；Flint复杂材料首轮触发结构化输出校验失败，不能凭连接测试认定完整兼容。嵌入模型Nemotron-3.5-Embed-8B单独验证，不加入聊天预设，不替换既有本地法条检索；最新实测范围以最终验收记录为准。
