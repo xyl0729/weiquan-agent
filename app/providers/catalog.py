@@ -16,6 +16,7 @@ from app.execution.bounded import BoundedExecutor
 from app.providers.base import LLMProvider
 from app.providers.deepseek import DeepSeekProvider
 from app.providers.fake import FakeProvider
+from app.providers.qwen import QwenProvider
 
 if TYPE_CHECKING:
     from app.health.service import ProviderHealthService
@@ -76,12 +77,16 @@ class ProviderCatalog:
             ),
             offline=False,
             is_default=(
-                settings.deployment_mode == "production"
+                (settings.deployment_mode == "production" and settings.llm_provider != "qwen")
                 or settings.llm_provider == "deepseek"
             ),
         )
+        qwen = ProviderCatalogEntry(id="qwen", display_name="Qwen3.8-27B", model=settings.qwen_model,
+            available=settings.qwen_api_key is not None,
+            unavailable_reason=None if settings.qwen_api_key is not None else "服务端尚未配置 Qwen",
+            offline=False, is_default=settings.llm_provider == "qwen")
         if settings.deployment_mode == "production":
-            return cls([deepseek])
+            return cls([deepseek, qwen])
         return cls(
             [
                 ProviderCatalogEntry(
@@ -93,6 +98,7 @@ class ProviderCatalog:
                     is_default=settings.llm_provider == "fake",
                 ),
                 deepseek,
+                qwen,
             ]
         )
 
@@ -102,12 +108,7 @@ class ProviderCatalog:
 
     @property
     def public_entries(self) -> tuple[ProviderCatalogEntry, ...]:
-        deepseek = self.get("deepseek")
-        if deepseek is None:
-            return ()
-        return (
-            deepseek.model_copy(update={"is_default": True}),
-        )
+        return self.entries
 
     @property
     def default_provider_id(self) -> str:
@@ -160,6 +161,11 @@ class ProviderResolver:
                 executor=executor,
                 health_service=health_service,
             )
+        if settings.qwen_api_key is not None:
+            providers["qwen"] = QwenProvider(api_key=settings.qwen_api_key, model=settings.qwen_model,
+                base_url=settings.qwen_base_url, timeout_seconds=settings.llm_timeout_seconds,
+                total_timeout_seconds=settings.llm_total_timeout_seconds, client=client,
+                executor=executor, health_service=health_service)
         return cls(catalog, providers)
 
     def resolve(self, provider_id: str | None = None) -> LLMProvider:

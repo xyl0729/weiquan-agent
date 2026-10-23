@@ -427,6 +427,10 @@ class ConsultationPipeline:
         """Use the same configured provider/health executor, without rerunning consult."""
         return self._resolve_provider(None)
 
+    def platform_provider(self, provider_id: str) -> LLMProvider:
+        """Resolve an explicitly selected platform model without changing defaults."""
+        return self._resolve_provider(provider_id)
+
     def regeneration_usage_controls(self, provider: LLMProvider) -> ProviderUsageControls | None:
         return self._usage_controls_for(provider)
 
@@ -2176,11 +2180,11 @@ class ConsultationPipeline:
 
     def _resolve_provider(self, provider_id: str | None) -> LLMProvider:
         if self.settings.deployment_mode == "production":
-            if provider_id is not None:
+            if provider_id is not None and provider_id not in {"deepseek", "qwen"}:
                 raise InvalidProviderError()
             if self.provider_resolver is not None:
-                return self.provider_resolver.resolve()
-            if self.provider.name != "deepseek":
+                return self.provider_resolver.resolve(provider_id)
+            if self.provider.name not in {"deepseek", "qwen"} or (provider_id is not None and provider_id != self.provider.name):
                 raise InvalidProviderError()
             return self.provider
         if self.provider_resolver is not None:

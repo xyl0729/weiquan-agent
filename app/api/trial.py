@@ -169,6 +169,7 @@ def _prepare_trial_consult(
             f"{settings.trial_max_message_length}"
         )
 
+    platform_provider = pipeline.platform_provider(payload.provider_id) if payload.provider_id is not None else None
     manager.activate_for_consult(identity)
     quota_call = QuotaCallController(
         quota,
@@ -191,6 +192,7 @@ def _prepare_trial_consult(
             owner_id=identity.id,
             persist=False,
             transient_store=conversations,
+            provider_override=platform_provider,
             quota_call=quota_call,
             progress=progress,
         )

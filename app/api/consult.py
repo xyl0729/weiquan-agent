@@ -117,6 +117,7 @@ def _prepare_consult(
                 logical_call_id=str(uuid4()),
             )
     custom_provider = resolve_custom_provider(payload.custom_provider, request, settings)
+    platform_provider = pipeline.platform_provider(payload.provider_id) if payload.provider_id is not None else None
     client_identifier = request_client_ip(request)
 
     async def run(progress: ProgressCallback | None) -> ConsultResponse:
@@ -134,7 +135,7 @@ def _prepare_consult(
                 for attachment_id in payload.attachment_ids
             ],
             owner_id=principal.user_id,
-            provider_override=custom_provider,
+            provider_override=custom_provider if custom_provider is not None else platform_provider,
             quota_call=quota_call,
             progress=progress,
         )

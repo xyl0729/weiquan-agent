@@ -80,7 +80,7 @@ def health(
     if settings.llm_provider == "fake":
         checks["provider"] = "offline"
     else:
-        checks["provider"] = health_service.status("deepseek").status
+        checks["provider"] = health_service.status(settings.llm_provider).status
 
     pipeline = getattr(
         request.app.state,

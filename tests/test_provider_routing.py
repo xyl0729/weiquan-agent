@@ -65,7 +65,7 @@ def test_provider_catalog_exposes_only_non_sensitive_status() -> None:
         for item in ProviderCatalog.from_settings(settings).entries
     ]
 
-    assert [item["id"] for item in payload] == ["fake", "deepseek"]
+    assert [item["id"] for item in payload] == ["fake", "deepseek", "qwen"]
     assert payload[0] == {
         "id": "fake",
         "display_name": "离线演示",

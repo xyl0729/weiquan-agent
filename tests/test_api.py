@@ -216,7 +216,7 @@ def test_consult_progression_conflicts_use_stable_409_errors(
     }
 
 
-def test_consult_api_rejects_public_provider_selection(
+def test_consult_api_accepts_explicit_available_local_provider(
     tmp_path: Path,
 ) -> None:
     pipeline, _ = make_pipeline(tmp_path)
@@ -235,13 +235,9 @@ def test_consult_api_rejects_public_provider_selection(
         },
     )
 
-    assert response.status_code == 422
-    assert response.json() == {
-        "detail": {
-            "code": "request_validation",
-            "message": "请求字段无效",
-        }
-    }
+    assert response.status_code == 200
+    assert response.json()["usage"]["provider"] == "fake"
+
 
 
 def test_provider_catalog_api_exposes_only_safe_status(
@@ -256,19 +252,15 @@ def test_provider_catalog_api_exposes_only_safe_status(
     response = client.get("/api/providers")
 
     assert response.status_code == 200
-    assert response.json() == {
-        "providers": [
-            {
-                "id": "deepseek",
-                "display_name": "DeepSeek",
-                "model": settings.deepseek_model,
-                "available": True,
-                "unavailable_reason": None,
-                "offline": False,
-                "is_default": True,
-            },
-        ]
+    items = response.json()["providers"]
+    assert [item["id"] for item in items] == ["fake", "deepseek", "qwen"]
+    assert [item["id"] for item in items if item["is_default"]] == ["fake"]
+    assert items[1] == {
+        "id": "deepseek", "display_name": "DeepSeek", "model": settings.deepseek_model,
+        "available": True, "unavailable_reason": None, "offline": False, "is_default": False,
     }
+    assert not items[2]["available"] and items[2]["unavailable_reason"]
+    assert all(set(item) == {"id", "display_name", "model", "available", "unavailable_reason", "offline", "is_default"} for item in items)
     assert "do-not-expose" not in response.text
 
 

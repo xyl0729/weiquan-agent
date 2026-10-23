@@ -146,11 +146,14 @@ class Settings(BaseSettings):
     oss_bucket: str = ""
     deletion_manifest_recipient: str = ""
 
-    llm_provider: Literal["fake", "deepseek"] = "fake"
+    llm_provider: Literal["fake", "deepseek", "qwen"] = "fake"
     deepseek_api_key: SecretStr | None = None
     # 官方 API 名称；2026-10-17 对应 DeepSeek-V4.1-Flash-1017。
     deepseek_model: str = "deepseek-flash"
     deepseek_base_url: str = "https://api.deepseek.com"
+    qwen_api_key: SecretStr | None = None
+    qwen_model: str = "qwen3.8-27b"
+    qwen_base_url: str = "https://maas.qianwenaiapi.com/compatible-mode/v1"
     custom_llm_enabled: bool = True
     custom_llm_allowed_hosts: str = "api.deepseek.com,api.openai.com,maas.qianwenaiapi.com"
     llm_timeout_seconds: float = Field(default=45.0, gt=0, le=120)
@@ -240,6 +243,7 @@ class Settings(BaseSettings):
     @field_validator(
         "server_api_key",
         "deepseek_api_key",
+        "qwen_api_key",
         "database_url",
         "session_secret",
         "ip_hmac_secret",
@@ -354,6 +358,17 @@ class Settings(BaseSettings):
             raise ValueError("DEEPSEEK_BASE_URL 不能包含 query 或 fragment")
         if parsed.username is not None or parsed.password is not None:
             raise ValueError("DEEPSEEK_BASE_URL 不能包含 URL 凭据")
+        return normalized
+
+    @field_validator("qwen_base_url")
+    @classmethod
+    def validate_qwen_base_url(cls, value: str) -> str:
+        normalized = value.strip().rstrip("/")
+        parsed = urlparse(normalized)
+        if (parsed.scheme not in {"http", "https"} or not parsed.hostname
+            or parsed.username is not None or parsed.password is not None
+            or parsed.query or parsed.fragment):
+            raise ValueError("QWEN_BASE_URL 必须是无凭据、query或fragment的http(s)地址")
         return normalized
 
     @field_validator("public_base_url")
@@ -477,12 +492,14 @@ class Settings(BaseSettings):
 
         if not self.cookie_secure:
             invalid.add("COOKIE_SECURE")
-        if self.llm_provider != "deepseek":
+        if self.llm_provider not in {"deepseek", "qwen"}:
             invalid.add("LLM_PROVIDER")
         if self.key_mode != "server":
             invalid.add("KEY_MODE")
         if urlparse(self.deepseek_base_url).scheme != "https":
             invalid.add("DEEPSEEK_BASE_URL")
+        if urlparse(self.qwen_base_url).scheme != "https":
+            invalid.add("QWEN_BASE_URL")
         parsed_oss = urlparse(self.oss_endpoint)
         if (
             parsed_oss.scheme != "https"
@@ -495,7 +512,8 @@ class Settings(BaseSettings):
             invalid.add("OSS_ENDPOINT")
 
         required_secrets = {
-            "DEEPSEEK_API_KEY": self.deepseek_api_key,
+            ("QWEN_API_KEY" if self.llm_provider == "qwen" else "DEEPSEEK_API_KEY"):
+                (self.qwen_api_key if self.llm_provider == "qwen" else self.deepseek_api_key),
             "SESSION_SECRET": self.session_secret,
             "IP_HMAC_SECRET": self.ip_hmac_secret,
             "ALIYUN_ACCESS_KEY_ID": self.aliyun_access_key_id,

@@ -76,6 +76,13 @@ class CustomProviderTestResponse(BaseModel):
 class RegenerateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     custom_provider: CustomProviderRequest | None = None
+    provider_id: Literal["deepseek", "qwen", "fake"] | None = None
+
+    @model_validator(mode="after")
+    def model_sources_are_exclusive(self):
+        if self.custom_provider is not None and self.provider_id is not None:
+            raise ValueError("平台模型和自有API不能同时选择")
+        return self
 
 
 class ConsultRequest(BaseModel):
@@ -85,6 +92,13 @@ class ConsultRequest(BaseModel):
     message: str = Field(min_length=1, max_length=20000)
     jurisdiction: str | None = Field(default=None, max_length=100)
     custom_provider: CustomProviderRequest | None = None
+    provider_id: Literal["deepseek", "qwen", "fake"] | None = None
+
+    @model_validator(mode="after")
+    def model_sources_are_exclusive(self):
+        if self.custom_provider is not None and self.provider_id is not None:
+            raise ValueError("平台模型和自有API不能同时选择")
+        return self
     attachment_ids: list[UUID] = Field(
         default_factory=list,
         max_length=3,
@@ -141,6 +155,7 @@ class TrialConsultRequest(BaseModel):
     session_id: UUID | None = None
     message: str = Field(min_length=1, max_length=3000)
     jurisdiction: str | None = Field(default=None, max_length=100)
+    provider_id: Literal["deepseek", "qwen", "fake"] | None = None
 
     @field_validator("message")
     @classmethod
