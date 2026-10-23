@@ -61,7 +61,7 @@ class CustomProviderRequest(BaseModel):
     @model_validator(mode="after")
     def secret_is_not_used_as_public_configuration(self):
         secret = self.api_key.get_secret_value()
-        if secret == self.model or secret in self.base_url:
+        if secret in self.model or secret in self.base_url:
             raise ValueError("请将密钥仅填写在API Key字段")
         return self
 

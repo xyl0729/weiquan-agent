@@ -65,7 +65,13 @@ class OpenAICompatibleProvider(DeepSeekProvider):
     def _parse_response(self, response):
         content, usage, request_id = DeepSeekProvider._parse_response(response)
         secret = self._api_key.get_secret_value() if self._api_key is not None else ""
-        if secret and (secret in content or secret in (request_id or "")):
+        # Structured JSON can disguise a credential with unicode escapes. Check
+        # decoded values before extraction/composition may store them as text.
+        try:
+            decoded = json.dumps(json.loads(content), ensure_ascii=False)
+        except (ValueError, TypeError):
+            decoded = content
+        if secret and (secret in content or secret in decoded or secret in (request_id or "")):
             raise ProviderOutputError("接口返回内容未通过安全校验")
         return content, usage, request_id
 

@@ -77,6 +77,7 @@ def test_custom_validation_and_operator_disable_happen_before_provider_creation(
     assert client.post("/api/providers/custom/test", json={**PROFILE, "base_url": "http://127.0.0.1/v1"}).status_code == 422
     assert client.post("/api/providers/custom/test", json={**PROFILE, "api_key": "bad\nkey"}).status_code == 422
     assert client.post("/api/providers/custom/test", json={**PROFILE, "model": PROFILE["api_key"]}).status_code == 422
+    assert client.post("/api/providers/custom/test", json={**PROFILE, "model": "prefix-" + PROFILE["api_key"]}).status_code == 422
     client.app.state.settings.custom_llm_enabled = False
     result = client.post("/api/consult", json={"message": MESSAGE, "custom_provider": PROFILE})
     assert result.status_code == 422

@@ -105,21 +105,24 @@ def test_openrouter_free_model_enables_reasoning_without_leaking_it_to_text():
     assert bodies[0]["max_tokens"] == 2048
 
 
-@pytest.mark.parametrize("field", ["id", "content"])
+@pytest.mark.parametrize("field", ["id", "content", "escaped_content"])
 def test_even_successful_upstream_cannot_echo_credential_into_history(field):
     async def exercise():
         def handler(request):
             body = {"id": "request-safe", "choices": [{"message": {"content": '{"ok":true}'}}]}
             if field == "id":
                 body["id"] = "private-user-api-sentinel"
-            else:
+            elif field == "content":
                 body["choices"][0]["message"]["content"] = '{"ok":true,"leak":"private-user-api-sentinel"}'
+            else:
+                body["choices"][0]["message"]["content"] = '{"ok":true,"leak":"pr\\u0069vate-user-api-sentinel"}'
             return httpx.Response(200, json=body)
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
             provider = OpenAICompatibleProvider(api_key="private-user-api-sentinel", model="custom-chat", base_url="https://api.openai.com/v1", client=client)
             with pytest.raises(ProviderError) as error:
                 await provider.test_connection()
             assert "private-user-api-sentinel" not in str(error.value)
+            assert "安全校验" in str(error.value)
     asyncio.run(exercise())
 
 
