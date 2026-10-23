@@ -40,3 +40,9 @@ git switch -c restore/v2-before-production checkpoint/v2-before-production-20261
 - db50cc0 / checkpoint/v2-platform-model-menu-20261023：保留整体原界面的快捷菜单，前端177、类型／构建通过；原有66浏览器项通过，修复后菜单5项补跑通过，去重71，另重复键盘用例2次。原失败记录和分段范围见验收报告。
 
 需要恢复菜单前版本时，优先另建分支或检出到新目录进行比较，先保存任何新工作；不要直接reset覆盖当前工作区。原有.env.example修改和_verify_live.py未加入本轮提交。未推送、未部署。
+
+## 案情核对与历史管理批次
+
+- 改动前：`checkpoint/v2-before-case-management-20261023` → `c0bb895`。
+- 实现计划：`36e9d31`。后端与数据库：`78e8eb3`，1500项隔离验收通过。前端与E2E：`8a382bb`，77浏览器/193 Node通过；详情见[本批报告](v2-case-management-acceptance-2026-10-23.md)。
+- SQLite升级到4，PostgreSQL迁移head为`20261023_0008`。代码检查点不等于数据库备份；恢复前先保全当前数据，使用匹配的代码与数据库版本。预览迁移前一致性备份路径见本批报告。降级迁移会删除目录元数据，不能称为无损恢复。
