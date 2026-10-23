@@ -148,8 +148,7 @@ class Settings(BaseSettings):
 
     llm_provider: Literal["fake", "deepseek"] = "fake"
     deepseek_api_key: SecretStr | None = None
-    # deepseek-flash 指向 DeepSeek 最新的 Flash 模型（2026-09 起为 V4.1）；
-    # 旧名 deepseek-chat 已停用，deepseek-v4-flash 只是临时路由。
+    # 官方 API 名称；2026-10-17 对应 DeepSeek-V4.1-Flash-1017。
     deepseek_model: str = "deepseek-flash"
     deepseek_base_url: str = "https://api.deepseek.com"
     llm_timeout_seconds: float = Field(default=45.0, gt=0, le=120)
@@ -269,6 +268,13 @@ class Settings(BaseSettings):
         value = value.strip()
         if not value:
             raise ValueError("DEEPSEEK_MODEL 不能为空")
+        # Migrate only the documented Flash aliases / release display name.
+        # This also covers old environment overrides without rewriting secrets.
+        if value.lower() in {
+            "deepseek-v4-flash", "deepseek-v4-flash-vision-exp",
+            "deepseek-v4.1-flash-1017",
+        }:
+            return "deepseek-flash"
         return value
 
     @field_validator("captcha_prefix")

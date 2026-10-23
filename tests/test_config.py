@@ -4,6 +4,20 @@ from pydantic import ValidationError
 from app.config import PROJECT_ROOT, Settings
 
 
+@pytest.mark.parametrize(
+    "configured_model",
+    ["deepseek-v4-flash", "deepseek-v4-flash-vision-exp", "DeepSeek-V4.1-Flash-1017"],
+)
+def test_runtime_flash_aliases_use_current_official_api_name(monkeypatch, configured_model):
+    monkeypatch.setenv("DEEPSEEK_MODEL", configured_model)
+    assert Settings(_env_file=None).deepseek_model == "deepseek-flash"
+
+
+@pytest.mark.parametrize("model", ["deepseek-flash", "deepseek-v4-pro", "private-model"])
+def test_model_migration_preserves_other_explicit_choices(model):
+    assert Settings(_env_file=None, deepseek_model=model).deepseek_model == model
+
+
 def production_values(tmp_path: object) -> dict[str, object]:
     root = tmp_path
     statutes = root / "statutes.db"
