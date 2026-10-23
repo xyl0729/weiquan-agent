@@ -37,7 +37,12 @@ def test_custom_config_and_connection_are_explicit_and_secret_free(tmp_path, mon
     client, _, _, made = custom_client(tmp_path, monkeypatch)
     config = client.get("/api/providers/custom/config")
     assert config.status_code == 200
-    assert "openrouter.ai" in config.json()["allowed_hosts"]
+    assert "maas.qianwenaiapi.com" in config.json()["allowed_hosts"]
+    assert "openrouter.ai" not in config.json()["allowed_hosts"]
+    assert "ps.air-outer.com" not in config.json()["allowed_hosts"]
+    assert not any(p["base_url"] == "https://openrouter.ai/api/v1" for p in config.json()["presets"])
+    qianwen = next(p for p in config.json()["presets"] if p["id"] == "qianwen")
+    assert qianwen["model"] == "qwen3.8-27b" and qianwen["reasoning_enabled"] is False
     assert made == []
     checked = client.post("/api/providers/custom/test", json=PROFILE)
     assert checked.status_code == 200

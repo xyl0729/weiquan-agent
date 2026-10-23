@@ -34,14 +34,11 @@ def resolve_custom_provider(profile, request: Request, settings: Settings):
 def custom_config(settings: Settings = Depends(get_active_settings)):
     return {
         "enabled": settings.custom_llm_enabled, "allowed_hosts": list(settings.custom_llm_hosts),
-        "default_model": "gpt-6.1-sol", "default_base_url": "https://api.openai.com/v1",
+        "default_model": "deepseek-flash", "default_base_url": "https://api.deepseek.com",
         "protocol": "chat_completions",
         "presets": [
             {"id": "deepseek", "display_name": "DeepSeek", "base_url": "https://api.deepseek.com", "model": "deepseek-flash", "reasoning_enabled": False},
-            {"id": "openrouter", "display_name": "OpenRouter 免费模型", "base_url": "https://openrouter.ai/api/v1", "model": "xingchen-agi/xing4.0-29b-a4b:free", "reasoning_enabled": True},
-            {"id": "openrouter-flint", "display_name": "Flint 免费模型", "base_url": "https://openrouter.ai/api/v1", "model": "recursive/flint-v1.0:free", "reasoning_enabled": True},
-            {"id": "openrouter-nemotron", "display_name": "Nemotron Super VL 免费模型", "base_url": "https://openrouter.ai/api/v1", "model": "nvidia/nemotron-3.5-super-vl:free", "reasoning_enabled": True},
-            {"id": "openai", "display_name": "OpenAI", "base_url": "https://api.openai.com/v1", "model": "gpt-6.1-sol", "reasoning_enabled": False},
+            {"id": "qianwen", "display_name": "千问 Qwen3.8-27B", "base_url": "https://maas.qianwenaiapi.com/compatible-mode/v1", "model": "qwen3.8-27b", "reasoning_enabled": False},
         ],
     }
 

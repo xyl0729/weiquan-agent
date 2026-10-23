@@ -17,11 +17,14 @@ def validate_custom_base_url(value: str, settings: Settings) -> str:
             or not url.hostname or url.hostname not in settings.custom_llm_hosts
             or url.username is not None or url.password is not None
             or url.port not in (None, 443) or url.query or url.fragment
-            or url.path.rstrip("/") not in {"", "/v1", "/api/v1"}):
+            or url.path.rstrip("/") not in (
+                {"", "/v1", "/api/v1", "/compatible-mode/v1"}
+                if url.hostname == "maas.qianwenaiapi.com" else {"", "/v1", "/api/v1"}
+            )):
             raise ValueError()
         return f"https://{url.hostname}{url.path.rstrip('/')}"
     except (ValueError, TypeError, AttributeError):
-        raise RequestInputError("接口地址需为已获许可域名的HTTPS根地址、/v1或/api/v1") from None
+        raise RequestInputError("接口地址需为已获许可域名的HTTPS地址及受支持的API路径") from None
 
 
 class OpenAICompatibleProvider(DeepSeekProvider):
@@ -40,6 +43,8 @@ class OpenAICompatibleProvider(DeepSeekProvider):
         maximum = min(body.pop("max_tokens", 8192), 8192)
         if self._host == "api.deepseek.com":
             body["thinking"] = {"type": "disabled"}
+        if self._host == "maas.qianwenaiapi.com" and self.model.startswith("qwen"):
+            body["enable_thinking"] = self._reasoning_enabled
         if self._host == "openrouter.ai":
             body["reasoning"] = {"enabled": self._reasoning_enabled}
             if self._reasoning_enabled:
@@ -81,7 +86,9 @@ class OpenAICompatibleProvider(DeepSeekProvider):
                 "model": self.model,
                 "messages": [{"role": "user", "content": 'Return exactly one JSON object: {"ok":true}.'}],
                 "response_format": {"type": "json_object"},
-                "max_tokens": 2048 if self._host == "openrouter.ai" and self._reasoning_enabled else 512,
+                "max_tokens": 2048 if self._reasoning_enabled or (
+                    self._host == "maas.qianwenaiapi.com" and not self.model.startswith("qwen")
+                ) else 512,
             })
             try:
                 if json.loads(content) != {"ok": True}:

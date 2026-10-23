@@ -17,6 +17,9 @@ from tests.test_providers import EXTRACTION_CONTEXT, deepseek_response
     "https://api.openai.com:444/v1", "https://api.openai.com/v1?api_key=secret",
     "https://api.openai.com/v1#secret", "https://api.openai.com/../../v1",
     "https://api.openai.com/v1/chat/completions", "https://api.openai.com/%2e%2e/v1",
+    "https://ps.air-outer.com/v1", "https://openrouter.ai/api/v1",
+    "https://api.openai.com/compatible-mode/v1",
+    "https://maas.qianwenaiapi.com/compatible-mode/v1/../../v1",
 ])
 def test_custom_url_is_rejected_before_any_network(url):
     with pytest.raises(RequestInputError):
@@ -26,7 +29,7 @@ def test_custom_url_is_rejected_before_any_network(url):
 @pytest.mark.parametrize("url,expected", [
     ("https://api.openai.com/v1/", "https://api.openai.com/v1"),
     ("https://api.deepseek.com", "https://api.deepseek.com"),
-    ("https://ps.air-outer.com/v1", "https://ps.air-outer.com/v1"),
+    ("https://maas.qianwenaiapi.com/compatible-mode/v1/", "https://maas.qianwenaiapi.com/compatible-mode/v1"),
 ])
 def test_custom_base_url_accepts_only_configured_https_hosts(url, expected):
     assert validate_custom_base_url(url, Settings(_env_file=None)) == expected
@@ -60,6 +63,38 @@ def test_custom_deepseek_probe_explicitly_disables_default_thinking():
             await OpenAICompatibleProvider(api_key="offline-fixture-key", model="deepseek-flash", base_url="https://api.deepseek.com", client=client).test_connection()
     asyncio.run(exercise())
     assert bodies[0]["thinking"] == {"type": "disabled"}
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_qianwen_qwen_profile_controls_thinking_without_openrouter_fields(enabled):
+    bodies = []
+    def handler(request):
+        bodies.append(json.loads(request.content))
+        return deepseek_response('{"ok":true}')
+    async def exercise():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            provider = OpenAICompatibleProvider(api_key="offline-fixture-key", model="qwen3.8-27b",
+                base_url="https://maas.qianwenaiapi.com/compatible-mode/v1", reasoning_enabled=enabled, client=client)
+            assert await provider.test_connection()
+    asyncio.run(exercise())
+    assert bodies[0]["enable_thinking"] is enabled
+    assert "reasoning" not in bodies[0] and "thinking" not in bodies[0]
+    assert bodies[0]["max_tokens"] == (2048 if enabled else 512)
+
+
+def test_qianwen_kimi_probe_does_not_disable_mandatory_reasoning():
+    bodies = []
+    def handler(request):
+        bodies.append(json.loads(request.content))
+        return deepseek_response('{"ok":true}')
+    async def exercise():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            provider = OpenAICompatibleProvider(api_key="offline-fixture-key", model="kimi-k3",
+                base_url="https://maas.qianwenaiapi.com/compatible-mode/v1", reasoning_enabled=False, client=client)
+            assert await provider.test_connection()
+    asyncio.run(exercise())
+    assert "enable_thinking" not in bodies[0] and "thinking" not in bodies[0]
+    assert bodies[0]["max_tokens"] == 2048
 
 
 def test_custom_provider_keeps_the_shared_fact_whitelist():

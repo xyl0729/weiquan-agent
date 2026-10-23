@@ -118,8 +118,8 @@ def test_material_smoke_defaults_to_no_settings_or_provider(monkeypatch, capsys)
     assert json.loads(capsys.readouterr().out)["mode"] == "dry-run"
 
 
-def test_openrouter_smoke_defaults_to_no_credentials_or_network(monkeypatch, capsys):
-    from scripts import smoke_openrouter as smoke
+def test_qianwen_smoke_defaults_to_no_credentials_or_network(monkeypatch, capsys):
+    from scripts import smoke_qianwen as smoke
     def forbidden(*args, **kwargs):
         raise AssertionError("dry run must not load credentials or call the network")
     monkeypatch.setattr(smoke, "Settings", forbidden)
@@ -127,14 +127,14 @@ def test_openrouter_smoke_defaults_to_no_credentials_or_network(monkeypatch, cap
     monkeypatch.setattr(smoke.getpass, "getpass", forbidden)
     assert smoke.main([]) == 0
     result = json.loads(capsys.readouterr().out)
-    assert result == {"mode": "dry-run", "model": "xingchen-agi/xing4.0-29b-a4b:free", "scenario_count": 10}
+    assert result == {"mode": "dry-run", "model": "qwen3.8-27b", "scenario_count": 10}
 
 
-def test_openrouter_smoke_can_select_only_reviewed_free_chat_models(monkeypatch, capsys):
-    from scripts import smoke_openrouter as smoke
+def test_qianwen_smoke_can_select_only_explicit_supported_chat_models(monkeypatch, capsys):
+    from scripts import smoke_qianwen as smoke
     monkeypatch.setattr(smoke.getpass, "getpass", lambda *args: pytest.fail("must not load a key in dry run"))
-    assert smoke.main(["--model", "recursive/flint-v1.0:free"]) == 0
-    assert json.loads(capsys.readouterr().out)["model"] == "recursive/flint-v1.0:free"
+    assert smoke.main(["--model", "qwen3.8-27b"]) == 0
+    assert json.loads(capsys.readouterr().out)["model"] == "qwen3.8-27b"
     with pytest.raises(SystemExit) as error:
         smoke.main(["--live", "--model", "a-paid-model"])
     assert error.value.code == 2

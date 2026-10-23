@@ -152,7 +152,7 @@ class Settings(BaseSettings):
     deepseek_model: str = "deepseek-flash"
     deepseek_base_url: str = "https://api.deepseek.com"
     custom_llm_enabled: bool = True
-    custom_llm_allowed_hosts: str = "api.deepseek.com,api.openai.com,openrouter.ai,ps.air-outer.com"
+    custom_llm_allowed_hosts: str = "api.deepseek.com,api.openai.com,maas.qianwenaiapi.com"
     llm_timeout_seconds: float = Field(default=45.0, gt=0, le=120)
     # 每轮最多两次串行调用（抽取 + 成文），前端通过进度流展示等待过程，
     # 因此整轮预算放宽到 60 秒，上限 90 秒（Nginx 读超时为 120 秒）。
