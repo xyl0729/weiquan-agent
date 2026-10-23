@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from app.agent.regeneration import public_response, stored_response, claim_state, finish_state, RegenerationConflict
+
 import json
 import re
 import sqlite3
@@ -813,7 +815,7 @@ class SessionStore:
         matches_json = _json(
             [dict(item) for item in command.turn.rule_matches]
         )
-        response_json = _json(dict(command.turn.response))
+        response_json = _json(stored_response(command.turn.response, command.turn.regeneration_snapshot))
         safe_message = _redact_text(command.turn.user_message.strip())
         if not safe_message:
             raise ValueError("user_message 不能为空")
@@ -941,6 +943,50 @@ class SessionStore:
             ).fetchall()
         return [attachment_record_from_row(row) for row in rows]
 
+    def claim_regeneration(self, session_id, turn_id, *, owner_id, token):
+        return self._write_regeneration(session_id, turn_id, owner_id=owner_id, token=token)
+
+    def finish_regeneration(self, session_id, turn_id, *, owner_id, token,
+                            expected, replacement, usage, error):
+        return self._write_regeneration(session_id, turn_id, owner_id=owner_id, token=token,
+            completion=(expected, replacement, usage, error))
+
+    def _write_regeneration(self, session_id, turn_id, *, owner_id, token, completion=None):
+        session_id, turn_id, owner_id, token = map(_uuid, (session_id, turn_id, owner_id, token))
+        current = self._utc(None)
+        conflict = False
+        with self.transaction(immediate=True) as connection:
+            self._require_active(connection, session_id, owner_id, current)
+            row = connection.execute("SELECT * FROM turns WHERE id=? AND session_id=? AND owner_id=?",
+                (turn_id, session_id, owner_id)).fetchone()
+            if row is None:
+                raise SessionNotFoundError()
+            latest = connection.execute("SELECT id FROM turns WHERE session_id=? AND owner_id=? ORDER BY created_at DESC, id DESC LIMIT 1",
+                (session_id, owner_id)).fetchone()
+            value = _load_json(row["response_json"], dict)
+            if completion is None:
+                if latest["id"] != turn_id:
+                    raise RegenerationConflict()
+                updated = claim_state(value, token=token, now=current.timestamp())
+                status, error, usage = "started", None, {}
+            else:
+                expected, replacement, usage, error = completion
+                conflict = latest["id"] != turn_id or public_response(value) != expected
+                if conflict:
+                    replacement, error = None, "regeneration_stale"
+                updated = finish_state(value, token=token, replacement=replacement, usage=usage, error=error)
+                status = "ok" if replacement is not None else "degraded"
+            # Session lock + whole-document CAS; public content is never replaced on a stale completion.
+            cursor = connection.execute("UPDATE turns SET response_json=?, input_tokens=input_tokens+?, output_tokens=output_tokens+?, total_tokens=total_tokens+?, estimated_cost_usd=CASE WHEN ? IS NULL THEN estimated_cost_usd ELSE COALESCE(estimated_cost_usd, 0) + ? END WHERE id=? AND owner_id=? AND response_json=?",
+                (_json(updated), usage.get("input_tokens", 0), usage.get("output_tokens", 0), usage.get("total_tokens", 0), usage.get("estimated_cost_usd"), usage.get("estimated_cost_usd"), turn_id, owner_id, row["response_json"]))
+            if cursor.rowcount != 1:
+                raise RegenerationConflict()
+            connection.execute("INSERT INTO audit_records (id,owner_id,audit_id,session_id,turn_id,stage,status,duration_ms,citations_json,error_category,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                (str(uuid4()), owner_id, token, session_id, turn_id, "regeneration", status, 0, "[]", error, _iso(current)))
+        if conflict:
+            raise RegenerationConflict()
+        return updated if completion is None else public_response(updated)
+
     def list_turns(
         self,
         session_id: str,
@@ -1060,7 +1106,9 @@ class SessionStore:
                 f"""
                 SELECT * FROM audit_records
                 WHERE {field} = ? AND owner_id = ?
-                ORDER BY created_at, id
+                -- UUIDs are not chronological. SQLite serializes inserts;
+                -- rowid preserves their order when timestamps coincide.
+                ORDER BY created_at, rowid
                 """,
                 (value, normalized_owner_id),
             ).fetchall()
@@ -1473,7 +1521,7 @@ def _turn_from_row(row: sqlite3.Row) -> TurnRecord:
         user_message=row["user_message"],
         facts=_load_json(row["facts_json"], dict),
         rule_matches=_load_json(row["rule_matches_json"], list),
-        response=_load_json(row["response_json"], dict),
+        response=public_response(_load_json(row["response_json"], dict)),
         provider_name=row["provider_name"],
         provider_model=row["provider_model"],
         provider_request_id=row["provider_request_id"],

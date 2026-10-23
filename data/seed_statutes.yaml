@@ -565,7 +565,9 @@ statutes:
   law_short: 民法典
   article_no: 第七百三十四条
   article_num: 734
-  content: 第七百三十四条　租赁期限届满，承租人继续使用租赁物，出租人没有提出异议的，原租赁合同继续有效，但是租赁期限为不定期。
+  content: '第七百三十四条　租赁期限届满，承租人继续使用租赁物，出租人没有提出异议的，原租赁合同继续有效，但是租赁期限为不定期。
+
+    租赁期限届满，房屋承租人享有以同等条件优先承租的权利。'
   chapter: 第十四章　租赁合同
   effective_date: '2021-01-01'
   source_url: https://flk.npc.gov.cn/detail?id=ff808081729d1efe01729d50b5c500bf

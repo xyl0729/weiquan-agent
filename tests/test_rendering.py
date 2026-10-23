@@ -176,7 +176,9 @@ def test_all_formal_playbooks_build_complete_communication_guides() -> None:
         assert guide.when_to_send
         assert guide.objective
         assert playbook.name in guide.message
-        assert evaluation.verdict_label in guide.message
+        assert "当前基于已核验规则" not in guide.message
+        assert "已确认信息：事项类型" not in guide.message
+        assert "请书面确认收到" in guide.message
         assert guide.after_sending
         assert guide.escalation
         assert guide.required_before_send == []
@@ -310,3 +312,9 @@ def test_polishing_updates_both_communication_message_fields_only() -> None:
     ) == draft.plan.model_dump(
         exclude={"communication_text", "communication_guide"}
     )
+
+
+def test_all_playbook_limitations_use_public_language() -> None:
+    registry = PlaybookRegistry.from_directory(PROJECT_ROOT / "app" / "playbooks")
+    for playbook in registry.playbooks:
+        assert "playbook" not in " ".join(playbook.limitations).lower()

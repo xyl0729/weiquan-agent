@@ -1,0 +1,1045 @@
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { createConsultation } from '@/composables/useConsultation';
+import type { SessionSummary } from '@/api/types';
+import BrandMark from '@/components/common/BrandMark.vue';
+import Modal from './Modal.vue';
+import AuthDialog from './AuthDialog.vue';
+import PrivacyDialog from './PrivacyDialog.vue';
+import AttachmentReview from './AttachmentReview.vue';
+import ResponseDocument from './ResponseDocument.vue';
+import HistoryList from './HistoryList.vue';
+import CaseDetails from './CaseDetails.vue';
+import { resolveSemanticContext } from './semanticContext';
+import ScenarioGrid, { type ScenarioItem } from '@/components/business/ScenarioGrid.vue';
+import UserMessage from '@/components/business/UserMessage.vue';
+import LiveFeedback from './LiveFeedback.vue';
+import LiveProgress from './LiveProgress.vue';
+import { quotaLabel, safeMessage, sendBlockReason } from './presentation';
+import { attachmentFileError, createAttachmentPoller } from './attachments';
+import { consumeResetFragment } from './auth';
+import { openRecoveredSession } from './history';
+import { eligibleForRegeneration, regenerateLatest } from './regeneration';
+import {
+  createCompositionTracker,
+  shouldSubmitComposer,
+} from './composerKeyboard';
+import { ArrowLeft, FileText } from 'lucide-vue-next';
+import './live.css';
+
+const session = createConsultation();
+const {
+  identity,
+  initialized,
+  account,
+  privacy,
+  quota,
+  sessions,
+  sessionId,
+  turns,
+  attachments,
+  draft,
+  busy,
+  working,
+  stage,
+  historyError,
+  canUseHistory,
+  latestPlan,
+  latestResponse,
+} = session;
+
+const error = ref('');
+const notice = ref('');
+const privacyError = ref('');
+const authBusy = ref(false);
+const localBusy = ref(false);
+const authOpen = ref(false);
+const resetSecret = ref('');
+const policyMode = ref<'read' | 'trial' | 'accept' | null>(null);
+const drawer = ref<'history' | 'details' | null>(null);
+const confirmation = ref<{ kind: 'delete' | 'new' | 'logout'; session?: SessionSummary } | null>(null);
+const composer = ref<HTMLTextAreaElement>();
+const fileInput = ref<HTMLInputElement>();
+const pendingMessage = ref('');
+const recoveryNeeded = ref(false);
+const regenerating = ref(false);
+const isComposerFocused = ref(false);
+const compositionTracker = createCompositionTracker();
+const isComposing = ref(false);
+
+function onCompositionStart() {
+  compositionTracker.onCompositionStart();
+  isComposing.value = true;
+}
+
+function onCompositionEnd() {
+  compositionTracker.onCompositionEnd();
+  isComposing.value = false;
+}
+
+function resetComposition() {
+  compositionTracker.reset();
+  isComposing.value = false;
+}
+
+function onFollowupBlur() {
+  isComposerFocused.value = false;
+  resetComposition();
+}
+
+const locked = computed(() => busy.value || working.value || authBusy.value || localBusy.value);
+const maxLength = session.maxMessageLength;
+const draftLength = computed(() => Array.from(draft.value).length);
+const quotaText = computed(() => quotaLabel(identity.value, quota.value));
+const hasConversation = computed(() => Boolean(turns.value.length || busy.value));
+const currentContext = computed(() => resolveSemanticContext(turns.value, latestResponse.value));
+
+// Real dynamic case title
+const caseTitle = computed(() => {
+  const current = sessions.value.find(sessionItem => sessionItem.session_id === sessionId.value);
+  if (current?.title && current.title.trim()) return current.title;
+  if (latestResponse.value?.turn_kind === 'emergency_guidance') return '紧急避险指引';
+  if (latestPlan.value?.verdict?.label) return latestPlan.value.verdict.label;
+  const firstTurn = turns.value[0];
+  if (firstTurn?.user_message) {
+    const raw = firstTurn.user_message.trim().replace(/\s+/g, ' ');
+    return raw.length > 20 ? raw.slice(0, 20) + '…' : raw;
+  }
+  const topic = latestResponse.value?.coverage?.topic_label;
+  if (topic && topic !== '你描述的这件事件' && topic !== '你描述的这件事情') return topic;
+  return '咨询详情';
+});
+
+// Dynamic topic label
+const displayTopicLabel = computed(() => {
+  if (currentContext.value.activeTopicLabel) {
+    return currentContext.value.activeTopicLabel;
+  }
+  if (currentContext.value.isSuperseded) {
+    return '';
+  }
+  const raw = latestResponse.value?.coverage?.topic_label
+    || latestPlan.value?.coverage?.topic_label;
+  if (!raw || raw === '你描述的这件事件' || raw === '你描述的这件事情') return '';
+  return raw;
+});
+
+// Dynamic case stage badge
+const caseStageText = computed(() => {
+  if (busy.value) return '生成中';
+  if (currentContext.value.kind === 'emergency') return '优先确保安全';
+  if (currentContext.value.kind === 'unverified' || currentContext.value.kind === 'fact_collection') {
+    return '需补充事实';
+  }
+  const targetResponse = latestResponse.value || latestPlan.value;
+  if (!targetResponse) return '方案已就绪';
+  if (targetResponse.turn_kind === 'emergency_guidance') return '优先确保安全';
+  if (targetResponse.turn_kind === 'unverified_guidance' || targetResponse.turn_kind === 'fact_collection') {
+    return '需补充事实';
+  }
+  if (targetResponse.status === 'ready') return '方案已就绪';
+  if (targetResponse.status === 'need_more_facts') return '需补充事实';
+  if (targetResponse.status === 'escalate') return '建议找专业人士';
+  return '方案已就绪';
+});
+
+const caseStageVariant = computed(() => {
+  if (busy.value) return 'need';
+  if (currentContext.value.kind === 'emergency') return 'escalate';
+  if (currentContext.value.kind === 'unverified' || currentContext.value.kind === 'fact_collection') {
+    return 'need';
+  }
+  const targetResponse = latestResponse.value || latestPlan.value;
+  if (!targetResponse) return 'ready';
+  if (targetResponse.turn_kind === 'emergency_guidance') return 'escalate';
+  if (targetResponse.turn_kind === 'unverified_guidance' || targetResponse.turn_kind === 'fact_collection') {
+    return 'need';
+  }
+  if (targetResponse.status === 'ready') return 'ready';
+  if (targetResponse.status === 'need_more_facts') return 'need';
+  if (targetResponse.status === 'escalate') return 'escalate';
+  return 'ready';
+});
+
+const blockReason = computed(() => {
+  if (draftLength.value > maxLength.value) return `本轮咨询最多 ${maxLength.value} 字，请精简后再发送。`;
+  if (recoveryNeeded.value) return '请先核对历史记录，确认没有重复提交后再继续。';
+  if (account.value && account.value.user.status !== 'active') return '请先验证邮箱后再咨询。';
+  return sendBlockReason({
+    initialized: initialized.value,
+    identity: identity.value,
+    locked: locked.value,
+    draft: (draft.value.length > 3000 && draftLength.value <= maxLength.value)
+      ? draft.value.slice(0, 100)
+      : draft.value,
+    attachments: attachments.value,
+    quota: quota.value,
+    privacyRequired: Boolean(account.value?.privacy_acceptance_required),
+  });
+});
+
+const poller = createAttachmentPoller({
+  ...session,
+  busy: computed(() => busy.value || authBusy.value || localBusy.value),
+});
+const { notice: pollingNotice } = poller;
+const dismissedPollingNotice = ref('');
+const activePollingNotice = computed(() => {
+  if (!pollingNotice.value) return '';
+  return pollingNotice.value === dismissedPollingNotice.value ? '' : pollingNotice.value;
+});
+
+function dismissPollingNotice() {
+  dismissedPollingNotice.value = pollingNotice.value;
+}
+
+watch(
+  () => attachments.value.filter(item => item.status === 'processing').map(item => item.id).join(','),
+  value => {
+    if (value) poller.start();
+    else poller.stop();
+  }
+);
+
+watch(
+  () => account.value?.privacy_acceptance_required,
+  required => {
+    if (required) policyMode.value = 'accept';
+  }
+);
+
+onBeforeUnmount(() => {
+  poller.stop();
+  resetSecret.value = '';
+  compositionTracker.destroy();
+});
+
+onMounted(async () => {
+  resetSecret.value = consumeResetFragment(window.location, window.history);
+  await initialize();
+  if (resetSecret.value && initialized.value && identity.value !== 'local') authOpen.value = true;
+});
+
+async function perform(task: () => Promise<unknown>, fallback?: string): Promise<boolean> {
+  error.value = '';
+  notice.value = '';
+  try {
+    await task();
+    return true;
+  } catch (cause) {
+    error.value = safeMessage(cause, fallback);
+    return false;
+  }
+}
+
+async function initialize() {
+  if (locked.value) return;
+  const ok = await perform(session.initialize, '无法确认服务与账户状态，请检查连接后重试。');
+  if (ok && resetSecret.value && identity.value !== 'local') authOpen.value = true;
+  if (identity.value === 'local') resetSecret.value = '';
+}
+
+function openAuth() {
+  if (locked.value || !initialized.value) return;
+  drawer.value = null;
+  authOpen.value = true;
+}
+
+async function authenticated() {
+  authOpen.value = false;
+  resetSecret.value = '';
+  error.value = '';
+  if (account.value?.privacy_acceptance_required) policyMode.value = 'accept';
+  await nextTick();
+  composer.value?.focus();
+}
+
+async function acceptPolicy(token: string | null) {
+  if (locked.value) return;
+  privacyError.value = '';
+  try {
+    if (policyMode.value === 'trial') await session.beginTrial(true, token);
+    else await session.acceptPolicy();
+    policyMode.value = null;
+    await nextTick();
+    composer.value?.focus();
+  } catch (cause) {
+    privacyError.value = safeMessage(cause, '政策确认未完成，请稍后重试。');
+  }
+}
+
+function openPolicy(mode: 'read' | 'trial' | 'accept') {
+  if (locked.value) return;
+  drawer.value = null;
+  privacyError.value = '';
+  policyMode.value = mode;
+}
+
+async function refreshHistory() {
+  if (locked.value) return;
+  localBusy.value = true;
+  try {
+    await session.refreshHistory();
+  } finally {
+    localBusy.value = false;
+  }
+}
+
+async function jumpToTurn(id?: string) {
+  drawer.value = null;
+  await nextTick();
+  const target = id ? document.getElementById(`live-turn-${id}`) : document.getElementById('live-composer');
+  target?.scrollIntoView({
+    block: 'start',
+    behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+  });
+  target?.focus({ preventScroll: true });
+}
+
+async function openSession(id: string) {
+  if (locked.value) return;
+  drawer.value = null;
+  if (!recoveryNeeded.value && (draft.value.trim() || attachments.value.length)) {
+    error.value = '当前有未发送的内容或材料。请先发送，或点击「新咨询」确认清空后再切换记录。';
+    drawer.value = null;
+    return;
+  }
+  if (await perform(() => recoveryNeeded.value ? openRecoveredSession(session, id) : session.openSession(id))) {
+    if (recoveryNeeded.value) {
+      notice.value = '已加载历史记录，未收到回复时的草稿仍保留。请核实内容是否已处理，避免重复发送。';
+      recoveryNeeded.value = false;
+    }
+    await jumpToTurn(turns.value.at(-1)?.turn_id);
+  }
+}
+
+async function checkHistory() {
+  if (locked.value) return;
+  if (sessionId.value) {
+    await openSession(sessionId.value);
+  } else {
+    await refreshHistory();
+    drawer.value = 'history';
+  }
+}
+
+function requestNew() {
+  if (locked.value) return;
+  if (draft.value.trim() || attachments.value.length) {
+    confirmation.value = { kind: 'new' };
+  } else {
+    session.newCase();
+    error.value = '';
+    notice.value = '';
+    dismissedPollingNotice.value = '';
+    recoveryNeeded.value = false;
+    drawer.value = null;
+    void nextTick(() => composer.value?.focus());
+  }
+}
+
+async function confirmAction() {
+  if (locked.value || !confirmation.value) return;
+  const action = confirmation.value;
+  let ok = false;
+  if (action.kind === 'delete' && action.session) {
+    ok = await perform(() => session.deleteSession(action.session!.session_id));
+  }
+  if (action.kind === 'new') {
+    session.newCase();
+    error.value = '';
+    notice.value = '';
+    dismissedPollingNotice.value = '';
+    recoveryNeeded.value = false;
+    ok = true;
+  }
+  if (action.kind === 'logout') {
+    poller.stop();
+    ok = await perform(session.logout, '退出请求未确认；本页已清空，请刷新页面核实账户状态。');
+    confirmation.value = null;
+    drawer.value = null;
+  }
+  if (ok) {
+    confirmation.value = null;
+    drawer.value = null;
+    await nextTick();
+    composer.value?.focus();
+  }
+}
+
+async function send() {
+  if (blockReason.value) return;
+  pendingMessage.value = draft.value.trim();
+  recoveryNeeded.value = false;
+  const ok = await perform(
+    () => session.send(),
+    '未收到完整答复。草稿已保留，请先查看历史记录，避免重复发送。'
+  );
+  pendingMessage.value = '';
+  if (ok) await jumpToTurn(turns.value.at(-1)?.turn_id);
+  else recoveryNeeded.value = true;
+}
+
+function shortcut(event: KeyboardEvent) {
+  if (event.key === 'Escape') {
+    resetComposition();
+    return;
+  }
+  if (shouldSubmitComposer(event, compositionTracker)) {
+    // 兼容快捷键发送：普通 Enter 与 (event.ctrlKey || event.metaKey)
+    event.preventDefault();
+    void send();
+  } else if (
+    event.repeat &&
+    event.key === 'Enter' &&
+    !event.shiftKey &&
+    !event.altKey &&
+    !isComposing.value &&
+    !event.isComposing &&
+    event.keyCode !== 229
+  ) {
+    event.preventDefault();
+  }
+}
+
+async function upload(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const files = [...(input.files ?? [])];
+  input.value = '';
+  if (locked.value || !files.length) return;
+  if (attachments.value.length + files.length > 3) {
+    error.value = '每轮最多上传 3 份材料，请减少选择数量。';
+    return;
+  }
+  const invalid = files.map(attachmentFileError).find(Boolean);
+  if (invalid) {
+    error.value = invalid;
+    return;
+  }
+  dismissedPollingNotice.value = '';
+  localBusy.value = true;
+  try {
+    for (const file of files) {
+      if (!await perform(() => session.upload(file), '上传未完成，请检查文件后重试。')) break;
+    }
+  } finally {
+    localBusy.value = false;
+  }
+}
+
+async function confirmAttachment(id: string, text: string) {
+  if (!locked.value) await perform(() => session.confirmAttachment(id, text));
+}
+
+async function removeAttachment(id: string) {
+  if (!locked.value) await perform(() => session.removeAttachment(id));
+}
+
+async function refreshAttachment(id: string) {
+  dismissedPollingNotice.value = '';
+  if (!locked.value && await perform(() => session.refreshAttachment(id))) poller.reset();
+}
+
+function chooseScenario(item: ScenarioItem | string) {
+  if (locked.value) return;
+  const text = typeof item === 'string' ? item : item.example;
+  if (draft.value.trim()) {
+    notice.value = '已有草稿，未覆盖。你可以直接修改咨询内容。';
+    return;
+  }
+  draft.value = text;
+  void nextTick(() => composer.value?.focus());
+}
+
+async function regenerate() {
+  if (locked.value || account.value?.privacy_acceptance_required) return;
+  regenerating.value = true;
+  recoveryNeeded.value = false;
+  const ok = await perform(() => regenerateLatest(session), '重新生成未完成，请先查看历史记录。');
+  regenerating.value = false;
+  if (ok) {
+    await jumpToTurn(turns.value.at(-1)?.turn_id);
+    if (latestResponse.value?.degraded) {
+      notice.value = '自动生成仍未完成，已保留本轮规则方案。';
+    }
+  } else {
+    recoveryNeeded.value = true;
+  }
+}
+</script>
+
+<template>
+  <div class="live-app">
+    <a href="#live-message" class="live-skip">跳至输入框</a>
+
+    <!-- Top Header Bar -->
+    <header class="live-header">
+      <a href="#" class="live-brand" @click.prevent="requestNew">
+        <BrandMark size="md" />
+        <span>维权助手<small>把事情说清，把下一步理清</small></span>
+      </a>
+
+      <nav aria-label="主要操作">
+        <button
+          v-if="canUseHistory"
+          type="button"
+          class="live-text-button live-mobile-only"
+          :disabled="!initialized || locked"
+          aria-label="查看历史咨询记录"
+          @click="drawer = 'history'"
+        >
+          记录
+        </button>
+        <button
+          type="button"
+          class="live-text-button"
+          :disabled="!initialized || locked"
+          @click="requestNew"
+        >
+          新咨询
+        </button>
+        <button
+          v-if="identity === 'account'"
+          type="button"
+          class="live-text-button"
+          :disabled="locked"
+          @click="confirmation = { kind: 'logout' }"
+        >
+          退出账户
+        </button>
+        <button
+          v-else-if="identity !== 'local'"
+          type="button"
+          class="live-button"
+          :disabled="!initialized || locked"
+          @click="openAuth"
+        >
+          登录 / 注册
+        </button>
+        <span v-else class="live-local-label">本地测试</span>
+      </nav>
+    </header>
+
+    <!-- Main Layout: 3-column in Consultation, 2-column in Homepage -->
+    <div class="live-layout" :class="{ 'has-conversation': hasConversation }">
+      <!-- Column 1: History Sidebar (Desktop) -->
+      <aside class="live-sidebar">
+        <button
+          type="button"
+          class="live-button live-primary live-wide"
+          :disabled="!initialized || locked"
+          @click="requestNew"
+        >
+          新建咨询
+        </button>
+
+        <HistoryList
+          :sessions="sessions"
+          :selected="sessionId"
+          :busy="locked || !initialized"
+          :enabled="canUseHistory"
+          :failed="Boolean(historyError)"
+          @open="openSession"
+          @remove="confirmation = { kind: 'delete', session: $event }"
+          @refresh="refreshHistory"
+          @login="openAuth"
+        />
+
+        <div class="live-account-panel">
+          <p class="live-account-title">
+            <span>{{ identity === 'local' ? '本地测试环境' : account?.user.email || '未登录' }}</span>
+            <span v-if="account?.user.status && account.user.status !== 'active'" class="live-badge">未验证</span>
+          </p>
+          <p class="live-quota">{{ quotaText }}</p>
+          <button
+            v-if="privacy"
+            type="button"
+            class="live-text-button live-privacy-link"
+            @click="openPolicy('read')"
+          >
+            隐私保护声明
+          </button>
+        </div>
+      </aside>
+
+      <!-- Column 2: Main Area (Home or Active Consultation) -->
+      <main id="live-main" class="live-main" :class="{ 'is-home': !hasConversation }" tabindex="-1">
+        <!-- Live Feedback -->
+        <LiveFeedback
+          :error="error"
+          :notice="notice"
+          :polling-notice="activePollingNotice"
+          @clear-error="error = ''"
+          @clear-notice="notice = ''"
+          @clear-polling-notice="dismissPollingNotice"
+        />
+
+        <!-- Shared Recovery / Reconnect Actions -->
+        <div v-if="!initialized" class="live-recovery">
+          <p>服务连接未就绪，可保留草稿并重新连接。</p>
+          <button
+            type="button"
+            class="live-button live-button-sm"
+            :disabled="locked"
+            @click="initialize"
+          >
+            重新连接
+          </button>
+        </div>
+        <div v-else-if="recoveryNeeded" class="live-recovery" role="status">
+          <p v-if="canUseHistory">未收到完整答复。草稿已保留，请先查看历史记录，避免重复发送。</p>
+          <p v-else>未收到完整答复。试用咨询不保存历史记录，草稿已保留，可稍候重试或另开咨询。</p>
+          <div class="live-recovery-btn-group">
+            <button
+              v-if="canUseHistory"
+              type="button"
+              class="live-button live-button-sm"
+              :disabled="locked"
+              @click="checkHistory"
+            >
+              核对历史记录
+            </button>
+            <button
+              v-else
+              type="button"
+              class="live-button live-button-sm"
+              :disabled="locked"
+              @click="requestNew"
+            >
+              另开咨询
+            </button>
+          </div>
+        </div>
+
+        <!-- View A: Homepage (No turns yet) -->
+        <div v-if="!hasConversation" class="live-home-workspace live-home-wrap">
+          <!-- Identity Strip: guest trial CTA, trial quota, mobile privacy -->
+          <div v-if="identity === 'guest'" class="live-identity-strip">
+            <p>未登录用户可免费试用。发送咨询前请先阅读隐私保护声明。</p>
+            <div class="live-identity-actions">
+              <button
+                type="button"
+                class="live-button live-button-sm"
+                :disabled="locked || !initialized"
+                @click="openPolicy('trial')"
+              >
+                阅读政策并开始试用
+              </button>
+              <button
+                v-if="privacy"
+                type="button"
+                class="live-text-button live-privacy-link"
+                @click="openPolicy('read')"
+              >
+                隐私保护声明
+              </button>
+            </div>
+          </div>
+          <div v-else-if="identity === 'trial'" class="live-identity-strip">
+            <p>{{ quotaText }} · 试用咨询不保存历史记录</p>
+            <button
+              v-if="privacy"
+              type="button"
+              class="live-text-button live-privacy-link"
+              @click="openPolicy('read')"
+            >
+              隐私保护声明
+            </button>
+          </div>
+          <div v-else-if="identity === 'account'" class="live-identity-strip live-mobile-only">
+            <p>{{ account?.user.email }} · {{ quotaText }}</p>
+            <button
+              v-if="privacy"
+              type="button"
+              class="live-text-button live-privacy-link"
+              @click="openPolicy('read')"
+            >
+              隐私保护声明
+            </button>
+          </div>
+
+          <!-- Hero Heading -->
+          <section class="live-home">
+            <h1>先把事情说清楚</h1>
+            <p class="live-home-intro">
+              说说发生了什么。我会先问清几个关键事实，再给你处理步骤、证据清单和可以直接发给对方的文字。
+            </p>
+          </section>
+
+          <!-- Composer Section (Input Priority: DOM order before starters) -->
+          <section class="live-home-composer-wrap">
+            <form id="live-composer" class="live-composer" tabindex="-1" @submit.prevent="send">
+              <label for="live-message" class="live-visually-hidden">说说你的情况</label>
+              <textarea
+                id="live-message"
+                ref="composer"
+                v-model="draft"
+                rows="3"
+                :disabled="locked"
+                placeholder="简要描述你遇到的纠纷（例如：房东扣押金不退、买到假货、拖欠加班费…）"
+                aria-describedby="live-compose-hint"
+                @compositionstart="onCompositionStart"
+                @compositionend="onCompositionEnd"
+                @keydown="shortcut"
+                @blur="resetComposition"
+              />
+
+              <div class="live-composer-toolbar">
+                <div class="live-composer-toolbar-left">
+                  <input
+                    id="live-file-input"
+                    ref="fileInput"
+                    type="file"
+                    class="live-file-input"
+                    accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg"
+                    multiple
+                    :disabled="locked || !canUseHistory || attachments.length >= 3"
+                    tabindex="-1"
+                    aria-label="选择咨询材料"
+                    @change="upload"
+                  />
+                  <button
+                    type="button"
+                    class="live-text-button live-upload-btn"
+                    :disabled="locked || !canUseHistory || attachments.length >= 3"
+                    @click="fileInput?.click()"
+                  >
+                    上传材料<span class="live-upload-format"> · PDF / 图片</span>
+                  </button>
+                </div>
+
+                <div class="live-send-actions">
+                  <span class="live-count">{{ draftLength }} / {{ maxLength }}</span>
+                  <button type="submit" class="live-button live-primary" :disabled="Boolean(blockReason)">
+                    {{ busy ? '处理中…' : '发送' }}
+                  </button>
+                </div>
+              </div>
+
+              <p id="live-compose-hint" class="live-composer-hint">
+                {{ blockReason || 'Enter 发送；Shift + Enter 换行。请隐去身份证号、银行卡号等无关敏感信息。' }}
+              </p>
+            </form>
+
+            <!-- Unconfirmed Attachments Review Section -->
+            <section v-if="attachments.length" class="live-materials">
+              <h2>发送前核对材料</h2>
+              <p class="live-muted">每份材料都需要确认；未确认的材料不会发送。</p>
+              <AttachmentReview
+                v-for="attachment in attachments"
+                :key="attachment.id"
+                :attachment="attachment"
+                :busy="locked"
+                @confirm="confirmAttachment(attachment.id, $event)"
+                @remove="removeAttachment(attachment.id)"
+                @refresh="refreshAttachment(attachment.id)"
+              />
+            </section>
+          </section>
+
+          <!-- Starters / Scenario Grid -->
+          <ScenarioGrid @select="chooseScenario" />
+        </div>
+
+        <!-- Consultation View State -->
+        <div v-else class="live-case-workspace live-active-consultation">
+          <!-- Dynamic Case Header (Always visible in consultation view) -->
+          <div class="case-header-bar">
+            <div class="desktop-header-row">
+              <div class="case-header-left">
+                <button
+                  type="button"
+                  class="back-home-btn"
+                  aria-label="返回首页"
+                  :disabled="locked"
+                  @click="requestNew"
+                >
+                  <ArrowLeft :size="16" aria-hidden="true" />
+                </button>
+                <div class="case-title-wrap">
+                  <h1 class="case-title">{{ caseTitle }}</h1>
+                  <span v-if="displayTopicLabel" class="case-topic-tag">{{ displayTopicLabel }}</span>
+                </div>
+                <span
+                  class="case-stage-badge"
+                  :class="[`badge-${caseStageVariant}`, `stage-${caseStageVariant}`]"
+                >
+                  {{ caseStageText }}
+                </span>
+              </div>
+              <div class="case-header-right">
+                <button
+                  type="button"
+                  class="live-text-button live-mobile-only drawer-toggle-btn"
+                  aria-label="查看案件资料"
+                  @click="drawer = 'details'"
+                >
+                  <FileText :size="16" aria-hidden="true" />
+                  <span>案件资料</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Independent Scrollable Conversation Stream -->
+          <div id="thread" class="live-case-thread live-dialogue" role="region" aria-label="对话记录">
+            <div class="thread-inner">
+              <div
+                v-for="(turn, index) in turns"
+                :key="turn.turn_id"
+                :id="`live-turn-${turn.turn_id}`"
+                class="live-turn turn-group"
+                tabindex="-1"
+              >
+                <UserMessage
+                  :message="turn.user_message"
+                  :time="turn.created_at"
+                />
+                <ResponseDocument
+                  :response="turn.response"
+                  :answered="index < turns.length - 1"
+                  :can-regenerate="eligibleForRegeneration(turn.response)"
+                  :busy="locked"
+                  @regenerate="regenerate"
+                  @new-case="requestNew"
+                  @jump-latest="jumpToTurn(turns.at(-1)?.turn_id)"
+                />
+              </div>
+
+              <!-- Live Progress for Active Turn -->
+              <div v-if="busy" class="live-turn turn-group live-active-turn" aria-live="polite">
+                <UserMessage
+                  v-if="pendingMessage"
+                  :message="pendingMessage"
+                  :time="new Date().toISOString()"
+                />
+                <LiveProgress :stage="stage" />
+              </div>
+            </div>
+          </div>
+
+          <!-- Pinned Bottom Compact Composer Dock -->
+          <div id="live-composer-dock" class="live-case-composer-dock docked-composer-area">
+            <div class="composer-dock-inner">
+              <!-- Unconfirmed Attachments (if any uploaded during consultation) -->
+              <section v-if="attachments.length" class="live-materials docked-materials">
+                <h2>发送前核对材料</h2>
+                <AttachmentReview
+                  v-for="attachment in attachments"
+                  :key="attachment.id"
+                  :attachment="attachment"
+                  :busy="locked"
+                  @confirm="confirmAttachment(attachment.id, $event)"
+                  @remove="removeAttachment(attachment.id)"
+                  @refresh="refreshAttachment(attachment.id)"
+                />
+              </section>
+
+              <form
+                id="live-composer"
+                class="live-composer compact-composer"
+                :class="{ 'is-expanded': isComposerFocused || Boolean(draft.trim()) }"
+                tabindex="-1"
+                @submit.prevent="send"
+              >
+                <label for="live-message" class="live-visually-hidden">继续补充或追问</label>
+                <textarea
+                  id="live-message"
+                  ref="composer"
+                  v-model="draft"
+                  rows="1"
+                  :disabled="locked"
+                  placeholder="继续补充事实，或输入你想了解的法律问题…"
+                  aria-describedby="live-compose-hint"
+                  @focus="isComposerFocused = true"
+                  @blur="onFollowupBlur"
+                  @compositionstart="onCompositionStart"
+                  @compositionend="onCompositionEnd"
+                  @keydown="shortcut"
+                />
+
+                <div class="live-composer-toolbar">
+                  <div class="live-composer-toolbar-left">
+                    <input
+                      id="live-file-input"
+                      ref="fileInput"
+                      type="file"
+                      class="live-file-input"
+                      accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg"
+                      multiple
+                      :disabled="locked || !canUseHistory || attachments.length >= 3"
+                      tabindex="-1"
+                      aria-label="选择咨询材料"
+                      @change="upload"
+                    />
+                    <button
+                      type="button"
+                      class="live-text-button live-upload-btn"
+                      :disabled="locked || !canUseHistory || attachments.length >= 3"
+                      @click="fileInput?.click()"
+                    >
+                      上传材料<span class="live-upload-format"> · PDF / 图片</span>
+                    </button>
+                  </div>
+
+                  <div class="live-send-actions">
+                    <span class="live-count">{{ draftLength }} / {{ maxLength }}</span>
+                    <button
+                      id="case-send"
+                      type="submit"
+                      class="live-button live-primary"
+                      :disabled="Boolean(blockReason)"
+                    >
+                      {{ busy ? '处理中…' : '发送' }}
+                    </button>
+                  </div>
+                </div>
+
+                <p id="live-compose-hint" class="live-composer-hint">
+                  {{ blockReason || 'Enter 发送；Shift + Enter 换行。' }}
+                </p>
+              </form>
+            </div>
+          </div>
+        </div>
+      </main>
+
+      <!-- Column 3: Case Details Sidebar (Desktop >= 1200px) -->
+      <aside v-if="hasConversation" class="live-details-sidebar desktop-details-col">
+        <CaseDetails
+          :current-context="currentContext"
+          :latest-response="latestResponse"
+          :latest-plan="latestPlan"
+          :pending-count="attachments.length"
+          :upload-disabled="locked || !canUseHistory || attachments.length >= 3"
+          :upload-hint="!canUseHistory ? '试用模式不支持上传附件，请登录后使用。' : (attachments.length >= 3 ? '最多上传 3 份材料' : undefined)"
+          @jump="jumpToTurn"
+          @upload-material="fileInput?.click()"
+        />
+      </aside>
+    </div>
+
+    <!-- Modals & Drawers -->
+    <!-- Drawer: History (Mobile) -->
+    <Modal
+      v-if="drawer === 'history'"
+      title="历史咨询记录"
+      :busy="locked || !initialized"
+      @close="drawer = null"
+    >
+      <div class="live-mobile-history-wrap">
+        <HistoryList
+          :sessions="sessions"
+          :selected="sessionId"
+          :busy="locked || !initialized"
+          :enabled="canUseHistory"
+          :failed="Boolean(historyError)"
+          @open="openSession"
+          @remove="confirmation = { kind: 'delete', session: $event }"
+          @refresh="refreshHistory"
+          @login="openAuth"
+        />
+        <div class="live-mobile-history-footer">
+          <button
+            v-if="privacy"
+            type="button"
+            class="live-text-button live-privacy-link"
+            @click="openPolicy('read')"
+          >
+            隐私保护声明
+          </button>
+        </div>
+      </div>
+    </Modal>
+
+    <!-- Drawer: Case Details (Mobile) -->
+    <Modal
+      v-if="drawer === 'details'"
+      title="案件资料与材料"
+      :busy="locked"
+      @close="drawer = null"
+    >
+      <div v-if="!canUseHistory" class="live-guest-details-box">
+        <h3>试用模式暂不归档材料</h3>
+        <p>登录账号后即可上传证据文件、由助手提炼争议焦点并保存历史方案。</p>
+        <button
+          type="button"
+          class="live-button live-primary"
+          :disabled="locked || !initialized"
+          @click="openAuth"
+        >
+          登录 / 注册
+        </button>
+      </div>
+      <CaseDetails
+        :current-context="currentContext"
+        :latest-response="latestResponse"
+        :latest-plan="latestPlan"
+        :pending-count="attachments.length"
+        :upload-disabled="locked || !canUseHistory || attachments.length >= 3"
+        :upload-hint="!canUseHistory ? '试用模式不支持上传附件，请登录后使用。' : (attachments.length >= 3 ? '最多上传 3 份材料' : undefined)"
+        :hide-title="true"
+        @jump="jumpToTurn"
+        @upload-material="drawer = null; fileInput?.click()"
+      />
+    </Modal>
+
+    <!-- Confirmation Dialogs -->
+    <Modal
+      v-if="confirmation"
+      :title="confirmation.kind === 'delete' ? '删除这条咨询？' : confirmation.kind === 'logout' ? '退出当前账户？' : '开始新的咨询？'"
+      :busy="locked"
+      @close="confirmation = null"
+    >
+      <p v-if="confirmation.kind === 'delete'">
+        将删除「{{ confirmation.session?.title }}」及其咨询内容，此操作不可撤销。
+      </p>
+      <p v-else-if="confirmation.kind === 'logout'">
+        本页的咨询、附件与历史列表会清空。已保存的记录可在下次登录后查看。
+      </p>
+      <p v-else>
+        未发送的草稿与材料将从当前咨询移除。已有咨询记录不会删除。
+      </p>
+      <p v-if="error" class="live-error" role="alert">{{ error }}</p>
+      <div class="live-dialog-actions">
+        <button
+          type="button"
+          class="live-button"
+          :disabled="locked"
+          data-initial-focus
+          @click="confirmation = null"
+        >
+          取消
+        </button>
+        <button
+          type="button"
+          class="live-button live-primary"
+          :disabled="locked"
+          @click="confirmAction"
+        >
+          {{ locked ? '处理中…' : confirmation.kind === 'delete' ? '确认删除' : confirmation.kind === 'logout' ? '确认退出' : '确认新建' }}
+        </button>
+      </div>
+    </Modal>
+
+    <!-- Auth & Privacy Modals -->
+    <AuthDialog
+      v-if="authOpen"
+      :session="session"
+      :policy="privacy"
+      :reset-secret="resetSecret"
+      @close="authOpen = false; resetSecret = ''"
+      @authenticated="authenticated"
+      @busy="authBusy = $event"
+    />
+    <PrivacyDialog
+      v-if="policyMode"
+      :policy="privacy"
+      :mode="policyMode"
+      :busy="locked"
+      :error="privacyError"
+      @close="policyMode = null"
+      @accept="acceptPolicy"
+    />
+  </div>
+</template>

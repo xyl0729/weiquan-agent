@@ -1,0 +1,89 @@
+{
+  "user_message": "楼上邻居家漏水把我家天花板泡坏了，他不肯赔",
+  "response": {
+    "session_id": "5a9f5ed3-22a8-4b7b-b99e-618b1a8973d1",
+    "turn_id": "de7338b0-3e1e-4081-b0dc-5b1027f46b30",
+    "audit_id": "846b3a84-1ae5-4435-8382-a9c8bee2d0f2",
+    "followup_round": 0,
+    "can_ask_more": true,
+    "status": "need_more_facts",
+    "turn_kind": "unverified_guidance",
+    "coverage": {
+      "mode": "unverified_guidance",
+      "topic_id": "unknown",
+      "topic_label": "你描述的这件事",
+      "confidence": 0,
+      "playbook_id": null,
+      "notice": "这类纠纷暂时没有经过核验的专门处理方案，当前仅提供取证、沟通和求助指导。",
+      "risk_flags": []
+    },
+    "guidance": {
+      "direct_answer": "楼上漏水造成你家损失，一般可以要求漏水方赔偿，但具体责任要看漏水原因：是住户自己的管道、装修问题，还是公共管道或物业维护不到位。这类纠纷目前还没有进入本系统已核验的正式方案，以下是一般性处理思路。",
+      "evidence_now": [
+        "按时间保存漏水、噪音、停车或公共区域问题的影像",
+        "保存报修编号、检测材料、损失清单和每次回复"
+      ],
+      "actions": [
+        "通过正式渠道登记问题，并要求提供工单编号",
+        "明确希望现场核查的事项、可联系时间和反馈方式"
+      ],
+      "communication_guide": {
+        "recipient": "物业服务负责人、业主组织或相关管理联系人",
+        "channels": [
+          "物业报修或投诉工单",
+          "书面提交并要求登记编号"
+        ],
+        "when_to_send": "整理好现有时间线和原始材料后尽快发送",
+        "objective": "要求登记问题、现场核查并说明处理计划",
+        "message": "您好，我想书面反映一项情况。我正在整理事件经过和现有材料。我的当前请求是：要求登记问题、现场核查并说明处理计划。",
+        "after_sending": [
+          "保存发送页面、邮件回执、工单编号或签收凭证",
+          "记录每次回复的时间、人员和具体处理内容"
+        ],
+        "escalation": [
+          "涉及持续安全风险或多次不处理时，向主管机构咨询"
+        ],
+        "required_before_send": []
+      },
+      "limitations": [
+        "当前提供的是该类问题的一般处理建议，具体责任和适用规则仍需结合事实与证据进一步核对。",
+        "以下内容用于整理信息、留存材料和联系处理渠道，不代替针对个案的专业法律意见。"
+      ],
+      "next_question": "问题是否仍在持续，并可能继续扩大损失或影响安全？"
+    },
+    "verdict": null,
+    "plan": null,
+    "reply": null,
+    "questions": [],
+    "limitations": [
+      "当前提供的是该类问题的一般处理建议，具体责任和适用规则仍需结合事实与证据进一步核对。",
+      "以下内容用于整理信息、留存材料和联系处理渠道，不代替针对个案的专业法律意见。"
+    ],
+    "citations": [
+      {
+        "ref": "民法典.第二百八十八条",
+        "law_name": "中华人民共和国民法典",
+        "article_no": "第二百八十八条",
+        "content": "第二百八十八条　不动产的相邻权利人应当按照有利生产、方便生活、团结互助、公平合理的原则，正确处理相邻关系。",
+        "effective_date": "2021-01-01",
+        "source_url": "https://flk.npc.gov.cn/detail?id=ff808081729d1efe01729d50b5c500bf",
+        "basis_scope": "general",
+        "applicability_notice": "这是该类纠纷的一般法律依据，是否适用于本案仍需结合具体关系、约定、履行情况和证据核对。"
+      }
+    ],
+    "attachments": [],
+    "degraded": false,
+    "usage": {
+      "provider": "fake",
+      "model": "fake-deterministic-v1",
+      "request_id": "fake-9215fd6c-0a27-45bb-abb5-fe08b12acd11",
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "total_tokens": 0,
+      "estimated_cost_usd": null
+    },
+    "quota": {
+      "remaining_total": 3
+    }
+  }
+}

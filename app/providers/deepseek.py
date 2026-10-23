@@ -108,10 +108,10 @@ class DeepSeekProvider:
         self,
         *,
         api_key: SecretStr | str | None,
-        model: str = "deepseek-chat",
+        model: str = "deepseek-flash",
         base_url: str = "https://api.deepseek.com",
         timeout_seconds: float = 30.0,
-        total_timeout_seconds: float = 30.0,
+        total_timeout_seconds: float = 60.0,
         max_retries: int = 1,
         client: httpx.AsyncClient | None = None,
         executor: BoundedExecutor | None = None,
@@ -679,6 +679,9 @@ class DeepSeekProvider:
         bounded_packet = packet.model_dump(mode="json", exclude_none=True)
         system_message = (
             "你是有依据的中文法律咨询成文器，只输出一个 JSON 对象。"
+            "严格遵守 output_limits 中每个字段的数组项数和字符长度上限。"
+            "used_statute_ids 只选择本轮实际使用的依据，不必列出整个依据包；"
+            "完整法条由后端另行展示，不能为缩短正文删去法律条件。"
             "顶层字段只能是 direct_reply、actions、evidence、"
             "legal_explanation、limitations、next_question、"
             "used_statute_ids、letter_body。先直接回应 current_message，再给出当前可"
@@ -703,6 +706,12 @@ class DeepSeekProvider:
             "确认，不能写成用户已经完成了相应动作。"
         )
         local_draft = build_local_answer(packet)
+        schema = GroundedAnswerComposition.model_json_schema()["properties"]
+        bounded_packet["output_limits"] = {
+            name: {key: spec[key] for key in ("minItems", "maxItems", "minLength", "maxLength") if key in spec}
+            for name, spec in schema.items()
+            if name not in {"provider", "model", "request_id", "usage"}
+        }
         bounded_packet["local_direct_reply"] = local_draft.direct_reply
         bounded_packet["local_legal_explanation"] = (
             local_draft.legal_explanation

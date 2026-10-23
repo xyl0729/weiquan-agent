@@ -9,7 +9,7 @@ from app.agent.models import (
     GuidanceResult,
     RiskFlag,
 )
-from app.agent.routing import is_unknown_fact_placeholder
+from app.agent.routing import FALLBACK_TOPIC_LABEL, is_unknown_fact_placeholder
 from app.retrieval.expansion import infer_topic
 
 
@@ -537,15 +537,16 @@ def _communication_guide(
         detail_sentence = f"目前能够确认的信息是：{detail_text}。"
     else:
         detail_sentence = "我正在整理事件经过和现有材料。"
+    topic_context = (
+        "" if coverage.topic_label == FALLBACK_TOPIC_LABEL
+        else f"与“{coverage.topic_label}”相关的"
+    )
     if emergency:
-        opening = (
-            f"您好，我需要报告一项与“{coverage.topic_label}”相关的"
-            "紧急情况。"
-        )
+        opening = f"您好，我需要报告一项{topic_context}紧急情况。"
         objective = "请确认收到，并告知当前可以立即采取的保护或处置安排"
         when_to_send = "先确保人身安全并完成必要的紧急处置后立即发送"
     else:
-        opening = f"您好，我想书面反映一项与“{coverage.topic_label}”相关的情况。"
+        opening = f"您好，我想书面反映一项{topic_context}情况。"
         objective = profile.objective
         when_to_send = "整理好现有时间线和原始材料后尽快发送"
     stated_request = _render_fact(facts.get("request"))

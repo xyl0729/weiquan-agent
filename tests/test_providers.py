@@ -575,7 +575,7 @@ def test_deepseek_provider_sends_scoped_json_request() -> None:
 
     assert result.scenario_id == "deposit_deduction"
     assert result.provider == "deepseek"
-    assert result.model == "deepseek-chat"
+    assert result.model == "deepseek-flash"
     assert result.request_id == "chatcmpl-test"
     assert result.usage.total_tokens == 20
     assert captured["url"] == (
@@ -1534,6 +1534,9 @@ def test_deepseek_provider_composes_grounded_answer_in_one_call() -> None:
     grounded_input = json.loads(messages[1]["content"])
     assert grounded_input["current_message"] == packet.current_message
     assert grounded_input["allowed_actions"] == [action]
+    assert grounded_input["output_limits"]["used_statute_ids"]["maxItems"] == 12
+    assert grounded_input["output_limits"]["direct_reply"]["maxLength"] == 1200
+    assert "output_limits" in messages[0]["content"]
 
 
 @pytest.mark.parametrize(

@@ -1,0 +1,253 @@
+<script setup lang="ts">
+import { ref } from "vue";
+import type { CommunicationGuide } from "@/api/types";
+import BaseButton from "@/components/common/BaseButton.vue";
+import { useToast } from "@/composables/useToast";
+import { Copy, Check, TriangleAlert } from "lucide-vue-next";
+
+interface Props {
+  guide: CommunicationGuide;
+  sectionNumber?: string;
+}
+
+const props = withDefaults(defineProps<Props>(), {
+  sectionNumber: "三",
+});
+
+const { showToast } = useToast();
+const copied = ref(false);
+
+const handleCopy = async () => {
+  try {
+    if (navigator?.clipboard?.writeText) {
+      await navigator.clipboard.writeText(props.guide.message);
+      copied.value = true;
+      setTimeout(() => {
+        copied.value = false;
+      }, 2000);
+    } else {
+      throw new Error("Clipboard unavailable");
+    }
+  } catch {
+    showToast("复制失败，请手动选择文字", "warning", 3000);
+  }
+};
+</script>
+
+<template>
+  <div class="letter-card-wrap">
+    <!-- Header with Copy button on right -->
+    <div class="letter-header-row">
+      <h4 class="letter-title">{{ sectionNumber }}、可以直接发给对方的文字</h4>
+      <BaseButton
+        variant="primary"
+        size="sm"
+        :aria-label="copied ? '已复制' : '复制正文'"
+        @click="handleCopy"
+      >
+        <template #icon>
+          <Check v-if="copied" :size="14" class="copied-check" />
+          <Copy v-else :size="14" />
+        </template>
+        {{ copied ? "已复制" : "复制正文" }}
+      </BaseButton>
+    </div>
+
+    <!-- 2-Column Meta Definition List (no background) -->
+    <dl class="letter-meta-dl">
+      <div class="meta-row">
+        <dt class="meta-label">发给</dt>
+        <dd class="meta-val">{{ guide.recipient }}</dd>
+      </div>
+      <div class="meta-row">
+        <dt class="meta-label">渠道</dt>
+        <dd class="meta-val">{{ guide.channels.join("、") }}</dd>
+      </div>
+      <div class="meta-row">
+        <dt class="meta-label">时机</dt>
+        <dd class="meta-val">{{ guide.when_to_send }}</dd>
+      </div>
+      <div class="meta-row">
+        <dt class="meta-label">目的</dt>
+        <dd class="meta-val">{{ guide.objective }}</dd>
+      </div>
+    </dl>
+
+    <!-- Required before send warning line (small text, no large block) -->
+    <div
+      v-if="guide.required_before_send && guide.required_before_send.length > 0"
+      class="before-send-line"
+    >
+      <TriangleAlert :size="14" class="warning-icon" />
+      <span class="warning-text">
+        发送前需确认：{{ guide.required_before_send.join("；") }}
+      </span>
+    </div>
+
+    <!-- Sunken pre-line message box -->
+    <div class="message-box">
+      <pre class="message-text">{{ guide.message }}</pre>
+    </div>
+
+    <!-- Side-by-side lists: After Sending & Escalation -->
+    <div
+      v-if="(guide.after_sending && guide.after_sending.length > 0) || (guide.escalation && guide.escalation.length > 0)"
+      class="letter-sublists"
+    >
+      <div v-if="guide.after_sending && guide.after_sending.length > 0" class="sublist-col">
+        <h5 class="sublist-title">发出后要保存</h5>
+        <ul class="sublist-items">
+          <li v-for="(item, idx) in guide.after_sending" :key="idx">
+            {{ item }}
+          </li>
+        </ul>
+      </div>
+
+      <div v-if="guide.escalation && guide.escalation.length > 0" class="sublist-col">
+        <h5 class="sublist-title">对方不理怎么办</h5>
+        <ul class="sublist-items">
+          <li v-for="(item, idx) in guide.escalation" :key="idx">
+            {{ item }}
+          </li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.letter-card-wrap {
+  width: 100%;
+}
+
+.letter-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-3);
+}
+
+.letter-title {
+  font-size: var(--text-lg);
+  font-weight: var(--weight-bold);
+  color: var(--ink-900);
+  margin: 0;
+  letter-spacing: -0.01em;
+}
+
+.letter-meta-dl {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: var(--space-2) var(--space-4);
+  margin: 0 0 var(--space-3) 0;
+  padding: 0;
+}
+
+.meta-row {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+
+.meta-label {
+  font-size: var(--text-sm);
+  color: var(--color-text-secondary);
+  width: 48px;
+  flex-shrink: 0;
+}
+
+.meta-val {
+  margin: 0;
+  font-size: var(--text-base);
+  color: var(--color-text);
+  line-height: var(--leading-normal);
+}
+
+.before-send-line {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-1);
+  color: var(--color-status-need);
+  font-size: var(--text-xs);
+  line-height: var(--leading-normal);
+  margin-bottom: var(--space-2);
+}
+
+.warning-icon {
+  flex-shrink: 0;
+  transform: translateY(2px);
+}
+
+.warning-text {
+  font-weight: var(--weight-medium);
+}
+
+.message-box {
+  background-color: var(--color-surface-sunken);
+  border-radius: var(--radius-md);
+  padding: var(--space-4) var(--space-5);
+  margin-bottom: var(--space-3);
+}
+
+.message-text {
+  margin: 0;
+  font-family: var(--font-sans);
+  font-size: var(--text-body);
+  line-height: 1.9;
+  color: var(--color-text);
+  white-space: pre-line;
+  word-break: break-word;
+}
+
+.letter-sublists {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: var(--space-4);
+  margin-top: var(--space-3);
+}
+
+.sublist-col {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.sublist-title {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-bold);
+  color: var(--gray-700);
+}
+
+.sublist-items {
+  margin: 0;
+  padding-left: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  list-style: disc;
+}
+
+.sublist-items li {
+  font-size: var(--text-sm);
+  color: var(--color-text-secondary);
+  line-height: var(--leading-normal);
+}
+
+@media (max-width: 768px) {
+  .letter-meta-dl {
+    grid-template-columns: 1fr;
+    gap: var(--space-1);
+  }
+
+  .letter-sublists {
+    grid-template-columns: 1fr;
+    gap: var(--space-3);
+  }
+
+  .message-box {
+    padding: var(--space-3) var(--space-4);
+  }
+}
+</style>

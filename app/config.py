@@ -148,13 +148,17 @@ class Settings(BaseSettings):
 
     llm_provider: Literal["fake", "deepseek"] = "fake"
     deepseek_api_key: SecretStr | None = None
-    deepseek_model: str = "deepseek-chat"
+    # deepseek-flash 指向 DeepSeek 最新的 Flash 模型（2026-09 起为 V4.1）；
+    # 旧名 deepseek-chat 已停用，deepseek-v4-flash 只是临时路由。
+    deepseek_model: str = "deepseek-flash"
     deepseek_base_url: str = "https://api.deepseek.com"
-    llm_timeout_seconds: float = Field(default=30.0, gt=0, le=120)
+    llm_timeout_seconds: float = Field(default=45.0, gt=0, le=120)
+    # 每轮最多两次串行调用（抽取 + 成文），前端通过进度流展示等待过程，
+    # 因此整轮预算放宽到 60 秒，上限 90 秒（Nginx 读超时为 120 秒）。
     llm_total_timeout_seconds: float = Field(
-        default=30.0,
+        default=60.0,
         gt=0,
-        le=30,
+        le=90,
     )
     llm_max_retries: int = Field(default=1, ge=0, le=3)
     deepseek_price_input_per_million: float | None = Field(

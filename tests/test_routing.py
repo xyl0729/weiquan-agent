@@ -430,6 +430,17 @@ def test_followup_without_new_topic_signal_keeps_previous_topic() -> None:
     assert routed.coverage.topic_id == "game_account_dispute"
 
 
+def test_referential_followup_rejects_unrelated_confident_formal_candidate() -> None:
+    router = ScenarioRouter(make_registry(), min_confidence=0.45)
+    routed = router.route(
+        extraction("deposit_deduction", confidence=0.99),
+        message="他把我删除了，我现在该怎么办？",
+        previous_topic_id="game_account_dispute",
+    )
+    assert routed.coverage.mode == "unverified_guidance"
+    assert routed.coverage.topic_id == "game_account_dispute"
+
+
 def test_explicit_new_topic_signal_can_switch_from_previous_topic() -> None:
     router = ScenarioRouter(make_registry(), min_confidence=0.45)
 
@@ -455,3 +466,10 @@ def test_explicit_fraud_signal_still_routes_to_payment_fraud() -> None:
     assert routed.coverage.mode == "emergency_guidance"
     assert routed.coverage.topic_id == "payment_fraud"
     assert "fraud_loss" in routed.coverage.risk_flags
+
+
+def test_unverified_notice_does_not_expose_implementation_terms() -> None:
+    router = ScenarioRouter(make_registry(), min_confidence=0.45)
+    routed = router.route(extraction("unknown", confidence=0.0), message="我有一件纠纷")
+    assert "playbook" not in routed.coverage.notice.lower()
+    assert "指导" in routed.coverage.notice

@@ -21,3 +21,8 @@ data/app.db
 tests
 docs
 timeoff.md
+
+frontend/node_modules
+frontend/dist
+app/web-v2
+.vite/

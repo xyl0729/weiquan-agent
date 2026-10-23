@@ -12,44 +12,27 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from app.agent.errors import (
-    CaseNoProgressError,
-    CircuitTrippedError,
-    ConsultationConflictError,
-    DataIntegrityError,
-    InvalidProviderError,
-    NewWorkPausedError,
-    ProviderError,
-    RateLimitError,
-    RequestInputError,
-    SafeApplicationError,
-    SessionNotFoundError,
-    StorageUnavailableError,
-)
-from app.attachments.errors import (
-    AttachmentError,
-    AttachmentServiceUnavailableError,
-)
+from app.agent.errors import SafeApplicationError
+from app.attachments.errors import AttachmentServiceUnavailableError
 from app.attachments.extractors import RapidOcrEngine
 from app.api.admin import router as admin_router
 from app.api.attachments import router as attachments_router
 from app.api.auth import router as auth_router
 from app.api.consult import router as consult_router
+from app.api.regeneration import router as regeneration_router
+from app.api.errors import safe_error_detail, safe_error_status
 from app.api.health import router as health_router
 from app.api.privacy import router as privacy_router
 from app.api.providers import router as providers_router
 from app.api.runtime import router as runtime_router
 from app.api.sessions import router as sessions_router
 from app.api.trial import router as trial_router
-from app.auth.errors import AuthError
 from app.auth.dependencies import initialize_auth_dependencies
 from app.config import Settings, get_settings
-from app.deletion.service import DeletionUnavailableError
 from app.deps import (
     initialize_attachment_dependencies,
     initialize_trial_dependencies,
 )
-from app.limits.quota import QuotaExceededError
 from app.observability.logging import configure_safe_json_logging
 from app.observability.metrics import OperationalMetrics
 from app.observability.request_context import RequestContextMiddleware
@@ -147,7 +130,11 @@ def create_app(
     settings: Settings | None = None,
     *,
     pipeline: object | None = None,
+    web_root: Path | None = None,
 ) -> FastAPI:
+    selected_web_root = web_root.resolve() if web_root is not None else WEB_ROOT
+    if web_root is not None and not (selected_web_root / "index.html").is_file():
+        raise RuntimeError("Vue build is missing; run npm ci and npm run build in frontend/")
     active_settings = settings or get_settings()
     application = FastAPI(
         title="维权作战 Agent",
@@ -205,18 +192,19 @@ def create_app(
     application.include_router(trial_router)
     application.include_router(attachments_router)
     application.include_router(consult_router)
+    application.include_router(regeneration_router)
     application.include_router(providers_router)
     application.include_router(sessions_router)
     application.include_router(admin_router)
     application.mount(
         "/static",
-        StaticFiles(directory=WEB_ROOT),
+        StaticFiles(directory=selected_web_root),
         name="static",
     )
 
     @application.get("/", include_in_schema=False)
     def web_index() -> FileResponse:
-        return FileResponse(WEB_ROOT / "index.html")
+        return FileResponse(selected_web_root / "index.html")
 
     return application
 
@@ -238,39 +226,8 @@ async def _safe_error_handler(
     exc: SafeApplicationError,
 ) -> JSONResponse:
     del request
-    if isinstance(exc, AuthError):
-        status_code = exc.status_code
-    elif isinstance(exc, AttachmentError):
-        status_code = exc.status_code
-    elif isinstance(
-        exc,
-        (InvalidProviderError, RequestInputError, SessionNotFoundError),
-    ):
-        status_code = 422
-    elif isinstance(exc, (RateLimitError, QuotaExceededError)):
-        status_code = 429
-    elif isinstance(
-        exc,
-        (CaseNoProgressError, ConsultationConflictError),
-    ):
-        status_code = 409
-    elif isinstance(
-        exc,
-        (
-            ProviderError,
-            CircuitTrippedError,
-            StorageUnavailableError,
-            NewWorkPausedError,
-            DeletionUnavailableError,
-        ),
-    ):
-        status_code = 503
-    elif isinstance(exc, DataIntegrityError):
-        status_code = 500
-    else:
-        status_code = 500
     return _error_response(
-        status_code,
+        safe_error_status(exc),
         exc.code,
         exc.safe_message,
     )
@@ -283,12 +240,7 @@ def _error_response(
 ) -> JSONResponse:
     return JSONResponse(
         status_code=status_code,
-        content={
-            "detail": {
-                "code": code,
-                "message": message,
-            }
-        },
+        content=safe_error_detail(code, message),
     )
 
 

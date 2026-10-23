@@ -15,6 +15,7 @@ from app.agent.errors import (
     SessionNotFoundError,
     StorageUnavailableError,
 )
+from app.agent.fact_summary import summarize_case_facts
 from app.agent.grounding import GENERAL_BASIS_REF_SET
 from app.api.schemas import ConsultResponse
 from app.attachments.projection import attachment_turn_public
@@ -142,6 +143,8 @@ class SessionHistoryService:
             )
             public_turns = _project_history_turns(
                 stored.turns,
+                registry=self.registry,
+                scenario_id=stored.session.scenario_id,
                 allowed_citations=allowed_citations,
                 session_has_no_formal_scenario=(
                     stored.session.scenario_id is None
@@ -243,20 +246,45 @@ def _project_history_turns(
     turns: Sequence[SessionHistoryTurnRecord],
     *,
     allowed_citations: set[str],
+    registry: PlaybookRegistry | None = None,
+    scenario_id: str | None = None,
     session_has_no_formal_scenario: bool,
 ) -> tuple[HistoryTurn, ...]:
     projected: list[HistoryTurn] = []
     previous_plan: dict[str, Any] | None = None
+    guidance_lineage = False
 
     for stored_turn in turns:
         turn = stored_turn.turn
         payload = deepcopy(turn.response)
+        signature = _plan_signature(payload)
+        explicit_kind = payload.get("turn_kind")
+        coverage = payload.get("coverage")
+        guidance = explicit_kind in {"emergency_guidance", "unverified_guidance"} or (
+            isinstance(coverage, Mapping)
+            and coverage.get("mode") in {"emergency_guidance", "unverified_guidance"}
+        )
+        if guidance:
+            guidance_lineage = True
+        elif (
+            explicit_kind != "followup_answer"
+            or signature is not None
+            or (isinstance(coverage, Mapping) and coverage.get("mode") == "formal")
+        ):
+            guidance_lineage = False
+        # Only markerless follow-ups inherit preceding explicit guidance;
+        # formal coverage or a full plan ends that lineage. Track it even when
+        # this turn already has an authoritative case_facts snapshot.
+        if "case_facts" not in payload and registry is not None:
+            # An interlude retains formal session facts privately for resumption,
+            # but they are not facts about the current emergency/general topic.
+            payload["case_facts"] = [] if guidance_lineage else list(
+                summarize_case_facts(registry, scenario_id, turn.facts)
+            )
         payload["attachments"] = [
             attachment_turn_public(attachment).model_dump(mode="json")
             for attachment in stored_turn.attachments
         ]
-        signature = _plan_signature(payload)
-        explicit_kind = payload.get("turn_kind")
 
         if explicit_kind is None:
             if signature is None:

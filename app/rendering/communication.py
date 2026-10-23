@@ -323,19 +323,17 @@ def build_communication_guide(
             + ", ".join(sorted(undeclared_profile_fields))
         )
 
-    fact_items = [f"事项类型：{playbook.name}"]
-    fact_items.extend(
+    fact_items = [
         _format_fact(playbook.id, name, evaluation.facts[name])
         for name in profile.fact_fields
         if name in evaluation.facts
         and evaluation.facts[name] is not None
-    )
+    ]
     facts_text = "；".join(fact_items)
+    facts_line = f"具体情况如下：{facts_text}。\n" if facts_text else ""
     message = (
-        f"您好，我就{playbook.name}事项正式提出书面处理请求。\n"
-        f"已确认信息：{facts_text}。\n"
-        f"当前基于已核验规则的整理结果为“{evaluation.verdict_label}”。"
-        f"{_ensure_sentence(evaluation.key_point)}\n"
+        f"您好，关于{playbook.name}，我希望与您书面核对并协商处理。\n"
+        f"{facts_line}"
         f"{profile.request_text}\n"
         "请书面确认收到，并告知处理人、处理方案和预计回复时间。谢谢。"
     )

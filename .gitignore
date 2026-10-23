@@ -30,3 +30,9 @@ htmlcov/
 
 # Local scratch notes (contain server addresses and personal worklogs)
 timeoff*.md
+
+# Vue build artifacts
+frontend/node_modules/
+frontend/dist/
+app/web-v2/
+.vite/

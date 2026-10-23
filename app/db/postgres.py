@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from app.agent.regeneration import public_response, stored_response, claim_state, finish_state, RegenerationConflict
+
 import re
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
@@ -7,7 +9,7 @@ from decimal import Decimal
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import and_, delete, insert, or_, select, update
+from sqlalchemy import and_, delete, func, insert, or_, select, update
 from sqlalchemy.engine import Engine, RowMapping
 
 from app.agent.errors import (
@@ -572,7 +574,7 @@ class PostgresApplicationStore:
             _safe_mapping(item)
             for item in command.turn.rule_matches
         ]
-        response = _safe_mapping(command.turn.response)
+        response = _safe_mapping(stored_response(command.turn.response, command.turn.regeneration_snapshot))
         message = _SECRET_PATTERN.sub(
             "[REDACTED]",
             command.turn.user_message.strip(),
@@ -682,6 +684,68 @@ class PostgresApplicationStore:
                 )
             ).mappings().one()
         return _turn_from_row(row)
+
+    def claim_regeneration(self, session_id, turn_id, *, owner_id, token):
+        return self._write_regeneration(session_id, turn_id, owner_id=owner_id, token=token)
+
+    def finish_regeneration(self, session_id, turn_id, *, owner_id, token,
+                            expected, replacement, usage, error):
+        return self._write_regeneration(session_id, turn_id, owner_id=owner_id, token=token,
+            completion=(expected, replacement, usage, error))
+
+    def _write_regeneration(self, session_id, turn_id, *, owner_id, token, completion=None):
+        session_id, turn_id, owner_id, token = map(_uuid, (session_id, turn_id, owner_id, token))
+        current = self._utc(None)
+        conflict = False
+        with self.engine.begin() as connection:
+            active = connection.execute(select(consultation_sessions.c.id).where(
+                consultation_sessions.c.id == session_id, consultation_sessions.c.owner_id == owner_id,
+                consultation_sessions.c.expires_at > current, consultation_sessions.c.deleted_at.is_(None)
+            ).with_for_update()).scalar_one_or_none()
+            if active is None:
+                raise SessionNotFoundError()
+            row = connection.execute(select(consultation_turns).where(
+                consultation_turns.c.id == turn_id, consultation_turns.c.session_id == session_id,
+                consultation_turns.c.owner_id == owner_id)).mappings().one_or_none()
+            if row is None:
+                raise SessionNotFoundError()
+            latest = connection.execute(select(consultation_turns.c.id).where(
+                consultation_turns.c.session_id == session_id, consultation_turns.c.owner_id == owner_id
+            ).order_by(consultation_turns.c.created_at.desc(), consultation_turns.c.id.desc()).limit(1)).scalar_one()
+            value = dict(row["response"])
+            if completion is None:
+                if latest != turn_id:
+                    raise RegenerationConflict()
+                updated = claim_state(value, token=token, now=current.timestamp())
+                status, error, usage = "started", None, {}
+            else:
+                expected, replacement, usage, error = completion
+                conflict = latest != turn_id or public_response(value) != expected
+                if conflict:
+                    replacement, error = None, "regeneration_stale"
+                updated = finish_state(value, token=token, replacement=replacement, usage=usage, error=error)
+                status = "ok" if replacement is not None else "degraded"
+            result = connection.execute(update(consultation_turns).where(
+                consultation_turns.c.id == turn_id, consultation_turns.c.owner_id == owner_id,
+                consultation_turns.c.response == value
+            ).values(response=updated,
+                input_tokens=consultation_turns.c.input_tokens + usage.get("input_tokens", 0),
+                output_tokens=consultation_turns.c.output_tokens + usage.get("output_tokens", 0),
+                total_tokens=consultation_turns.c.total_tokens + usage.get("total_tokens", 0),
+                estimated_cost_usd=(
+                    consultation_turns.c.estimated_cost_usd
+                    if usage.get("estimated_cost_usd") is None
+                    else func.coalesce(consultation_turns.c.estimated_cost_usd, 0)
+                    + usage["estimated_cost_usd"]
+                )))
+            if result.rowcount != 1:
+                raise RegenerationConflict()
+            connection.execute(insert(content_audit_records).values(id=str(uuid4()), owner_id=owner_id,
+                audit_id=token, session_id=session_id, turn_id=turn_id, stage="regeneration", status=status,
+                duration_ms=0, citations=[], error_category=error, created_at=current))
+        if conflict:
+            raise RegenerationConflict()
+        return updated if completion is None else public_response(updated)
 
     def list_turns(
         self,
@@ -1343,6 +1407,25 @@ class PostgresApplicationStore:
             ).mappings().one()
         return _audit_from_row(row)
 
+    def list_audit_records(
+        self,
+        *,
+        owner_id: str,
+        audit_id: str | None = None,
+        session_id: str | None = None,
+    ) -> list[AuditRecord]:
+        if (audit_id is None) == (session_id is None):
+            raise ValueError("Provide exactly one audit_id or session_id")
+        field = content_audit_records.c.audit_id if audit_id is not None else content_audit_records.c.session_id
+        statement = (
+            select(content_audit_records)
+            .where(field == _uuid(audit_id or session_id), content_audit_records.c.owner_id == _uuid(owner_id))
+            .order_by(content_audit_records.c.created_at, content_audit_records.c.event_sequence)
+        )
+        with self.engine.connect() as connection:
+            rows = connection.execute(statement).mappings().all()
+        return [_audit_from_row(row) for row in rows]
+
     def _bind_reserved_attachments(
         self,
         connection: Any,
@@ -1511,7 +1594,7 @@ def _turn_from_row(row: RowMapping) -> TurnRecord:
         user_message=row["user_message"],
         facts=dict(row["facts"]),
         rule_matches=list(row["rule_matches"]),
-        response=dict(row["response"]),
+        response=public_response(dict(row["response"])),
         provider_name=row["provider_name"],
         provider_model=row["provider_model"],
         provider_request_id=row["provider_request_id"],

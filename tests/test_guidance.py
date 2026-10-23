@@ -200,3 +200,21 @@ def test_unverified_followup_rejects_out_of_range_stage(stage: int) -> None:
             coverage("unknown"),
             stage=stage,
         )
+
+
+@pytest.mark.parametrize("mode", ["unverified_guidance", "emergency_guidance"])
+def test_unknown_topic_letter_does_not_quote_fallback_label(mode: str) -> None:
+    result = GuidanceBuilder().build(
+        coverage(
+            "unknown", mode=mode,
+            risk_flags=["immediate_danger"] if mode == "emergency_guidance" else [],
+        ).model_copy(
+            update={"topic_label": "你描述的这件事"}
+        ),
+        facts={},
+    )
+    message = result.communication_guide.message
+    assert "你描述的这件事" not in message
+    assert message.startswith("您好，我")
+    if mode == "emergency_guidance":
+        assert "紧急情况" in message

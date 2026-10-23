@@ -1,3 +1,10 @@
+FROM node:22.16.0-bookworm-slim AS frontend-build
+WORKDIR /frontend
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci
+COPY frontend/ ./
+RUN npm run typecheck && npm run build
+
 FROM python:3.11.13-slim-bookworm
 
 ARG POSTGRESQL_MAJOR=16
@@ -58,6 +65,7 @@ RUN python -m pip install --upgrade \
     && python -m pip install --requirement /app/requirements.txt
 
 COPY app /app/app
+COPY --from=frontend-build /frontend/dist /app/app/web-v2
 COPY migrations /app/migrations
 COPY scripts /app/scripts
 COPY deploy/backup /app/deploy/backup
@@ -83,4 +91,4 @@ USER 10001:10001
 
 EXPOSE 8001
 
-CMD ["python", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8001", "--workers", "1", "--proxy-headers", "--forwarded-allow-ips", "*"]
+CMD ["python", "-m", "uvicorn", "app.vue_main:app", "--host", "0.0.0.0", "--port", "8001", "--workers", "1", "--proxy-headers", "--forwarded-allow-ips", "*"]

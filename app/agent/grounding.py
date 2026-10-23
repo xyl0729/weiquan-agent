@@ -245,13 +245,12 @@ _RENT_PAYMENT_TERM_MARKERS = (
     "没说什么时候交",
 )
 
-# 租期届满后继续居住而出租人未提异议的，原合同继续有效但转为不定期
-# （第七百三十四条第一款）。
-# 这条回答的是「到期了房东突然赶我走」——只要人还住着、房东此前没
-# 提异议，合同并未随期限自动终止。
-# 注意库内第七百三十四条只录了第一款，第二款的优先承租权不在正文里，
-# 所以触发词不覆盖「涨房租后想续租」这类纯优先承租权的问题，避免用
-# 一款的正文去答二款的问题。缺口已记入 data/statute_wishlist.yaml。
+# 第七百三十四条两款已于2026-09-29经官方正文核验完整入库（见 A6 报告）。
+# 第一款：租期届满后继续使用、出租人未提异议，原合同继续有效但为不定期。
+# 第二款：租赁期限届满，房屋承租人享有同等条件优先承租的权利。
+# 续住或精确的优先承租问法仅触发有条件的一般依据，仍须核对租期、房屋、
+# 同等条件等适用事实；不等于一定有权续租，也不要求房东不得涨租。
+# 单纯涨租、改租他人或泛称“同等条件”不新增触发；仅在 general_rental 使用。
 _RENTAL_HOLDOVER_MARKERS = (
     "到期了",
     "合同到期",
@@ -264,6 +263,9 @@ _RENTAL_HOLDOVER_MARKERS = (
     "不给续租",
     "不让我住",
     "赶我走",
+    "优先承租",
+    "优先租赁",
+    "同等条件优先续租",
 )
 _NO_RESPONSE_MARKERS = (
     "不理",
@@ -757,7 +759,7 @@ class GroundedAnswerDraft(BaseModel):
     legal_explanation: list[str] = Field(default_factory=list, max_length=3)
     limitations: list[str] = Field(default_factory=list, max_length=8)
     next_question: str | None = Field(default=None, min_length=1, max_length=500)
-    used_statute_ids: list[str] = Field(default_factory=list, max_length=8)
+    used_statute_ids: list[str] = Field(default_factory=list, max_length=12)
     letter_body: str | None = Field(
         default=None,
         min_length=1,
@@ -979,7 +981,7 @@ def build_local_answer(packet: GroundingPacket) -> GroundedAnswerDraft:
         legal_explanation=legal_explanation,
         limitations=packet.limitations[:8],
         next_question=question,
-        used_statute_ids=used_statute_ids[:8],
+        used_statute_ids=used_statute_ids[:12],
         # 本地兜底草稿原样带上依据包里的正文，不做任何改写：
         # 这条路径在模型不可用或被跳过时生效，此时保持模板正文即为正确行为。
         letter_body=packet.letter_draft,
@@ -1388,10 +1390,11 @@ def _topic_local_direct_reply(packet: GroundingPacket) -> str | None:
     if not packet.allowed_actions or not packet.evidence_targets:
         return None
     action = packet.allowed_actions[0].rstrip("。；; ")
-    evidence = packet.evidence_targets[0].rstrip("。；; ")
+    # 动作条目本身常以“先”“立即”开头，材料清单另有“重点证据”段落，
+    # 这里只引出第一步，避免拼出“先先备份”或缺少动词的句子。
     return (
-        f"针对你问的“{message[:100]}”，目前不能可靠确定最终责任或结果，"
-        f"但现在可以先{action}；同时{evidence}。完成后根据对方的书面回复"
+        f"针对你问的“{message[:100]}”，目前还不能可靠确定最终责任或结果。"
+        f"眼下最要紧的一步：{action}。完成后根据对方的书面回复"
         "再决定是否升级处理。"
     )
 

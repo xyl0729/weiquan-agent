@@ -134,12 +134,13 @@ def test_local_and_test_modes_keep_safe_development_defaults() -> None:
     assert local.deployment_mode == "local"
     assert local.database_dsn is None
     assert local.cookie_secure is False
-    assert local.llm_total_timeout_seconds == 30
+    assert local.llm_total_timeout_seconds == 60
+    assert local.deepseek_model == "deepseek-flash"
     assert test.deployment_mode == "test"
     assert test.database_dsn is None
 
 
-@pytest.mark.parametrize("value", [0, -1, 30.01])
+@pytest.mark.parametrize("value", [0, -1, 90.01])
 def test_llm_total_timeout_rejects_values_outside_budget(
     value: float,
 ) -> None:

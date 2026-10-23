@@ -1,0 +1,512 @@
+<script setup lang="ts">
+import { computed } from 'vue';
+import type { ConsultResponse } from '@/api/types';
+import { Plus } from 'lucide-vue-next';
+import { resolveSemanticContext, type SemanticContext } from './semanticContext';
+
+interface FactItem {
+  label: string;
+  value: string;
+}
+
+const props = withDefaults(
+  defineProps<{
+    currentContext?: SemanticContext | null;
+    latestResponse?: ConsultResponse | null;
+    latestPlan?: ConsultResponse | null;
+    pendingCount?: number;
+    keyFacts?: FactItem[];
+    hideTitle?: boolean;
+    uploadDisabled?: boolean;
+    uploadHint?: string;
+  }>(),
+  {
+    currentContext: null,
+    latestResponse: null,
+    latestPlan: null,
+    pendingCount: 0,
+    keyFacts: undefined,
+    hideTitle: false,
+    uploadDisabled: false,
+    uploadHint: undefined,
+  }
+);
+
+const emit = defineEmits<{
+  jump: [turnId: string];
+  'upload-material': [];
+}>();
+
+// Resolve active semantic context (emergency / unverified / fact collection vs formal plan)
+const effectiveContext = computed<SemanticContext>(() => {
+  if (props.currentContext) {
+    return props.currentContext;
+  }
+  const fallbackTurns: ConsultResponse[] = [];
+  if (props.latestPlan) fallbackTurns.push(props.latestPlan);
+  if (props.latestResponse && props.latestResponse !== props.latestPlan) fallbackTurns.push(props.latestResponse);
+  return resolveSemanticContext(
+    fallbackTurns,
+    props.latestResponse
+  );
+});
+
+// Check if current response or semantic context supersedes earlier plans
+const isGuidanceOrCollection = computed(() => {
+  return effectiveContext.value.isSuperseded;
+});
+
+// Jump button label: explicitly indicate historical plan if superseded or turn_id differs
+const isHistoricalPlan = computed(() => {
+  if (!props.latestPlan) return false;
+  if (!props.latestResponse) return false;
+  return props.latestPlan.turn_id !== props.latestResponse.turn_id || effectiveContext.value.isSuperseded;
+});
+
+// Active formal plan for formal context
+const activeFormalPlan = computed<ConsultResponse | null>(() => {
+  if (effectiveContext.value.isSuperseded) {
+    return null;
+  }
+  if (effectiveContext.value.activePlan) {
+    return effectiveContext.value.activePlan;
+  }
+  if (props.latestResponse?.turn_kind === 'followup_answer' || !props.latestResponse) {
+    return props.latestPlan;
+  }
+  return null;
+});
+
+// Topic label: latestResponse is authoritative; if superseded, never backfill historical plan topic
+const topicText = computed(() => {
+  if (effectiveContext.value.activeTopicLabel) {
+    return effectiveContext.value.activeTopicLabel;
+  }
+  const raw = props.latestResponse?.coverage?.topic_label
+    || (!effectiveContext.value.isSuperseded
+        ? (activeFormalPlan.value?.coverage?.topic_label ?? props.latestPlan?.coverage?.topic_label)
+        : null);
+  if (!raw || raw.startsWith('你描述的这件') || raw === '未分类') {
+    return '未分类';
+  }
+  return raw;
+});
+
+// Conclusion text: reads from current response as authority, respecting semantic context
+const conclusionText = computed(() => {
+  // 1. Explicit verdict on current response always takes precedence
+  if (props.latestResponse?.verdict?.label) {
+    return props.latestResponse.verdict.label;
+  }
+
+  // 2. Explicit or inherited guidance / collection context
+  const kind = effectiveContext.value.kind;
+  if (props.latestResponse?.turn_kind === 'emergency_guidance' || kind === 'emergency') {
+    return '紧急避险优先';
+  }
+  if (props.latestResponse?.turn_kind === 'unverified_guidance' || kind === 'unverified') {
+    return '一般处理思路';
+  }
+  if (
+    props.latestResponse?.turn_kind === 'fact_collection' ||
+    props.latestResponse?.turn_kind === 'new_case' ||
+    kind === 'fact_collection'
+  ) {
+    return '待补充关键事实';
+  }
+
+  // 3. In formal context, can backfill from active plan or historical plan
+  if (!effectiveContext.value.isSuperseded) {
+    if (activeFormalPlan.value?.verdict?.label) {
+      return activeFormalPlan.value.verdict.label;
+    }
+    if (props.latestPlan?.verdict?.label) {
+      return props.latestPlan.verdict.label;
+    }
+  }
+
+  if (props.latestResponse?.status === 'need_more_facts') {
+    return '待补充关键事实';
+  }
+  return '待分析';
+});
+
+// Dynamic verified facts: strictly derived from backend, never hardcoding mock amounts
+const dynamicFacts = computed<FactItem[]>(() => {
+  if (props.keyFacts && props.keyFacts.length > 0) {
+    return props.keyFacts;
+  }
+
+  // An explicit empty array on latestResponse represents currently cleared facts and must not backfill old facts!
+  const hasCurrentFacts = props.latestResponse && Array.isArray(props.latestResponse.case_facts);
+  const baseFacts: FactItem[] = hasCurrentFacts
+    ? [...(props.latestResponse!.case_facts ?? [])]
+    : (!effectiveContext.value.isSuperseded
+        ? [...((activeFormalPlan.value ?? props.latestPlan)?.case_facts ?? [])]
+        : []);
+
+  const facts: FactItem[] = [...baseFacts];
+
+  // Active plan for jurisdiction and time limit: only allowed if formal context
+  const targetPlan = props.latestResponse?.plan
+    || (!effectiveContext.value.isSuperseded ? activeFormalPlan.value?.plan : null);
+
+  if (targetPlan?.jurisdiction?.name) {
+    facts.push({ label: '适用地区', value: targetPlan.jurisdiction.name });
+  }
+
+  if (targetPlan?.time_limit?.label) {
+    facts.push({ label: '保护类型', value: targetPlan.time_limit.label });
+  }
+
+  // Attachments must reflect this round (latestResponse), never backfilling old plan attachments
+  const currentAttachments = props.latestResponse
+    ? (props.latestResponse.attachments || [])
+    : (props.latestPlan?.attachments || []);
+
+  if (currentAttachments.length > 0) {
+    facts.push({ label: '用户确认材料', value: `本轮使用 ${currentAttachments.length} 份材料` });
+  }
+
+  return facts;
+});
+
+// Statutory time limit: current response is authoritative; do not leak historical plan time limit into guidance/collection
+const activeTimeLimit = computed(() => {
+  if (props.latestResponse?.plan) {
+    return props.latestResponse.plan.time_limit ?? null;
+  }
+  if (effectiveContext.value.isSuperseded) {
+    return null;
+  }
+  return activeFormalPlan.value?.plan?.time_limit ?? null;
+});
+
+// Attachment count: must reflect this round
+const materialCount = computed(() => {
+  const boundCount = props.latestResponse
+    ? (props.latestResponse.attachments?.length || 0)
+    : (props.latestPlan?.attachments?.length || 0);
+  return boundCount + (props.pendingCount || 0);
+});
+</script>
+
+<template>
+  <aside id="case-summary" class="live-case-details case-summary-panel" aria-label="案件资料面板">
+    <div id="summary-content" class="summary-content">
+      <!-- Panel Header -->
+      <div v-if="!hideTitle" class="summary-header">
+        <h3 class="panel-title">案件资料</h3>
+      </div>
+
+      <!-- Section 1: Overview -->
+      <div class="summary-section">
+        <dl class="summary-dl">
+          <div class="dl-row">
+            <dt class="dl-dt">纠纷领域</dt>
+            <dd class="dl-dd">{{ topicText }}</dd>
+          </div>
+          <div class="dl-row">
+            <dt class="dl-dt">当前判断</dt>
+            <dd class="dl-dd highlight">{{ conclusionText }}</dd>
+          </div>
+        </dl>
+        <button
+          v-if="latestPlan?.turn_id"
+          type="button"
+          class="live-text-button jump-plan-btn"
+          @click="emit('jump', latestPlan.turn_id)"
+        >
+          {{ isHistoricalPlan ? '查看历史方案' : '查看最新方案' }}
+        </button>
+      </div>
+
+      <div class="panel-divider" aria-hidden="true" />
+
+      <!-- Section 2: Confirmed Facts -->
+      <div class="summary-section">
+        <h4 class="section-title">已整理事实</h4>
+        <p class="timelimit-empty-text">根据你的陈述整理；如有不准确，请在对话中更正。</p>
+        <dl v-if="dynamicFacts.length > 0" class="summary-dl">
+          <div
+            v-for="(fact, idx) in dynamicFacts"
+            :key="idx"
+            class="dl-row"
+          >
+            <dt class="dl-dt">{{ fact.label }}</dt>
+            <dd class="dl-dd">{{ fact.value }}</dd>
+          </div>
+        </dl>
+        <p v-else class="timelimit-empty-text">
+          暂未整理出可展示的关键事实，请继续补充具体经过。
+        </p>
+      </div>
+
+      <div class="panel-divider" aria-hidden="true" />
+
+      <!-- Section 3: Time Limit -->
+      <div class="summary-section">
+        <h4 class="section-title">法定期限</h4>
+        <div v-if="activeTimeLimit" class="timelimit-desc">
+          <span v-if="activeTimeLimit.deadline">{{ activeTimeLimit.deadline }} 截止</span>
+          <span v-if="activeTimeLimit.deadline && activeTimeLimit.remaining_days !== null"> · </span>
+          <span v-if="activeTimeLimit.remaining_days !== null">还剩 {{ activeTimeLimit.remaining_days }} 天</span>
+          <p v-if="activeTimeLimit.reminder" class="timelimit-reminder">{{ activeTimeLimit.reminder }}</p>
+        </div>
+        <div v-else class="timelimit-empty-text">
+          暂无自动计算的法定保护期限
+        </div>
+      </div>
+
+      <div class="panel-divider" aria-hidden="true" />
+
+      <!-- Section 4: Materials Upload -->
+      <div class="summary-section materials-section">
+        <div class="materials-header">
+          <h4 class="section-title">证明材料</h4>
+          <span class="material-count">{{ materialCount }} 份</span>
+        </div>
+
+        <p class="materials-desc">
+          <template v-if="materialCount === 0">
+            还没有上传材料。合同、聊天截图、转账记录都可以上传。
+          </template>
+          <template v-else>
+            已上传/绑定 {{ materialCount }} 份材料，可继续补充。
+          </template>
+        </p>
+
+        <div class="materials-btn-wrap">
+          <button
+            type="button"
+            class="live-button live-button-sm upload-material-btn"
+            :disabled="uploadDisabled"
+            @click="!uploadDisabled && emit('upload-material')"
+          >
+            <Plus :size="14" class="btn-icon" aria-hidden="true" />
+            <span>上传材料</span>
+          </button>
+        </div>
+
+        <p v-if="uploadHint" class="upload-hint-text">
+          {{ uploadHint }}
+        </p>
+
+        <p v-if="pendingCount" class="live-muted pending-hint">
+          另有 {{ pendingCount }} 份待确认材料将随下一条消息发送。
+        </p>
+      </div>
+
+      <div class="panel-divider" aria-hidden="true" />
+
+      <!-- Disclaimer Footer -->
+      <footer class="summary-footer">
+        <p class="footer-notice">答复用于提供法律信息，不替代律师对完整材料的专业判断。</p>
+        <a href="tel:12348" class="hotline-link">公共法律服务热线 12348</a>
+      </footer>
+    </div>
+  </aside>
+</template>
+
+<style scoped>
+.case-summary-panel {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  background-color: var(--color-surface);
+  overflow-y: auto;
+  min-width: 0;
+}
+
+.summary-content {
+  padding: 16px 20px 24px;
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  box-sizing: border-box;
+  min-width: 0;
+}
+
+.summary-header {
+  padding-bottom: var(--space-3);
+  border-bottom: 1px solid var(--color-divider);
+  margin-bottom: var(--space-3);
+}
+
+.panel-title {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: var(--weight-bold);
+  color: var(--ink-900);
+  line-height: var(--leading-tight);
+}
+
+.panel-divider {
+  border: 0;
+  border-top: 1px solid var(--color-divider);
+  margin: var(--space-3) 0;
+}
+
+.summary-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.section-title {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-bold);
+  color: var(--ink-900);
+  line-height: var(--leading-tight);
+}
+
+.summary-dl {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: 0;
+  min-width: 0;
+}
+
+.dl-row {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+  font-size: var(--text-sm);
+  min-width: 0;
+}
+
+.dl-dt {
+  min-width: 68px;
+  max-width: 88px;
+  flex-shrink: 0;
+  color: var(--gray-600);
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
+  white-space: nowrap;
+}
+
+.dl-dd {
+  margin: 0;
+  color: var(--color-text);
+  font-size: var(--text-base);
+  text-align: left;
+  line-height: var(--leading-normal);
+  word-break: break-word;
+  overflow-wrap: break-word;
+  min-width: 0;
+  flex: 1;
+}
+
+.dl-dd.highlight {
+  color: var(--ink-900);
+  font-weight: var(--weight-semibold);
+}
+
+.jump-plan-btn {
+  align-self: flex-start;
+  margin-top: 4px;
+  padding: 0;
+  font-size: var(--text-sm);
+  color: var(--color-link);
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.jump-plan-btn:hover {
+  color: var(--ink-800);
+}
+
+.timelimit-desc {
+  font-size: var(--text-sm);
+  color: var(--color-text);
+  line-height: var(--leading-normal);
+}
+
+.timelimit-reminder {
+  margin: var(--space-1) 0 0;
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+  line-height: var(--leading-normal);
+}
+
+.timelimit-empty-text {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--color-text-secondary);
+  line-height: var(--leading-normal);
+}
+
+.materials-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.material-count {
+  font-size: var(--text-xs);
+  color: var(--color-text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.materials-desc {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--color-text-secondary);
+  line-height: var(--leading-normal);
+}
+
+.materials-btn-wrap {
+  margin-top: 4px;
+}
+
+.upload-material-btn {
+  font-size: var(--text-sm);
+}
+
+.upload-hint-text {
+  margin: var(--space-1) 0 0;
+  font-size: var(--text-xs);
+  color: var(--cinnabar-600);
+  line-height: var(--leading-normal);
+}
+
+.pending-hint {
+  margin: var(--space-1) 0 0;
+  font-size: var(--text-xs);
+  line-height: var(--leading-normal);
+}
+
+.summary-footer {
+  margin-top: auto;
+  padding-top: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.footer-notice {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--color-text-tertiary);
+  line-height: var(--leading-normal);
+}
+
+.hotline-link {
+  font-size: var(--text-xs);
+  color: var(--color-link);
+  text-decoration: none;
+  width: fit-content;
+}
+
+.hotline-link:hover {
+  text-decoration: underline;
+}
+</style>

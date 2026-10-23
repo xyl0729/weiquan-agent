@@ -40,3 +40,9 @@ def test_runtime_config_response_rejects_extra_fields() -> None:
                 "deployment_mode": "local",
             }
         )
+
+def test_opt_in_runtime_limits_match_actual_configuration_without_secrets():
+    client = TestClient(create_app(Settings(_env_file=None, max_message_length=650, trial_max_message_length=350)))
+    response=client.get('/api/runtime-config?include_limits=true')
+    assert response.status_code == 200
+    assert response.json() == {'identity_mode':'local_full_test', 'max_message_length':650, 'trial_max_message_length':350}

@@ -12,6 +12,7 @@ from app.agent.models import (
     RiskFlag,
     RoutedExtraction,
 )
+from app.agent.progression import classify_turn_intent
 from app.playbooks.registry import PlaybookRegistry
 
 
@@ -126,6 +127,17 @@ class TopicDefinition:
                 )
         return best_score
 
+    def explicitly_denied(self, message: str) -> bool:
+        if self.match_score(message):
+            return False
+        normalized = _normalize_alias(message)
+        phrases = {phrase for group in self.routing_signals for phrase in group}
+        return any(
+            _normalize_alias(phrase) in normalized
+            and not _contains_asserted_phrase(normalized, _normalize_alias(phrase))
+            for phrase in phrases
+        )
+
 
 _ROUTING_SIGNALS: dict[str, tuple[tuple[str, ...], ...]] = {
     "deposit_deduction": (
@@ -178,7 +190,13 @@ _ROUTING_SIGNALS: dict[str, tuple[tuple[str, ...], ...]] = {
         ("默认勾选", "扣款"),
     ),
     "renovation_default": (
-        ("装修",),
+        ("装修", "合同"),
+        ("装修", "停工"),
+        ("装修", "工期"),
+        ("装修", "延期"),
+        ("装修", "拖延"),
+        ("装修", "质量"),
+        ("装修", "返工"),
         ("施工", "返工"),
         ("工程", "延期"),
     ),
@@ -223,6 +241,7 @@ _ROUTING_SIGNALS: dict[str, tuple[tuple[str, ...], ...]] = {
         ("场所", "摔伤"),
         ("公共区域", "受伤"),
         ("商场", "受伤"),
+        ("商场", "摔伤"),
     ),
     "labor_termination": (
         ("辞退",),
@@ -270,12 +289,16 @@ _ROUTING_SIGNALS: dict[str, tuple[tuple[str, ...], ...]] = {
     ),
     "general_rental": (
         ("提前退租",),
-        ("房东", "维修"),
+        ("房东", "不维修"),
+        ("房东", "不修"),
         ("房东", "涨租"),
         ("租房合同",),
         ("房屋租赁",),
         ("房东", "房子"),
         ("房东", "房屋"),
+        *((housing, condition)
+          for housing in ("租房", "租的", "租住", "房东")
+          for condition in ("甲醛", "异味", "味道", "漏水", "发霉", "门锁", "不修")),
     ),
     "property_neighbor": (
         ("物业", "不修"),
@@ -872,6 +895,14 @@ class ScenarioRouter:
         )
         if explicitly_low:
             candidate = None
+        if candidate is not None and (
+            candidate.explicitly_denied(message)
+            or (
+                candidate.coverage_mode == "formal"
+                and _underspecified_message(message)
+            )
+        ):
+            candidate = None
         previous_unverified = self._previous_unverified(
             previous_topic_id
         )
@@ -910,6 +941,18 @@ class ScenarioRouter:
                 previous_unverified is not None
                 and explicit is None
                 and previous_unverified.id != candidate.id
+                and not (
+                    semantic_confident
+                    and (
+                        extraction.turn_intent == "new_case"
+                        or (
+                            candidate.coverage_mode == "formal"
+                            and classify_turn_intent(message) in {
+                                "new_fact", "correction",
+                            }
+                        )
+                    )
+                )
             ):
                 candidate = previous_unverified
             elif contextual_formal_match:
@@ -1019,13 +1062,13 @@ class ScenarioRouter:
             playbook_id = topic.playbook_id if topic is not None else None
         elif mode == "emergency_guidance":
             notice = (
-                "当前信号需要优先处理安全、就医、止损或证据保护，"
+                "你描述的情况需要先处理安全、就医、止损或证据保护，"
                 "本结果不作正式法律判断。"
             )
             playbook_id = None
         else:
             notice = (
-                "该主题尚未纳入本地正式 Playbook，"
+                "这类纠纷暂时没有经过核验的专门处理方案，"
                 "当前仅提供取证、沟通和求助指导。"
             )
             playbook_id = None
@@ -1151,6 +1194,32 @@ def _routing_signals(topic_id: str) -> tuple[tuple[str, ...], ...]:
         return _ROUTING_SIGNALS[topic_id]
     except KeyError as exc:
         raise ValueError(f"Topic 缺少路由信号配置: {topic_id}") from exc
+
+
+def topic_signal_score(topic_id: str, message: str) -> int:
+    topic = TopicDefinition(
+        id=topic_id,
+        label=topic_id,
+        aliases=(),
+        routing_signals=_routing_signals(topic_id),
+        coverage_mode="formal" if topic_id in FORMAL_TOPIC_IDS else "unverified_guidance",
+    )
+    return topic.match_score(message)
+
+
+def _underspecified_message(message: str) -> bool:
+    normalized = _normalize_alias(message).strip(_FACT_MARKER_EDGE_CHARS)
+    if normalized in {"公司", "工资", "租房", "装修", "退款"}:
+        return True
+    if re.search(r"(?:事情|经过|情况|具体).{0,4}(?:还没|尚未|没有)(?:讲|说|描述|说明)", normalized):
+        return True
+    remaining = re.sub(
+        r"你好|您好|请问|我想要|我想|我有|咨询|一下|一个|问题|法律|维权|帮忙|帮助|谢谢|可以吗|关于|有关|的",
+        "",
+        normalized,
+    )
+    remaining = remaining.strip(_FACT_MARKER_EDGE_CHARS)
+    return not remaining or re.fullmatch(r"(?:公司|工资|租房|装修|退款)+", remaining) is not None
 
 
 def _contains_asserted_phrase(text: str, phrase: str) -> bool:

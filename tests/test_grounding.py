@@ -597,3 +597,18 @@ def test_second_stage_is_used_for_contextual_or_legal_answer() -> None:
         draft.model_copy(update={"used_statute_ids": []}),
         is_followup=False,
     )
+
+def test_all_verified_packet_citations_fit_composition_without_dropping_refs():
+    refs = [f'checked-ref-{index}' for index in range(12)]
+    source = packet(verified_statutes=[general_statute(ref) for ref in refs])
+    draft = build_local_answer(source)
+    composed = GroundedAnswerComposition(
+        **(draft.model_dump() | {'used_statute_ids': refs}),
+        provider='fake', model='fake',
+    )
+    assert merge_grounded_answer(source, draft, composed).used_statute_ids == refs
+    with pytest.raises(ValidationError):
+        GroundedAnswerComposition(**(draft.model_dump() | {'used_statute_ids': refs + ['extra']}), provider='fake', model='fake')
+    bad = composed.model_copy(update={'used_statute_ids': ['outside-packet']})
+    with pytest.raises(ValueError):
+        merge_grounded_answer(source, draft, bad)

@@ -42,6 +42,7 @@ class TurnWriteCommand:
     provider_model: str | None = None
     provider_request_id: str | None = None
     usage: UsageInfo = field(default_factory=UsageInfo)
+    regeneration_snapshot: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -278,3 +279,31 @@ class ApplicationStore(
     Protocol,
 ):
     pass
+
+
+@runtime_checkable
+class RegenerationRepository(Protocol):
+    def claim_regeneration(self, session_id: str, turn_id: str, *, owner_id: str,
+                           token: str) -> dict[str, Any]:
+        """Claim the active owner's latest eligible turn atomically.
+
+        Returns PRIVATE snapshot state for the service, never an API projection.
+        Competing claims must not both succeed.
+        """
+        ...
+
+    def finish_regeneration(self, session_id: str, turn_id: str, *, owner_id: str,
+                            token: str, expected: dict[str, Any],
+                            replacement: dict[str, Any] | None, usage: dict[str, Any],
+                            error: str | None) -> dict[str, Any]:
+        """CAS by owner, claim token and expected public response; return public data.
+
+        Usage is this attempt's delta, not a cumulative replacement. Add tokens
+        and known estimated cost exactly once, including failed/stale attempts.
+        Preserve unknown cost (None) unless a priced delta exists.
+        Public response.usage remains the service-supplied response projection.
+        A stale latest/public response commits accounting + audit, then conflicts;
+        wrong owner/token, inactive session or failed writes must not mutate data.
+        No consultation quota is reserved or consumed by this repository.
+        """
+        ...

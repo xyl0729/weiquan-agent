@@ -1,13 +1,17 @@
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from time import monotonic, perf_counter
 from typing import Any, Literal
 from uuid import UUID, uuid4
 
+from app.agent.fact_assertions import (
+    filter_asserted_cleared_slots,
+    filter_asserted_facts,
+)
 from app.agent.errors import (
     CaseNoProgressError,
     DataIntegrityError,
@@ -105,6 +109,7 @@ from app.playbooks.evaluator import (
 )
 from app.playbooks.registry import PlaybookRegistry
 from app.playbooks.schema import Playbook
+from app.agent.fact_summary import summarize_case_facts
 from app.providers.base import LLMProvider
 from app.providers.catalog import ProviderResolver
 from app.rendering.models import (
@@ -146,6 +151,7 @@ PIPELINE_STAGES = (
     "rules",
     "jurisdiction",
     "draft",
+    "composition",
     "rendering",
     "persistence",
     "response",
@@ -192,6 +198,10 @@ class PipelineResult:
     reply: PipelineReply | None = None
     reply_citations: tuple[LegalCitation, ...] = ()
     attachments: tuple[AttachmentTurnPublic, ...] = ()
+    # 模型本轮未能参与成文（请求失败、超时或熔断），答复由本地规则和模板
+    # 整理。前端据此提示用户并提供重新生成入口，额度按降级规则退回。
+    degraded: bool = False
+    case_facts: tuple[dict[str, str], ...] = ()
 
     def public_payload(self) -> dict[str, Any]:
         verdict: dict[str, Any] | None = None
@@ -272,6 +282,8 @@ class PipelineResult:
                 attachment.model_dump(mode="json")
                 for attachment in self.attachments
             ],
+            "case_facts": list(self.case_facts),
+            "degraded": self.degraded,
             "usage": {
                 "provider": self.provider_name,
                 "model": self.provider_model,
@@ -285,9 +297,11 @@ class PipelineResult:
 class _PlanArtifacts:
     statutes: tuple[StatuteRecord, ...]
     evaluation: EvaluationResult
+    confirmed_facts: dict[str, Any]
     draft: LockedConsultationDraft
-    rendered: RenderedDocuments
     status: PipelineStatus
+    # 只有经过 _ground_plan 成文后才渲染，避免先按模板渲染一遍再丢弃。
+    rendered: RenderedDocuments | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -314,10 +328,19 @@ class _RunState:
     turns: tuple[TurnRecord, ...] = ()
     provider_deadline: float | None = None
     provider_degraded: bool = False
+    regeneration_snapshot: dict[str, Any] | None = None
+    # 进度流接口传入的回调：每进入一个阶段就通知一次，供前端展示真实进度。
+    progress: Callable[[str], None] | None = None
 
     def begin(self, stage: str) -> None:
         self.active_stage = stage
         self.stage_started = perf_counter()
+        if self.progress is not None:
+            try:
+                self.progress(stage)
+            except Exception:
+                # 进度通知只是展示用途，任何失败都不能影响咨询本身。
+                self.progress = None
 
     def finish(
         self,
@@ -396,6 +419,13 @@ class ConsultationPipeline:
                 else {}
             )
 
+    def regeneration_provider(self) -> LLMProvider:
+        """Use the same configured provider/health executor, without rerunning consult."""
+        return self._resolve_provider(None)
+
+    def regeneration_usage_controls(self, provider: LLMProvider) -> ProviderUsageControls | None:
+        return self._usage_controls_for(provider)
+
     async def consult(
         self,
         *,
@@ -409,6 +439,7 @@ class ConsultationPipeline:
         persist: bool = True,
         transient_store: ConversationRepository | None = None,
         quota_call: QuotaCallController | None = None,
+        progress: Callable[[str], None] | None = None,
     ) -> PipelineResult:
         normalized_owner_id = self._owner_id(owner_id)
         run = _RunState(
@@ -418,6 +449,7 @@ class ConsultationPipeline:
             provider_deadline=(
                 monotonic() + self.settings.llm_total_timeout_seconds
             ),
+            progress=progress,
         )
         audit_id = str(uuid4())
         turn_id = str(uuid4())
@@ -623,9 +655,48 @@ class ConsultationPipeline:
                 if resumed is not None:
                     return resumed
 
+            unverified_override = None
+            if run.playbook is not None or turns:
+                current_topic = self.topics.get(run.playbook.id) if run.playbook else None
+                current_coverage = latest_coverage(turns)
+                active_unverified_id = (
+                    str(current_coverage["topic_id"])
+                    if current_coverage is not None
+                    and current_coverage.get("mode") == "unverified_guidance"
+                    and fallback_formal_topic is None
+                    else None
+                )
+                unverified_override = self.router.unverified_coverage(
+                    normalized_message,
+                    previous_topic_id=(
+                        active_unverified_id
+                        or (
+                            "unknown"
+                            if current_topic and current_topic.explicitly_denied(normalized_message)
+                            else None
+                        )
+                    ),
+                )
+                if unverified_override is not None:
+                    guidance_turns = self._topic_turns(turns, unverified_override.topic_id)
+                    guidance_facts = self._guidance_facts(
+                        guidance_turns[-1].facts if guidance_turns else {}
+                    )
+                    context = {
+                        **self.registry.provider_context(existing_facts=guidance_facts),
+                        **self.topics.provider_context(),
+                        **self._conversation_context(
+                            turns=guidance_turns,
+                            previous_topic=unverified_override.model_dump(),
+                            message=normalized_message,
+                            existing_facts=guidance_facts,
+                        ),
+                    }
+
             if (
                 run.playbook is not None
                 and has_historical_plan(turns)
+                and unverified_override is None
             ):
                 return await self._continue_existing_case(
                     run=run,
@@ -643,6 +714,10 @@ class ConsultationPipeline:
             if (
                 historical_unverified is not None
                 and fallback_formal_topic is None
+                and (
+                    unverified_override is None
+                    or unverified_override.topic_id == previous_topic_id
+                )
                 and (
                     is_continuation_message(normalized_message)
                     or self._is_unverified_status_update(
@@ -683,10 +758,13 @@ class ConsultationPipeline:
                     run,
                     result,
                     message=normalized_message,
-                    facts=run.session.facts,
+                    facts={
+                        **self._guidance_context_facts(turns, coverage.topic_id),
+                        **self._guidance_facts(extraction.facts),
+                    },
                     rule_matches=[],
                     jurisdiction=active_jurisdiction,
-                    preserve_session_state=True,
+                    preserve_session_state=run.playbook is not None,
                     allow_duplicate=(
                         extraction.turn_intent == "continue_case"
                     ),
@@ -718,7 +796,28 @@ class ConsultationPipeline:
             if (
                 run.playbook is not None
                 and routed.coverage.mode != "emergency_guidance"
+                and (unverified_override is None or routed.coverage.mode == "formal")
             ):
+                if (
+                    routed.coverage.mode == "formal"
+                    and routed.coverage.playbook_id is not None
+                    and routed.coverage.playbook_id != run.playbook.id
+                ):
+                    return self._new_case_result(
+                        run=run,
+                        message=normalized_message,
+                        turn_id=turn_id,
+                        audit_id=audit_id,
+                        continuation=CaseContinuationResult(
+                            route="new_case",
+                            scenario_id=routed.coverage.playbook_id,
+                            confidence=extraction.confidence or 0.0,
+                            provider=extraction.provider,
+                            model=extraction.model,
+                            request_id=extraction.request_id,
+                            usage=extraction.usage,
+                        ),
+                    )
                 self._validate_current_playbook_candidate(
                     extraction,
                     run.playbook,
@@ -734,7 +833,7 @@ class ConsultationPipeline:
 
             if routed.coverage.mode != "formal":
                 facts = {
-                    **self._guidance_facts(run.session.facts),
+                    **self._guidance_context_facts(turns, routed.coverage.topic_id),
                     **routed.facts,
                 }
                 run.finish()
@@ -857,25 +956,30 @@ class ConsultationPipeline:
                 facts=facts,
                 active_jurisdiction=active_jurisdiction,
             )
-            usage = extraction.usage
-            provider_request_id = extraction.request_id
-            if extraction.turn_intent in {"stated_goal", "correction"}:
-                (
-                    artifacts,
-                    usage,
-                    provider_request_id,
-                ) = await self._ground_initial_plan(
-                    run=run,
-                    artifacts=artifacts,
-                    coverage=coverage,
-                    playbook=run.playbook,
-                    turns=turns,
-                    message=normalized_message,
-                    extraction=extraction,
-                    provider=provider,
-                    usage_controls=usage_controls,
-                    client_identifier=client_identifier,
-                )
+            # 完整方案是整个咨询里最重要的一次输出，必须按案情成文。原先只有
+            # stated_goal / correction 才调用模型，用户答完最后一个追问（new_fact）
+            # 时拿到的是纯模板。结论、法条和时效仍由本地规则锁定，模型只在
+            # merge_grounded_answer 的边界内改写措辞；调用失败时保留本地草稿并
+            # 标记 degraded。
+            (
+                artifacts,
+                usage,
+                provider_request_id,
+            ) = await self._ground_plan(
+                run=run,
+                artifacts=artifacts,
+                coverage=coverage,
+                playbook=run.playbook,
+                turns=turns,
+                message=normalized_message,
+                direct_answer=extraction.bounded_answer,
+                turn_intent=extraction.turn_intent,
+                provider=provider,
+                usage_controls=usage_controls,
+                client_identifier=client_identifier,
+                base_usage=extraction.usage,
+                base_request_id=extraction.request_id,
+            )
             result = PipelineResult(
                 session_id=run.session.id,
                 turn_id=turn_id,
@@ -900,7 +1004,7 @@ class ConsultationPipeline:
                 run,
                 result,
                 message=normalized_message,
-                facts=artifacts.evaluation.facts,
+                facts=artifacts.confirmed_facts,
                 rule_matches=[
                     match.model_dump(mode="json")
                     for match in artifacts.evaluation.matches
@@ -997,6 +1101,7 @@ class ConsultationPipeline:
         if run.session is None:
             raise RuntimeError("Provider 降级前缺少会话")
 
+        run.provider_degraded = True
         run.finish(
             status="degraded",
             error_category=error_category,
@@ -1431,46 +1536,12 @@ class ConsultationPipeline:
             continuation,
         )
         if continuation.route == "new_case":
-            new_case = self._resolve_new_case(
-                run.playbook,
-                continuation,
-            )
-            run.finish()
-            run.begin("followup")
-            result = PipelineResult(
-                session_id=run.session.id,
+            return self._new_case_result(
+                run=run,
+                message=message,
                 turn_id=turn_id,
                 audit_id=audit_id,
-                followup_round=run.session.followup_round,
-                can_ask_more=False,
-                status=_session_pipeline_status(run.session),
-                turn_kind="new_case",
-                questions=(),
-                limitations=(),
-                provider_name=continuation.provider,
-                provider_model=continuation.model,
-                provider_request_id=continuation.request_id,
-                usage=continuation.usage,
-                scenario_id=run.playbook.id,
-                playbook_version=run.playbook.version,
-                coverage=coverage,
-                reply=PipelineReply(
-                    text=(
-                        "这看起来是另一项纠纷，建议单独建立咨询，"
-                        "避免两件事相互混淆。"
-                    ),
-                    new_case=new_case,
-                ),
-            )
-            run.finish()
-            return self._persist_success(
-                run,
-                result,
-                message=message,
-                facts=run.session.facts,
-                rule_matches=[],
-                jurisdiction=run.session.jurisdiction,
-                bind_attachments=False,
+                continuation=continuation,
             )
 
         if continuation.scenario_id != run.playbook.id:
@@ -1489,6 +1560,26 @@ class ConsultationPipeline:
                 facts=facts,
                 active_jurisdiction=active_jurisdiction,
                 statutes=statutes,
+            )
+            # 事实变化后重新生成的方案同样按新案情成文，而不是只重渲染模板。
+            (
+                artifacts,
+                plan_usage,
+                plan_request_id,
+            ) = await self._ground_plan(
+                run=run,
+                artifacts=artifacts,
+                coverage=coverage,
+                playbook=run.playbook,
+                turns=turns,
+                message=message,
+                direct_answer=continuation.answer,
+                turn_intent=classify_turn_intent(message),
+                provider=provider,
+                usage_controls=usage_controls,
+                client_identifier=client_identifier,
+                base_usage=continuation.usage,
+                base_request_id=continuation.request_id,
             )
             next_action = next_unfinished_action(
                 [
@@ -1523,8 +1614,8 @@ class ConsultationPipeline:
                 limitations=(),
                 provider_name=continuation.provider,
                 provider_model=continuation.model,
-                provider_request_id=continuation.request_id,
-                usage=continuation.usage,
+                provider_request_id=plan_request_id,
+                usage=plan_usage,
                 scenario_id=run.playbook.id,
                 playbook_version=run.playbook.version,
                 coverage=coverage,
@@ -1539,7 +1630,7 @@ class ConsultationPipeline:
                 run,
                 result,
                 message=message,
-                facts=artifacts.evaluation.facts,
+                facts=artifacts.confirmed_facts,
                 rule_matches=[
                     match.model_dump(mode="json")
                     for match in artifacts.evaluation.matches
@@ -1588,11 +1679,9 @@ class ConsultationPipeline:
             ),
             turn_intent=classify_turn_intent(message),
         )
-        draft = build_local_answer(packet)
         draft, usage, request_id = await self._compose_grounded_answer(
             run=run,
             packet=packet,
-            draft=draft,
             is_followup=True,
             provider=provider,
             usage_controls=usage_controls,
@@ -1759,7 +1848,7 @@ class ConsultationPipeline:
         try:
             draft = build_consultation_draft(
                 playbook,
-                evaluation,
+                evaluation.model_copy(update={"facts": dict(facts)}),
                 statutes,
                 jurisdiction_outcome,
                 additional_limitations=escalation_messages,
@@ -1768,20 +1857,6 @@ class ConsultationPipeline:
             raise DataIntegrityError(
                 "draft_integrity_failed",
                 "结构化方案完整性检查失败",
-            ) from exc
-        run.finish(citations=citation_refs)
-
-        run.begin("rendering")
-        try:
-            rendered = self.renderer.render(
-                draft,
-                plan_template=playbook.templates.plan,
-                evidence_template=playbook.templates.evidence,
-            )
-        except (TypeError, ValueError, OSError) as exc:
-            raise DataIntegrityError(
-                "template_render_failed",
-                "固定模板渲染失败",
             ) from exc
         run.finish(citations=citation_refs)
 
@@ -1795,12 +1870,12 @@ class ConsultationPipeline:
         return _PlanArtifacts(
             statutes=tuple(statutes),
             evaluation=evaluation,
+            confirmed_facts=dict(facts),
             draft=draft,
-            rendered=rendered,
             status=status,
         )
 
-    async def _ground_initial_plan(
+    async def _ground_plan(
         self,
         *,
         run: _RunState,
@@ -1809,15 +1884,18 @@ class ConsultationPipeline:
         playbook: Playbook,
         turns: Sequence[TurnRecord],
         message: str,
-        extraction: ExtractionResult,
+        direct_answer: str | None,
+        turn_intent: str | None,
         provider: LLMProvider,
         usage_controls: ProviderUsageControls | None,
         client_identifier: str,
+        base_usage: UsageInfo,
+        base_request_id: str | None,
     ) -> tuple[_PlanArtifacts, UsageInfo, str | None]:
         packet = self._build_grounding_packet(
             message=message,
             coverage=coverage,
-            facts=artifacts.evaluation.facts,
+            facts=artifacts.confirmed_facts,
             turns=turns,
             actions=playbook.actions,
             evidence=playbook.evidence_now,
@@ -1832,27 +1910,64 @@ class ConsultationPipeline:
                 }
             ),
             basis_scope="case_specific",
-            direct_answer=extraction.bounded_answer,
+            direct_answer=direct_answer,
             formal_findings=(
                 artifacts.evaluation.verdict_label,
                 artifacts.evaluation.key_point,
             ),
-            turn_intent=extraction.turn_intent,
+            turn_intent=turn_intent,
             letter=artifacts.draft.plan.communication_guide,
         )
-        grounded = build_local_answer(packet)
+        local = build_local_answer(packet)
         grounded, usage, request_id = await self._compose_grounded_answer(
             run=run,
             packet=packet,
-            draft=grounded,
+            draft=local,
             is_followup=bool(turns),
             provider=provider,
             usage_controls=usage_controls,
             client_identifier=client_identifier,
-            base_usage=extraction.usage,
-            base_request_id=extraction.request_id,
+            base_usage=base_usage,
+            base_request_id=base_request_id,
+        )
+        if grounded is local:
+            # 模型没有成文（降级）：保留规则生成的原方案。本地兜底草稿的
+            # 通用开场白不适合做“处理思路”，也会截短证据和行动清单。
+            locked_draft = artifacts.draft
+        else:
+            locked_draft = self._merge_grounded_plan(artifacts, grounded)
+        run.begin("rendering")
+        try:
+            rendered = self.renderer.render(
+                locked_draft,
+                plan_template=playbook.templates.plan,
+                evidence_template=playbook.templates.evidence,
+            )
+        except (TypeError, ValueError, OSError) as exc:
+            raise DataIntegrityError(
+                "template_render_failed",
+                "固定模板渲染失败",
+            ) from exc
+        run.finish(
+            citations=tuple(
+                citation.ref for citation in locked_draft.plan.citations
+            )
+        )
+        return (
+            replace(
+                artifacts,
+                draft=locked_draft,
+                rendered=rendered,
+            ),
+            usage,
+            request_id,
         )
 
+    def _merge_grounded_plan(
+        self,
+        artifacts: _PlanArtifacts,
+        grounded: GroundedAnswerDraft,
+    ) -> LockedConsultationDraft:
         # communication_text 必须与 guide.message 逐字一致：前端
         # api.js 把两者不等视为契约破坏并拒绝整个响应，因此这里
         # 先算出唯一的正文，再同时写入两个字段。
@@ -1885,33 +2000,7 @@ class ConsultationPipeline:
                 ),
             }
         )
-        locked_draft = artifacts.draft.model_copy(update={"plan": plan})
-        run.begin("rendering")
-        try:
-            rendered = self.renderer.render(
-                locked_draft,
-                plan_template=playbook.templates.plan,
-                evidence_template=playbook.templates.evidence,
-            )
-        except (TypeError, ValueError, OSError) as exc:
-            raise DataIntegrityError(
-                "template_render_failed",
-                "固定模板渲染失败",
-            ) from exc
-        run.finish(
-            citations=tuple(
-                citation.ref for citation in locked_draft.plan.citations
-            )
-        )
-        return (
-            replace(
-                artifacts,
-                draft=locked_draft,
-                rendered=rendered,
-            ),
-            usage,
-            request_id,
-        )
+        return artifacts.draft.model_copy(update={"plan": plan})
 
     def _validate_continuation_whitelists(
         self,
@@ -1938,6 +2027,56 @@ class ConsultationPipeline:
             allowed_citations
         ):
             raise ProviderOutputError("续问结果引用了当前场景以外的法条")
+
+    def _new_case_result(
+        self,
+        *,
+        run: _RunState,
+        message: str,
+        turn_id: str,
+        audit_id: str,
+        continuation: CaseContinuationResult,
+    ) -> PipelineResult:
+        if run.session is None or run.playbook is None:
+            raise RuntimeError("分案提示缺少当前会话或场景")
+        new_case = self._resolve_new_case(run.playbook, continuation)
+        run.finish()
+        run.begin("followup")
+        result = PipelineResult(
+            session_id=run.session.id,
+            turn_id=turn_id,
+            audit_id=audit_id,
+            followup_round=run.session.followup_round,
+            can_ask_more=False,
+            status=_session_pipeline_status(run.session),
+            turn_kind="new_case",
+            questions=(),
+            limitations=(),
+            provider_name=continuation.provider,
+            provider_model=continuation.model,
+            provider_request_id=continuation.request_id,
+            usage=continuation.usage,
+            scenario_id=run.playbook.id,
+            playbook_version=run.playbook.version,
+            coverage=self._formal_coverage(run.playbook),
+            reply=PipelineReply(
+                text=(
+                    "这看起来是另一项纠纷，建议单独建立咨询，"
+                    "避免两件事相互混淆。"
+                ),
+                new_case=new_case,
+            ),
+        )
+        run.finish()
+        return self._persist_success(
+            run,
+            result,
+            message=message,
+            facts=run.session.facts,
+            rule_matches=[],
+            jurisdiction=run.session.jurisdiction,
+            bind_attachments=False,
+        )
 
     def _resolve_new_case(
         self,
@@ -2075,6 +2214,9 @@ class ConsultationPipeline:
             timeout_seconds=self._remaining_provider_timeout(run),
         )
         self._verify_provider_identity(extraction, provider)
+        extraction = extraction.model_copy(update={
+            "facts": filter_asserted_facts(message, extraction.facts),
+        })
         if extraction.turn_intent in {"question", "stated_goal"} and (
             extraction.bounded_answer is None
         ):
@@ -2121,6 +2263,10 @@ class ConsultationPipeline:
             timeout_seconds=self._remaining_provider_timeout(run),
         )
         self._verify_provider_identity(continuation, provider)
+        continuation = continuation.model_copy(update={
+            "facts": filter_asserted_facts(message, continuation.facts),
+            "cleared_slots": filter_asserted_cleared_slots(message, continuation.cleared_slots),
+        })
         if usage_controls is not None:
             continuation = continuation.model_copy(
                 update={
@@ -2137,7 +2283,7 @@ class ConsultationPipeline:
         *,
         run: _RunState,
         packet: GroundingPacket,
-        draft: GroundedAnswerDraft,
+        draft: GroundedAnswerDraft | None = None,
         is_followup: bool,
         provider: LLMProvider,
         usage_controls: ProviderUsageControls | None,
@@ -2145,6 +2291,10 @@ class ConsultationPipeline:
         base_usage: UsageInfo,
         base_request_id: str | None,
     ) -> tuple[GroundedAnswerDraft, UsageInfo, str | None]:
+        # 所有需要成文的路径都从这里进入：先按依据包生成本地草稿作为兜底，
+        # 再交给模型在同一依据包边界内改写。模型失败时返回本地草稿并标记降级。
+        if draft is None:
+            draft = build_local_answer(packet)
         if not should_compose_grounded_answer(
             packet,
             draft,
@@ -2152,6 +2302,10 @@ class ConsultationPipeline:
         ):
             return draft, base_usage, base_request_id
 
+        run.regeneration_snapshot = {
+            "packet": packet.model_dump(mode="json"),
+            "draft": draft.model_dump(mode="json"),
+        }
         run.begin("composition")
         try:
             remaining = self._remaining_provider_timeout(run)
@@ -2252,6 +2406,31 @@ class ConsultationPipeline:
         }
 
     @staticmethod
+    def _topic_turns(
+        turns: Sequence[TurnRecord], topic_id: str,
+    ) -> list[TurnRecord]:
+        relevant = []
+        matched_topic = False
+        for turn in reversed(turns):
+            coverage = turn.response.get("coverage")
+            if isinstance(coverage, Mapping):
+                if coverage.get("mode") == "emergency_guidance":
+                    continue
+                if coverage.get("topic_id") != topic_id:
+                    if not matched_topic:
+                        return []
+                    break
+                matched_topic = True
+            relevant.append(turn)
+        return list(reversed(relevant))
+
+    def _guidance_context_facts(
+        self, turns: Sequence[TurnRecord], topic_id: str,
+    ) -> dict[str, Any]:
+        relevant = self._topic_turns(turns, topic_id)
+        return self._guidance_facts(relevant[-1].facts if relevant else {})
+
+    @staticmethod
     def _conversation_context(
         *,
         turns: Sequence[TurnRecord],
@@ -2319,6 +2498,8 @@ class ConsultationPipeline:
         turn_intent: str | None = None,
         letter: CommunicationGuide | None = None,
     ) -> GroundingPacket:
+        if coverage.mode != "emergency_guidance":
+            turns = self._topic_turns(turns, coverage.topic_id)
         intent = turn_intent or classify_turn_intent(message)
         recent_messages = [
             turn.user_message.strip()
@@ -2523,6 +2704,11 @@ class ConsultationPipeline:
         usage_controls: ProviderUsageControls | None,
         extraction: ExtractionResult,
     ) -> PipelineResult:
+        turns = self._topic_turns(turns, coverage.topic_id)
+        facts = {
+            **self._guidance_context_facts(turns, coverage.topic_id),
+            **self._guidance_facts(extraction.facts),
+        }
         current_stage = derive_unverified_stage(
             turns,
             topic_id=coverage.topic_id,
@@ -2536,7 +2722,7 @@ class ConsultationPipeline:
         )
         base_guidance = self.guidance_builder.build(
             coverage,
-            facts=self._guidance_facts(session.facts),
+            facts=facts,
             message=message,
         )
         if extraction.turn_intent == "completed_action":
@@ -2567,7 +2753,7 @@ class ConsultationPipeline:
         packet = self._build_grounding_packet(
             message=message,
             coverage=coverage,
-            facts=session.facts,
+            facts=facts,
             turns=turns,
             actions=actions,
             evidence=base_guidance.evidence_now,
@@ -2578,11 +2764,9 @@ class ConsultationPipeline:
             next_question=next_question,
             turn_intent=extraction.turn_intent,
         )
-        draft = build_local_answer(packet)
         draft, usage, request_id = await self._compose_grounded_answer(
             run=run,
             packet=packet,
-            draft=draft,
             is_followup=True,
             provider=provider,
             usage_controls=usage_controls,
@@ -2917,6 +3101,7 @@ class ConsultationPipeline:
         usage_controls: ProviderUsageControls | None,
         extraction: ExtractionResult,
     ) -> PipelineResult:
+        turns = self._topic_turns(turns, coverage.topic_id)
         guidance = self.guidance_builder.build(
             coverage,
             facts=facts,
@@ -2949,11 +3134,9 @@ class ConsultationPipeline:
             turn_intent=extraction.turn_intent,
             letter=guidance.communication_guide,
         )
-        draft = build_local_answer(packet)
         draft, usage, request_id = await self._compose_grounded_answer(
             run=run,
             packet=packet,
-            draft=draft,
             is_followup=bool(turns),
             provider=provider,
             usage_controls=usage_controls,
@@ -3150,11 +3333,9 @@ class ConsultationPipeline:
             ),
             turn_intent=extraction.turn_intent,
         )
-        draft = build_local_answer(packet)
         draft, usage, request_id = await self._compose_grounded_answer(
             run=run,
             packet=packet,
-            draft=draft,
             is_followup=bool(turns),
             provider=provider,
             usage_controls=usage_controls,
@@ -3288,6 +3469,8 @@ class ConsultationPipeline:
             raise RuntimeError("持久化前缺少会话")
         if run.provider_degraded:
             consume_quota = False
+            result = replace(result, degraded=True)
+        result = replace(result, case_facts=summarize_case_facts(self.registry, result.scenario_id, facts))
         candidate = project_response(result.public_payload())
         if not allow_duplicate:
             duplicate = find_duplicate(
@@ -3372,6 +3555,7 @@ class ConsultationPipeline:
                     provider_model=result.provider_model,
                     provider_request_id=result.provider_request_id,
                     usage=result.usage,
+                    regeneration_snapshot=run.regeneration_snapshot,
                 ),
                 attachment_binding=attachment_binding,
                 expected_latest_turn_id=(

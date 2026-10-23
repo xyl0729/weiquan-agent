@@ -1,10 +1,16 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Request
+from fastapi.responses import StreamingResponse
 
 from app.agent.errors import RequestInputError
 from app.agent.pipeline import ConsultationPipeline
 from app.api.schemas import ConsultRequest, ConsultResponse
+from app.api.streaming import (
+    ConsultRunner,
+    ProgressCallback,
+    consult_event_stream,
+)
 from app.auth.dependencies import (
     get_auth_service,
     require_write_principal,
@@ -41,6 +47,55 @@ async def consult(
     auth: AuthService = Depends(get_auth_service),
     quota: QuotaService = Depends(get_quota_service),
 ) -> ConsultResponse:
+    runner = _prepare_consult(
+        payload,
+        request,
+        principal=principal,
+        settings=settings,
+        pipeline=pipeline,
+        auth=auth,
+        quota=quota,
+    )
+    return await runner(None)
+
+
+@router.post(
+    "/consult/stream",
+    response_class=StreamingResponse,
+    responses={200: {"content": {"text/event-stream": {}}}},
+)
+async def consult_stream(
+    payload: ConsultRequest,
+    request: Request,
+    principal: Principal = Depends(require_write_principal),
+    settings: Settings = Depends(get_active_settings),
+    pipeline: ConsultationPipeline = Depends(get_consultation_pipeline),
+    auth: AuthService = Depends(get_auth_service),
+    quota: QuotaService = Depends(get_quota_service),
+) -> StreamingResponse:
+    # 前置检查在开始推送之前完成，失败时仍按普通 JSON 错误返回。
+    runner = _prepare_consult(
+        payload,
+        request,
+        principal=principal,
+        settings=settings,
+        pipeline=pipeline,
+        auth=auth,
+        quota=quota,
+    )
+    return consult_event_stream(runner)
+
+
+def _prepare_consult(
+    payload: ConsultRequest,
+    request: Request,
+    *,
+    principal: Principal,
+    settings: Settings,
+    pipeline: ConsultationPipeline,
+    auth: AuthService,
+    quota: QuotaService,
+) -> ConsultRunner:
     require_new_work_capacity(settings)
     if len(payload.message) > settings.max_message_length:
         raise RequestInputError(
@@ -59,26 +114,31 @@ async def consult(
             subject_id=principal.user_id,
             logical_call_id=str(uuid4()),
         )
+    client_identifier = request_client_ip(request)
 
-    result = await pipeline.consult(
-        message=payload.message,
-        session_id=(
-            str(payload.session_id)
-            if payload.session_id is not None
-            else None
-        ),
-        jurisdiction=payload.jurisdiction,
-        client_identifier=request_client_ip(request),
-        attachment_ids=[
-            str(attachment_id)
-            for attachment_id in payload.attachment_ids
-        ],
-        owner_id=principal.user_id,
-        quota_call=quota_call,
-    )
-    public_payload = result.public_payload()
-    if not isinstance(principal, LocalPrincipal):
-        public_payload["quota"] = quota.registered_status(
-            principal.user_id
-        ).model_dump(mode="json")
-    return ConsultResponse.model_validate(public_payload)
+    async def run(progress: ProgressCallback | None) -> ConsultResponse:
+        result = await pipeline.consult(
+            message=payload.message,
+            session_id=(
+                str(payload.session_id)
+                if payload.session_id is not None
+                else None
+            ),
+            jurisdiction=payload.jurisdiction,
+            client_identifier=client_identifier,
+            attachment_ids=[
+                str(attachment_id)
+                for attachment_id in payload.attachment_ids
+            ],
+            owner_id=principal.user_id,
+            quota_call=quota_call,
+            progress=progress,
+        )
+        public_payload = result.public_payload()
+        if not isinstance(principal, LocalPrincipal):
+            public_payload["quota"] = quota.registered_status(
+                principal.user_id
+            ).model_dump(mode="json")
+        return ConsultResponse.model_validate(public_payload)
+
+    return run

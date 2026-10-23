@@ -4,10 +4,12 @@ import re
 from collections import deque
 from collections.abc import Iterable, Mapping
 from datetime import date
+from decimal import Decimal
 from typing import Any
 from uuid import uuid4
 
 from app.agent.errors import ProviderError
+from app.agent.fact_assertions import asserted_numbers, asserted_text, filter_asserted_facts
 from app.agent.models import (
     CaseContinuationContext,
     CaseContinuationResult,
@@ -21,180 +23,16 @@ from app.agent.grounding import (
     build_local_answer,
 )
 from app.agent.progression import classify_turn_intent, is_direct_question
-from app.agent.routing import GENERIC_FACT_NAMES, SafetySignalGate
+from app.agent.routing import (
+    FORMAL_TOPIC_IDS,
+    GENERIC_FACT_NAMES,
+    UNVERIFIED_TOPIC_IDS,
+    SafetySignalGate,
+    topic_signal_score,
+)
 from app.attachments.models import AttachmentEvidenceContext
 from app.providers.base import scenario_definition
 
-
-_SCENARIO_KEYWORDS: dict[str, tuple[str, ...]] = {
-    "deposit_deduction": ("押金", "房东", "退租", "退房", "租房"),
-    "prepaid_card": ("预付卡", "健身房", "储值", "余额", "商家停业"),
-    "overtime_pay": ("加班", "工资", "劳动仲裁", "用人单位", "公司"),
-    "return_refused": (
-        "网购",
-        "退款",
-        "退货",
-        "七天无理由",
-        "换货",
-        "质量问题",
-        "与描述不符",
-        "发错货",
-        "错发",
-        "补发",
-        "重新发货",
-    ),
-    "counterfeit_goods": ("假货", "以假充真", "三倍赔偿", "掺假"),
-    "training_refund": ("培训", "网课", "课程", "退学费"),
-    "auto_renewal": ("自动续费", "连续包月", "自动扣款", "默认勾选"),
-    "renovation_default": ("装修", "施工", "返工", "工程延期"),
-    "small_claim_procedure": ("小额诉讼", "一审终审", "审结", "程序异议"),
-}
-
-_UNVERIFIED_TOPIC_KEYWORDS: dict[str, tuple[str, ...]] = {
-    "education_minor_safety": (
-        "老师打骂",
-        "老师殴打",
-        "校园欺凌",
-        "同学欺凌",
-        "同学霸凌",
-        "学校不处理",
-        "学校不管",
-        "在校受伤",
-        "未成年人",
-    ),
-    "medical_service_dispute": (
-        "医院",
-        "医生",
-        "病历",
-        "医疗收费",
-        "诊疗",
-        "手术",
-    ),
-    "traffic_accident": (
-        "交通事故",
-        "撞车",
-        "追尾",
-        "肇事逃逸",
-        "保险理赔",
-    ),
-    "personal_injury": (
-        "商场摔伤",
-        "场所受伤",
-        "被狗咬",
-        "动物致害",
-        "人身损害",
-    ),
-    "labor_termination": (
-        "辞退",
-        "解雇",
-        "解除通知",
-        "逼迫离职",
-        "没签劳动合同",
-        "试用期解除",
-    ),
-    "wage_social_insurance": (
-        "拖欠工资",
-        "欠薪",
-        "少发工资",
-        "没有缴社保",
-        "没交社保",
-        "未缴社保",
-        "公积金",
-    ),
-    "workplace_harassment": (
-        "职场骚扰",
-        "性骚扰",
-        "职场欺凌",
-        "持续打压",
-        "报复性管理",
-    ),
-    "debt_collection": (
-        "借钱不还",
-        "欠条",
-        "借条",
-        "民间借贷",
-        "暴力催收",
-        "骚扰催收",
-    ),
-    "payment_fraud": (
-        "冒充客服",
-        "骗我转账",
-        "转账被骗",
-        "网络诈骗",
-        "账户被盗",
-        "刷单被骗",
-    ),
-    "general_rental": (
-        "提前退租",
-        "一直不维修",
-        "房东不维修",
-        "涨租",
-        "驱赶",
-        "转租",
-        "租房合同",
-    ),
-    "property_neighbor": (
-        "物业不处理",
-        "物业不维修",
-        "楼上漏水",
-        "邻居噪音",
-        "停车纠纷",
-        "公共区域",
-    ),
-    "privacy_reputation": (
-        "公开我的个人信息",
-        "个人信息泄露",
-        "隐私泄露",
-        "偷拍",
-        "造谣",
-        "人肉",
-        "网络骚扰",
-    ),
-    "family_support_property": (
-        "抚养费",
-        "探望孩子",
-        "夫妻财产",
-        "婚姻财产",
-        "家庭财产",
-        "赡养",
-    ),
-    "service_contract": (
-        "会员服务",
-        "服务没有履行",
-        "服务未履行",
-        "服务合同",
-        "中介服务",
-        "平台规则",
-    ),
-    "logistics_travel_food": (
-        "快递损坏",
-        "快递丢失",
-        "旅游合同",
-        "旅行社",
-        "食品安全",
-        "食物中毒",
-        "外卖异物",
-        "食品异物",
-        "吃出异物",
-        "外卖",
-        "虫子",
-    ),
-    "game_account_dispute": (
-        "游戏账号",
-        "游戏账户",
-        "借号",
-        "共享账号",
-        "开挂",
-        "游戏封号",
-        "游戏封禁",
-        "游戏充值",
-    ),
-}
-
-_TOPIC_KEYWORDS = {
-    **_SCENARIO_KEYWORDS,
-    **_UNVERIFIED_TOPIC_KEYWORDS,
-}
 
 _DATE_PATTERN = re.compile(
     r"(?P<year>20\d{2})[-年/.](?P<month>\d{1,2})[-月/.](?P<day>\d{1,2})日?"
@@ -266,9 +104,10 @@ class FakeProvider:
             facts = self._extract_known_facts(
                 candidate_topic_id,
                 message,
+                existing=context.get("existing_facts", {}),
             )
         else:
-            facts = _extract_generic_facts(message)
+            facts = _extract_generic_facts(asserted_text(message))
         allowed_slots = {
             str(name)
             for name in definition.get("allowed_slot_names", [])
@@ -371,10 +210,18 @@ class FakeProvider:
             )
         else:
             answer = "先保存对方不配合的记录，并继续按现有方案推进。"
+        facts = self._extract_known_facts(
+            context.current_scenario.id,
+            message,
+            existing=context.existing_facts,
+        )
+        facts.pop("issue_type", None)
+        if any(context.existing_facts.get(name) != value for name, value in facts.items()):
+            answer = "已根据你本轮明确补充或更正的事实重新核对。"
         return CaseContinuationResult(
             route="same_case",
             scenario_id=context.current_scenario.id,
-            facts={},
+            facts=facts,
             cleared_slots=[],
             answer=answer,
             action_refs=action_refs,
@@ -431,18 +278,14 @@ class FakeProvider:
             scenario.id for scenario in context.registered_scenarios
         }
         best_id: str | None = None
-        best_score = 0
-        for scenario_id, keywords in _SCENARIO_KEYWORDS.items():
+        best_score = topic_signal_score(current_id, message)
+        for scenario_id in FORMAL_TOPIC_IDS:
             if (
                 scenario_id == current_id
                 or scenario_id not in registered_ids
             ):
                 continue
-            score = sum(
-                len(keyword)
-                for keyword in keywords
-                if keyword in message
-            )
+            score = topic_signal_score(scenario_id, message)
             if score > best_score:
                 best_id = scenario_id
                 best_score = score
@@ -451,8 +294,6 @@ class FakeProvider:
     @staticmethod
     def _classify(message: str, context: dict[str, object]) -> str:
         current = context.get("current_scenario_id")
-        if isinstance(current, str) and current:
-            return current
 
         candidate_contract = "allowed_topic_ids" in context
         allowed_key = (
@@ -467,22 +308,19 @@ class FakeProvider:
         }
         best_id = "unknown" if candidate_contract else "unsupported"
         best_score = 0
-        keywords_by_topic = (
-            _TOPIC_KEYWORDS
-            if candidate_contract
-            else _SCENARIO_KEYWORDS
+        topic_ids = (
+            (*FORMAL_TOPIC_IDS, *UNVERIFIED_TOPIC_IDS)
+            if candidate_contract else FORMAL_TOPIC_IDS
         )
-        for topic_id, keywords in keywords_by_topic.items():
+        for topic_id in topic_ids:
             if allowed and topic_id not in allowed:
                 continue
-            score = sum(
-                len(keyword)
-                for keyword in keywords
-                if keyword in message
-            )
+            score = topic_signal_score(topic_id, message)
             if score > best_score:
                 best_id = topic_id
                 best_score = score
+        if best_score == 0 and isinstance(current, str) and current:
+            return current
         if best_score == 0 and candidate_contract:
             previous = context.get("previous_topic_id")
             if (
@@ -497,79 +335,72 @@ class FakeProvider:
     def _extract_known_facts(
         scenario_id: str,
         message: str,
+        *,
+        existing: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         facts: dict[str, Any] = {}
+        original_message = message
+        message = asserted_text(message)
         amounts = [float(value) for value in _MONEY_PATTERN.findall(message)]
         parsed_date = _parse_date(message)
 
         if scenario_id == "deposit_deduction":
-            if amounts:
-                facts["deposit_amount"] = amounts[0]
-            if len(amounts) > 1:
-                facts["withheld_amount"] = amounts[1]
-            elif amounts and any(word in message for word in ("扣", "不退")):
-                facts["withheld_amount"] = amounts[0]
+            facts.update(_deposit_amounts(message, existing or {}))
             if parsed_date is not None:
                 facts["lease_end_date"] = parsed_date.isoformat()
             facts.update(_deposit_reason(message))
-            facts["has_checkout_photos"] = _positive(
-                message,
-                ("退房照片", "交房照片", "拍了照片"),
-            )
-            facts["landlord_has_receipt"] = _positive(
-                message,
-                ("发票", "收据", "维修单"),
-            )
+            for name, phrases in (
+                ("has_checkout_photos", ("退房照片", "交房照片", "拍了照片")),
+                ("landlord_has_receipt", ("发票", "收据", "维修单")),
+                ("has_written_notice", ("书面通知", "扣款通知", "短信通知", "微信通知")),
+            ):
+                present = _positive(message, phrases)
+                if present is not None:
+                    facts[name] = present
             contract_term = _contract_deduction_term(message)
             if contract_term is not None:
                 facts["contract_has_deduction_term"] = contract_term
-            facts["has_written_notice"] = _positive(
-                message,
-                ("书面通知", "扣款通知", "短信通知", "微信通知"),
-            )
-            if len(amounts) > 2:
-                facts["repair_cost"] = amounts[2]
         elif scenario_id == "overtime_pay":
-            facts["issue_type"] = _overtime_issue(message)
+            facts["issue_type"] = _overtime_issue(original_message)
             if parsed_date is not None:
                 facts["dispute_date"] = parsed_date.isoformat()
             if amounts:
                 facts["claimed_amount"] = amounts[0]
         elif scenario_id == "return_refused":
-            facts["issue_type"] = _return_issue(message)
+            facts["issue_type"] = _return_issue(original_message)
             if parsed_date is not None:
                 facts["purchase_date"] = parsed_date.isoformat()
             if amounts:
                 facts["purchase_amount"] = amounts[0]
         elif scenario_id == "prepaid_card":
-            facts["issue_type"] = _prepaid_issue(message)
+            facts["issue_type"] = _prepaid_issue(original_message)
             if amounts:
                 facts["remaining_amount"] = amounts[-1]
         elif scenario_id == "counterfeit_goods":
-            facts["issue_type"] = _counterfeit_issue(message)
+            facts["issue_type"] = _counterfeit_issue(original_message)
             if amounts:
                 facts["purchase_amount"] = amounts[0]
         elif scenario_id == "training_refund":
-            facts["issue_type"] = _training_issue(message)
+            facts["issue_type"] = _training_issue(original_message)
             if amounts:
                 facts["remaining_amount"] = amounts[-1]
         elif scenario_id == "auto_renewal":
-            facts["issue_type"] = _renewal_issue(message)
+            facts["issue_type"] = _renewal_issue(original_message)
             if parsed_date is not None:
                 facts["charge_date"] = parsed_date.isoformat()
             if amounts:
                 facts["charge_amount"] = amounts[0]
         elif scenario_id == "renovation_default":
-            facts["issue_type"] = _renovation_issue(message)
+            facts["issue_type"] = _renovation_issue(original_message)
             if amounts:
                 facts["contract_amount"] = amounts[0]
         elif scenario_id == "small_claim_procedure":
-            facts["issue_type"] = _procedure_issue(message)
+            facts["issue_type"] = _procedure_issue(original_message)
             if parsed_date is not None:
                 facts["filing_date"] = parsed_date.isoformat()
             if amounts:
                 facts["claim_amount"] = amounts[0]
-        return facts
+        return filter_asserted_facts(original_message, facts)
 
 
 def _extract_generic_facts(message: str) -> dict[str, Any]:
@@ -681,8 +512,63 @@ def _parse_date(message: str) -> date | None:
         return None
 
 
-def _positive(message: str, phrases: tuple[str, ...]) -> bool:
-    return any(phrase in message for phrase in phrases)
+def _positive(message: str, phrases: tuple[str, ...]) -> bool | None:
+    found = None
+    for phrase in phrases:
+        for match in re.finditer(re.escape(phrase), message):
+            prefix = message[max(0, match.start() - 12):match.start()]
+            negative = re.search(r"(?:没有|没|未|无|不)(?:提供|出示|拿出|拍摄|拍|保留|收到|任何|有效|维修)*$", prefix)
+            if not negative:
+                return True
+            found = False
+    return found
+
+
+def _deposit_amounts(message: str, existing: Mapping[str, Any]) -> dict[str, float]:
+    facts = {}
+    labels = re.compile(r"押金(?:总额|金额)?|保证金|总额|扣款|扣减|扣除|不退|未退|拒绝返还|扣|维修费|修理费|维修报价")
+    previous_name = None
+    for clause in re.split(r"[；;，,。\n]", message):
+        correction_name = previous_name
+        previous_name = None
+        previous_end = 0
+        for match in _MONEY_PATTERN.finditer(clause):
+            prefix = clause[previous_end:match.start()]
+            previous_end = match.end()
+            candidates = list(labels.finditer(prefix))
+            deposit_is_withheld = False
+            if candidates:
+                label = candidates[-1]
+                text = label.group()
+                before_label = prefix[max(0, label.start() - 8):label.start()]
+                deposit_is_withheld = text.startswith("押金") and bool(re.search(
+                    r"(?:扣|不退)(?:了|着|除|减|全部|所有的)?$", before_label,
+                ))
+                if text in {"维修费", "修理费", "维修报价"}:
+                    name = "repair_cost"
+                elif deposit_is_withheld or text in {"扣款", "扣减", "扣除", "不退", "未退", "拒绝返还", "扣"}:
+                    name = "withheld_amount"
+                else:
+                    name = "deposit_amount"
+            elif re.fullmatch(r"\s*(?:是|共|总共|一共|实际(?:是|为)?|更正为|应该是|正确的是)?\s*", prefix) and not clause[match.end():].strip():
+                name = correction_name if prefix.strip() else None
+                if name is None:
+                    name = next((name for name in ("deposit_amount", "withheld_amount") if name not in existing and name not in facts), None)
+            else:
+                continue
+            previous_name = name
+            correction_name = name
+            if name is None or Decimal(match.group(1)) not in asserted_numbers(prefix + match.group()):
+                continue
+            amount = float(match.group(1))
+            facts[name] = amount
+            if (
+                name == "withheld_amount"
+                and "deposit_amount" not in existing
+                and (deposit_is_withheld or clause[match.end():].startswith("押金"))
+            ):
+                facts.setdefault("deposit_amount", amount)
+    return facts
 
 
 def _deposit_reason(message: str) -> dict[str, object]:
@@ -710,6 +596,9 @@ def _contract_deduction_term(message: str) -> bool | None:
         "没有约定",
         "未约定",
         "没约定",
+        "不得扣",
+        "不可扣",
+        "禁止扣",
     )
     if any(phrase in message for phrase in negative_phrases):
         return False

@@ -3,7 +3,9 @@ from __future__ import annotations
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Request, Response
+from fastapi.responses import StreamingResponse
 
+from app.agent.errors import RequestInputError
 from app.agent.pipeline import ConsultationPipeline
 from app.api.schemas import (
     ConsultResponse,
@@ -11,6 +13,11 @@ from app.api.schemas import (
     TrialQuotaResponse,
     TrialStartRequest,
     TrialStartResponse,
+)
+from app.api.streaming import (
+    ConsultRunner,
+    ProgressCallback,
+    consult_event_stream,
 )
 from app.auth.dependencies import require_same_origin
 from app.config import Settings
@@ -94,6 +101,59 @@ async def trial_consult(
         get_trial_conversation_store
     ),
 ) -> ConsultResponse:
+    runner = _prepare_trial_consult(
+        payload,
+        request,
+        settings=settings,
+        manager=manager,
+        quota=quota,
+        pipeline=pipeline,
+        conversations=conversations,
+    )
+    return await runner(None)
+
+
+@router.post(
+    "/consult/stream",
+    response_class=StreamingResponse,
+    responses={200: {"content": {"text/event-stream": {}}}},
+)
+async def trial_consult_stream(
+    payload: TrialConsultRequest,
+    request: Request,
+    settings: Settings = Depends(get_active_settings),
+    manager: TrialIdentityManager = Depends(
+        get_trial_identity_manager
+    ),
+    quota: QuotaService = Depends(get_quota_service),
+    pipeline: ConsultationPipeline = Depends(get_consultation_pipeline),
+    conversations: InMemoryTrialConversationStore = Depends(
+        get_trial_conversation_store
+    ),
+) -> StreamingResponse:
+    # 前置检查在开始推送之前完成，失败时仍按普通 JSON 错误返回。
+    runner = _prepare_trial_consult(
+        payload,
+        request,
+        settings=settings,
+        manager=manager,
+        quota=quota,
+        pipeline=pipeline,
+        conversations=conversations,
+    )
+    return consult_event_stream(runner)
+
+
+def _prepare_trial_consult(
+    payload: TrialConsultRequest,
+    request: Request,
+    *,
+    settings: Settings,
+    manager: TrialIdentityManager,
+    quota: QuotaService,
+    pipeline: ConsultationPipeline,
+    conversations: InMemoryTrialConversationStore,
+) -> ConsultRunner:
     require_new_work_capacity(settings)
     identity = manager.authenticate(
         request.cookies.get(settings.trial_cookie_name)
@@ -104,8 +164,6 @@ async def trial_consult(
     if len(payload.message) > settings.trial_max_message_length:
         # The public schema enforces the fixed 3,000-character ceiling;
         # this preserves a stricter configured ceiling if one is used.
-        from app.agent.errors import RequestInputError
-
         raise RequestInputError(
             "message 长度不能超过 "
             f"{settings.trial_max_message_length}"
@@ -118,22 +176,28 @@ async def trial_consult(
         subject_id=identity.id,
         logical_call_id=str(uuid4()),
     )
-    result = await pipeline.consult(
-        message=payload.message,
-        session_id=(
-            str(payload.session_id)
-            if payload.session_id is not None
-            else None
-        ),
-        jurisdiction=payload.jurisdiction,
-        client_identifier=request_client_ip(request),
-        owner_id=identity.id,
-        persist=False,
-        transient_store=conversations,
-        quota_call=quota_call,
-    )
-    public_payload = result.public_payload()
-    public_payload["quota"] = quota.trial_status(
-        identity.id
-    ).model_dump(mode="json")
-    return ConsultResponse.model_validate(public_payload)
+    client_identifier = request_client_ip(request)
+
+    async def run(progress: ProgressCallback | None) -> ConsultResponse:
+        result = await pipeline.consult(
+            message=payload.message,
+            session_id=(
+                str(payload.session_id)
+                if payload.session_id is not None
+                else None
+            ),
+            jurisdiction=payload.jurisdiction,
+            client_identifier=client_identifier,
+            owner_id=identity.id,
+            persist=False,
+            transient_store=conversations,
+            quota_call=quota_call,
+            progress=progress,
+        )
+        public_payload = result.public_payload()
+        public_payload["quota"] = quota.trial_status(
+            identity.id
+        ).model_dump(mode="json")
+        return ConsultResponse.model_validate(public_payload)
+
+    return run

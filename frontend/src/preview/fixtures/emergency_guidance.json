@@ -1,0 +1,81 @@
+{
+  "user_message": "房东带人上门拿刀威胁我，现在就在门口",
+  "response": {
+    "session_id": "f366e474-0ae3-4aab-b06e-f0f14874f114",
+    "turn_id": "29862e53-4524-499e-9b74-eddee0e6481b",
+    "audit_id": "ef0e4775-4c2c-48a1-a29c-e8208ae35d14",
+    "followup_round": 0,
+    "can_ask_more": false,
+    "status": "escalate",
+    "turn_kind": "emergency_guidance",
+    "coverage": {
+      "mode": "emergency_guidance",
+      "topic_id": "unknown",
+      "topic_label": "你描述的这件事",
+      "confidence": null,
+      "playbook_id": null,
+      "notice": "你描述的情况需要先处理安全、就医、止损或证据保护，本结果不作正式法律判断。",
+      "risk_flags": [
+        "immediate_danger"
+      ]
+    },
+    "guidance": {
+      "direct_answer": null,
+      "evidence_now": [
+        "在不增加风险的情况下保存原始消息、交易、照片或事件记录",
+        "保存租赁合同、支付记录、交接材料和房屋现状影像"
+      ],
+      "actions": [
+        "立即离开危险现场，前往有其他人在场的安全地点并寻求现实帮助",
+        "联系身边可信任的人或能够提供现场保护、医疗、止损的机构",
+        "安全稳定后，记录已经采取的措施、受理时间和后续联系人"
+      ],
+      "communication_guide": {
+        "recipient": "出租人、房屋管理人或租赁服务机构负责人",
+        "channels": [
+          "租赁平台消息或电子邮件",
+          "书面通知并保留送达记录"
+        ],
+        "when_to_send": "先确保人身安全并完成必要的紧急处置后立即发送",
+        "objective": "请确认收到，并告知当前可以立即采取的保护或处置安排",
+        "message": "您好，我需要报告一项紧急情况。我正在整理事件经过和现有材料。我的当前请求是：请确认收到，并告知当前可以立即采取的保护或处置安排。",
+        "after_sending": [
+          "保存发送页面、邮件回执、工单编号或签收凭证",
+          "记录每次回复的时间、人员和具体处理内容"
+        ],
+        "escalation": [
+          "影响基本居住安全或长期不处理时，向主管机构咨询"
+        ],
+        "required_before_send": []
+      },
+      "limitations": [
+        "不要为了取证继续置身危险，也不要单独与可能造成伤害的人对峙。",
+        "本结果只给出安全优先的通用步骤，不替代现场救助、医疗判断或专业核验。"
+      ],
+      "next_question": null
+    },
+    "verdict": null,
+    "plan": null,
+    "reply": null,
+    "questions": [],
+    "limitations": [
+      "不要为了取证继续置身危险，也不要单独与可能造成伤害的人对峙。",
+      "本结果只给出安全优先的通用步骤，不替代现场救助、医疗判断或专业核验。"
+    ],
+    "citations": [],
+    "attachments": [],
+    "degraded": false,
+    "usage": {
+      "provider": "fake",
+      "model": "fake-deterministic-v1",
+      "request_id": "fake-4f98b92c-2960-4c19-98c2-222aafc8c9ea",
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "total_tokens": 0,
+      "estimated_cost_usd": null
+    },
+    "quota": {
+      "remaining_total": 3
+    }
+  }
+}

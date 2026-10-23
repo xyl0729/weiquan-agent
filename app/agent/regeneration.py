@@ -1,0 +1,145 @@
+"""Same-turn composition retry. Private state never enters public turn projections."""
+from __future__ import annotations
+
+import asyncio
+from copy import deepcopy
+from typing import Any
+
+from app.agent.errors import ConsultationConflictError, RateLimitError
+
+PRIVATE_KEY = "_regeneration"
+# More than the maximum 90s provider budget; crash recovery must remain bounded.
+CLAIM_TTL_SECONDS = 180
+
+
+class RegenerationConflict(ConsultationConflictError):
+    pass
+
+
+class RegenerationLimited(RateLimitError):
+    pass
+
+
+def public_response(value: dict[str, Any]) -> dict[str, Any]:
+    return deepcopy({k: v for k, v in value.items() if k != PRIVATE_KEY})
+
+
+def stored_response(response, snapshot):
+    value = public_response(response)
+    if snapshot is not None and value.get("degraded") is True:
+        value[PRIVATE_KEY] = deepcopy(snapshot) | {"version": 1, "attempts": []}
+    return value
+
+
+def claim_state(value, *, token, now):
+    state = value.get(PRIVATE_KEY)
+    if (value.get("degraded") is not True or not any(value.get(k) for k in ("reply", "guidance", "plan"))
+            or not isinstance(state, dict) or state.get("version") != 1
+            or "packet" not in state or "draft" not in state):
+        raise RegenerationConflict("This turn has no eligible frozen composition snapshot")
+    attempts = state.get("attempts", [])
+    if any(item["status"] == "started" and now - item["at"] < CLAIM_TTL_SECONDS
+           for item in attempts):
+        raise RegenerationConflict("本轮重新生成仍在处理中，请稍后查看结果。")
+    if len(attempts) >= 2 or (attempts and now - attempts[-1]["at"] < 30):
+        raise RegenerationLimited("Retry limit reached; wait before retrying")
+    result = deepcopy(value)
+    for attempt in result[PRIVATE_KEY]["attempts"]:
+        if attempt["status"] == "started":
+            attempt.update(status="abandoned", error="regeneration_interrupted")
+    result[PRIVATE_KEY]["attempts"].append({"claim_id": token, "at": now, "status": "started"})
+    return result
+
+
+def finish_state(value, *, token, replacement, usage, error):
+    result = deepcopy(value)
+    state = result.get(PRIVATE_KEY) or {}
+    attempts = state.get("attempts", [])
+    if not attempts or attempts[-1]["claim_id"] != token or attempts[-1]["status"] != "started":
+        raise RegenerationConflict("Regeneration token no longer owns this turn")
+    attempts[-1].update(status="ok" if replacement is not None else "degraded", usage=deepcopy(usage), error=error)
+    if replacement is not None:
+        # Only composition text and its provenance can change. All legal fields stay frozen.
+        old = immutable_response(public_response(value))
+        if old != immutable_response(replacement):
+            raise RegenerationConflict("Regeneration attempted to change immutable turn fields")
+        result = deepcopy(replacement)
+        result[PRIVATE_KEY] = state
+    return result
+
+
+def immutable_response(value):
+    result = deepcopy(value)
+    result.pop("degraded", None)
+    result.pop("usage", None)
+    for field, key in (("reply", "text"), ("guidance", "direct_answer"), ("plan", "summary")):
+        if result.get(field):
+            result[field].pop(key, None)
+    return result
+
+
+class RegenerationService:
+    def __init__(self, pipeline):
+        self.pipeline = pipeline
+
+    async def regenerate(self, session_id, turn_id, *, owner_id, client_identifier):
+        from uuid import uuid4
+        from app.agent.errors import SafeApplicationError, ProviderOutputError
+        from app.agent.grounding import GroundingPacket, GroundedAnswerDraft, merge_grounded_answer
+        from app.api.schemas import ConsultResponse
+
+        pipeline = self.pipeline
+        provider = pipeline.regeneration_provider()
+        controls = pipeline.regeneration_usage_controls(provider)
+        token = str(uuid4())
+        claimed = pipeline.store.claim_regeneration(session_id, turn_id, owner_id=owner_id, token=token)
+        original = public_response(claimed)
+        replacement, error, usage = None, None, {}
+        try:
+            snapshot = claimed[PRIVATE_KEY]
+            packet = GroundingPacket.model_validate(snapshot["packet"])
+            draft = GroundedAnswerDraft.model_validate(snapshot["draft"])
+            ConsultResponse.model_validate(original)
+            if controls is not None:
+                controls.before_call(client_identifier)
+            async with asyncio.timeout(pipeline.settings.llm_total_timeout_seconds):
+                composition = await provider.compose_grounded_answer(
+                    packet, timeout_seconds=pipeline.settings.llm_total_timeout_seconds
+                )
+            # Account actual returned usage even when identity/grounding validation fails.
+            usage = composition.usage.model_dump(mode="json")
+            if controls is not None:
+                usage = controls.after_call(client_identifier, composition.usage).model_dump(mode="json")
+            usage = usage | {"provider": provider.name, "model": provider.model,
+                             "request_id": composition.request_id}
+            if composition.provider != provider.name or composition.model != provider.model:
+                raise ProviderOutputError()
+            merged = merge_grounded_answer(packet, draft, composition)
+            replacement = deepcopy(original)
+            # The validated direct reply is already bounded to 1200 characters.
+            # Never cut a legal qualification to make room for optional explanation.
+            text = merged.direct_reply
+            if replacement.get("plan"):
+                text = "\n\n".join([text, *merged.legal_explanation])
+            if replacement.get("reply"):
+                replacement["reply"]["text"] = text
+            elif replacement.get("guidance"):
+                replacement["guidance"]["direct_answer"] = text
+            elif replacement.get("plan"):
+                replacement["plan"]["summary"] = text
+            replacement["degraded"] = False
+            replacement["usage"] = usage
+            ConsultResponse.model_validate(replacement)
+        except TimeoutError:
+            error = "provider_timeout"
+            replacement = None
+        except (SafeApplicationError, ValueError) as exc:
+            error = exc.code if isinstance(exc, SafeApplicationError) else "provider_invalid_output"
+            replacement = None
+        except BaseException:
+            # Cancellation/bugs release the claim, but never manufacture a successful answer.
+            pipeline.store.finish_regeneration(session_id, turn_id, owner_id=owner_id, token=token,
+                expected=original, replacement=None, usage=usage, error="regeneration_interrupted")
+            raise
+        return pipeline.store.finish_regeneration(session_id, turn_id, owner_id=owner_id, token=token,
+            expected=original, replacement=replacement, usage=usage, error=error)

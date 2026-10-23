@@ -1,0 +1,36 @@
+import type { ConsultResponse, SessionDetail, SessionSummary } from './types';
+import type { RuntimeConfig, CaptchaConfig, PrivacyPolicy, Account, TrialStart, AttachmentReview } from './account-types';
+export class ApiError extends Error {
+  code: string; status: number; retryable: boolean; userMessage: string;
+  constructor(options: { code: string; message: string; userMessage: string; status?: number; retryable?: boolean });
+}
+export function getHealth(): Promise<unknown>;
+export function getRuntimeConfig(): Promise<RuntimeConfig>;
+export function getCaptchaConfig(): Promise<CaptchaConfig>;
+export function getPrivacyPolicy(): Promise<PrivacyPolicy>;
+export function acceptPrivacy(version: string): Promise<PrivacyPolicy>;
+export function getCurrentAccount(): Promise<Account>;
+export function loginAccount(input: { email: string; password: string }): Promise<Account>;
+export function registerAccount(input: { email: string; password: string; captchaToken?: string | null; privacyVersion: string; privacyAccepted: boolean }): Promise<{status: 'accepted'}>;
+export function resendVerification(email: string): Promise<{status: 'accepted'}>;
+export function verifyEmail(input: {email: string; code: string}): Promise<Account>;
+export function refreshCsrfToken(): Promise<string>;
+export function clearCsrfToken(): void;
+export function logoutAccount(): Promise<void>;
+export function requestPasswordReset(email: string): Promise<{status: 'accepted'}>;
+export function resetPassword(input: {token: string; newPassword: string}): Promise<void>;
+export function startTrial(input?: {captchaToken?: string | null; privacyVersion?: string; privacyAccepted?: boolean}): Promise<TrialStart>;
+export function listSessions(): Promise<{sessions: SessionSummary[]}>;
+export function getSession(id: string): Promise<SessionDetail>;
+export function deleteSession(id: string): Promise<void>;
+export function uploadAttachment(file: File): Promise<AttachmentReview>;
+export function getAttachment(id: string): Promise<AttachmentReview>;
+export function confirmAttachment(id: string, confirmedText: string): Promise<AttachmentReview>;
+export function deleteAttachment(id: string): Promise<void>;
+export function consult(input: {message: string; sessionId?: string | null; attachmentIds?: string[]}): Promise<ConsultResponse>;
+export function trialConsult(input: {message: string; sessionId?: string | null; jurisdiction?: string | null}): Promise<ConsultResponse>;
+export function safeFetch(path: string, options: RequestInit): Promise<Response>;
+export function responseError(response: Response): Promise<ApiError>;
+export function validateConsultResponse(value: unknown): ConsultResponse;
+
+export function regenerateTurn(sessionId: string, turnId: string): Promise<ConsultResponse>;

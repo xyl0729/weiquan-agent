@@ -242,10 +242,11 @@ def test_continuation_and_composition_record_both_provider_calls(
 
     clock = Clock()
     controls_store = make_store(tmp_path, clock)
+    # 两轮共四次模型调用，第三轮再调用时触发限流。
     controls = make_controls(
         controls_store,
         clock,
-        rate_limit=3,
+        rate_limit=4,
     )
     provider = DeepSeekLikeFake(
         continuation_responses=[
@@ -293,10 +294,12 @@ def test_continuation_and_composition_record_both_provider_calls(
     assert second.turn_kind == "followup_answer"
     assert provider.extraction_calls == 1
     assert provider.continuation_calls == 1
+    # 首轮完整方案和追问答复都由模型成文：抽取 + 成文 + 续接 + 成文。
+    assert provider.composition_calls == 2
     assert rate is not None
-    assert rate.request_count == 3
+    assert rate.request_count == 4
     assert usage is not None
-    assert usage.request_count == 3
+    assert usage.request_count == 4
     assert usage.total_tokens == 12
 
     with pytest.raises(RateLimitError):

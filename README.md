@@ -2,6 +2,8 @@
 
 把日常纠纷整理为证据固定清单、时效提示和逐步行动方案。
 
+> 当前工作分支为 Vue v2，尚未发布到服务器。2026-10-13本地接续验收：pytest1387通过、前端152通过，类型检查与构建通过，真实DeepSeek三个合成案例通过；范围及证据见 [当前验收记录](docs/v2-acceptance-2026-10-13.md)。本地预览为local+fake，在线体验链接不代表本分支已上线。部署由用户交给其他模型，见 [部署交接](docs/v2-deployment-handoff.md)。
+
 <p>
   <a href="https://github.com/xyl0729/weiquan-agent/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/xyl0729/weiquan-agent/actions/workflows/ci.yml/badge.svg"></a>
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/github/license/xyl0729/weiquan-agent?label=License"></a>
@@ -30,17 +32,17 @@
 | 模块 | 已实现能力 | 关键边界 |
 |---|---|---|
 | 咨询与追问 | 同一案件连续追问，每轮携带已确认事实和对话上下文 | 事实不足时追问或升级，不自行补写 |
-| 法律依据 | 90 条人工核验法条，附条号、生效日期与全国人大原文链接 | 模型不能生成或覆盖法条 |
+| 法律依据 | 97 条人工核验法条，附条号、生效日期与全国人大原文链接 | 模型不能生成或覆盖法条 |
 | 确定性决策 | 本地规则产出 `verdict`、辖区与时效提示 | 无 `eval`、`exec` 或自由工具循环 |
 | 材料处理 | 每轮最多 3 个 PDF/PNG/JPG/JPEG，OCR 后逐页核对确认 | 原文件与未确认文字按临时数据处理 |
 | 账号与试用 | 匿名试用、邮箱验证码注册、登录、额度、历史与删除 | 匿名咨询不保存历史，用户数据按所有权隔离 |
-| DeepSeek | 生产环境每轮咨询使用真实 DeepSeek，记录脱敏模型元数据 | 失败不静默伪装成 Fake 成功 |
+| DeepSeek | 支持真实 DeepSeek，逐轮展示模型参与情况及脱敏元数据 | 紧急避险或降级可能仅用规则；不伪装真实模型成功 |
 | 生产运维 | PostgreSQL、迁移、加密 OSS 备份、监控、回滚与保留期清理 | 内部指标和数据库不暴露公网 |
 
 ## 快速启动
 
 默认使用完全离线的 `FakeProvider`，不需要 DeepSeek Key，也不会发送外部模型请求。
-首次安装时长取决于网络，按下面一组命令即可启动。
+首次安装时长取决于网络。先准备 Python 3.11 和满足 `frontend/package.json` engines 的 Node.js（Node 22 至少22.12），再按下面一组命令启动真实Vue界面的本地演示。演示脚本忽略 `.env`，不访问生产数据或真实模型。
 
 <details open>
 <summary><strong>Windows PowerShell</strong></summary>
@@ -51,7 +53,11 @@ cd weiquan-agent
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 .\.venv\Scripts\python.exe scripts\ingest_statutes.py
-.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload
+Push-Location frontend
+npm ci
+npm run build
+Pop-Location
+.\.venv\Scripts\python.exe scripts\serve_v2_demo.py
 ```
 
 </details>
@@ -65,25 +71,26 @@ cd weiquan-agent
 python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 .venv/bin/python scripts/ingest_statutes.py
-.venv/bin/python -m uvicorn app.main:app --reload
+(cd frontend && npm ci && npm run build)
+.venv/bin/python scripts/serve_v2_demo.py
 ```
 
 </details>
 
 打开 [http://127.0.0.1:8000](http://127.0.0.1:8000) 即可使用。需要接入 DeepSeek 时，
-再参考[本地联调](#deepseek-本地联调)，真实 Key 只写入未跟踪的 `.env`。
+再参考[本地联调](#deepseek-本地联调)和[v2运行说明](docs/v2-running.md)，配置环境使用 `app.vue_main:app`；真实 Key 只写入未跟踪的 `.env`。演示脚本不会读取该 Key。旧 `app.main:app` 仅保留兼容回归，不是新版入口。
 
 ## 它和"问大模型"有什么不同
 
 | | 直接问通用大模型 | 本项目 |
 |---|---|---|
-| 法条来源 | 模型生成，可能虚构条号 | 人工录入的 90 条官方法条，`placeholder_data=false` |
+| 法条来源 | 模型生成，可能虚构条号 | 人工录入的 97 条官方法条，`placeholder_data=false` |
 | 结论产出 | 模型自由发挥 | 本地确定性规则独占 `verdict` |
 | 时效计算 | 靠模型推理 | 辖区规则模块计算 |
 | 数据不全时 | 照样给个像样的答案 | 停下来追问，或 `escalate`，不补写推测 |
 | 可验证性 | 无 | `verify_refs.py` 门禁：每条 playbook 引用必须精确命中本地法条库 |
 
-检索质量当前 `Recall@5 = 1.000 (92/92)`，覆盖 21 个评测分组。
+检索质量当前 `Recall@5 = 0.989 (91/92)`，覆盖 21 个评测分组；2026-10-08重跑高于0.90门槛，装修样本renovation-02仍有一项未命中。
 
 ## 输出长什么样
 
@@ -170,7 +177,7 @@ flowchart TB
         R --> RULE["结构化规则引擎<br/>无 eval / exec"]
         RULE --> VERD["verdict"]
         RULE --> JUR["辖区与时效计算"]
-        DB[("人工录入法条库<br/>90 条 · placeholder_data=false")] --> R
+        DB[("人工录入法条库<br/>97 条 · placeholder_data=false")] --> R
     end
 
     VERD --> LOCK["锁定草稿"]
@@ -332,7 +339,7 @@ $second | ConvertTo-Json -Depth 20
 ```ini
 LLM_PROVIDER=deepseek
 DEEPSEEK_API_KEY=你的实际Key
-DEEPSEEK_MODEL=deepseek-v4-flash
+DEEPSEEK_MODEL=deepseek-flash
 DEEPSEEK_BASE_URL=https://api.deepseek.com
 ```
 
@@ -357,11 +364,15 @@ API 请求体或请求头不得携带模型 Key。显式选择 `deepseek` 但缺
 
 - 法条正文、条号、生效日期和来源链接已经人工核对。
 - 92 条召回样本满足不少于 50 条的门槛。
-- `Recall@5=1.000`，高于 `0.90` 门槛。
+- `Recall@5=0.989 (91/92)`，高于 `0.90` 门槛。
 - 所有正式 playbook 引用都能精确命中本地法条库。
-- 当前 Windows 本地全量验收基线为 `838 passed, 14 skipped`，默认测试过程不发起
-  DeepSeek 请求。12 个 skip 是需配置 `TEST_POSTGRES_URL` 的 Postgres 集成测试，
-  另 2 个是只在 Bash 环境执行的 shell 语法检查；Linux CI 会提供这些依赖。
+- 本次对话可靠性补丁以[当前验收记录](docs/v2-acceptance-2026-10-08.md)为准：2026-10-10全量1358通过
+  （1304后端／集成、54浏览器，0失败／错误／跳过，4警告），前端152通过，类型检查与构建通过；
+  包含金额疑问、跨主题隔离、键盘／IME、真实PostgreSQL及Vue浏览器回归。
+  2026-10-07的1181／133为历史计数，不能当作当前通过证据；默认测试不发起真实模型请求。
+- 本地 PostgreSQL 验证可运行 `scripts/verify_local_postgres.py`；它只使用独立临时库。
+  无该运行时的环境需配置专用可丢弃的 `TEST_POSTGRES_URL`，严禁指向生产库。
+- Windows 的 shell 检查需要 Git Bash；仅在本次测试进程临时加入 PATH，不改系统环境。
 
 pytest 会为每次运行创建工作区内唯一的 `.tmp/pytest-<时间>-<进程>-<随机后缀>`
 目录；`.tmp/` 已被 Git 忽略。这样即使上一次运行由提升权限创建了数据库，下一次

@@ -1,0 +1,170 @@
+"""咨询进度流（Server-Sent Events）。
+
+普通 JSON 接口一次性返回结果；进度流接口在咨询进行中先推送若干
+stage 事件，最后推送一条 result（内容与 JSON 接口的响应体完全相同），
+或一条 error（结构与 JSON 错误体相同，另带对应的 HTTP 状态码）。
+
+咨询本身在独立任务里运行：浏览器中途断开只会停止推送，不会打断
+咨询。这与 JSON 接口在客户端断开后照常完成的行为一致——成功的答复
+照常保存、照常计入额度，失败时额度照常退回。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from collections.abc import AsyncIterator, Awaitable, Callable
+from typing import Any
+
+from fastapi.responses import StreamingResponse
+
+from app.agent.errors import SafeApplicationError
+from app.api.errors import safe_error_detail, safe_error_status
+from app.api.schemas import ConsultResponse
+
+
+ProgressCallback = Callable[[str], None]
+ConsultRunner = Callable[[ProgressCallback | None], Awaitable[ConsultResponse]]
+
+# 用户可见的五个步骤。内部阶段名只在服务端使用，不对外暴露。
+PROGRESS_STEPS: tuple[tuple[str, str], ...] = (
+    ("understand", "理解你的描述"),
+    ("facts", "核对案件事实"),
+    ("retrieval", "检索相关法条"),
+    ("rules", "对照规则判断"),
+    ("compose", "生成答复"),
+)
+_STAGE_STEP: dict[str, int] = {
+    "request_validation": 0,
+    "session": 0,
+    "playbook_registry": 0,
+    "safety": 0,
+    "extraction": 0,
+    "case_continuation": 0,
+    "facts_validation": 1,
+    "followup": 1,
+    "retrieval": 2,
+    "rules": 3,
+    "jurisdiction": 3,
+    "draft": 3,
+    "composition": 4,
+    "rendering": 4,
+    "persistence": 4,
+    "response": 4,
+}
+
+STREAM_HEADERS = {
+    "Cache-Control": "no-cache, no-transform",
+    # 让 Nginx 逐条转发事件，而不是攒满缓冲区再发。
+    "X-Accel-Buffering": "no",
+}
+_HEARTBEAT_SECONDS = 10.0
+_FAILED = ("consult_stream_failed", "咨询暂时无法完成，请稍后重试")
+_INTERRUPTED = ("consult_interrupted", "咨询被中断，请重新提交")
+
+# 持有后台咨询任务的强引用，避免客户端断开后任务被垃圾回收。
+_BACKGROUND_CONSULTS: set[asyncio.Task[None]] = set()
+_logger = logging.getLogger("weiquan.consult_stream")
+
+
+def consult_event_stream(
+    runner: ConsultRunner,
+    *,
+    heartbeat_seconds: float = _HEARTBEAT_SECONDS,
+) -> StreamingResponse:
+    return StreamingResponse(
+        consult_events(runner, heartbeat_seconds=heartbeat_seconds),
+        media_type="text/event-stream",
+        headers=STREAM_HEADERS,
+    )
+
+
+async def consult_events(
+    runner: ConsultRunner,
+    *,
+    heartbeat_seconds: float = _HEARTBEAT_SECONDS,
+) -> AsyncIterator[str]:
+    queue: asyncio.Queue[tuple[str, dict[str, Any]] | None] = (
+        asyncio.Queue()
+    )
+    reached = 0
+
+    def progress(stage: str) -> None:
+        # 流水线在事件循环线程里同步调用本回调；步骤只进不退，
+        # 跳过的步骤（例如追问轮不检索法条）不会补发。
+        nonlocal reached
+        step = _STAGE_STEP.get(stage)
+        if step is None or step <= reached:
+            return
+        reached = step
+        queue.put_nowait(("stage", _stage_payload(step)))
+
+    async def produce() -> None:
+        try:
+            response = await runner(progress)
+        except SafeApplicationError as exc:
+            status = safe_error_status(exc)
+            _log_error(status, exc.code)
+            queue.put_nowait(
+                ("error", _error_payload(status, exc.code, exc.safe_message))
+            )
+        except Exception:
+            _log_error(500, _FAILED[0])
+            queue.put_nowait(("error", _error_payload(500, *_FAILED)))
+        else:
+            queue.put_nowait(("result", response.model_dump(mode="json")))
+
+    task = asyncio.create_task(produce())
+    _BACKGROUND_CONSULTS.add(task)
+    task.add_done_callback(_BACKGROUND_CONSULTS.discard)
+    # 任务结束后总会补一个哨兵：正常情况下它排在终止事件之后、不会被
+    # 读到；任务在给出结果前被取消（例如服务停机）时，它让流及时结束。
+    task.add_done_callback(lambda _: queue.put_nowait(None))
+
+    yield _frame("stage", _stage_payload(0))
+    while True:
+        try:
+            item = await asyncio.wait_for(
+                queue.get(),
+                timeout=heartbeat_seconds,
+            )
+        except TimeoutError:
+            # SSE 注释行，客户端会忽略；用来防止代理把长时间无数据的
+            # 连接当成空闲连接断开。
+            yield ": keep-alive\n\n"
+            continue
+        if item is None:
+            _log_error(503, _INTERRUPTED[0])
+            yield _frame("error", _error_payload(503, *_INTERRUPTED))
+            return
+        event, data = item
+        yield _frame(event, data)
+        if event != "stage":
+            return
+
+
+def _stage_payload(step: int) -> dict[str, Any]:
+    key, label = PROGRESS_STEPS[step]
+    return {
+        "step": key,
+        "index": step,
+        "total": len(PROGRESS_STEPS),
+        "label": label,
+    }
+
+
+def _error_payload(status: int, code: str, message: str) -> dict[str, Any]:
+    return {"status": status, **safe_error_detail(code, message)}
+
+
+def _frame(event: str, data: dict[str, Any]) -> str:
+    body = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+    return f"event: {event}\ndata: {body}\n\n"
+
+
+def _log_error(status: int, code: str) -> None:
+    _logger.warning(
+        "consult_stream.error",
+        extra={"status_code": status, "category": code},
+    )

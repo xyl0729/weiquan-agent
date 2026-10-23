@@ -22,6 +22,8 @@ class RuntimeConfigResponse(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     identity_mode: Literal["local_full_test", "account"]
+    max_message_length: int | None = Field(default=None, ge=100, le=20000)
+    trial_max_message_length: int | None = Field(default=None, ge=100, le=3000)
 
 
 class AttachmentConfirmRequest(BaseModel):
@@ -373,6 +375,13 @@ class ReplyResponse(BaseModel):
         return normalized
 
 
+class CaseFactResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    key: str = Field(min_length=1, max_length=100, pattern=r"^[a-z][a-z0-9_]*$")
+    label: str = Field(min_length=1, max_length=100)
+    value: str = Field(min_length=1, max_length=300)
+
+
 class ConsultResponse(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -395,6 +404,9 @@ class ConsultResponse(BaseModel):
         default_factory=list,
         max_length=3,
     )
+    # 模型本轮未参与成文时为 true；旧记录没有该字段，按 false 读取。
+    degraded: bool = False
+    case_facts: list[CaseFactResponse] = Field(default_factory=list, max_length=20)
     usage: UsageResponse
     quota: TrialQuotaResponse | RegisteredQuotaResponse | None = None
 
