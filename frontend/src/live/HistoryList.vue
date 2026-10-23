@@ -1,22 +1,139 @@
 <script setup lang="ts">
+import { nextTick, onUnmounted, ref, watch } from 'vue';
 import type { SessionSummary } from '@/api/types';
 import { shortDate } from './presentation';
-import { RotateCw, Trash2, Clock } from 'lucide-vue-next';
+import {
+  RotateCw,
+  Trash2,
+  Clock,
+  Pin,
+  PinOff,
+  Archive,
+  ArchiveRestore,
+  Edit2,
+  Search,
+  X,
+} from 'lucide-vue-next';
 
-defineProps<{
-  sessions: SessionSummary[];
-  selected: string | null;
-  busy: boolean;
-  enabled: boolean;
-  failed: boolean;
-}>();
+const props = withDefaults(
+  defineProps<{
+    sessions: SessionSummary[];
+    selected: string | null;
+    busy: boolean;
+    enabled: boolean;
+    failed: boolean;
+    searchQuery?: string;
+    archivedFilter?: 'active' | 'archived' | 'all';
+  }>(),
+  {
+    searchQuery: '',
+    archivedFilter: 'active',
+  }
+);
 
 const emit = defineEmits<{
   open: [id: string];
   remove: [session: SessionSummary];
   refresh: [];
   login: [];
+  search: [query: string];
+  'filter-change': [filter: 'active' | 'archived' | 'all'];
+  rename: [session: SessionSummary, newTitle: string | null];
+  'toggle-pin': [session: SessionSummary];
+  'toggle-archive': [session: SessionSummary];
 }>();
+
+const localSearchQuery = ref(props.searchQuery);
+const currentFilter = ref<'active' | 'archived' | 'all'>(props.archivedFilter);
+
+watch(
+  () => props.searchQuery,
+  (val) => {
+    localSearchQuery.value = val;
+  }
+);
+
+watch(
+  () => props.archivedFilter,
+  (val) => {
+    currentFilter.value = val;
+  }
+);
+
+let searchTimeout: ReturnType<typeof setTimeout> | null = null;
+
+onUnmounted(() => {
+  if (searchTimeout) {
+    clearTimeout(searchTimeout);
+    searchTimeout = null;
+  }
+});
+
+function onSearchInput() {
+  if (searchTimeout) clearTimeout(searchTimeout);
+  searchTimeout = setTimeout(() => {
+    emit('search', localSearchQuery.value);
+  }, 200);
+}
+
+function onSearchSubmit() {
+  if (searchTimeout) {
+    clearTimeout(searchTimeout);
+    searchTimeout = null;
+  }
+  emit('search', localSearchQuery.value);
+}
+
+function onClearSearch() {
+  localSearchQuery.value = '';
+  if (searchTimeout) {
+    clearTimeout(searchTimeout);
+    searchTimeout = null;
+  }
+  emit('search', '');
+}
+
+function onFilterChange(filter: 'active' | 'archived' | 'all') {
+  currentFilter.value = filter;
+  emit('filter-change', filter);
+}
+
+// Inline Rename state with array-compatible template ref handling
+const editingSessionId = ref<string | null>(null);
+const editTitle = ref('');
+const renameInputEl = ref<HTMLInputElement | null>(null);
+
+function setRenameInput(el: any) {
+  if (el) {
+    renameInputEl.value = Array.isArray(el) ? el[0] : (el as HTMLInputElement);
+  }
+}
+
+function startRename(item: SessionSummary) {
+  editingSessionId.value = item.session_id;
+  editTitle.value = item.title;
+  void nextTick(() => {
+    renameInputEl.value?.focus();
+    renameInputEl.value?.select();
+  });
+}
+
+function cancelRename() {
+  editingSessionId.value = null;
+  editTitle.value = '';
+}
+
+function saveRename(item: SessionSummary) {
+  const trimmed = editTitle.value.trim();
+  const newTitle = trimmed.length > 0 ? trimmed : null;
+  editingSessionId.value = null;
+  emit('rename', item, newTitle);
+}
+
+function restoreAutoTitle(item: SessionSummary) {
+  editingSessionId.value = null;
+  emit('rename', item, null);
+}
 
 function statusLabel(status?: string): string {
   if (status === 'ready') return '方案已就绪';
@@ -43,6 +160,69 @@ function statusLabel(status?: string): string {
       </button>
     </div>
 
+    <!-- Search & Filter Controls -->
+    <div v-if="enabled" class="history-controls">
+      <div class="history-search-wrap">
+        <Search :size="12" class="history-search-icon" aria-hidden="true" />
+        <input
+          v-model="localSearchQuery"
+          type="search"
+          class="history-search-input"
+          placeholder="搜索标题或案情…"
+          :disabled="busy"
+          aria-label="搜索咨询记录"
+          @input="onSearchInput"
+          @keydown.enter.prevent="onSearchSubmit"
+        />
+        <button
+          v-if="localSearchQuery"
+          type="button"
+          class="history-search-clear"
+          aria-label="清除搜索"
+          :disabled="busy"
+          @click="onClearSearch"
+        >
+          <X :size="12" aria-hidden="true" />
+        </button>
+      </div>
+
+      <div class="history-filter-tabs" role="tablist" aria-label="咨询记录状态筛选">
+        <button
+          type="button"
+          role="tab"
+          class="history-tab-btn"
+          :class="{ active: currentFilter === 'active' }"
+          :aria-selected="currentFilter === 'active'"
+          :disabled="busy"
+          @click="onFilterChange('active')"
+        >
+          未归档
+        </button>
+        <button
+          type="button"
+          role="tab"
+          class="history-tab-btn"
+          :class="{ active: currentFilter === 'archived' }"
+          :aria-selected="currentFilter === 'archived'"
+          :disabled="busy"
+          @click="onFilterChange('archived')"
+        >
+          已归档
+        </button>
+        <button
+          type="button"
+          role="tab"
+          class="history-tab-btn"
+          :class="{ active: currentFilter === 'all' }"
+          :aria-selected="currentFilter === 'all'"
+          :disabled="busy"
+          @click="onFilterChange('all')"
+        >
+          全部
+        </button>
+      </div>
+    </div>
+
     <template v-if="!enabled">
       <div class="live-history-login-prompt">
         <p class="live-muted">登录后，可保存与查看历史咨询。试用记录仅在当前页面展示。</p>
@@ -55,7 +235,9 @@ function statusLabel(status?: string): string {
     <template v-else>
       <p v-if="failed" class="live-error" role="alert">记录暂未加载，请点击刷新。已有正文会保留。</p>
       <div v-else-if="!sessions.length" class="live-history-empty">
-        <p class="live-muted">还没有咨询记录。可以从一件具体的事开始。</p>
+        <p class="live-muted">
+          {{ localSearchQuery ? '未找到匹配的咨询记录。' : (currentFilter === 'archived' ? '暂无归档记录。' : '还没有咨询记录。可以从一件具体的事开始。') }}
+        </p>
       </div>
       <ul v-else class="live-history-list" role="list">
         <li
@@ -64,40 +246,306 @@ function statusLabel(status?: string): string {
           class="live-history-item"
           :class="[
             { selected: selected === item.session_id },
+            { 'is-pinned': item.pinned },
+            { 'is-archived': item.archived },
             item.status ? `status-${item.status}` : ''
           ]"
         >
-          <button
-            type="button"
-            class="live-history-open"
-            :disabled="busy"
-            :aria-current="selected === item.session_id ? 'page' : undefined"
-            @click="emit('open', item.session_id)"
-          >
-            <span class="history-item-title">{{ item.title }}</span>
-            <div class="history-item-meta">
-              <span v-if="statusLabel(item.status)" class="history-status-indicator" :class="`status-${item.status}`">
-                <span class="status-dot" aria-hidden="true" />
-                <span class="status-name">{{ statusLabel(item.status) }}</span>
-                <span class="meta-separator">·</span>
-              </span>
-              <Clock :size="11" class="history-clock-icon" aria-hidden="true" />
-              <small>{{ shortDate(item.updated_at) }}</small>
+          <!-- Editing Mode (Rename) -->
+          <div v-if="editingSessionId === item.session_id" class="history-rename-box">
+            <input
+              :ref="setRenameInput"
+              v-model="editTitle"
+              type="text"
+              maxlength="80"
+              class="history-rename-input"
+              placeholder="输入新标题，留空恢复自动标题"
+              aria-label="修改咨询标题"
+              :disabled="busy"
+              @keydown.enter.prevent="saveRename(item)"
+              @keydown.escape.prevent="cancelRename"
+            />
+            <div class="history-rename-actions">
+              <button
+                type="button"
+                class="live-button live-button-xs live-primary"
+                :disabled="busy"
+                @click="saveRename(item)"
+              >
+                保存
+              </button>
+              <button
+                type="button"
+                class="live-button live-button-xs"
+                :disabled="busy"
+                @click="cancelRename"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                class="live-text-button live-button-xs auto-btn"
+                :disabled="busy"
+                title="清空并恢复系统自动标题"
+                @click="restoreAutoTitle(item)"
+              >
+                恢复自动
+              </button>
             </div>
-          </button>
-          <button
-            type="button"
-            class="live-history-delete"
-            :disabled="busy"
-            :aria-label="`删除咨询：${item.title}`"
-            title="删除咨询"
-            @click.stop="emit('remove', item)"
-          >
-            <Trash2 :size="13" class="delete-icon" aria-hidden="true" />
-            <span class="delete-text">删除</span>
-          </button>
+          </div>
+
+          <!-- Normal Display Mode -->
+          <template v-else>
+            <button
+              type="button"
+              class="live-history-open"
+              :disabled="busy"
+              :aria-current="selected === item.session_id ? 'page' : undefined"
+              @click="emit('open', item.session_id)"
+            >
+              <div class="history-title-row">
+                <Pin v-if="item.pinned" :size="11" class="pinned-indicator-icon" aria-hidden="true" />
+                <span class="history-item-title">{{ item.title }}</span>
+                <span v-if="item.archived" class="history-archived-tag">已归档</span>
+              </div>
+              <div class="history-item-meta">
+                <span v-if="statusLabel(item.status)" class="history-status-indicator" :class="`status-${item.status}`">
+                  <span class="status-dot" aria-hidden="true" />
+                  <span class="status-name">{{ statusLabel(item.status) }}</span>
+                  <span class="meta-separator">·</span>
+                </span>
+                <Clock :size="11" class="history-clock-icon" aria-hidden="true" />
+                <small>{{ shortDate(item.updated_at) }}</small>
+              </div>
+            </button>
+
+            <!-- Compact Actions Toolbar -->
+            <div class="history-row-actions">
+              <button
+                type="button"
+                class="history-action-btn pin-action-btn"
+                :class="{ active: item.pinned }"
+                :disabled="busy"
+                :aria-label="item.pinned ? '取消置顶' : '置顶咨询'"
+                :title="item.pinned ? '取消置顶' : '置顶咨询'"
+                @click.stop="emit('toggle-pin', item)"
+              >
+                <PinOff v-if="item.pinned" :size="12" aria-hidden="true" />
+                <Pin v-else :size="12" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                class="history-action-btn rename-action-btn"
+                :disabled="busy"
+                aria-label="修改咨询标题"
+                title="修改咨询标题"
+                @click.stop="startRename(item)"
+              >
+                <Edit2 :size="12" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                class="history-action-btn archive-action-btn"
+                :class="{ active: item.archived }"
+                :disabled="busy"
+                :aria-label="item.archived ? '恢复咨询' : '归档咨询'"
+                :title="item.archived ? '恢复咨询' : '归档咨询'"
+                @click.stop="emit('toggle-archive', item)"
+              >
+                <ArchiveRestore v-if="item.archived" :size="12" aria-hidden="true" />
+                <Archive v-else :size="12" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                class="live-history-delete"
+                :disabled="busy"
+                :aria-label="`删除咨询：${item.title}`"
+                title="删除咨询"
+                @click.stop="emit('remove', item)"
+              >
+                <Trash2 :size="13" class="delete-icon" aria-hidden="true" />
+                <span class="delete-text">删除</span>
+              </button>
+            </div>
+          </template>
         </li>
       </ul>
     </template>
   </section>
 </template>
+
+<style scoped>
+.history-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.history-search-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.history-search-icon {
+  position: absolute;
+  left: 8px;
+  color: var(--gray-400);
+  pointer-events: none;
+}
+
+.history-search-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 5px 24px 5px 26px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background-color: var(--color-surface);
+  font-size: 12px;
+  color: var(--color-text);
+}
+
+.history-search-input:focus {
+  outline: none;
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 2px rgba(29, 61, 99, 0.12);
+}
+
+.history-search-clear {
+  position: absolute;
+  right: 6px;
+  background: transparent;
+  border: none;
+  color: var(--gray-400);
+  cursor: pointer;
+  padding: 2px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.history-search-clear:hover {
+  color: var(--gray-700);
+}
+
+.history-filter-tabs {
+  display: flex;
+  background-color: var(--gray-100);
+  border-radius: var(--radius-sm);
+  padding: 2px;
+  gap: 2px;
+}
+
+.history-tab-btn {
+  flex: 1;
+  padding: 3px 0;
+  border: none;
+  background: transparent;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--color-text-secondary);
+  border-radius: var(--radius-xs);
+  cursor: pointer;
+  text-align: center;
+  transition: background-color var(--duration-fast), color var(--duration-fast);
+}
+
+.history-tab-btn.active {
+  background-color: var(--color-surface);
+  color: var(--ink-900);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+}
+
+.history-title-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.pinned-indicator-icon {
+  color: var(--ink-700);
+  flex-shrink: 0;
+}
+
+.history-archived-tag {
+  font-size: 10px;
+  background-color: var(--gray-200);
+  color: var(--gray-700);
+  padding: 1px 4px;
+  border-radius: var(--radius-xs);
+  flex-shrink: 0;
+}
+
+.history-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-right: 4px;
+  opacity: 0.8;
+  transition: opacity var(--duration-fast);
+}
+
+.live-history-item:hover .history-row-actions,
+.live-history-item:focus-within .history-row-actions {
+  opacity: 1;
+}
+
+.history-action-btn {
+  background: transparent;
+  border: none;
+  color: var(--gray-400);
+  cursor: pointer;
+  padding: 4px;
+  border-radius: var(--radius-xs);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.history-action-btn:hover:not(:disabled) {
+  color: var(--ink-800);
+  background-color: var(--color-surface-hover);
+}
+
+.history-action-btn.active {
+  color: var(--ink-700);
+}
+
+.history-rename-box {
+  padding: 8px;
+  width: 100%;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.history-rename-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 4px 8px;
+  border: 1px solid var(--color-primary);
+  border-radius: var(--radius-xs);
+  font-size: 12px;
+  color: var(--color-text);
+}
+
+.history-rename-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.live-button-xs {
+  min-height: 22px;
+  padding: 2px 8px;
+  font-size: 11px;
+}
+
+.auto-btn {
+  font-size: 11px;
+  color: var(--color-link);
+}
+</style>

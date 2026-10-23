@@ -11,6 +11,27 @@ export function generationDisclosure(response: DisclosureInput) {
       detail: '这条答复来自模拟服务，用于演示页面与流程，不代表真实大模型的回答效果。',
     };
   }
+  if (usage?.provider === 'local') {
+    if (usage?.model === 'case-review-v1') {
+      return {
+        kind: 'local-review',
+        label: '案情确认 · 未调用大模型',
+        detail: '本次为案情事实核对与确认，由系统本地规则处理，未调用大模型，未消耗模型额度。',
+      };
+    }
+    if (usage?.model === 'case-clarification-v1') {
+      return {
+        kind: 'local-clarification',
+        label: '本地澄清 · 未调用大模型',
+        detail: '本次为案情事实补充澄清，由系统本地规则处理，未调用大模型，未消耗模型额度。',
+      };
+    }
+    return {
+      kind: 'local-rule',
+      label: '本地规则 · 未调用大模型',
+      detail: '本轮答复由系统本地规则生成，未调用大模型，未消耗模型额度。',
+    };
+  }
   // Positive usage from deepseek, qwen or custom provider counts as model participation.
   // Zero usage, missing usage, or unverified configurations cannot establish whether a model was executed.
   const isRealProvider = usage?.provider === 'deepseek' || usage?.provider === 'qwen' || usage?.provider === 'custom';

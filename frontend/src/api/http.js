@@ -336,8 +336,18 @@ export async function acceptPrivacy(policyVersion) {
   );
 }
 
-export async function listSessions() {
-  return requestJson("/api/sessions", {}, validateSessionList);
+export async function listSessions(options = {}) {
+  const params = new URLSearchParams();
+  const q = typeof options?.q === 'string' ? options.q.trim() : '';
+  if (q) params.set('q', q);
+  const archived = options?.archived;
+  if (archived && ['active', 'archived', 'all'].includes(archived)) {
+    params.set('archived', archived);
+  } else {
+    params.set('archived', 'active');
+  }
+  const query = params.toString();
+  return requestJson(`/api/sessions?${query}`, {}, validateSessionList);
 }
 
 export async function getSession(sessionId) {
@@ -349,11 +359,99 @@ export async function getSession(sessionId) {
   );
 }
 
+export async function updateSessionMetadata(sessionId, updates) {
+  assertUuid(sessionId);
+  if (!isObject(updates)) {
+    throw invalidRequestError("无效的更新请求");
+  }
+  if (typeof updates.expected_revision !== 'number' || !Number.isInteger(updates.expected_revision) || updates.expected_revision < 0) {
+    throw invalidRequestError("缺少或非法的 expected_revision 版本号");
+  }
+  const payload = {
+    expected_revision: updates.expected_revision,
+  };
+  if (updates.title !== undefined) {
+    if (updates.title !== null && typeof updates.title !== 'string') {
+      throw invalidRequestError("标题格式不正确");
+    }
+    if (typeof updates.title === 'string' && updates.title.trim().length > 80) {
+      throw invalidRequestError("标题不能超过80字");
+    }
+    payload.title = updates.title;
+  }
+  if (updates.pinned !== undefined) {
+    if (typeof updates.pinned !== 'boolean') {
+      throw invalidRequestError("pinned 必须为布尔值");
+    }
+    payload.pinned = updates.pinned;
+  }
+  if (updates.archived !== undefined) {
+    if (typeof updates.archived !== 'boolean') {
+      throw invalidRequestError("archived 必须为布尔值");
+    }
+    payload.archived = updates.archived;
+  }
+  return requestJson(
+    `/api/sessions/${encodeURIComponent(sessionId)}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    },
+    validateSessionSummary,
+  );
+}
+
 export async function deleteSession(sessionId) {
   assertUuid(sessionId);
   await requestNoContent(
     `/api/sessions/${encodeURIComponent(sessionId)}`,
     { method: "DELETE" },
+  );
+}
+
+export async function getSessionFacts(sessionId) {
+  assertUuid(sessionId);
+  return requestJson(
+    `/api/sessions/${encodeURIComponent(sessionId)}/facts`,
+    {},
+    validateSessionFacts,
+  );
+}
+
+export async function updateSessionFacts(sessionId, payload) {
+  assertUuid(sessionId);
+  if (!isObject(payload)) {
+    throw invalidRequestError("无效的事实提交请求");
+  }
+  assertUuid(payload.expected_latest_turn_id);
+  if (payload.expected_scenario_id !== null && typeof payload.expected_scenario_id !== 'string') {
+    throw invalidRequestError("expected_scenario_id 必须为字符串或 null");
+  }
+  if (!isObject(payload.updates) || Object.keys(payload.updates).length === 0) {
+    throw invalidRequestError("updates 不能为空更新");
+  }
+  for (const [key, val] of Object.entries(payload.updates)) {
+    if (!key || typeof key !== 'string') {
+      throw invalidRequestError("非法的 key");
+    }
+    if (val !== null && typeof val !== 'string' && typeof val !== 'number' && typeof val !== 'boolean') {
+      throw invalidRequestError(`字段 ${key} 的值必须为标量或 null`);
+    }
+    if (typeof val === 'number' && !Number.isFinite(val)) {
+      throw invalidRequestError(`字段 ${key} 的数值必须为有限数值，不能为 NaN 或 Infinity`);
+    }
+  }
+  return requestJson(
+    `/api/sessions/${encodeURIComponent(sessionId)}/facts`,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        expected_latest_turn_id: payload.expected_latest_turn_id,
+        expected_scenario_id: payload.expected_scenario_id,
+        updates: payload.updates,
+      }),
+    },
+    validateSessionDetail,
   );
 }
 
@@ -839,6 +937,9 @@ function validateSessionSummary(value) {
   const item = expectObject(value);
   assertUuid(item.session_id);
   expectString(item.title);
+  if (item.title.length > 80) {
+    throw invalidResponseError();
+  }
   if (
     item.scenario_id !== null &&
     typeof item.scenario_id !== "string"
@@ -846,10 +947,101 @@ function validateSessionSummary(value) {
     throw invalidResponseError();
   }
   validatePipelineStatus(item.status);
+  if (item.pinned === undefined || item.pinned === null) {
+    item.pinned = false;
+  } else if (typeof item.pinned !== 'boolean') {
+    throw invalidResponseError();
+  }
+  if (item.archived === undefined || item.archived === null) {
+    item.archived = false;
+  } else if (typeof item.archived !== 'boolean') {
+    throw invalidResponseError();
+  }
+  if (item.metadata_revision === undefined || item.metadata_revision === null) {
+    item.metadata_revision = 0;
+  } else if (typeof item.metadata_revision !== 'number' || !Number.isInteger(item.metadata_revision) || item.metadata_revision < 0) {
+    throw invalidResponseError();
+  }
   expectString(item.created_at);
   expectString(item.updated_at);
   expectString(item.expires_at);
   return item;
+}
+
+const FACT_FIELD_TYPES = new Set(['string', 'number', 'integer', 'boolean', 'date', 'enum']);
+const FACT_REVIEW_STATES = new Set(['unconfirmed', 'confirmed', 'missing']);
+const FACT_ALLOWED_KEYS = new Set([
+  'key',
+  'label',
+  'type',
+  'value',
+  'options',
+  'required',
+  'review_state',
+  'source_turn_id',
+  'source_excerpt',
+  'attachment_ids',
+]);
+
+function validateSessionFacts(value) {
+  const payload = expectObject(value);
+  assertUuid(payload.session_id);
+  if (payload.scenario_id !== null && typeof payload.scenario_id !== 'string') {
+    throw invalidResponseError();
+  }
+  assertUuid(payload.latest_turn_id);
+  if (!Array.isArray(payload.fields)) {
+    throw invalidResponseError();
+  }
+  for (const field of payload.fields) {
+    const f = expectObject(field);
+    for (const k of Object.keys(f)) {
+      if (!FACT_ALLOWED_KEYS.has(k)) {
+        throw invalidResponseError();
+      }
+    }
+    expectString(f.key);
+    if (!f.key.trim()) throw invalidResponseError();
+    expectString(f.label);
+    expectString(f.type);
+    if (!FACT_FIELD_TYPES.has(f.type)) throw invalidResponseError();
+    if (typeof f.required !== 'boolean') throw invalidResponseError();
+    expectString(f.review_state);
+    if (!FACT_REVIEW_STATES.has(f.review_state)) throw invalidResponseError();
+
+    if (f.value !== null) {
+      if (f.type === 'boolean') {
+        if (typeof f.value !== 'boolean') throw invalidResponseError();
+      } else if (f.type === 'number') {
+        if (typeof f.value !== 'number' || !Number.isFinite(f.value)) throw invalidResponseError();
+      } else if (f.type === 'integer') {
+        if (typeof f.value !== 'number' || !Number.isInteger(f.value)) throw invalidResponseError();
+      } else if (f.type === 'date') {
+        if (typeof f.value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(f.value)) throw invalidResponseError();
+      } else {
+        if (typeof f.value !== 'string') throw invalidResponseError();
+      }
+    }
+
+    if (!Array.isArray(f.options)) throw invalidResponseError();
+    for (const opt of f.options) {
+      const o = expectObject(opt);
+      expectString(o.value);
+      expectString(o.label);
+    }
+
+    if (f.source_turn_id !== null) {
+      assertUuid(f.source_turn_id);
+    }
+    if (f.source_excerpt !== null && typeof f.source_excerpt !== 'string') {
+      throw invalidResponseError();
+    }
+    if (!Array.isArray(f.attachment_ids)) throw invalidResponseError();
+    for (const attId of f.attachment_ids) {
+      assertUuid(attId);
+    }
+  }
+  return payload;
 }
 
 function validateConsultResponse(value) {
@@ -1647,7 +1839,7 @@ function invalidResponseError() {
 }
 
 // Shared by the typed SSE transport; credentials and CSRF stay in one place.
-export { safeFetch, responseError, validateConsultResponse };
+export { safeFetch, responseError, validateConsultResponse, validateSessionSummary, validateSessionFacts };
 
 function validateCustomProviderConfig(value) {
   const payload = expectObject(value);

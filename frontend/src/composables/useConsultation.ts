@@ -1,7 +1,7 @@
 import { computed, ref } from 'vue';
 import * as network from '@/api/client';
 import type { Account, AttachmentReview, PrivacyPolicy } from '@/api/account-types';
-import type { ConsultResponse, CustomProviderRequest, Quota, SessionSummary, SessionTurn, StageEvent } from '@/api/types';
+import type { ConsultResponse, CustomProviderRequest, ListSessionsOptions, Quota, SessionSummary, SessionTurn, StageEvent } from '@/api/types';
 
 type Identity = 'guest' | 'trial' | 'account' | 'local';
 export type ConsultationClient = Pick<typeof network,
@@ -38,6 +38,7 @@ export function createConsultation(client: ConsultationClient = network) {
   const historyError = ref<unknown>(null);
   let context = 0;
   let selection = 0;
+  let historyOptionsProvider: (() => ListSessionsOptions | undefined) | null = null;
 
   const canUseHistory = computed(() => identity.value === 'local' || identity.value === 'account');
   const latestPlan = computed(() => [...turns.value].reverse().find(turn => turn.response.plan || turn.response.verdict)?.response ?? null);
@@ -48,6 +49,10 @@ export function createConsultation(client: ConsultationClient = network) {
       throw failure('正在处理本次咨询，请等待结果后再操作。');
     }
   };
+
+  function setHistoryOptionsProvider(provider: (() => ListSessionsOptions | undefined) | null) {
+    historyOptionsProvider = provider;
+  }
 
   function exclusive<Args extends unknown[], Result>(action: (...args: Args) => Promise<Result>) {
     return async (...args: Args): Promise<Result> => {
@@ -81,14 +86,15 @@ export function createConsultation(client: ConsultationClient = network) {
     clearConversation();
   }
 
-  async function refreshHistory() {
+  async function refreshHistory(options?: ListSessionsOptions) {
     if (!canUseHistory.value) {
       sessions.value = [];
       return;
     }
     const version = context;
     try {
-      const response = await client.listSessions();
+      const opts = options !== undefined ? options : (historyOptionsProvider ? historyOptionsProvider() : undefined);
+      const response = opts ? await client.listSessions(opts) : await client.listSessions();
       if (version === context) {
         sessions.value = response.sessions;
         historyError.value = null;
@@ -354,6 +360,7 @@ export function createConsultation(client: ConsultationClient = network) {
     canUseHistory,
     latestPlan,
     latestResponse,
+    setHistoryOptionsProvider,
     refreshHistory,
     newCase,
     send,

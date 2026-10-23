@@ -260,6 +260,9 @@ export interface SessionSummary {
   title: string;
   scenario_id: string | null;
   status: HistoryStatus;
+  pinned: boolean;
+  archived: boolean;
+  metadata_revision: number;
   created_at: string;
   updated_at: string;
   expires_at: string;
@@ -279,6 +282,53 @@ export interface SessionDetail {
 
 export interface SafeError {
   detail: { code: string; message: string };
+}
+
+/* ---- 案件管理与事实核对（v2）---- */
+export type FactFieldType = "string" | "number" | "integer" | "boolean" | "date" | "enum";
+export type FactReviewState = "unconfirmed" | "confirmed" | "missing";
+
+export interface FactFieldOption {
+  value: string;
+  label: string;
+}
+
+export interface FactField {
+  key: string;
+  label: string;
+  type: FactFieldType;
+  value: string | number | boolean | null;
+  options: FactFieldOption[];
+  required: boolean;
+  review_state: FactReviewState;
+  source_turn_id: string | null;
+  source_excerpt: string | null;
+  attachment_ids: string[];
+}
+
+export interface SessionFactsResponse {
+  session_id: string;
+  scenario_id: string | null;
+  latest_turn_id: string;
+  fields: FactField[];
+}
+
+export interface UpdateFactsRequest {
+  expected_latest_turn_id: string;
+  expected_scenario_id: string | null;
+  updates: Record<string, string | number | boolean | null>;
+}
+
+export interface UpdateSessionMetadataRequest {
+  expected_revision: number;
+  title?: string | null;
+  pinned?: boolean;
+  archived?: boolean;
+}
+
+export interface ListSessionsOptions {
+  q?: string;
+  archived?: "active" | "archived" | "all";
 }
 
 /* ---- 咨询进度流（POST /api/consult/stream、/api/trial/consult/stream） ----

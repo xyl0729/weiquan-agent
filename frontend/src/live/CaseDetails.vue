@@ -19,6 +19,8 @@ const props = withDefaults(
     hideTitle?: boolean;
     uploadDisabled?: boolean;
     uploadHint?: string;
+    canReviewFacts?: boolean;
+    reviewDisabled?: boolean;
   }>(),
   {
     currentContext: null,
@@ -29,12 +31,15 @@ const props = withDefaults(
     hideTitle: false,
     uploadDisabled: false,
     uploadHint: undefined,
+    canReviewFacts: false,
+    reviewDisabled: false,
   }
 );
 
 const emit = defineEmits<{
   jump: [turnId: string];
   'upload-material': [];
+  'review-facts': [];
 }>();
 
 // Resolve active semantic context (emergency / unverified / fact collection vs formal plan)
@@ -225,7 +230,19 @@ const materialCount = computed(() => {
 
       <!-- Section 2: Confirmed Facts -->
       <div class="summary-section">
-        <h4 class="section-title">已整理事实</h4>
+        <div class="facts-section-header">
+          <h4 class="section-title">已整理事实</h4>
+          <button
+            v-if="canReviewFacts"
+            type="button"
+            class="live-button live-button-xs review-facts-btn"
+            :disabled="reviewDisabled"
+            aria-label="核对案件事实"
+            @click="emit('review-facts')"
+          >
+            <span>核对事实</span>
+          </button>
+        </div>
         <p class="timelimit-empty-text">根据你的陈述整理；如有不准确，请在对话中更正。</p>
         <dl v-if="dynamicFacts.length > 0" class="summary-dl">
           <div
@@ -354,6 +371,24 @@ const materialCount = computed(() => {
   flex-direction: column;
   gap: var(--space-2);
   min-width: 0;
+}
+
+.facts-section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.review-facts-btn {
+  font-size: var(--text-xs);
+  min-height: 24px;
+  padding: 2px 8px;
+  color: var(--color-primary);
+  border-color: var(--color-primary-border);
+}
+
+.review-facts-btn:hover:not(:disabled) {
+  background-color: var(--color-primary-soft);
 }
 
 .section-title {

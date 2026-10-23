@@ -6,6 +6,10 @@ import type {
   CustomProviderRequest,
   CustomProviderTestResponse,
   ProviderListResponse,
+  ListSessionsOptions,
+  UpdateSessionMetadataRequest,
+  SessionFactsResponse,
+  UpdateFactsRequest,
 } from './types';
 import type { RuntimeConfig, CaptchaConfig, PrivacyPolicy, Account, TrialStart, AttachmentReview } from './account-types';
 export class ApiError extends Error {
@@ -28,9 +32,12 @@ export function logoutAccount(): Promise<void>;
 export function requestPasswordReset(email: string): Promise<{status: 'accepted'}>;
 export function resetPassword(input: {token: string; newPassword: string}): Promise<void>;
 export function startTrial(input?: {captchaToken?: string | null; privacyVersion?: string; privacyAccepted?: boolean}): Promise<TrialStart>;
-export function listSessions(): Promise<{sessions: SessionSummary[]}>;
+export function listSessions(options?: ListSessionsOptions): Promise<{sessions: SessionSummary[]}>;
 export function getSession(id: string): Promise<SessionDetail>;
+export function updateSessionMetadata(sessionId: string, updates: UpdateSessionMetadataRequest): Promise<SessionSummary>;
 export function deleteSession(id: string): Promise<void>;
+export function getSessionFacts(sessionId: string): Promise<SessionFactsResponse>;
+export function updateSessionFacts(sessionId: string, payload: UpdateFactsRequest): Promise<SessionDetail>;
 export function uploadAttachment(file: File): Promise<AttachmentReview>;
 export function getAttachment(id: string): Promise<AttachmentReview>;
 export function confirmAttachment(id: string, confirmedText: string): Promise<AttachmentReview>;
@@ -55,6 +62,8 @@ export function trialConsult(input: {
 export function safeFetch(path: string, options: RequestInit): Promise<Response>;
 export function responseError(response: Response): Promise<ApiError>;
 export function validateConsultResponse(value: unknown): ConsultResponse;
+export function validateSessionSummary(value: unknown): SessionSummary;
+export function validateSessionFacts(value: unknown): SessionFactsResponse;
 
 export function getCustomProviderConfig(): Promise<CustomProviderConfigResponse>;
 export function testCustomProvider(profile: CustomProviderRequest): Promise<CustomProviderTestResponse>;

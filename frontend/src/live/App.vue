@@ -10,6 +10,8 @@ import AttachmentReview from './AttachmentReview.vue';
 import ResponseDocument from './ResponseDocument.vue';
 import HistoryList from './HistoryList.vue';
 import CaseDetails from './CaseDetails.vue';
+import { createCaseManager } from '@/composables/useCaseManagement';
+import FactsReviewModal from './FactsReviewModal.vue';
 import { resolveSemanticContext } from './semanticContext';
 import ScenarioGrid, { type ScenarioItem } from '@/components/business/ScenarioGrid.vue';
 import UserMessage from '@/components/business/UserMessage.vue';
@@ -75,6 +77,8 @@ const isComposing = ref(false);
 const customModel = createCustomModelManager();
 const platformModels = createPlatformModelsManager();
 const modelDialogOpen = ref(false);
+const caseManager = createCaseManager(session);
+const factsModalOpen = ref(false);
 
 function onSelectPlatformModel(id: string) {
   if (locked.value) return;
@@ -332,6 +336,86 @@ async function refreshHistory() {
   }
 }
 
+async function onSearchHistory(query: string) {
+  caseManager.searchQuery.value = query;
+  await caseManager.search();
+}
+
+async function onFilterHistory(filter: 'active' | 'archived' | 'all') {
+  await caseManager.setArchivedFilter(filter);
+}
+
+async function onRenameSession(target: SessionSummary, newTitle: string | null) {
+  if (locked.value) return;
+  localBusy.value = true;
+  try {
+    const updated = await caseManager.renameSession(target.session_id, newTitle);
+    notice.value = `已更新咨询标题为「${updated.title}」。`;
+  } catch (cause) {
+    error.value = safeMessage(cause, '修改标题失败，请稍后重试。');
+  } finally {
+    localBusy.value = false;
+  }
+}
+
+async function onTogglePinSession(target: SessionSummary) {
+  if (locked.value) return;
+  localBusy.value = true;
+  try {
+    const updated = await caseManager.togglePinSession(target.session_id);
+    notice.value = updated.pinned ? '已置顶该咨询。' : '已取消置顶。';
+  } catch (cause) {
+    error.value = safeMessage(cause, '操作失败，请重试。');
+  } finally {
+    localBusy.value = false;
+  }
+}
+
+async function onToggleArchiveSession(target: SessionSummary) {
+  if (locked.value) return;
+  localBusy.value = true;
+  try {
+    const updated = await caseManager.toggleArchiveSession(target.session_id);
+    notice.value = updated.archived ? '已归档该咨询。' : '已从归档中恢复。';
+  } catch (cause) {
+    error.value = safeMessage(cause, '操作失败，请重试。');
+  } finally {
+    localBusy.value = false;
+  }
+}
+
+async function openFactsReview() {
+  if (locked.value || !sessionId.value) return;
+  const originalSessionId = sessionId.value;
+  const originalIdentity = identity.value;
+  const originalUserId = account.value?.user.id;
+  try {
+    await caseManager.loadFacts(originalSessionId);
+  } catch {
+    // handled in caseManager
+  }
+  if (sessionId.value === originalSessionId && identity.value === originalIdentity
+      && account.value?.user.id === originalUserId) factsModalOpen.value = true;
+}
+
+async function onFactsSubmit(updates: Record<string, string | number | boolean | null>) {
+  if (locked.value) return;
+  localBusy.value = true;
+  try {
+    await caseManager.saveFactUpdates(updates);
+    factsModalOpen.value = false;
+    if (caseManager.factsError.value) {
+      notice.value = '案件事实已保存，但刷新事实列表失败，可稍后点击「核对事实」重试。';
+    } else {
+    notice.value = caseManager.factsError.value || '案件事实已更新并记录；下次发送时再按新案情分析。';
+    }
+  } catch (cause: any) {
+    error.value = safeMessage(cause, '保存案件事实失败，请核对后重试。');
+  } finally {
+    localBusy.value = false;
+  }
+}
+
 async function jumpToTurn(id?: string) {
   drawer.value = null;
   await nextTick();
@@ -345,6 +429,8 @@ async function jumpToTurn(id?: string) {
 
 async function openSession(id: string) {
   if (locked.value) return;
+  factsModalOpen.value = false;
+  caseManager.resetFacts();
   drawer.value = null;
   if (!recoveryNeeded.value && (draft.value.trim() || attachments.value.length)) {
     error.value = '当前有未发送的内容或材料。请先发送，或点击「新咨询」确认清空后再切换记录。';
@@ -372,6 +458,8 @@ async function checkHistory() {
 
 function requestNew() {
   if (locked.value) return;
+  factsModalOpen.value = false;
+  caseManager.resetFacts();
   reviewModalOpen.value = false;
   if (draft.value.trim() || attachments.value.length) {
     confirmation.value = { kind: 'new' };
@@ -405,6 +493,8 @@ async function confirmAction() {
   if (action.kind === 'logout') {
     poller.stop();
     customModel.clearSecrets();
+    factsModalOpen.value = false;
+    caseManager.resetFacts();
     ok = await perform(session.logout, '退出请求未确认；本页已清空，请刷新页面核实账户状态。');
     confirmation.value = null;
     drawer.value = null;
@@ -615,10 +705,17 @@ async function regenerate() {
           :busy="locked || !initialized"
           :enabled="canUseHistory"
           :failed="Boolean(historyError)"
+          :search-query="caseManager.searchQuery.value"
+          :archived-filter="caseManager.archivedFilter.value"
           @open="openSession"
           @remove="confirmation = { kind: 'delete', session: $event }"
           @refresh="refreshHistory"
           @login="openAuth"
+          @search="onSearchHistory"
+          @filter-change="onFilterHistory"
+          @rename="onRenameSession"
+          @toggle-pin="onTogglePinSession"
+          @toggle-archive="onToggleArchiveSession"
         />
 
         <div class="live-account-panel">
@@ -1059,8 +1156,11 @@ async function regenerate() {
           :pending-count="attachments.length"
           :upload-disabled="locked || !canUseHistory || attachments.length >= 3"
           :upload-hint="!canUseHistory ? '试用模式不支持上传附件，请登录后使用。' : (attachments.length >= 3 ? '最多上传 3 份材料' : undefined)"
+          :can-review-facts="canUseHistory && Boolean(sessionId)"
+          :review-disabled="locked"
           @jump="jumpToTurn"
           @upload-material="fileInput?.click()"
+          @review-facts="openFactsReview"
         />
       </aside>
     </div>
@@ -1080,10 +1180,17 @@ async function regenerate() {
           :busy="locked || !initialized"
           :enabled="canUseHistory"
           :failed="Boolean(historyError)"
+          :search-query="caseManager.searchQuery.value"
+          :archived-filter="caseManager.archivedFilter.value"
           @open="openSession"
           @remove="confirmation = { kind: 'delete', session: $event }"
           @refresh="refreshHistory"
           @login="openAuth"
+          @search="onSearchHistory"
+          @filter-change="onFilterHistory"
+          @rename="onRenameSession"
+          @toggle-pin="onTogglePinSession"
+          @toggle-archive="onToggleArchiveSession"
         />
         <div class="live-mobile-history-footer">
           <button
@@ -1125,8 +1232,11 @@ async function regenerate() {
         :upload-disabled="locked || !canUseHistory || attachments.length >= 3"
         :upload-hint="!canUseHistory ? '试用模式不支持上传附件，请登录后使用。' : (attachments.length >= 3 ? '最多上传 3 份材料' : undefined)"
         :hide-title="true"
+        :can-review-facts="canUseHistory && Boolean(sessionId)"
+        :review-disabled="locked"
         @jump="jumpToTurn"
         @upload-material="drawer = null; fileInput?.click()"
+        @review-facts="drawer = null; openFactsReview()"
       />
     </Modal>
 
@@ -1252,6 +1362,18 @@ async function regenerate() {
       :error="privacyError"
       @close="policyMode = null"
       @accept="acceptPolicy"
+    />
+    <!-- Facts Review Modal -->
+    <FactsReviewModal
+      v-if="factsModalOpen"
+      :facts="caseManager.facts.value"
+      :loading="caseManager.factsLoading.value"
+      :error="caseManager.factsError.value"
+      :busy="locked"
+      @close="factsModalOpen = false; caseManager.resetFacts()"
+      @submit="onFactsSubmit"
+      @jump="jumpToTurn"
+      @refresh="openFactsReview"
     />
   </div>
 </template>
