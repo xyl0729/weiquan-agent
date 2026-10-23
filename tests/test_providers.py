@@ -1275,6 +1275,35 @@ def test_deepseek_provider_sends_attachment_evidence_as_separate_user_json(
     }
 
 
+def test_historical_material_stays_in_untrusted_user_payload() -> None:
+    captured = {}
+    def handler(request):
+        captured.update(json.loads(request.content))
+        return deepseek_response(json.dumps({
+            "route": "same_case", "scenario_id": "return_refused", "facts": {},
+            "cleared_slots": [], "answer": "继续保存商家的拒绝记录。",
+            "action_refs": [], "citation_refs": [], "confidence": 0.9,
+        }, ensure_ascii=False))
+
+    async def exercise():
+        async with make_client(handler) as client:
+            provider = DeepSeekProvider(api_key="test-secret", client=client)
+            context = continuation_context().model_copy(update={
+                "previous_attachment_evidence": list(MALICIOUS_EVIDENCE),
+                "previous_attachment_evidence_omitted": True,
+            })
+            return await provider.continue_case("刚才材料怎么处理？", context)
+
+    run(exercise())
+    system, user = captured["messages"]
+    assert MALICIOUS_EVIDENCE[0].confirmed_text not in system["content"]
+    body = json.loads(user["content"])
+    assert body["attachment_evidence"] == []
+    history = body["conversation_context"]
+    assert history["previous_attachment_evidence"][0]["confirmed_text"] == MALICIOUS_EVIDENCE[0].confirmed_text
+    assert history["previous_attachment_evidence_omitted"] is True
+
+
 def test_deepseek_provider_sends_bounded_case_continuation_request() -> None:
     captured: dict[str, object] = {}
 

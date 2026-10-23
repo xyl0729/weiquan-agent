@@ -10,6 +10,7 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+from app.attachments.models import AttachmentEvidenceContext
 
 
 TurnKind = Literal[
@@ -143,6 +144,8 @@ class CaseContinuationContext(BaseModel):
     current_scenario: CaseScenario
     registered_scenarios: list[CaseScenario] = Field(min_length=1)
     existing_facts: dict[str, Any] = Field(default_factory=dict)
+    previous_attachment_evidence: list[AttachmentEvidenceContext] = Field(default_factory=list, max_length=3)
+    previous_attachment_evidence_omitted: bool = False
     locked_case: LockedCaseContext
     recent_turns: list[RecentCaseTurn] = Field(
         default_factory=list,
@@ -164,6 +167,8 @@ class CaseContinuationContext(BaseModel):
         )
         if history_length > 4000:
             raise ValueError("最近对话上下文不得超过 4000 字")
+        if sum(len(item.confirmed_text) for item in self.previous_attachment_evidence) > 12000:
+            raise ValueError("历史材料上下文不得超过 12000 字")
         return self
 
 

@@ -3,12 +3,14 @@ from __future__ import annotations
 from collections.abc import Sequence
 from uuid import UUID
 
+from app.agent.errors import DataIntegrityError
 from app.attachments.errors import (
     AttachmentResourceLimitError,
     AttachmentStateConflictError,
 )
 from app.attachments.models import AttachmentEvidenceContext
 from app.db.contracts import AttachmentRepository
+from app.db.models import TurnRecord
 
 
 class EvidenceContextBuilder:
@@ -87,6 +89,33 @@ class EvidenceContextBuilder:
                 )
             )
         return tuple(evidence)
+
+    def build_history(
+        self, turns: Sequence[TurnRecord], *, owner_id: str, session_id: str,
+    ) -> tuple[tuple[AttachmentEvidenceContext, ...], bool]:
+        """Read recent bound evidence without reserving, rebinding or copying it to turns."""
+        selected: list[AttachmentEvidenceContext] = []
+        total_chars = 0
+        omitted = len(turns) > 8
+        for turn in reversed(turns[-8:]):
+            records = self.store.list_for_turn(turn.id, owner_id=owner_id)
+            for record in reversed(records):
+                if record.session_id != session_id or record.owner_id != owner_id:
+                    raise DataIntegrityError("attachment_history_mismatch", "历史材料与当前会话不一致")
+                if record.confirmed_text is None or record.page_count is None:
+                    raise DataIntegrityError("attachment_history_invalid", "历史材料无法恢复")
+                if (len(selected) >= self.max_attachments
+                    or total_chars + len(record.confirmed_text) > min(self.max_context_chars, 12000)):
+                    omitted = True
+                    continue
+                selected.append(AttachmentEvidenceContext(
+                    id=record.id, original_name=record.original_name,
+                    media_type=record.media_type, page_count=record.page_count,
+                    confirmed_text=record.confirmed_text,
+                ))
+                total_chars += len(record.confirmed_text)
+        selected.reverse()
+        return tuple(selected), omitted
 
 
 def _attachment_ids(values: Sequence[str]) -> tuple[str, ...]:

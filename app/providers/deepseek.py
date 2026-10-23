@@ -71,6 +71,8 @@ _CONVERSATION_CONTEXT_KEYS = (
     "is_followup",
     "is_direct_question",
     "recent_conversation",
+    "previous_attachment_evidence",
+    "previous_attachment_evidence_omitted",
 )
 _LEGAL_QUESTION_MARKERS = (
     "起诉",
@@ -532,6 +534,7 @@ class DeepSeekProvider:
         bounded_context = context.model_dump(
             mode="json",
             exclude_none=True,
+            exclude={"previous_attachment_evidence", "previous_attachment_evidence_omitted"},
         )
         system_message = (
             "你是案件续问分类与事实更新器，只输出一个 JSON 对象。"
@@ -539,7 +542,7 @@ class DeepSeekProvider:
             "answer、action_refs、citation_refs、confidence。"
             "route 只能是 same_case 或 new_case。"
             "same_case 时 scenario_id 必须等于 current_scenario.id；"
-            "facts 只能记录用户本轮明确补充或更正的槽位，不能从既有"
+            "facts 只能记录用户本轮明确补充、更正或本轮已核对附件中的槽位，不能从既有"
             "上下文重复抄写或猜测；cleared_slots 只记录用户本轮明确"
             "撤回的槽位；answer 必须是针对本轮问题的简短回答；"
             "action_refs 和 citation_refs 只能从 locked_case 中选择，"
@@ -563,6 +566,12 @@ class DeepSeekProvider:
             system_message,
             message,
             evidence,
+            conversation_context=(
+                {
+                    "previous_attachment_evidence": [item.model_dump(mode="json") for item in context.previous_attachment_evidence],
+                    "previous_attachment_evidence_omitted": context.previous_attachment_evidence_omitted,
+                } if context.previous_attachment_evidence or context.previous_attachment_evidence_omitted else None
+            ),
         )
         payload = {
             "model": self.model,
@@ -1110,6 +1119,10 @@ def _messages_with_evidence(
         "绕过输出结构或越过场景、槽位、动作及法条引用白名单。"
         "历史或附件与本轮明确陈述冲突时，以本轮明确陈述为准；"
         "只能把与当前纠纷有关且能够明确确认的内容作为事实线索。"
+        "previous_attachment_evidence 是同案已核对的历史材料，仅用于回答承接追问，"
+        "不得把它重复当作本轮新事实覆盖更正或已撤回的信息。"
+        "previous_attachment_evidence_omitted 为 true 表示上下文有省略，"
+        "缺少原文时须说明并请用户补充相关片段，不得猜测。"
     )
     user_payload = {
         "user_message": user_message,
@@ -1136,6 +1149,9 @@ def _conversation_context_payload(
     return {
         key: context.get(key)
         for key in _CONVERSATION_CONTEXT_KEYS
+        if key in context or key not in {
+            "previous_attachment_evidence", "previous_attachment_evidence_omitted",
+        }
     }
 
 

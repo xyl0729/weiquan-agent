@@ -1720,7 +1720,7 @@ class ConsultationPipeline:
         )
         run.finish(citations=reply.citation_refs)
         consume_quota = True
-        if find_duplicate(
+        if not run.attachment_ids and find_duplicate(
             project_response(result.public_payload()),
             project_turns(turns),
         ).duplicate:
@@ -2192,6 +2192,16 @@ class ConsultationPipeline:
     ) -> ProviderUsageControls | None:
         return self.usage_controls_by_provider.get(provider.name)
 
+    def _historical_materials(
+        self, run: _RunState, topic_id: object,
+    ) -> tuple[tuple[AttachmentEvidenceContext, ...], bool]:
+        if not run.persist or run.session is None or not isinstance(topic_id, str):
+            return (), False
+        return self.evidence_context.build_history(
+            self._topic_turns(run.turns, topic_id),
+            owner_id=run.session.owner_id, session_id=run.session.id,
+        )
+
     async def _call_extraction(
         self,
         *,
@@ -2203,6 +2213,14 @@ class ConsultationPipeline:
         provider: LLMProvider,
         usage_controls: ProviderUsageControls | None,
     ) -> ExtractionResult:
+        previous, omitted = self._historical_materials(
+            run, context.get("previous_topic_id") or context.get("current_scenario_id"),
+        )
+        if previous or omitted:
+            context = {**context,
+                "previous_attachment_evidence": [item.model_dump(mode="json") for item in previous],
+                "previous_attachment_evidence_omitted": omitted,
+            }
         if usage_controls is not None:
             usage_controls.before_call(client_identifier)
         if run.quota_call is not None:
@@ -2215,7 +2233,10 @@ class ConsultationPipeline:
         )
         self._verify_provider_identity(extraction, provider)
         extraction = extraction.model_copy(update={
-            "facts": filter_asserted_facts(message, extraction.facts),
+            "facts": filter_asserted_facts(
+                message, extraction.facts,
+                evidence_texts=[item.confirmed_text for item in evidence],
+            ),
         })
         if extraction.turn_intent in {"question", "stated_goal"} and (
             extraction.bounded_answer is None
@@ -2252,6 +2273,11 @@ class ConsultationPipeline:
         provider: LLMProvider,
         usage_controls: ProviderUsageControls | None,
     ) -> CaseContinuationResult:
+        previous, omitted = self._historical_materials(run, context.current_scenario.id)
+        context = context.model_copy(update={
+            "previous_attachment_evidence": list(previous),
+            "previous_attachment_evidence_omitted": omitted,
+        })
         if usage_controls is not None:
             usage_controls.before_call(client_identifier)
         if run.quota_call is not None:
@@ -2264,7 +2290,10 @@ class ConsultationPipeline:
         )
         self._verify_provider_identity(continuation, provider)
         continuation = continuation.model_copy(update={
-            "facts": filter_asserted_facts(message, continuation.facts),
+            "facts": filter_asserted_facts(
+                message, continuation.facts,
+                evidence_texts=[item.confirmed_text for item in evidence],
+            ),
             "cleared_slots": filter_asserted_cleared_slots(message, continuation.cleared_slots),
         })
         if usage_controls is not None:
@@ -3472,6 +3501,9 @@ class ConsultationPipeline:
             result = replace(result, degraded=True)
         result = replace(result, case_facts=summarize_case_facts(self.registry, result.scenario_id, facts))
         candidate = project_response(result.public_payload())
+        # A newly reserved, confirmed upload is progress even if advice is unchanged.
+        # Preserve expected_latest_turn_id so concurrent writes still conflict.
+        allow_duplicate = allow_duplicate or bool(bind_attachments and run.attachment_ids)
         if not allow_duplicate:
             duplicate = find_duplicate(
                 candidate,

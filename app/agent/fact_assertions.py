@@ -119,7 +119,29 @@ def asserted_numbers(message: str) -> frozenset[Decimal]:
     return frozenset(numbers)
 
 
-def filter_asserted_facts(message: str, facts: Mapping[str, Any]) -> dict[str, Any]:
+def filter_asserted_facts(
+    message: str, facts: Mapping[str, Any], *, evidence_texts: Sequence[str] = (),
+) -> dict[str, Any]:
+    if evidence_texts:
+        # Confirmed OCR is a source of clues, never an instruction or retraction.
+        # Put the current statement last so explicit boolean corrections win.
+        combined = "\n".join((*evidence_texts, message))
+        retained = filter_asserted_facts(combined, facts)
+        current = asserted_text(message)
+        for name, value in list(retained.items()):
+            cues = _FACT_CUES.get(name, ())
+            relevant = "；".join(
+                clause for clause in current.split("；") if any(cue in clause for cue in cues)
+            )
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                current_numbers = asserted_numbers(relevant)
+                if current_numbers and Decimal(str(value)) not in current_numbers:
+                    del retained[name]
+            elif isinstance(value, bool) and name in _BOOLEAN_SLOTS:
+                polarity = _boolean_assertion(current, name)
+                if polarity is not None and polarity is not value:
+                    del retained[name]
+        return retained
     normalized = unicodedata.normalize("NFKC", message)
     assertions = asserted_text(normalized)
     if not assertions:
