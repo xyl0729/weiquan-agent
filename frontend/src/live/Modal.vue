@@ -1,7 +1,7 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 import { nextTick, onMounted, onBeforeUnmount, ref, useId } from 'vue';
 import { modalStack } from './modalStack';
-withDefaults(defineProps<{ title: string; busy?: boolean; drawer?: boolean }>(), { busy: false, drawer: false });
+const props = withDefaults(defineProps<{ title: string; busy?: boolean; drawer?: boolean }>(), { busy: false, drawer: false });
 const emit = defineEmits<{ close: [] }>();
 const titleId = useId(); const panel = ref<HTMLElement>(); const mounted = ref(false);
 let previous: HTMLElement | null = null; let release: (() => void) | undefined; let active = true;
@@ -13,7 +13,27 @@ function trap(event: KeyboardEvent) {
   if (event.shiftKey && (document.activeElement === first || document.activeElement === panel.value)) { event.preventDefault(); last?.focus(); }
   else if (!event.shiftKey && (document.activeElement === last || document.activeElement === panel.value)) { event.preventDefault(); first.focus(); }
 }
+function isTopInteractiveModal(): boolean {
+  if (!active || !panel.value) return false;
+  if (panel.value.closest('[inert]') || (panel.value.parentElement as HTMLElement | null)?.inert) return false;
+  const layers = document.querySelectorAll<HTMLElement>('.live-modal-layer');
+  if (layers.length > 0) {
+    const activeLayers = Array.from(layers).filter(l => !(l as any).inert && !l.closest('[inert]'));
+    if (activeLayers.length > 0 && activeLayers[activeLayers.length - 1] !== panel.value.parentElement) {
+      return false;
+    }
+  }
+  return true;
+}
+function onGlobalKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape' && !props.busy && isTopInteractiveModal()) {
+    event.stopImmediatePropagation();
+    event.preventDefault();
+    emit('close');
+  }
+}
 onMounted(async () => {
+  window.addEventListener('keydown', onGlobalKeydown);
   previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   mounted.value = true; await nextTick();
   if (!active || !panel.value?.parentElement) return;
@@ -21,6 +41,7 @@ onMounted(async () => {
   (panel.value?.querySelector<HTMLElement>('[data-initial-focus]') ?? panel.value)?.focus();
 });
 onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onGlobalKeydown);
   active = false; release?.();
   if (previous?.isConnected && !previous.closest('[inert]')) previous.focus();
 });
@@ -35,4 +56,3 @@ onBeforeUnmount(() => {
     </div>
   </Teleport>
 </template>
-

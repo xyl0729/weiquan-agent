@@ -58,6 +58,7 @@ const resetSecret = ref('');
 const policyMode = ref<'read' | 'trial' | 'accept' | null>(null);
 const drawer = ref<'history' | 'details' | null>(null);
 const confirmation = ref<{ kind: 'delete' | 'new' | 'logout'; session?: SessionSummary } | null>(null);
+const reviewModalOpen = ref(false);
 const composer = ref<HTMLTextAreaElement>();
 const fileInput = ref<HTMLInputElement>();
 const pendingMessage = ref('');
@@ -92,6 +93,7 @@ const maxLength = session.maxMessageLength;
 const draftLength = computed(() => Array.from(draft.value).length);
 const quotaText = computed(() => quotaLabel(identity.value, quota.value));
 const hasConversation = computed(() => Boolean(turns.value.length || busy.value));
+const hasUnconfirmedAttachments = computed(() => attachments.value.some(item => item.status !== 'confirmed'));
 const currentContext = computed(() => resolveSemanticContext(turns.value, latestResponse.value));
 
 // Real dynamic case title
@@ -325,6 +327,7 @@ async function checkHistory() {
 
 function requestNew() {
   if (locked.value) return;
+  reviewModalOpen.value = false;
   if (draft.value.trim() || attachments.value.length) {
     confirmation.value = { kind: 'new' };
   } else {
@@ -351,6 +354,7 @@ async function confirmAction() {
     notice.value = '';
     dismissedPollingNotice.value = '';
     recoveryNeeded.value = false;
+    reviewModalOpen.value = false;
     ok = true;
   }
   if (action.kind === 'logout') {
@@ -421,6 +425,9 @@ async function upload(event: Event) {
   try {
     for (const file of files) {
       if (!await perform(() => session.upload(file), '上传未完成，请检查文件后重试。')) break;
+    }
+    if (hasConversation.value) {
+      reviewModalOpen.value = true;
     }
   } finally {
     localBusy.value = false;
@@ -710,6 +717,15 @@ async function regenerate() {
 
                 <div class="live-send-actions">
                   <span class="live-count">{{ draftLength }} / {{ maxLength }}</span>
+                  <button
+                    v-if="identity === 'guest'"
+                    type="button"
+                    class="live-button live-button-sm live-trial-action-btn"
+                    :disabled="locked || !initialized"
+                    @click="openPolicy('trial')"
+                  >
+                    阅读政策并开始试用
+                  </button>
                   <button type="submit" class="live-button live-primary" :disabled="Boolean(blockReason)">
                     {{ busy ? '处理中…' : '发送' }}
                   </button>
@@ -717,7 +733,21 @@ async function regenerate() {
               </div>
 
               <p id="live-compose-hint" class="live-composer-hint">
-                {{ blockReason || 'Enter 发送；Shift + Enter 换行。请隐去身份证号、银行卡号等无关敏感信息。' }}
+                <span v-if="initialized && identity === 'guest'">
+                  未开启试用？
+                  <button
+                    type="button"
+                    class="live-inline-action-link"
+                    :disabled="locked || !initialized"
+                    @click="openPolicy('trial')"
+                  >
+                    阅读政策并开始试用
+                  </button>
+                  · 请隐去身份证号、银行卡号等无关敏感信息。
+                </span>
+                <template v-else>
+                  {{ blockReason || 'Enter 发送；Shift + Enter 换行。请隐去身份证号、银行卡号等无关敏感信息。' }}
+                </template>
               </p>
             </form>
 
@@ -730,7 +760,7 @@ async function regenerate() {
                 :key="attachment.id"
                 :attachment="attachment"
                 :busy="locked"
-                @confirm="confirmAttachment(attachment.id, $event)"
+                @confirm="confirmAttachment"
                 @remove="removeAttachment(attachment.id)"
                 @refresh="refreshAttachment(attachment.id)"
               />
@@ -821,18 +851,29 @@ async function regenerate() {
           <!-- Pinned Bottom Compact Composer Dock -->
           <div id="live-composer-dock" class="live-case-composer-dock docked-composer-area">
             <div class="composer-dock-inner">
-              <!-- Unconfirmed Attachments (if any uploaded during consultation) -->
-              <section v-if="attachments.length" class="live-materials docked-materials">
-                <h2>发送前核对材料</h2>
-                <AttachmentReview
-                  v-for="attachment in attachments"
-                  :key="attachment.id"
-                  :attachment="attachment"
-                  :busy="locked"
-                  @confirm="confirmAttachment(attachment.id, $event)"
-                  @remove="removeAttachment(attachment.id)"
-                  @refresh="refreshAttachment(attachment.id)"
-                />
+              <!-- Compact Materials Pill / Bar in Dock -->
+              <section v-if="attachments.length" class="docked-materials-bar docked-materials" aria-label="待发送材料">
+                <div class="docked-materials-summary">
+                  <FileText :size="15" class="docked-materials-icon" aria-hidden="true" />
+                  <span class="docked-materials-count">材料 ({{ attachments.length }}/3)</span>
+                  <span
+                    class="live-status-pill"
+                    :class="hasUnconfirmedAttachments ? 'is-pending' : 'is-confirmed'"
+                  >
+                    {{ hasUnconfirmedAttachments ? '待核对' : '已确认' }}
+                  </span>
+                </div>
+                <div class="docked-materials-actions">
+                  <button
+                    type="button"
+                    class="live-button live-button-sm live-review-trigger-btn"
+                    :disabled="locked"
+                    aria-haspopup="dialog"
+                    @click="reviewModalOpen = true"
+                  >
+                    {{ hasUnconfirmedAttachments ? '核对材料' : '查看材料' }}
+                  </button>
+                </div>
               </section>
 
               <form
@@ -1019,6 +1060,40 @@ async function regenerate() {
         >
           {{ locked ? '处理中…' : confirmation.kind === 'delete' ? '确认删除' : confirmation.kind === 'logout' ? '确认退出' : '确认新建' }}
         </button>
+      </div>
+    </Modal>
+
+    <!-- Attachment Review Modal (Scrollable Modal for Docked Consultation) -->
+    <Modal
+      v-if="reviewModalOpen && attachments.length"
+      title="发送前核对材料"
+      :busy="locked"
+      @close="reviewModalOpen = false"
+    >
+      <div class="live-modal-review-wrap">
+        <p class="live-muted">每份材料都需要核对并确认文字内容；未确认的材料不会发送。</p>
+        <div class="live-modal-review-scroll">
+          <AttachmentReview
+            v-for="attachment in attachments"
+            :key="attachment.id"
+            :attachment="attachment"
+            :busy="locked"
+            @confirm="confirmAttachment"
+            @remove="removeAttachment(attachment.id)"
+            @refresh="refreshAttachment(attachment.id)"
+          />
+        </div>
+        <div class="live-dialog-actions">
+          <button
+            type="button"
+            class="live-button live-primary"
+            :disabled="locked"
+            data-initial-focus
+            @click="reviewModalOpen = false"
+          >
+            完成核对
+          </button>
+        </div>
       </div>
     </Modal>
 

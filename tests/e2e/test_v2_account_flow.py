@@ -76,7 +76,7 @@ def test_vue_trial_policy_and_no_history(public_beta_server, browser):
     page=context.new_page()
     try:
         page.goto(legacy.BASE_URL)
-        page.get_by_role('button', name='阅读政策并开始试用').click()
+        page.locator('.live-identity-strip').get_by_role('button', name='阅读政策并开始试用', exact=True).click()
         policy=page.get_by_role('dialog')
         expect(policy.get_by_role('button', name='同意并开始试用')).to_be_disabled()
         policy.get_by_role('checkbox').check()

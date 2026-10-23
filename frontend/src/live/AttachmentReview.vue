@@ -1,4 +1,4 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 import { computed, ref, useId, watch } from 'vue';
 import type { AttachmentReview } from '@/api/account-types';
 import type { TurnAttachment } from '@/api/types';
@@ -22,8 +22,11 @@ const pages = computed(() => {
   return [...result].map(([number, lines]) => ({ number, text: lines.join('\n') }));
 });
 watch(() => [props.attachment.id, props.attachment.status], () => {
-  text.value = props.attachment.confirmed_text ?? pages.value.map(page => page.text).join('\n\n');
+  text.value = (props.attachment as { draft_text?: string | null }).draft_text ?? props.attachment.confirmed_text ?? pages.value.map(page => page.text).join('\n\n');
 }, { immediate: true });
+watch(text, (val) => {
+  (props.attachment as { draft_text?: string | null }).draft_text = val;
+});
 const statusLabel = computed(() => ({ processing: '正在识别', review_required: '待核对', confirmed: '已确认，可发送', bound: '本轮已使用', failed: '识别未完成' }[props.attachment.status]));
 </script>
 <template>
@@ -46,5 +49,3 @@ const statusLabel = computed(() => ({ processing: '正在识别', review_require
     </div>
   </section>
 </template>
-
-
