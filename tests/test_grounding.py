@@ -369,6 +369,29 @@ def test_local_answer_replaces_unanchored_draft_for_deposit_damage() -> None:
     assert "目前信息不足" not in draft.direct_reply
 
 
+@pytest.mark.parametrize("message", ["房东说正常损耗，扣了500元怎么办？", "房东扣了全部押金怎么办？"])
+def test_deposit_fallback_does_not_invent_wall_scratches(message):
+    value = packet(
+        current_message=message, turn_intent="question", case_summary=message,
+        current_goal=None, topic_id="deposit_deduction", topic_label="租房押金扣减",
+        direct_answer_draft="现有信息不足，暂时无法判断。",
+    )
+    reply = build_local_answer(value).direct_reply
+    assert "墙面" not in reply and "划痕" not in reply
+    if "500" in message:
+        assert "全部押金" not in reply
+
+
+def test_current_receipt_question_is_not_replaced_by_generic_damage_advice():
+    direct = "不一定，维修发票本身不能证明损坏由你造成，还需核对维修项目和实际损失。"
+    value = packet(
+        current_message="如果房东有维修发票，我就一定要承担吗？", turn_intent="question",
+        case_summary="押金2000元，争议扣款500元，房东称是正常损耗。", current_goal=None,
+        topic_id="deposit_deduction", topic_label="租房押金扣减", direct_answer_draft=direct,
+    )
+    assert build_local_answer(value).direct_reply == direct
+
+
 def test_food_safety_statute_uses_specific_applicability_notice() -> None:
     statute = StatuteRecord(
         id=1,

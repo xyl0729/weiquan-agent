@@ -282,9 +282,7 @@ _DEPOSIT_DAMAGE_MARKERS = (
     "损坏",
     "损耗",
     "墙面",
-    "扣全部",
-    "全部押金",
-    "全扣",
+    "钉孔",
 )
 _AMOUNT_QUESTION_MARKERS = ("多少", "几倍", "赔多少", "要求多少")
 _FOOD_EVIDENCE_CHANGE_MARKERS = ("吃掉", "吃了", "扔掉", "丢掉")
@@ -1293,21 +1291,28 @@ def _local_direct_reply(packet: GroundingPacket) -> str:
                 "再通过平台留痕明确要求补发正确商品或退款。"
             )
 
+    if packet.direct_answer_draft:
+        candidate = packet.direct_answer_draft.strip()
+        if _has_context_anchor(candidate, packet):
+            return candidate
+
     if packet.topic_id == "deposit_deduction" and any(
         marker in combined for marker in _DEPOSIT_DAMAGE_MARKERS
     ):
+        description = next(
+            item for item in ("墙面划痕", "划痕", "钉孔", "损耗", "损坏", "墙面状况")
+            if (item in combined or (item == "墙面划痕" and "墙面" in combined and "划痕" in combined)
+                or (item == "墙面状况" and "墙面" in combined))
+        )
+        deduction = "全部押金" if any(word in combined for word in ("扣全部", "全部押金", "全扣")) else "押金"
         return (
-            "房东提出墙面划痕，不等于可以直接扣除全部押金。先要求房东书面"
+            f"房东提出{description}，不等于可以直接扣除{deduction}。先要求房东书面"
             "说明具体损坏位置、形成时间、修复必要性、实际费用和对应凭证，"
             "再用入住与退租时的照片、视频、验收记录和合同约定逐项核对；"
             "没有依据或明显超出合理修复费用的部分，可以明确表示不认可并"
             "要求返还。"
         )
 
-    if packet.direct_answer_draft:
-        candidate = packet.direct_answer_draft.strip()
-        if _has_context_anchor(candidate, packet):
-            return candidate
     if packet.turn_intent == "stated_goal":
         goal = packet.current_goal or packet.topic_label
         return (

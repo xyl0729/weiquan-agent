@@ -714,6 +714,8 @@ class DeepSeekProvider:
             "金额、倍数、时效、网址、条号、责任结论或胜诉承诺；不得"
             "改变意图、主题、正式结论和用户诉求。陈述式诉求要明确"
             "确认，不能写成用户已经完成了相应动作。"
+            "limitations、evidence_targets 和法条中的示例不是本案已发生事实；"
+            "不得把示例的损坏部位、损坏类型或行为写成用户实际经历。"
         )
         local_draft = build_local_answer(packet)
         # The original candidate question may already have been asked. Send the
