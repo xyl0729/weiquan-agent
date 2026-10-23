@@ -187,6 +187,30 @@ def test_complete_production_settings_are_accepted(tmp_path) -> None:
     assert settings.attachment_temp_path.is_absolute()
 
 
+@pytest.mark.parametrize("field,endpoint", [
+    ("deepseek_base_url", "http://api.deepseek.com"),
+    ("deepseek_base_url", "https://test-user:transport-secret@api.deepseek.com"),
+    ("oss_endpoint", "http://oss-cn-hangzhou.aliyuncs.com"),
+    ("oss_endpoint", "oss-cn-hangzhou.aliyuncs.com"),
+    ("oss_endpoint", "https://test-user:transport-secret@oss-cn-hangzhou.aliyuncs.com"),
+    ("oss_endpoint", "https://oss-cn-hangzhou.aliyuncs.com?signature=transport-secret"),
+    ("oss_endpoint", "https://oss-cn-hangzhou.aliyuncs.com#transport-secret"),
+])
+def test_production_external_credentials_require_clean_https_endpoints(tmp_path, field, endpoint):
+    values = production_values(tmp_path)
+    values[field] = endpoint
+    with pytest.raises(ValidationError) as caught:
+        Settings(**values)
+    error = str(caught.value)
+    assert field.upper() in error.upper()
+    assert "transport-secret" not in error
+
+
+def test_local_provider_can_use_http_for_isolated_test_server():
+    settings = Settings(_env_file=None, deepseek_base_url="http://127.0.0.1:9876/v1")
+    assert settings.deepseek_base_url == "http://127.0.0.1:9876/v1"
+
+
 def test_production_missing_fields_fail_without_exposing_secrets(
     tmp_path,
 ) -> None:

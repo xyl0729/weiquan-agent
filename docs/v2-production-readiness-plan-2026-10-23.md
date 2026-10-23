@@ -31,6 +31,7 @@
 - [ ] 在`tests/test_web_security.py`增加实际会话列表、账户成功／失败、附件错误响应与SSE响应缓存回归，先验证缺失no-store而失败。
 - [ ] 在`app/main.py`共享安全响应中间件对`/api/`统一设置no-store；已有SSE的no-transform保留。首页和静态资源保持原策略。
 - [ ] 定向验证账户／会话／上传／SSE，不改变所有权、CSRF、额度和引用校验。
+- [ ] 补齐原部署文档已要求的生产HTTPS配置门禁：模型与OSS不接受明文HTTP或URL内凭据，OSS不接受带签名参数／fragment的错误端点；本地模拟HTTP保持可用，错误不回显秘密。
 
 ### 3. 前端设计与验收
 

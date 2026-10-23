@@ -318,6 +318,8 @@ class Settings(BaseSettings):
             raise ValueError("DEEPSEEK_BASE_URL 必须是 http(s) URL")
         if parsed.query or parsed.fragment:
             raise ValueError("DEEPSEEK_BASE_URL 不能包含 query 或 fragment")
+        if parsed.username is not None or parsed.password is not None:
+            raise ValueError("DEEPSEEK_BASE_URL 不能包含 URL 凭据")
         return normalized
 
     @field_validator("public_base_url")
@@ -445,6 +447,18 @@ class Settings(BaseSettings):
             invalid.add("LLM_PROVIDER")
         if self.key_mode != "server":
             invalid.add("KEY_MODE")
+        if urlparse(self.deepseek_base_url).scheme != "https":
+            invalid.add("DEEPSEEK_BASE_URL")
+        parsed_oss = urlparse(self.oss_endpoint)
+        if (
+            parsed_oss.scheme != "https"
+            or not parsed_oss.hostname
+            or parsed_oss.username is not None
+            or parsed_oss.password is not None
+            or parsed_oss.query
+            or parsed_oss.fragment
+        ):
+            invalid.add("OSS_ENDPOINT")
 
         required_secrets = {
             "DEEPSEEK_API_KEY": self.deepseek_api_key,
