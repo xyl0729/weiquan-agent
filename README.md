@@ -2,7 +2,7 @@
 
 把日常纠纷整理为证据固定清单、时效提示和逐步行动方案。
 
-> 当前工作分支为 Vue v2，尚未发布到服务器。2026-10-13本地接续验收：pytest1387通过、前端152通过，类型检查与构建通过，真实DeepSeek三个合成案例通过；范围及证据见 [当前验收记录](docs/v2-acceptance-2026-10-13.md)。本地预览为local+fake，在线体验链接不代表本分支已上线。部署由用户交给其他模型，见 [部署交接](docs/v2-deployment-handoff.md)。
+> Vue v2尚未发布到服务器。2026-10-23本地验收：pytest1539通过（后端1468／浏览器71）、Node177通过，类型检查与构建通过；保留白底墨蓝界面，仅增加平台DeepSeek／Qwen快捷菜单。材料续问、自有API及真实模型限制见[当前验收记录](docs/v2-acceptance-2026-10-23.md)。预览默认离线演示，可手动选Qwen；在线链接不代表本分支已部署。目标环境缺口见[部署交接](docs/v2-deployment-handoff.md)。
 
 <p>
   <a href="https://github.com/xyl0729/weiquan-agent/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/xyl0729/weiquan-agent/actions/workflows/ci.yml/badge.svg"></a>
@@ -37,6 +37,7 @@
 | 材料处理 | 每轮最多 3 个 PDF/PNG/JPG/JPEG，OCR 后逐页核对确认 | 原文件与未确认文字按临时数据处理 |
 | 账号与试用 | 匿名试用、邮箱验证码注册、登录、额度、历史与删除 | 匿名咨询不保存历史，用户数据按所有权隔离 |
 | DeepSeek | 支持真实 DeepSeek，逐轮展示模型参与情况及脱敏元数据 | 紧急避险或降级可能仅用规则；不伪装真实模型成功 |
+| 自有API | 登录／本地用户可切换DeepSeek与千问兼容模型，单独同意和显式连接测试 | 密钥仅标签页内存；保存不调用、不扣平台额度；失败不换其他在线服务 |
 | 生产运维 | PostgreSQL、迁移、加密 OSS 备份、监控、回滚与保留期清理 | 内部指标和数据库不暴露公网 |
 
 ## 快速启动

@@ -1,57 +1,39 @@
 # v2 上线准备加固计划（2026-10-23）
 
-沿用用户已批准的 FastAPI／Vue 单机架构、规则独占法律结论、账户／试用隔离和原工作分支。用户指定 Google Antigravity 负责前端设计，主代理负责后端与独立验收。用户尚未选择首发方式时，按小规模邀请试运行准备；公开注册门禁单列，不自动打开公网注册或生产服务。
+沿用FastAPI／Vue与现有工作分支，法律结论和引用继续由本地规则与已核验法条控制。前端设计和实现按用户要求通过codeg-mcp交给Google Antigravity；主代理负责后端、数据库及独立验收。用户明确要求先Git，本地恢复点已建立；未推送或部署服务器。
 
-## 已取得的证据
+## 已完成的本地加固
 
-- 2026-10-13的1387项是历史本地验收，本轮必须重新验证修改后的代码。
-- 当前 pip-audit 命中4个包52条公告：aiohttp 3.14.3（8）、certifi 2026.7.22（1）、Pillow 12.3.0（35）、pypdf 6.19.0（8）。公告命中不等于每条均能从本应用触发；原始JSON在`.tmp/v2-prod-pip-audit-20261023.json`。
-- 当前 npm audit 将Vite 8.3.1列为高危，建议8.3.5；它是构建／开发依赖，生产入口仍是构建后的静态资源。原始JSON在`.tmp/v2-prod-npm-audit-20261023.json`。
-- 实际隔离TestClient请求`/api/sessions`（200）、`/api/auth/me`（401）、`/api/auth/csrf`（401）和附件不存在（404），Cache-Control均缺失。共享安全响应中间件只为首页／静态文件设置缓存策略；SSE仅声明no-cache、no-transform。
-- 本机没有可用Docker／Podman，WSL未能列出可用发行版。不能据此声称目标Linux镜像、外部生产服务或备份恢复已验收。
+- [x] 保存本轮前代码及新增模型切换前代码，恢复分支见[Git检查点](v2-git-checkpoints-2026-10-23.md)。
+- [x] 升级pypdf、Pillow、aiohttp、certifi和Vite安全版本；Python／Node审计快照零已知漏洞，pip check及真实合成OCR通过。
+- [x] Node22.23.4、Python3.11.17、PostgreSQL16.15镜像固定官方manifest digest；只校验标识，未运行镜像。
+- [x] API统一no-store，SSE保留no-transform；生产模型／OSS强制HTTPS并拒绝URL凭据，OSS还拒绝query／fragment。
+- [x] 默认模型统一到官方API名称deepseek-flash，版本为DeepSeek-V4.1-Flash-1017，不改写凭据文件。
+- [x] 修复材料事实被丢弃、历史材料缺失、金额更正优先级、新材料误判无进展、已去重追问仍发送及通用押金模板虚构损坏细节。
+- [x] 真实DeepSeek十轮合成材料／追问检查通过，费用累计保守上界0.449708元，预算1元；后续通用模板修复仅离线回归，本轮不再追加付费调用。
+- [x] 加入可选自有API请求级注入、精确HTTPS域名许可、显式数据处理同意、无秘密持久化和自有API不扣平台额度。
+- [x] 自有API失败不自动切换在线服务；重生成冻结事实与法条，必须重新提供凭据；安全错误码不含上游原文。
+- [x] OpenRouter指定免费模型JSON连接探测曾通过；真实材料请求429后停止，未通过完整场景验收。转发接口401同样保留为未解决的外部服务限制。
 
-## 设计与取舍
+## 本轮最终本地验收
 
-本轮采用现有架构上的精修加固：保持API字段和确定性规则不变，依赖只升至解决本轮公告的受控版本范围；API响应统一no-store，SSE同时保留no-transform。这延续既有隐私与部署要求，不增加支付、任意代理工具、模型自主法律结论或重写框架。
+- [x] 主代理复核Antigravity最新模型设置及桌面布局改动，执行Node全测、类型检查和构建。
+- [x] 最新后端使用独立PostgreSQL全量验证；最新浏览器检查真实HTTP/SSE、材料、模型设置、身份切换与1440／390／324视口。
+- [x] 更新[验收记录](v2-acceptance-2026-10-23.md)、部署交接与源码／构建SHA256归档，复查新提交秘密扫描。
 
-另一条路径是同步重做服务架构与扩容。它会改变当前单进程队列、配额、试用上下文和资源预算，缺少必要的容量目标，暂不纳入本轮。页面的新视觉方案由Antigravity给出具体提案，主代理审查后在用户授权的前端完善范围内集成；不让代理自行修改后端契约。
+新增模型切换前的完整测试为1454项pytest与152项Node通过，不能替代本节的新功能最终验收。
 
-## 执行步骤
+## 目标环境仍需验证
 
-### 1. 依赖安全
+本机无Docker／Podman或可用WSL，不执行服务器操作。Linux镜像构建／扫描、非root与挂载权限、生产SMTP／CAPTCHA／OSS、加密备份恢复及删除清单重放、域名TLS／代理SSE、真实手机软键盘需要部署阶段实测。公开注册与公网开放仍需用户明确安排。生产政策版本须更新以触发旧账户重新同意自有API相关条款。
 
-- [ ] 核对官方修复记录、Python版本和现有OCR／PDF调用兼容性。
-- [ ] 更新现有`tests/test_dependency_security.py`的漏洞版本排除与安全版本可解析断言，先验证失败。
-- [ ] 在`requirements.txt`设置pypdf>=6.21.1,<7、Pillow>=13.0.0,<14、aiohttp>=3.14.4,<4、certifi>=2026.10.19；保留其他既有约束。
-- [ ] 只定向更新本地虚拟环境中的这四个包；pip check、PDF／图片／OCR提取测试通过，重新pip-audit。
-- [ ] Antigravity负责Vite及对应lockfile的补丁更新、Node测试和前端类型检查／构建；主代理独立复验。
+## 官方依据
 
-### 2. HTTP隐私保护
+- [DeepSeek模型与价格](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)、[思考模式](https://api-docs.deepseek.com/zh-cn/guides/thinking_mode/)
+- [OpenRouter推理参数](https://openrouter.ai/docs/guides/best-practices/reasoning-tokens)
+- [Pillow13](https://pillow.readthedocs.io/en/stable/releasenotes/13.0.0.html)、[aiohttp变更](https://docs.aiohttp.org/en/stable/changes.html)、[pypdf6.21.1](https://pypi.org/project/pypdf/6.21.1/)、[certifi2026.10.19](https://pypi.org/project/certifi/2026.10.19/)
+- [Vite发布记录](https://github.com/vitejs/vite/releases)、[Node安全发布](https://nodejs.org/en/blog/vulnerability/october-2026-security-releases)、[PostgreSQL16.15](https://www.postgresql.org/docs/16/release-16-15.html)
 
-- [ ] 在`tests/test_web_security.py`增加实际会话列表、账户成功／失败、附件错误响应与SSE响应缓存回归，先验证缺失no-store而失败。
-- [ ] 在`app/main.py`共享安全响应中间件对`/api/`统一设置no-store；已有SSE的no-transform保留。首页和静态资源保持原策略。
-- [ ] 定向验证账户／会话／上传／SSE，不改变所有权、CSRF、额度和引用校验。
-- [ ] 补齐原部署文档已要求的生产HTTPS配置门禁：模型与OSS不接受明文HTTP或URL内凭据，OSS不接受带签名参数／fragment的错误端点；本地模拟HTTP保持可用，错误不回显秘密。
+最终追加：用户取消整版桌面改造，原视觉五文件精确恢复至e90c54d。千问Qwen材料十项通过（最后一项为同一会话恢复），旧无效预设及测试凭据已清理；最终精确检查与目标环境缺口见当前报告。
 
-### 3. 前端设计与验收
-
-- [ ] Antigravity完成真实组件／页面审查、设计提案和可验收改进清单，保存`docs/v2-production-ui-design-2026-10-23.md`。
-- [ ] 集成其方案内不破坏既有产品语义和后端契约的改进；完整交付错误、加载、降级、移动端、键盘与可访问性状态。
-- [ ] 主代理审查源代码、独立Node全测／类型检查／构建，并在真实HTTP/SSE入口运行桌面、390和324窄屏浏览器回归及截图检查。
-
-### 4. 发布候选与实际门禁
-
-- [ ] 最新代码运行独立PostgreSQL全量测试；不得使用生产数据库。
-- [ ] 法条引用、召回门禁、Python依赖完整性、前后端安全审计及补丁空白检查。
-- [ ] 更新本轮验收记录、首发阻断清单和部署交接，明确代码已验证与目标环境尚未验证的差别。
-- [ ] 生成新的受控源码与构建归档、SHA256清单，覆盖未提交成果，排除.env／环境模板／数据库／附件／凭据／依赖目录。
-
-不reset/stash/commit/push、不擅自连接服务器、不读取或输出凭据。部署配置、真实邮件／CAPTCHA／OSS、Linux权限、镜像构建／扫描、备份恢复和域名HTTPS需要接手部署阶段的实际环境证据。不能把尚缺环境的项目勾选为通过。
-
-## 官方修复依据
-
-- [Pillow 13.0.0发布记录](https://pillow.readthedocs.io/en/stable/releasenotes/13.0.0.html)
-- [aiohttp变更记录](https://docs.aiohttp.org/en/stable/changes.html)
-- [pypdf 6.21.1](https://pypi.org/project/pypdf/6.21.1/)
-- [certifi 2026.10.19](https://pypi.org/project/certifi/2026.10.19/)
-- [Vite官方发布记录](https://github.com/vitejs/vite/releases)
+最新平台模型菜单最终快照：后端1468、浏览器去重覆盖71、Node177通过，类型／构建通过；以[当前验收记录](v2-acceptance-2026-10-23.md)及其最终XML／日志为准。保留的旧计数属于此前快照。平台Qwen真实首轮3个独立检查为1成功／2格式拒绝后安全降级，不宣称模型稳定；目标环境未部署。

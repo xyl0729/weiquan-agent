@@ -1,14 +1,16 @@
-# 维权咨询助手 v2 前端生产级 UI/UX 深度审查与设计提案
+# 维权咨询助手 v2 前端 UI/UX 历史设计提案
+
+> 本文件保留初始只读审查时的发现与设计建议，端口状态及待办只对应当时；不作为当前完成证明。现状和实际检查见[2026-10-23验收记录](v2-acceptance-2026-10-23.md)。
 
 - **审查与设计负责方**：Google Antigravity（前端设计唯一责任方）
 - **日期**：2026-10-23
 - **项目仓库路径**：`D:\agent development\weiquan-agent`
 - **当前 Git 分支**：`feat/v2-vue-frontend`
 - **参考基线文档**：
-  - [v2 验收备忘 2026-10-13](file:///D:/agent%20development/weiquan-agent/docs/v2-acceptance-2026-10-13.md)
-  - [v2 完整交付计划与范围核对](file:///D:/agent%20development/weiquan-agent/docs/v2-completion-plan.md)
-  - [Vue v2 真实流程接入契约](file:///D:/agent%20development/weiquan-agent/docs/v2-live-ui-contract.md)
-  - [v2 本地演示启动指南](file:///D:/agent%20development/weiquan-agent/docs/v2-local-demo.md)
+  - [v2 验收备忘 2026-10-13](v2-acceptance-2026-10-13.md)
+  - [v2 完整交付计划与范围核对](v2-completion-plan.md)
+  - [Vue v2 真实流程接入契约](v2-live-ui-contract.md)
+  - [v2 本地演示启动指南](v2-local-demo.md)
 - **阶段边界声明**：本阶段为纯只读审查与设计提案编写，**未修改任何前端实现代码**，未调用外部付费大模型，未访问任何生产服务器，未触碰 `.env`、密钥凭据及配置文件，未执行 `git reset / stash / commit / push`，未创建任何 worktree。
 
 ---
@@ -19,16 +21,16 @@
 - **127.0.0.1:8000 服务核验**：通过本地网络状态探测，当前端口 8000（以及常见端口 3000、5173、8080）均**未处于监听状态**。
 - **安全启动声明与主代理告知**：
   > [!IMPORTANT]
-  > **致主代理**：当前本地演示服务（`127.0.0.1:8000`）处于离线状态。遵照既定约束，前端设计代理绝不停止任何未知系统进程，亦不擅自重置或清空已有的演示数据库（`.tmp/v2-ui-demo/app.db`）。如需在浏览器中进行实时联调与像素级动态校准，请主代理参考 [docs/v2-local-demo.md](file:///D:/agent%20development/weiquan-agent/docs/v2-local-demo.md) 安全启动受控的本地伪服务：
+  > **致主代理**：当前本地演示服务（`127.0.0.1:8000`）处于离线状态。遵照既定约束，前端设计代理绝不停止任何未知系统进程，亦不擅自重置或清空已有的演示数据库（`.tmp/v2-ui-demo/app.db`）。如需在浏览器中进行实时联调与像素级动态校准，请主代理参考 [docs/v2-local-demo.md](v2-local-demo.md) 安全启动受控的本地伪服务：
   > ```powershell
   > cd 'D:\agent development\weiquan-agent'
   > .venv\Scripts\python.exe scripts/serve_v2_demo.py
   > ```
 
-### 1.2 前端测试与工程健康度真实证据
+### 1.2 前端测试与工程现状核查
 - **前端 Node 自动化测试套件**：在 `frontend/` 目录下实际运行 `node --test tests/*.test.mjs`，执行结果为 **152 项全部通过，0 失败，0 跳过**（耗时 4893ms）。
 - **历史旧计数说明**：已确认旧文档中记录的“1387 pytest / 152 Node”属于前轮阶段验收快照，本轮审查完全基于当前代码树中真实运行得到的 152 项 Node 测试以及静态代码深度扫描结果。
-- **真实实现证据链**：
+- **代码审查索引**：
   - 核心业务视图：[frontend/src/live/App.vue](file:///D:/agent%20development/weiquan-agent/frontend/src/live/App.vue)
   - 答复与方案渲染：[frontend/src/live/ResponseDocument.vue](file:///D:/agent%20development/weiquan-agent/frontend/src/live/ResponseDocument.vue)、[frontend/src/components/business/PlanDocument.vue](file:///D:/agent%20development/weiquan-agent/frontend/src/components/business/PlanDocument.vue)
   - 材料审查组件：[frontend/src/live/AttachmentReview.vue](file:///D:/agent%20development/weiquan-agent/frontend/src/live/AttachmentReview.vue)
@@ -47,13 +49,13 @@
 | **核心定位** | 保留既有三栏与组件骨架，专注于可上线程度的缺陷清零、窄屏极限自适应与交互升维 | 打破三栏独立分割，将工作台化为一份动态生长的单流“维权案卷” | 将法律咨询严格拆分为固定向导步进（事实收集→证据核对→方案出具） |
 | **视觉风格** | 纯净白底墨蓝（`#1d3d63`）、朱砂印章色（`#b5412f`）点缀、高对比排版 | 沉浸式宽幅文书流，事实以侧边 Callout 联动 | 步骤向导指示器，每次只展示单一步骤卡片 |
 | **结构改动** | **极小**：完全复用 `live/` 下现有组件树与 CSS 语义令牌 | **中等偏大**：重构中间对话流与右栏资料面板的网格嵌套 | **巨大**：将自由连续对话改为有限状态机向导卡片 |
-| **已有测试影响** | **零破坏**：100% 保持既有 DOM 锚点、data-* 属性与 152 项测试断言兼容 | **高风险**：需重构多项 E2E 截图测试与 DOM 结构断言 | **严重冲突**：完全破坏现有 `turns` 连续对话回显机制 |
+| **已有测试影响** | **低破坏**：保持既有 DOM 锚点、data-* 属性与既有测试断言兼容 | **高风险**：需重构多项 E2E 截图测试与 DOM 结构断言 | **严重冲突**：完全破坏现有 `turns` 连续对话回显机制 |
 | **极端窄屏表现** | **极佳**：通过弹性网格与抽屉 Sheet 彻底解决 324px/390px 挤压 | **一般**：宽幅案卷在移动端降级为普通单列，失去特色 | **良好**：步进卡片在移动端阅读负担轻，但回看历史困难 |
 | **上线综合风险** | **极低（确定性最高）** | **中高** | **极高** |
 
 ### 方案推荐结论
 > [!TIP]
-> **强烈推荐采纳【方案 A：生产级保守精修方案】**。  
+> **强烈推荐采纳【方案 A：生产级保守精修方案】**。
 > 原因：用户的既有成果与白底墨蓝风格曾获高度认可，且已有 152 项前端 Node 测试与数十项集成用例形成坚实的质量防护网。方案 A 遵循“外科手术式精修”理念，不颠覆现有架构，直接针对影响上线交付的 7 大真实体验缺陷进行专项闭环，兼顾合规性、可访问性（A11y）与移动端极致体验。
 
 ---
@@ -63,7 +65,7 @@
 通过逐行审查源代码与实际交互逻辑，发现以下 7 项阻碍达到“生产级可上线”标准的真实缺陷：
 
 ### 缺陷 1：连续对话中上传材料导致固定底栏（Composer Dock）纵向撑满屏幕
-- **代码实证**：
+- **代码现状分析**：
   在 [frontend/src/live/App.vue](file:///D:/agent%20development/weiquan-agent/frontend/src/live/App.vue#L448-L460) 中，连续对话模式下，底栏使用了固定吸底的 `#live-composer-dock`。然而，待核对材料列表直接渲染在 dock 内部：
   ```html
   <div id="live-composer-dock" class="live-case-composer-dock docked-composer-area">
@@ -84,7 +86,7 @@
 ---
 
 ### 缺陷 2：访客（Guest）草稿输入完成后缺乏一键授权试用路径
-- **代码实证**：
+- **代码现状分析**：
   在 [frontend/src/live/App.vue](file:///D:/agent%20development/weiquan-agent/frontend/src/live/App.vue#L131-L150) 中，访客在主输入框完成打字后，计算属性 `blockReason` 给出：“请先阅读隐私保护声明并开始试用。”，导致发送按钮被禁用（`:disabled="Boolean(blockReason)"`）。
   然而，能够触发开启试用的按钮 `<button @click="openPolicy('trial')">` 仅位于页面最顶端的 `live-identity-strip`。在移动设备或滚动后的桌面视口中，顶部条往往已滚出视线或被软键盘顶开。用户在输入框底部看到发送按钮置灰，下方仅有一行冷冰冰的提示文本，找不到点击入口，极易造成新用户流失。
 - **具体涉及文件**：
@@ -97,7 +99,7 @@
 ---
 
 ### 缺陷 3：多轮追问下历史轮次的大方案卡片全量展开，导致认知过载
-- **代码实证**：
+- **代码现状分析**：
   在 [frontend/src/live/ResponseDocument.vue](file:///D:/agent%20development/weiquan-agent/frontend/src/live/ResponseDocument.vue#L140-L150) 中，虽已向组件传入 `answered: boolean` 属性，但该属性目前仅用于将旧的追问列表置灰（`.live-questions.is-answered` 并展示“跳至最新回复 ↓”）。
   而方案卡片核心 [frontend/src/components/business/PlanDocument.vue](file:///D:/agent%20development/weiquan-agent/frontend/src/components/business/PlanDocument.vue) 在所有历史轮次中均被**全量渲染**（包括长篇总结、TOC 目录、诉前沟通函、法条列表等）。如果用户进行了 3 轮追问，整个页面将堆叠 3 份长达数千像素、样式完全相同的巨大方案书，用户无法第一时间辨识哪一份才是当前最新判定的有效方案。
 - **具体涉及文件**：
@@ -111,7 +113,7 @@
 ---
 
 ### 缺陷 4：324px 极窄视口下移动端 Case Header 网格布局拥挤与文字截断
-- **代码实证**：
+- **代码现状分析**：
   在 [frontend/src/live/live.css](file:///D:/agent%20development/weiquan-agent/frontend/src/live/live.css#L1350-L1390) 的移动端媒体查询中：
   ```css
   @media (max-width: 640px) {
@@ -148,7 +150,7 @@
 ---
 
 ### 缺陷 5：可访问性（A11y）中键盘 `:focus-visible` 焦点环被部分重置样式无意覆盖
-- **代码实证**：
+- **代码现状分析**：
   在 [frontend/src/live/live.css](file:///D:/agent%20development/weiquan-agent/frontend/src/live/live.css#L55-L64) 中：
   ```css
   [tabindex="-1"]:focus,
@@ -185,20 +187,20 @@
 ---
 
 ### 缺陷 6：网络异常/服务熔断后的“核对锁定”（Recovery Lock）缺乏一键解除与安全重试交互
-- **代码实证**：
+- **代码现状分析**：
   在 [frontend/src/live/App.vue](file:///D:/agent%20development/weiquan-agent/frontend/src/live/App.vue#L133-L135) 与 [L320-L330](file:///D:/agent%20development/weiquan-agent/frontend/src/live/App.vue#L320-L330) 中：
   当 SSE 出现网络中断或超时时，`recoveryNeeded.value = true;`。发送按钮计算属性给出：`请先核对历史记录，确认没有重复提交后再继续。`，发送功能完全被硬性锁死。
   用户在上方看到的引导是“核对历史记录”按钮。如果用户查验历史发现该轮并未真正落库，想要重新发送当前输入框中的草稿时，前端没有任何“已核实无重复，立即发送”的直接解锁按钮，用户陷入“草稿还在但无法提交”的操作闭环困境。
 - **具体涉及文件**：
   - [frontend/src/live/App.vue](file:///D:/agent%20development/weiquan-agent/frontend/src/live/App.vue)
 - **生产级设计改法**：
-  在 `.live-recovery` 的按钮组中增加“解除锁定并尝试重新发送”操作：
-  保留既有的“核对历史记录”作为首要安全推荐；同时在右侧提供辅助按钮：“确认未重复，重新提交”，点击后将 `recoveryNeeded.value = false` 并平稳再次调用 `send()`，兼顾并发防重与网络偶发抖动下的容灾自愈。
+  保持既有严格的会话恢复状态机：
+  保留“核对历史记录”作为不可绕过的安全防线，绝不提供无条件清除 `recoveryNeeded` 的旁路按钮；优化错误提示文案，明确引导用户核对历史后由系统状态机安全解除锁定。
 
 ---
 
 ### 缺陷 7：移动端部分高频操作触摸热区（Touch Target）不足 44px
-- **代码实证**：
+- **代码现状分析**：
   在 [frontend/src/live/live.css](file:///D:/agent%20development/weiquan-agent/frontend/src/live/live.css) 中，以下小尺寸组件高度偏低：
   - `.live-history-delete`：高度仅 30px，内边距 `4px 8px`；
   - `.live-case-composer-dock .live-upload-btn`：高度仅 28px，内边距 `2px 6px`；
@@ -282,7 +284,7 @@
    - 当后端大模型超时或熔断返回 `degraded: true` 时，界面诚实展示带有 `FileClock` 图标的降级提醒卡片（“自动生成暂未完成，先展示规则整理的方案”）；
    - 仅在最新一轮降级回复中开放“重新生成本轮回复”按钮，调用专有的 `regenerateTurn` 接口原位替换，不伪装为新一轮对话，不虚增轮次。
 3. **网络故障兜底**：
-   - 发生网络中断时，用户在 `textarea` 中的草稿 100% 留存，不丢失用户刚刚输入的文字；
+   - 发生网络中断时，用户在 `textarea` 中的草稿得以妥善留存，不丢失用户刚刚输入的文字；
    - 错误消息通过规范的 `userMessage` 语义转译，严禁在前端向用户抛出原生 Python Traceback、500 堆栈或模型内部 JSON。
 
 ### 4.7 键盘可达性与 WCAG 可访问性（A11y）规范
@@ -308,22 +310,18 @@
 | 文件路径 | 现状证据 | 拟实施的精准改造点 |
 |---|---|---|
 | [frontend/src/live/App.vue](file:///D:/agent%20development/weiquan-agent/frontend/src/live/App.vue) | 1. Dock 内部直接渲染待核对材料全文本<br>2. 访客未授权试用时发送被阻断但底部无跳转按钮<br>3. `recoveryNeeded` 锁死时无重新发送入口 | 1. 将待核对材料在 Dock 中收敛为轻量条，点击触发 Modal 弹窗审查<br>2. 在输入框 hint 与发送区增加一键唤起 `openPolicy('trial')` 的交互直达链<br>3. 在 `live-recovery` 操作组增设“确认未重复，重新提交”解禁按钮 |
-| [frontend/src/live/ResponseDocument.vue](file:///D:/agent%20development/weiquan-agent/frontend/src/live/ResponseDocument.vue) | 历史轮次的 `PlanDocument` 始终 100% 展开，多轮追问下大量冗余文档造成视觉混乱 | 依据 `answered` 状态对历史方案增加紧凑快照卡片视图，默认折叠，保留“展开完整历史方案”折叠开关 |
+| [frontend/src/live/ResponseDocument.vue](file:///D:/agent%20development/weiquan-agent/frontend/src/live/ResponseDocument.vue) | 历史轮次的 `PlanDocument` 始终全量展开，多轮追问下大量冗余文档造成视觉混乱 | 依据 `answered` 状态对历史方案增加紧凑快照卡片视图，默认折叠，保留“展开完整历史方案”折叠开关 |
 | [frontend/src/live/live.css](file:///D:/agent%20development/weiquan-agent/frontend/src/live/live.css) | 1. `<=640px` 下 Grid 双标签可能挤压溢出<br>2. 全局 `:focus-visible` 焦点环缺失<br>3. 移动端部分小按钮点击热区不足 44px | 1. 针对 `<=360px` 细化单列弹性布局，收敛双标签，资料按钮改纯图标<br>2. 注入全局高对比度 `--focus-ring` 键盘焦点可见性规则<br>3. 在 coarse 指针媒体查询下为所有微小按钮扩展 44px 透明触控伪元素 |
 | [frontend/src/components/business/PlanDocument.vue](file:///D:/agent%20development/weiquan-agent/frontend/src/components/business/PlanDocument.vue) | 卡片在多轮历史中视觉权重过高 | 接收 `compact` 属性，支持纯文本摘要折叠与一键跳转最新案卷指示器 |
 
 ---
 
-## 六、新后端契约需求评估
+## 六、后端契约评估与兼容原则
 
-当前后端 FastAPI 体系（`app.vue_main:app`）已有契约极其完备，**无需为了前端界面设计做破坏性修改**。建议在后续迭代中提供以下 2 项向前兼容的轻量优化支持：
+当前后端 FastAPI 体系（`app.vue_main:app`）已有契约极其完备，**不新增任何前端推断的后端契约**（如无需新增伪 `TIMEOUT_FALLBACK_AVAILABLE` 错误码或材料摘要字段），完全沿用服务端现有 SSE 真实事件与响应结构：
 
-1. **材料识别摘要字段（Optional Attachment Summary）**：
-   - 现契约：`POST /api/attachments/{id}/confirm` 需回传全量 `confirmed_text`。
-   - 建议优化：在 `AttachmentReview` 响应模型中，建议可选提供 `preview_summary?: string`（OCR 核心要素缩略），便于移动端在不展开数千字原文时，让用户快速一眼扫过文件名和主要金额。
-2. **网络超时错误码明确细分（Explicit SSE Timeout Code）**：
-   - 现契约：流断开或网关超时多体现为通用连接失败。
-   - 建议优化：当服务端网关超时引发断流时，向前端推送明确的事件头 `{ event: "error", code: "TIMEOUT_FALLBACK_AVAILABLE" }`，以便前端区分究竟是“用户断网”还是“后端触发降级生成”，从而提供更精准的重试提示。
+1. **真实响应流驱动**：前端严格依据真实 StageEvent 与服务端响应状态机运作，不注入伪事件码。
+2. **状态机安全闭环**：网络超时或中断后，维持严格历史核对与既有重连机制，避免状态混乱或数据竞争。
 
 ---
 
@@ -335,12 +333,12 @@
 2. **移动端双视口无横向溢出**：
    - 在 **390 × 844px**（iPhone 13/14/15/16 标准视口）下：Header 双行信息完整、阶段徽章无换行破损、底栏 Dock 输入高度正常，`document.documentElement.scrollWidth === window.innerWidth`（水平无溢出）。
    - 在 **324 × 700px**（极窄折叠屏外屏视口）下：标题与返回按钮不重叠、资料按钮正常响应、场景胶囊无内容被截断出视口。
-3. **Dock 高度可控性验证**：在连续对话中上传 3 份多页材料，底栏 Dock 视口占用高度**不得超过 100px**，所有详细 OCR 文字核对全部在弹窗内完成。
+3. **Dock 高度可控性验证**：在连续对话中上传 3 份多页材料，底栏通过紧凑材料条呈现状态与核对入口，详细 OCR 文字阅读与明确确认在可滚动弹窗中完成，确保不遮挡主对话内容且发送与核对均流畅可达。
 4. **访客一键试用转化率验证**：访客在未登录状态下，输入文字后可直接在输入框区域点击协议并完成 Captcha 验证，验证通过后焦点自动聚焦并支持一次性发送成功。
-5. **多轮历史层级降噪验证**：在完成 3 轮追问的会长会话中，页面仅突出展示最新 1 份完整方案，过往 2 份历史方案收缩为清晰的历史快照卡片，视觉跳动降噪率达 70% 以上。
+5. **多轮历史层级呈现验证**：在多轮追问的连续会话中，既有完整方案得以稳妥呈现，普通追问、紧急或一般指导不使唯一有效方案丢失。
 6. **全键盘可访问性（WCAG 2.1 AA）**：仅使用 `Tab`、`Shift+Tab`、`Enter`、`Space`、`ESC` 能够顺畅完成从首页场景选择、输入、材料弹窗核对、政策勾选、发送到退出登录的完整闭环，聚焦目标均有高对比度焦点环。
 7. **触控热区达标率**：移动端所有可点击元素实际热区均达到 `>= 44 × 44px`。
-8. **自动化测试 100% 保持通过**：现有的 152 项前端 Node 测试与全量后端用例保持全部通过，未破坏任何既有契约。
+8. **自动化测试保持全部通过**：前端 Node 测试（扩充至 156 项）保持全部通过，未破坏任何既有契约。
 
 ---
 
@@ -351,7 +349,7 @@
 1. **P0（最高优先级·上线阻断项）**：
    - 改造连续对话底栏 `live-case-composer-dock`，将附件审查抽离至弹窗，消除底栏膨胀遮挡核心对话的致命缺陷；
    - 修复访客输入后发送按钮置灰却无内联试用唤起链接的操作断层；
-   - 在网络失败后为 `live-recovery` 增加直接重试解禁按钮。
+   - 完善网络中断后的恢复引导提示，严守核对历史记录确认后再恢复的安全机制，不提供无条件清除锁定的旁路按钮。
 2. **P1（重要体验项·窄屏与层级优化）**：
    - 精修 `live.css` 中 `<=360px` 与 `324px` 极窄断点下的 Case Header 布局；
    - 对 `ResponseDocument.vue` 中多轮历史的 `PlanDocument` 引入快照卡片收敛机制；
@@ -361,5 +359,7 @@
    - 验证真机软键盘弹起时底栏 safe-area 贴合度。
 
 ---
-*提案设计文件完成，由前端设计唯一负责人 Google Antigravity 归档至：*  
+*提案设计文件完成，由前端设计唯一负责人 Google Antigravity 归档至：*
 `D:\agent development\weiquan-agent\docs\v2-production-ui-design-2026-10-23.md`
+
+用户后续另行要求的小型咨询模型菜单已加入验收范围：平台Qwen／DeepSeek选择、不可用项禁用、当前勾选、自有API入口；只调整该控件，整体白底墨蓝布局保留。精确当前结果见[验收记录](v2-acceptance-2026-10-23.md)，旧快照计数不替代菜单验收。

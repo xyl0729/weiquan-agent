@@ -1,22 +1,25 @@
 # v2 部署交接文档（交给接手模型）
 
-更新：2026-10-13。**这是部署准备交接，不是上线许可或生产验收通过证明。用户明确排除本次服务器部署。** 本地对话可靠性修复及重新验收由主代理负责；未运行Docker、远程部署或CI，未直接读取或打印.env/秘密。真实模型测试仅通过应用正常配置加载。下列上线操作仅供将来获得单独授权后制定计划，不得现在执行。
+更新：2026-10-23，本地pytest1539／Node177、类型检查和构建通过；界面按用户要求恢复原样。**这是部署准备交接，不是上线许可或生产验收通过证明。服务器部署仍由用户另行安排。** 本地加固及重新验收由主代理负责，前端设计由Google Antigravity负责；未运行Docker、远程部署或CI，未直接读取或打印.env/秘密。真实模型测试仅通过应用正常配置加载。下列上线操作仅供将来获得单独授权后制定计划，不得现在执行。
 
-当前本地验收以[2026-10-13接续修复与交付验收](v2-acceptance-2026-10-13.md)中的最终门禁、实际计数和日志为准。2026-10-07的1181／133与2026-10-10的1358／152均是历史快照。部署前必须核对最终源码清单和最新报告，不用旧计数代替新补丁验收。
+本轮入口为[2026-10-23上线准备加固验收](v2-acceptance-2026-10-23.md)。用户已要求先Git：509份基线保存在`7f0e35f`及恢复分支`checkpoint/v2-before-production-20261023`；后续模块分别提交，见[恢复说明](v2-git-checkpoints-2026-10-23.md)。2026-10-13的ZIP属于历史基线，不能替代本轮新提交；本轮源码／构建候选目录.tmp/v2-delivery-20261023/，核对delivery-manifest.json及逐文件清单；不代表已部署。
+
+上一轮完整本地验收见[2026-10-13接续修复与交付验收](v2-acceptance-2026-10-13.md)。该轮1387／152以及更早计数都是历史快照，不能替代2026-10-23新增补丁的最终验收。部署前必须核对最终Git提交、源码清单和最新报告。
 
 2026-10-13本地最终结果：pytest1387通过（1333后端／集成、54浏览器），0失败／错误／跳过，4项弃用警告；前端152通过，类型检查／构建通过，引用与Recall@5=0.989（91/92）通过。共享事实保护新增29项回归，真实DeepSeek三个合成案例通过。本地预览为保留数据的local+fake，不是线上服务。
 
-本次发布物位于`.tmp/v2-delivery-20261013/`：`weiquan-agent-v2-source.zip`、`weiquan-agent-v2-frontend-dist.zip`、`source-manifest.json`、`build-manifest.json`、`validation.json`及`delivery-manifest.json`。先核对归档SHA256，再核对源码逐文件SHA256；源码包包含当前未提交／未跟踪成果，排除环境文件／模板、数据库、附件与依赖目录。生产配置按下表另行安全注入；构建ZIP只是本地已验证产物，不能冒充Docker镜像或Linux验收。压缩包解压的Linux权限也需在目标环境核对。
+历史发布物位于`.tmp/v2-delivery-20261013/`，只对应恢复基线。新发布物必须取本轮最新验收记录指定的目录及提交，先核对归档SHA256，再核对源码逐文件SHA256；环境文件／模板、数据库、附件与依赖目录不入源码包。生产配置按下表另行安全注入；构建ZIP只是本地构建产物，不能冒充Docker镜像或Linux验收。压缩包解压的Linux权限也需在目标环境核对。
 
 ## 1. 发布物与已知状态
 
-项目：维权咨询助手，Python/FastAPI 后端、Vue 前端。开发目录 `D:\agent development\weiquan-agent`，分支 `feat/v2-vue-frontend`。工作区包含大量未提交文件：不能只拉远端分支就假定取得本次成果。先与用户确认最终源码快照及清单/哈希；只有另行批准提交后才将其对应到Git SHA。本任务禁止reset、stash、commit、push、deploy，不得强制覆盖工作区。前端由Google Antigravity负责，本交接审核不修改前端或生产代码。
+项目：维权咨询助手，Python/FastAPI 后端、Vue 前端。开发目录 `D:\agent development\weiquan-agent`，分支 `feat/v2-vue-frontend`。已按用户2026-10-23指令建立本地Git基线并分模块提交，尚未推送：不能只拉远端分支就假定取得本次成果。接手时核对最终Git提交、源码清单与验收结果。禁止reset、stash、push、deploy或强制覆盖工作区；用户已明确授权的本地检查点提交可以执行。前端由Google Antigravity负责，主代理负责后端与集成验收。
 
 - 新界面入口 `app.vue_main:app`。`app.main:app` 是旧界面，不可混用。
 - Dockerfile 多阶段构建 Vue；Compose 的 command 已修正为 Vue 入口（原来覆盖成旧入口，会导致上线后显示旧页）。
 - 本地演示脚本 `scripts/serve_v2_demo.py` 使用 local+fake，仅供演示，**不能用于生产**。
 - 当前补丁包含共享事实保护、金额局部标签、正式／一般指导的换题隔离、键盘与语义标签接线。发布前必须使用最终源码与依赖再运行测试，不能引用旧报告代替；精确通过范围见当前验收记录。
-- 最新真实DeepSeek记录：2026-10-13的押金／加班／甲醛三个合成场景提取与成文均成功、无降级，引用分别7/10/2条，与本地法条来源精确一致，见最新验收报告。甲醛为一般指导，不是医疗诊断；历史失败记录保留在v2-live-smoke-review.md。合成调用不作为最终镜像或生产服务验收。
+- 最新真实DeepSeek记录：2026-10-23已使用`deepseek-flash`（对应DeepSeek-V4.1-Flash-1017）完成10轮合成材料／追问检查，包括金额更正、假设性发票、换案与租房检测报告，全部通过。后续本地通用押金模板修复未再次付费实测，须结合最新离线验收评估；不能把该10轮记录说成所有最终补丁均已真实重测。累计测试保守费用上界0.449708元，未超过1元，本轮不再追加DeepSeek调用。
+- 已加入可选自有API及请求级平台DeepSeek／Qwen切换；LLM_PROVIDER决定部署默认模型。OpenRouter指定免费模型JSON连接曾成功，材料请求返回429后立即停止，未通过完整场景验收；用户指定转发接口Chat／Responses均401，未绕过接口权限。这些旧接口配置已移除。千问Qwen3.8-27B的十项材料检查通过（9轮连续加同一会话恢复最后未发出的一轮），四模型及过期Flash的精确范围见当前报告；自有API密钥仍由用户当次输入；平台Qwen通过服务端安全注入QWEN_API_KEY，当前本地DPAPI测试凭据不进入Git、发布包或生产部署。平台真实首轮3个独立检查另有2次格式拒绝、1次完整通过，详见当前报告。供应商连通或稳定性缺口不能用mock代替。
 - 当前机器没有可用docker命令；Docker实际build/up、生产邮件/CAPTCHA/OSS尚不能据本地测试认定通过。本机真实PostgreSQL16.15集成已通过，但不能代替Linux部署环境演练。
 - 部分早期视觉报告夸大验收：重复截图、预览冒充真实入口、手机截图被确认弹窗遮挡。仅以最终实际浏览器操作为准。
 
@@ -40,18 +43,22 @@
 | POSTGRES_USER / POSTGRES_PASSWORD / POSTGRES_DB | 首次建库凭据；现有卷改变量不会自动改库密码 |
 | PUBLIC_BASE_URL / CORS_ORIGINS | 已确认的非localhost HTTPS站点根URL，不带路径、凭据、query或fragment；CORS_ORIGINS为逗号分隔字符串，去重后的集合必须恰好等于该origin（包括实际端口），不用通配符 |
 | COOKIE_SECURE | true |
-| LLM_PROVIDER / KEY_MODE | deepseek / server |
-| DEEPSEEK_API_KEY / DEEPSEEK_MODEL / DEEPSEEK_BASE_URL | 安全注入密钥；当前默认模型deepseek-flash仍须账号实际可用；保持经确认的HTTPS API地址。代码URL校验允许HTTP，不代表生产可以降级传输安全 |
+| LLM_PROVIDER / KEY_MODE | deepseek 或 qwen / server；必须配置所选默认模型的服务端密钥 |
+| DEEPSEEK_API_KEY / DEEPSEEK_MODEL / DEEPSEEK_BASE_URL | 安全注入密钥；当前默认模型deepseek-flash仍须账号实际可用；生产启动校验强制HTTPS并禁止URL内凭据，本地模拟HTTP仍可用 |
+| CUSTOM_LLM_ENABLED / CUSTOM_LLM_ALLOWED_HOSTS | 自有API总开关及精确HTTPS服务域名许可；默认域名api.deepseek.com、api.openai.com、maas.qianwenaiapi.com；旧转发及失败OpenRouter默认许可／预设已移除。千问使用/compatible-mode/v1。运营者可收紧或关闭；许可不是供应商背书，不设通配符或内网地址 |
 | SESSION_SECRET / IP_HMAC_SECRET | 各自独立高熵秘密，至少32字节；更新会影响现有会话/标识 |
 | ALIYUN_ACCESS_KEY_ID / ALIYUN_ACCESS_KEY_SECRET | 最小权限账户，不能把凭据输出到日志 |
 | DIRECTMAIL_ACCOUNT_NAME | 已验证发信账户 |
-| OSS_ENDPOINT / OSS_BUCKET | 与实际区域、权限匹配 |
+| OSS_ENDPOINT / OSS_BUCKET | 与实际区域、权限匹配；生产端点必须为无URL凭据、query或fragment的HTTPS地址 |
 | DELETION_MANIFEST_RECIPIENT | 有对应恢复密钥的接收公钥 |
-| PRIVACY_POLICY_VERSION | 与上线实际政策一致，不沿用本地演示版本 |
+| PRIVACY_POLICY_VERSION | 本轮政策已加入自有API数据目的地及秘密暂存说明；上线须使用新版本，例如2026-10-23，触发旧账户重新同意，不沿用旧政策版本或local-development |
 | CAPTCHA_ENABLED / CAPTCHA_SCENE_ID / CAPTCHA_PREFIX | 当前默认false；是否启用须明确风控决策，不能把校验通过当作已启用。启用时scene和合法DNS label形式的prefix必填，并需真实SDK验收 |
+| QWEN_API_KEY / QWEN_MODEL / QWEN_BASE_URL | 平台Qwen服务端秘密，默认模型qwen3.8-27b，地址https://maas.qianwenaiapi.com/compatible-mode/v1；LLM_PROVIDER=qwen时必须配置该密钥，可不配置DeepSeek密钥；两者均配置时均可从菜单选择。切换不触发调用，平台额度照常执行 |
 | DEEPSEEK_PRICE_INPUT_PER_MILLION / DEEPSEEK_PRICE_OUTPUT_PER_MILLION | 两者同时配置或同时留空；真实单价与费用上限按用户预算确认 |
 
 费用、每日配额、留存时间、请求长度等按用户预算和最终配置确定，不照搬设计图占位数字。`.env.example`仅供参考，不一定涵盖全部生产字段。
+
+自有API仅登录账户／本地模式可用，需单独同意把本轮咨询、同案上下文及已确认材料发往所填服务。API Key仅保留当前标签页内存并随当前HTTPS请求使用，刷新／退出／换号清除；不保存到浏览器持久存储、数据库、审计或日志。连接测试仅发送合成JSON，保存设置不触发模型请求。自有API不扣平台咨询额度，但仍执行认证、CSRF、隐私、所有权、并发／超时与法律引用校验。失败不自动改用其他在线服务；从历史重新生成需重新提供当前配置。
 
 ### 3.1 备份独立配置（应用配置通过不代表备份可用）
 
@@ -72,7 +79,7 @@
 
 交接时先取得主代理最终补丁的验收记录及源码清单；与候选发布快照不一致的旧结果不得直接沿用。需要对最终快照补验证时，使用隔离环境，不能连接生产数据库。
 
-前端命令在最终源码的 `frontend` 目录运行；package.json要求Node `^20.19.0 || >=22.12.0`，Docker构建阶段固定 `node:22.16.0-bookworm-slim`：
+前端命令在最终源码的 `frontend` 目录运行；package.json要求Node `^20.19.0 || >=22.12.0`，Docker构建阶段固定 `node:22.23.4-bookworm-slim`及经核对的manifest digest：
 
 ```sh
 npm ci
@@ -83,9 +90,9 @@ npm run build
 
 Python测试环境安装 `requirements-dev.txt`（包含requirements.txt）。Postgres集成只允许专用可丢弃库 `TEST_POSTGRES_URL`；精确测试命令及最终计数跟随主代理验收记录，不在这里用缺少数据库/浏览器条件的普通pytest替代全量验收。
 
-Docker运行阶段为 `python:3.11.13-slim-bookworm`，从PGDG安装PostgreSQL客户端major 16和age；构建需访问npm、配置的PyPI镜像、Debian/PGDG及校验通过的PGDG签名公钥。固定的pip/setuptools版本或任何源不可用时应报告，不擅自升级/换源或跳过校验。requirements.txt主要是版本范围和安全下限，**不是完整锁文件**；本地已审计的解析结果不能保证未来容器会解析到同一套依赖。需记录实际依赖清单、镜像ID/digest和源码快照哈希，并在目标镜像重新审计。
+Docker运行阶段为 `python:3.11.17-slim-bookworm`及经核对的manifest digest，从PGDG安装PostgreSQL客户端major 16和age；构建需访问npm、配置的PyPI镜像、Debian/PGDG及校验通过的PGDG签名公钥。固定的pip/setuptools版本或任何源不可用时应报告，不擅自升级/换源或跳过校验。requirements.txt主要是版本范围和安全下限，**不是完整锁文件**；本地已审计的解析结果不能保证未来容器会解析到同一套依赖。需记录实际依赖清单、镜像ID/digest和源码快照哈希，并在目标镜像重新审计。
 
-**版本差异：Compose仍固定 `postgres:16.4-alpine`，并非本地测试的16.15。** 备份兼容检查只要求客户端/服务端major均为16，不证明补丁版本、平台或镜像安全性。发布前须评估实际16.4镜像维护/漏洞状态，任何版本调整另行审批与演练；本次不改Compose，也不宣称Docker可用或扫描通过。
+**版本配置已对齐：生产Compose、测试Compose及CI均固定 `postgres:16.15-alpine`与同一manifest digest。** 本地实际测试为Windows PostgreSQL16.15，尚未证明Linux镜像可用或完成系统库扫描。备份兼容检查只要求客户端/服务端major均为16，不证明平台或系统库安全性。`deploy.sh`保留`--no-recreate postgres`，不会自动更新既有数据库容器；现有16.4实例的补丁升级需要在部署阶段单独审批、备份、安排维护窗口并演练。
 
 Docker将构建产物复制到 `/app/app/web-v2`；`app.vue_main` 优先取该目录，否则取 `frontend/dist`，缺失有效index.html会在启动时报错，不会退回旧界面。不要把本机dist/node_modules混入容器构建。普通标签即使不是latest也可被覆盖；发布应使用不可重写唯一标签/已核对digest，保留上一个镜像用于回滚。
 
