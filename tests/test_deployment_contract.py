@@ -7,6 +7,7 @@ from pathlib import Path, PurePosixPath
 
 import pytest
 import yaml
+from packaging.version import Version
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -22,7 +23,7 @@ def _source(path: Path) -> str:
 def test_docker_image_is_pinned_non_root_and_runtime_ready() -> None:
     source = _source(ROOT / "Dockerfile")
 
-    assert re.search(r"^FROM python:3\.11\.\d+-slim-bookworm$", source, re.M)
+    assert re.search(r"^FROM python:3\.11\.\d+-slim-bookworm(?:@sha256:[0-9a-f]{64})?$", source, re.M)
     assert "ARG POSTGRESQL_MAJOR=16" in source
     assert "apt.postgresql.org/pub/repos/apt" in source
     assert "postgresql-client-${POSTGRESQL_MAJOR}" in source
@@ -45,6 +46,29 @@ def test_docker_image_is_pinned_non_root_and_runtime_ready() -> None:
     assert 'CMD ["python", "-m", "uvicorn"' in source
     assert '"--workers", "1"' in source
     assert "--reload" not in source
+
+
+@pytest.mark.parametrize("runtime,minimum", [("node", "22.23.4"), ("python", "3.11.17")])
+def test_build_and_application_images_use_audited_runtime_floors_and_digests(runtime, minimum):
+    images = re.findall(r"^FROM (\S+)", _source(ROOT / "Dockerfile"), re.M)
+    image = next(image for image in images if image.startswith(runtime + ":"))
+    version = image.split(":", 1)[1].split("-", 1)[0]
+    assert Version(version) >= Version(minimum)
+    assert re.search(r"@sha256:[0-9a-f]{64}$", image)
+
+
+@pytest.mark.parametrize("configuration", ["production", "integration", "ci"])
+def test_database_images_share_audited_postgres_patch_and_digest(configuration):
+    if configuration == "production":
+        image = yaml.safe_load(_source(COMPOSE_PATH))["services"]["postgres"]["image"]
+    elif configuration == "integration":
+        image = yaml.safe_load(_source(ROOT / "deploy/compose.test.yml"))["services"]["postgres-test"]["image"]
+    else:
+        image = yaml.safe_load(_source(CI_PATH))["jobs"]["production-gates"]["services"]["postgres"]["image"]
+    version = Version(image.split(":", 1)[1].split("-", 1)[0])
+    assert version.major == 16
+    assert version >= Version("16.15")
+    assert re.search(r"@sha256:[0-9a-f]{64}$", image)
 
 
 def test_shell_scripts_are_checked_out_with_linux_line_endings() -> None:
