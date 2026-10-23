@@ -1,0 +1,99 @@
+"""Request-scoped compatible JSON chat; no credential/profile persistence."""
+from __future__ import annotations
+
+import json
+from urllib.parse import urlsplit
+
+from app.agent.errors import ProviderError, ProviderOutputError, RequestInputError
+from app.config import Settings
+from app.providers.deepseek import DeepSeekProvider
+
+
+def validate_custom_base_url(value: str, settings: Settings) -> str:
+    try:
+        raw = value.strip()
+        url = urlsplit(raw)
+        if (any(ord(char) < 33 for char in raw) or url.scheme != "https"
+            or not url.hostname or url.hostname not in settings.custom_llm_hosts
+            or url.username is not None or url.password is not None
+            or url.port not in (None, 443) or url.query or url.fragment
+            or url.path.rstrip("/") not in {"", "/v1", "/api/v1"}):
+            raise ValueError()
+        return f"https://{url.hostname}{url.path.rstrip('/')}"
+    except (ValueError, TypeError, AttributeError):
+        raise RequestInputError("接口地址需为已获许可域名的HTTPS根地址、/v1或/api/v1") from None
+
+
+class OpenAICompatibleProvider(DeepSeekProvider):
+    name = "custom"
+
+    def __init__(self, *, reasoning_enabled=False, **kwargs):
+        kwargs["max_retries"] = 0
+        super().__init__(**kwargs)
+        self._host = urlsplit(kwargs.get("base_url", "")).hostname
+        self._reasoning_enabled = bool(reasoning_enabled)
+
+    def _prepare_request_payload(self, payload):
+        body = dict(payload)
+        body.pop("thinking", None)
+        body.pop("temperature", None)
+        maximum = min(body.pop("max_tokens", 8192), 8192)
+        if self._host == "api.deepseek.com":
+            body["thinking"] = {"type": "disabled"}
+        if self._host == "openrouter.ai":
+            body["reasoning"] = {"enabled": self._reasoning_enabled}
+            if self._reasoning_enabled:
+                body["reasoning"]["effort"] = "low"
+            body["max_tokens"] = maximum
+        elif self.model.startswith(("gpt-5", "gpt-6", "o1", "o3", "o4")):
+            body["max_completion_tokens"] = maximum
+            body["reasoning_effort"] = "low"
+        else:
+            body["max_tokens"] = maximum
+        return body
+
+    @staticmethod
+    def _raise_for_status(response):
+        if 300 <= response.status_code < 400:
+            raise ProviderError("provider_rejected", "接口发生重定向，请核对Base URL")
+        if response.status_code in (401, 403):
+            raise ProviderError("provider_rejected", "接口认证未通过，请核对密钥及接口访问权限")
+        if response.status_code == 429:
+            raise ProviderError("provider_rate_limited", "接口触发限流，请稍后重试", retryable=True)
+        return DeepSeekProvider._raise_for_status(response)
+
+    def _parse_response(self, response):
+        content, usage, request_id = DeepSeekProvider._parse_response(response)
+        secret = self._api_key.get_secret_value() if self._api_key is not None else ""
+        if secret and (secret in content or secret in (request_id or "")):
+            raise ProviderOutputError("接口返回内容未通过安全校验")
+        return content, usage, request_id
+
+    async def test_connection(self):
+        async def probe():
+            content, _, _ = await self._request({
+                "model": self.model,
+                "messages": [{"role": "user", "content": 'Return exactly one JSON object: {"ok":true}.'}],
+                "response_format": {"type": "json_object"},
+                "max_tokens": 2048 if self._host == "openrouter.ai" and self._reasoning_enabled else 512,
+            })
+            try:
+                if json.loads(content) != {"ok": True}:
+                    raise ValueError()
+            except (ValueError, TypeError):
+                raise ProviderOutputError("接口已响应，但未通过所需的JSON输出检查") from None
+            return True
+        return await self._run_provider_call(probe, timeout_seconds=min(20, self._total_timeout))
+
+
+def build_custom_provider(profile, settings: Settings, *, executor=None, client=None):
+    if not settings.custom_llm_enabled:
+        raise RequestInputError("当前服务未开放自有API")
+    return OpenAICompatibleProvider(
+        api_key=profile.api_key, model=profile.model,
+        base_url=validate_custom_base_url(profile.base_url, settings),
+        reasoning_enabled=profile.reasoning_enabled,
+        timeout_seconds=settings.llm_timeout_seconds,
+        total_timeout_seconds=settings.llm_total_timeout_seconds,
+        executor=executor, client=client,
+    )

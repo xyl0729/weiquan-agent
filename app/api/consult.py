@@ -6,6 +6,7 @@ from fastapi.responses import StreamingResponse
 from app.agent.errors import RequestInputError
 from app.agent.pipeline import ConsultationPipeline
 from app.api.schemas import ConsultRequest, ConsultResponse
+from app.api.providers import resolve_custom_provider
 from app.api.streaming import (
     ConsultRunner,
     ProgressCallback,
@@ -108,12 +109,14 @@ def _prepare_consult(
             context="consultation",
         ):
             raise PrivacyRequiredError()
-        quota_call = QuotaCallController(
-            quota,
-            kind="registered",
-            subject_id=principal.user_id,
-            logical_call_id=str(uuid4()),
-        )
+        if payload.custom_provider is None:
+            quota_call = QuotaCallController(
+                quota,
+                kind="registered",
+                subject_id=principal.user_id,
+                logical_call_id=str(uuid4()),
+            )
+    custom_provider = resolve_custom_provider(payload.custom_provider, request, settings)
     client_identifier = request_client_ip(request)
 
     async def run(progress: ProgressCallback | None) -> ConsultResponse:
@@ -131,6 +134,7 @@ def _prepare_consult(
                 for attachment_id in payload.attachment_ids
             ],
             owner_id=principal.user_id,
+            provider_override=custom_provider,
             quota_call=quota_call,
             progress=progress,
         )

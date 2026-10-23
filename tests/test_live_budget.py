@@ -116,3 +116,15 @@ def test_material_smoke_defaults_to_no_settings_or_provider(monkeypatch, capsys)
     monkeypatch.setattr(smoke, "LiveBudget", forbidden)
     assert smoke.main([]) == 0
     assert json.loads(capsys.readouterr().out)["mode"] == "dry-run"
+
+
+def test_openrouter_smoke_defaults_to_no_credentials_or_network(monkeypatch, capsys):
+    from scripts import smoke_openrouter as smoke
+    def forbidden(*args, **kwargs):
+        raise AssertionError("dry run must not load credentials or call the network")
+    monkeypatch.setattr(smoke, "Settings", forbidden)
+    monkeypatch.setattr(smoke.httpx, "Client", forbidden)
+    monkeypatch.setattr(smoke.getpass, "getpass", forbidden)
+    assert smoke.main([]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result == {"mode": "dry-run", "model": "xingchen-agi/xing4.0-29b-a4b:free", "scenario_count": 10}

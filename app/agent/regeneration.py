@@ -52,12 +52,15 @@ def claim_state(value, *, token, now):
 
 
 def finish_state(value, *, token, replacement, usage, error):
+    from app.agent.errors import PUBLIC_PROVIDER_ERROR_CODES
     result = deepcopy(value)
     state = result.get(PRIVATE_KEY) or {}
     attempts = state.get("attempts", [])
     if not attempts or attempts[-1]["claim_id"] != token or attempts[-1]["status"] != "started":
         raise RegenerationConflict("Regeneration token no longer owns this turn")
     attempts[-1].update(status="ok" if replacement is not None else "degraded", usage=deepcopy(usage), error=error)
+    if replacement is None:
+        result["provider_error_code"] = error if error in PUBLIC_PROVIDER_ERROR_CODES else None
     if replacement is not None:
         # Only composition text and its provenance can change. All legal fields stay frozen.
         old = immutable_response(public_response(value))
@@ -72,6 +75,7 @@ def immutable_response(value):
     result = deepcopy(value)
     result.pop("degraded", None)
     result.pop("usage", None)
+    result.pop("provider_error_code", None)
     for field, key in (("reply", "text"), ("guidance", "direct_answer"), ("plan", "summary")):
         if result.get(field):
             result[field].pop(key, None)
@@ -82,14 +86,20 @@ class RegenerationService:
     def __init__(self, pipeline):
         self.pipeline = pipeline
 
-    async def regenerate(self, session_id, turn_id, *, owner_id, client_identifier):
+    async def regenerate(self, session_id, turn_id, *, owner_id, client_identifier, provider_override=None):
         from uuid import uuid4
-        from app.agent.errors import SafeApplicationError, ProviderOutputError
+        from app.agent.errors import SafeApplicationError, ProviderOutputError, RequestInputError
         from app.agent.grounding import GroundingPacket, GroundedAnswerDraft, merge_grounded_answer
         from app.api.schemas import ConsultResponse
 
         pipeline = self.pipeline
-        provider = pipeline.regeneration_provider()
+        if provider_override is None:
+            # A user key is never frozen into the retry snapshot. Missing it must
+            # not send this case to a different online service or spend server credit.
+            previous = next((turn for turn in pipeline.store.list_turns(session_id, owner_id=owner_id) if turn.id == turn_id), None)
+            if previous is not None and previous.provider_name == "custom":
+                raise RequestInputError("本轮使用自有API，请重新填写配置后再重新生成")
+        provider = provider_override if provider_override is not None else pipeline.regeneration_provider()
         controls = pipeline.regeneration_usage_controls(provider)
         token = str(uuid4())
         claimed = pipeline.store.claim_regeneration(session_id, turn_id, owner_id=owner_id, token=token)
@@ -128,6 +138,7 @@ class RegenerationService:
             elif replacement.get("plan"):
                 replacement["plan"]["summary"] = text
             replacement["degraded"] = False
+            replacement["provider_error_code"] = None
             replacement["usage"] = usage
             ConsultResponse.model_validate(replacement)
         except TimeoutError:

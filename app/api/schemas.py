@@ -15,6 +15,7 @@ from pydantic import (
 )
 
 from app.attachments.models import AttachmentTurnPublic
+from app.agent.errors import PublicProviderErrorCode
 from app.jurisdiction.schema import TimeLimitResult
 
 
@@ -40,12 +41,50 @@ class AttachmentConfirmRequest(BaseModel):
         return normalized
 
 
+class CustomProviderRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    base_url: str = Field(min_length=1, max_length=2048)
+    model: str = Field(min_length=1, max_length=200, pattern=r"^[A-Za-z0-9][A-Za-z0-9._:/-]*$")
+    api_key: SecretStr = Field(exclude=True, repr=False)
+    data_processing_accepted: Literal[True]
+    reasoning_enabled: bool = False
+
+    @field_validator("api_key")
+    @classmethod
+    def api_key_is_safe_header_value(cls, value: SecretStr) -> SecretStr:
+        key = value.get_secret_value().strip()
+        if not key or len(key) > 4096 or any(ord(char) < 33 or ord(char) > 126 for char in key):
+            raise ValueError("API Key格式无效")
+        return SecretStr(key)
+
+    @model_validator(mode="after")
+    def secret_is_not_used_as_public_configuration(self):
+        secret = self.api_key.get_secret_value()
+        if secret == self.model or secret in self.base_url:
+            raise ValueError("请将密钥仅填写在API Key字段")
+        return self
+
+
+class CustomProviderTestResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    connected: Literal[True]
+    provider: Literal["custom"] = "custom"
+    model: str
+
+
+class RegenerateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    custom_provider: CustomProviderRequest | None = None
+
+
 class ConsultRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     session_id: UUID | None = None
     message: str = Field(min_length=1, max_length=20000)
     jurisdiction: str | None = Field(default=None, max_length=100)
+    custom_provider: CustomProviderRequest | None = None
     attachment_ids: list[UUID] = Field(
         default_factory=list,
         max_length=3,
@@ -406,6 +445,7 @@ class ConsultResponse(BaseModel):
     )
     # 模型本轮未参与成文时为 true；旧记录没有该字段，按 false 读取。
     degraded: bool = False
+    provider_error_code: PublicProviderErrorCode | None = None
     case_facts: list[CaseFactResponse] = Field(default_factory=list, max_length=20)
     usage: UsageResponse
     quota: TrialQuotaResponse | RegisteredQuotaResponse | None = None

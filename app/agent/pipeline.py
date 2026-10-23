@@ -201,6 +201,7 @@ class PipelineResult:
     # 模型本轮未能参与成文（请求失败、超时或熔断），答复由本地规则和模板
     # 整理。前端据此提示用户并提供重新生成入口，额度按降级规则退回。
     degraded: bool = False
+    provider_error_code: str | None = None
     case_facts: tuple[dict[str, str], ...] = ()
 
     def public_payload(self) -> dict[str, Any]:
@@ -284,6 +285,7 @@ class PipelineResult:
             ],
             "case_facts": list(self.case_facts),
             "degraded": self.degraded,
+            "provider_error_code": self.provider_error_code,
             "usage": {
                 "provider": self.provider_name,
                 "model": self.provider_model,
@@ -435,6 +437,7 @@ class ConsultationPipeline:
         client_identifier: str = "local",
         attachment_ids: Sequence[str] = (),
         provider_id: str | None = None,
+        provider_override: LLMProvider | None = None,
         owner_id: str | None = None,
         persist: bool = True,
         transient_store: ConversationRepository | None = None,
@@ -462,7 +465,7 @@ class ConsultationPipeline:
         try:
             normalized_message = self._validate_message(message)
             normalized_jurisdiction = _optional_text(jurisdiction)
-            provider = self._resolve_provider(provider_id)
+            provider = provider_override if provider_override is not None else self._resolve_provider(provider_id)
             usage_controls = self._usage_controls_for(provider)
             if (
                 not persist
@@ -3497,8 +3500,11 @@ class ConsultationPipeline:
         if run.session is None:
             raise RuntimeError("持久化前缺少会话")
         if run.provider_degraded:
+            from app.agent.errors import PUBLIC_PROVIDER_ERROR_CODES
             consume_quota = False
-            result = replace(result, degraded=True)
+            code = next((event.error_category for event in reversed(run.events)
+                         if event.status == "degraded" and event.error_category in PUBLIC_PROVIDER_ERROR_CODES), None)
+            result = replace(result, degraded=True, provider_error_code=code)
         result = replace(result, case_facts=summarize_case_facts(self.registry, result.scenario_id, facts))
         candidate = project_response(result.public_payload())
         # A newly reserved, confirmed upload is progress even if advice is unchanged.

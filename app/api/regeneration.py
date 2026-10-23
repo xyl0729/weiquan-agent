@@ -5,7 +5,8 @@ from fastapi import APIRouter, Depends, Request
 
 from app.agent.pipeline import ConsultationPipeline
 from app.agent.regeneration import RegenerationService
-from app.api.schemas import ConsultResponse
+from app.api.schemas import ConsultResponse, RegenerateRequest
+from app.api.providers import resolve_custom_provider
 from app.attachments.projection import attachment_turn_public
 from app.auth.dependencies import get_auth_service, require_write_principal
 from app.auth.errors import PrivacyRequiredError
@@ -22,6 +23,7 @@ router = APIRouter(prefix="/api", tags=["consultation"])
 @router.post("/sessions/{session_id}/turns/{turn_id}/regenerate", response_model=ConsultResponse)
 async def regenerate(
     session_id: UUID, turn_id: UUID, request: Request,
+    profile: RegenerateRequest | None = None,
     principal: Principal = Depends(require_write_principal),
     settings: Settings = Depends(get_active_settings),
     pipeline: ConsultationPipeline = Depends(get_consultation_pipeline),
@@ -33,8 +35,9 @@ async def regenerate(
         user_id=principal.user_id, context="consultation"
     ):
         raise PrivacyRequiredError()
+    custom_provider = resolve_custom_provider(profile.custom_provider if profile else None, request, settings)
     payload = await RegenerationService(pipeline).regenerate(str(session_id), str(turn_id),
-        owner_id=principal.user_id, client_identifier=request_client_ip(request))
+        owner_id=principal.user_id, client_identifier=request_client_ip(request), provider_override=custom_provider)
     payload["attachments"] = [attachment_turn_public(record).model_dump(mode="json")
         for record in pipeline.attachments.list_for_turn(str(turn_id), owner_id=principal.user_id)]
     if isinstance(principal, RegisteredPrincipal):

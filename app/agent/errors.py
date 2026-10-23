@@ -1,5 +1,15 @@
 from __future__ import annotations
 
+from typing import Literal, get_args
+
+# Public diagnostics are codes only. Never return arbitrary upstream messages.
+PublicProviderErrorCode = Literal[
+    "provider_rate_limited", "provider_rejected", "provider_timeout",
+    "provider_unavailable", "provider_busy", "provider_invalid_output",
+    "provider_configuration", "provider_network",
+]
+PUBLIC_PROVIDER_ERROR_CODES = frozenset(get_args(PublicProviderErrorCode))
+
 
 class SafeApplicationError(RuntimeError):
     def __init__(self, code: str, safe_message: str) -> None:

@@ -978,6 +978,9 @@ class DeepSeekProvider:
             # consultation failure.
             return
 
+    def _prepare_request_payload(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+        return {**payload, "thinking": {"type": "disabled"}}
+
     async def _request(
         self,
         payload: Mapping[str, Any],
@@ -985,8 +988,7 @@ class DeepSeekProvider:
         if self._api_key is None:
             raise ProviderConfigurationError("未配置 DEEPSEEK_API_KEY")
 
-        request_payload = dict(payload)
-        request_payload["thinking"] = {"type": "disabled"}
+        request_payload = self._prepare_request_payload(payload)
         headers = {
             "Authorization": (
                 f"Bearer {self._api_key.get_secret_value()}"

@@ -151,6 +151,8 @@ class Settings(BaseSettings):
     # 官方 API 名称；2026-10-17 对应 DeepSeek-V4.1-Flash-1017。
     deepseek_model: str = "deepseek-flash"
     deepseek_base_url: str = "https://api.deepseek.com"
+    custom_llm_enabled: bool = True
+    custom_llm_allowed_hosts: str = "api.deepseek.com,api.openai.com,openrouter.ai,ps.air-outer.com"
     llm_timeout_seconds: float = Field(default=45.0, gt=0, le=120)
     # 每轮最多两次串行调用（抽取 + 成文），前端通过进度流展示等待过程，
     # 因此整轮预算放宽到 60 秒，上限 90 秒（Nginx 读超时为 120 秒）。
@@ -276,6 +278,32 @@ class Settings(BaseSettings):
         }:
             return "deepseek-flash"
         return value
+
+    @field_validator("custom_llm_allowed_hosts")
+    @classmethod
+    def custom_hosts_are_explicit_dns_names(cls, value: str) -> str:
+        import ipaddress
+        hosts = []
+        for item in value.split(","):
+            host = item.strip().lower()
+            if not host:
+                continue
+            try:
+                ipaddress.ip_address(host)
+            except ValueError:
+                pass
+            else:
+                raise ValueError("CUSTOM_LLM_ALLOWED_HOSTS 必须是明确的公网服务域名")
+            if (len(host) > 253 or "." not in host or host.endswith((".local", ".localhost", ".internal"))
+                or any(len(label) > 63 for label in host.split("."))
+                or re.fullmatch(r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+", host) is None):
+                raise ValueError("CUSTOM_LLM_ALLOWED_HOSTS 必须是明确的公网服务域名")
+            hosts.append(host)
+        return ",".join(dict.fromkeys(hosts))
+
+    @property
+    def custom_llm_hosts(self) -> tuple[str, ...]:
+        return tuple(host for host in self.custom_llm_allowed_hosts.split(",") if host)
 
     @field_validator("captcha_prefix")
     @classmethod
