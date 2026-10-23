@@ -52,15 +52,12 @@ def claim_state(value, *, token, now):
 
 
 def finish_state(value, *, token, replacement, usage, error):
-    from app.agent.errors import PUBLIC_PROVIDER_ERROR_CODES
     result = deepcopy(value)
     state = result.get(PRIVATE_KEY) or {}
     attempts = state.get("attempts", [])
     if not attempts or attempts[-1]["claim_id"] != token or attempts[-1]["status"] != "started":
         raise RegenerationConflict("Regeneration token no longer owns this turn")
     attempts[-1].update(status="ok" if replacement is not None else "degraded", usage=deepcopy(usage), error=error)
-    if replacement is None:
-        result["provider_error_code"] = error if error in PUBLIC_PROVIDER_ERROR_CODES else None
     if replacement is not None:
         # Only composition text and its provenance can change. All legal fields stay frozen.
         old = immutable_response(public_response(value))
