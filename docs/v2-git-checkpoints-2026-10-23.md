@@ -46,3 +46,12 @@ git switch -c restore/v2-before-production checkpoint/v2-before-production-20261
 - 改动前：`checkpoint/v2-before-case-management-20261023` → `c0bb895`。
 - 实现计划：`36e9d31`。后端与数据库：`78e8eb3`，1500项隔离验收通过。前端与E2E：`8a382bb`，77浏览器/193 Node通过；详情见[本批报告](v2-case-management-acceptance-2026-10-23.md)。
 - SQLite升级到4，PostgreSQL迁移head为`20261023_0008`。代码检查点不等于数据库备份；恢复前先保全当前数据，使用匹配的代码与数据库版本。预览迁移前一致性备份路径见本批报告。降级迁移会删除目录元数据，不能称为无损恢复。
+
+## 阅读布局与办理进度批次（2026-10-24）
+
+- `checkpoint/v2-before-history-layout-fix-20261023` → `408b555`：历史文字/宽度调整前。
+- `b0224d6`，以及`checkpoint/v2-panel-layout-verified-20261024`：长标题完整换行、更多操作和左右可拖宽度；[该批验收](v2-panel-layout-acceptance-2026-10-23.md)保留准确的分段测试范围。
+- `checkpoint/v2-before-case-progress-20261024` → `b0224d6`：新增个人行动记录与摘要导出前。
+- 后端`e7320a7`：个人行动记录表与当前案件摘要，完整后端1529项含真实隔离PostgreSQL通过。SQLite schema5，PostgreSQL head `20261024_0009`。
+- 前端与独立浏览器回归`1fabb5a`：完整89浏览器、225 Node、类型/构建通过；包含历史可读性与双侧拖动的回归，不以早期分段82项结果代替当前验收。
+- schema4一致性备份和代码/数据恢复限制见[办理进度验收](v2-case-progress-acceptance-2026-10-24.md)。不要用旧代码直接打开schema5，也不要用旧备份覆盖后来新增数据。
