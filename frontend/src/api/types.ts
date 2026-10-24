@@ -372,6 +372,43 @@ export interface SessionExportResponse {
   generated_at: string;
 }
 
+/* ---- 协商文书草稿（v2）---- */
+export interface LetterDraft {
+  title: string;
+  body: string;
+  revision: number;
+  updated_at: string | null;
+}
+
+export interface SavedLetter {
+  plan_turn_id: string;
+  title: string;
+  revision: number;
+  updated_at: string;
+  is_current: boolean;
+}
+
+export interface LetterResponse {
+  session_id: string;
+  latest_turn_id: string;
+  active_plan_turn_id: string | null;
+  plan_turn_id: string | null;
+  is_current: boolean;
+  unavailable_reason: string | null;
+  source_text: string | null;
+  required_before_send: string[];
+  draft: LetterDraft | null;
+  saved_drafts: SavedLetter[];
+}
+
+export interface SaveLetterRequest {
+  expected_latest_turn_id: string;
+  plan_turn_id: string;
+  expected_revision: number;
+  title: string;
+  body: string;
+}
+
 /* ---- 咨询进度流（POST /api/consult/stream、/api/trial/consult/stream） ----
  * 响应为 text/event-stream，每帧 "event: <名称>\ndata: <JSON>\n\n"；以 ":" 开头的行是保活注释，忽略。
  * 事件顺序：若干 stage（步骤只增不减，追问轮会跳过 retrieval 等步骤）→ 一个 result 或一个 error。

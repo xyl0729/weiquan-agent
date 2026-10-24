@@ -15,6 +15,8 @@ import FactsReviewModal from './FactsReviewModal.vue';
 import { createCaseActions } from '@/composables/useCaseActions';
 import ActionsRecordModal from './ActionsRecordModal.vue';
 import ExportSummaryModal from './ExportSummaryModal.vue';
+import { createLetterDraft } from '@/composables/useLetterDraft';
+import LetterDraftModal from './LetterDraftModal.vue';
 import { resolveSemanticContext } from './semanticContext';
 import ScenarioGrid, { type ScenarioItem } from '@/components/business/ScenarioGrid.vue';
 import UserMessage from '@/components/business/UserMessage.vue';
@@ -86,6 +88,8 @@ const factsModalOpen = ref(false);
 const caseActions = createCaseActions(session);
 const actionsModalOpen = ref(false);
 const exportModalOpen = ref(false);
+const letterDraft = createLetterDraft(session);
+const letterModalOpen = ref(false);
 
 function onSelectPlatformModel(id: string) {
   if (locked.value) return;
@@ -497,6 +501,90 @@ function onDownloadExport() {
   }
 }
 
+async function openLetterModal() {
+  if (locked.value || !sessionId.value) return;
+  const originalSessionId = sessionId.value;
+  const originalIdentity = identity.value;
+  const originalUserId = account.value?.user?.id;
+  const originalTurnId = turns.value.at(-1)?.response?.turn_id ?? null;
+  const originalPlanTurnId = latestPlan.value?.turn_id ?? null;
+  try {
+    await letterDraft.loadLetter(originalSessionId);
+  } catch {
+    // handled in letterDraft
+  }
+  if (
+    sessionId.value === originalSessionId &&
+    identity.value === originalIdentity &&
+    account.value?.user?.id === originalUserId &&
+    (turns.value.at(-1)?.response?.turn_id ?? null) === originalTurnId &&
+    (latestPlan.value?.turn_id ?? null) === originalPlanTurnId
+  ) {
+    letterModalOpen.value = true;
+  }
+}
+
+async function onRetryLetter() {
+  if (locked.value || !sessionId.value) return;
+  try {
+    await letterDraft.retryLoad();
+  } catch {
+    // handled in letterDraft
+  }
+}
+
+async function onSelectLetterDraft(planTurnId: string | null) {
+  if (locked.value || !sessionId.value) return;
+  try {
+    await letterDraft.selectDraft(planTurnId);
+  } catch {
+    // handled in letterDraft
+  }
+}
+
+async function onSaveLetter() {
+  if (locked.value || !sessionId.value) return;
+  localBusy.value = true;
+  try {
+    await letterDraft.saveLetter();
+    if (letterDraft.saveNotice.value) {
+      notice.value = letterDraft.saveNotice.value;
+    }
+  } catch {
+    // handled in letterDraft
+  } finally {
+    localBusy.value = false;
+  }
+}
+
+async function onCopyLetterBody() {
+  try {
+    const ok = await letterDraft.copyBody();
+    if (ok) {
+      notice.value = letterDraft.isDirty.value
+        ? '文书正文已复制到剪贴板（含未保存修改）。'
+        : '文书正文已复制到剪贴板。';
+    }
+  } catch (cause: any) {
+    error.value = safeMessage(cause, '复制正文失败。');
+  }
+}
+
+function onDownloadLetterTxt() {
+  try {
+    letterDraft.downloadTxt();
+    notice.value = letterDraft.isHistorical.value
+      ? '历史文书草稿已生成并下载（包含历史案情未核对标记）。'
+      : (letterDraft.isDirty.value ? '文书草稿已下载（包含未保存修改说明）。' : '文书草稿已下载。');
+  } catch (cause: any) {
+    error.value = safeMessage(cause, '下载文书草稿失败。');
+  }
+}
+
+function onCloseLetterModal() {
+  letterModalOpen.value = false;
+}
+
 async function onFactsSubmit(updates: Record<string, string | number | boolean | null>) {
   if (locked.value) return;
   localBusy.value = true;
@@ -565,6 +653,8 @@ function requestNew() {
   actionsModalOpen.value = false;
   exportModalOpen.value = false;
   caseActions.resetAll();
+  letterModalOpen.value = false;
+  letterDraft.resetAll();
   reviewModalOpen.value = false;
   if (draft.value.trim() || attachments.value.length) {
     confirmation.value = { kind: 'new' };
@@ -1309,11 +1399,14 @@ async function regenerate() {
           :review-disabled="locked"
           :can-use-actions="canUseHistory && Boolean(sessionId)"
           :actions-disabled="locked"
+          :can-use-letter="canUseHistory && Boolean(sessionId)"
+          :letter-disabled="locked"
           @jump="jumpToTurn"
           @upload-material="fileInput?.click()"
           @review-facts="openFactsReview"
           @open-actions="openActionsModal"
           @open-export="openExportModal"
+          @open-letter="openLetterModal"
         />
       </aside>
     </div>
@@ -1389,11 +1482,14 @@ async function regenerate() {
         :review-disabled="locked"
         :can-use-actions="canUseHistory && Boolean(sessionId)"
         :actions-disabled="locked"
+        :can-use-letter="canUseHistory && Boolean(sessionId)"
+        :letter-disabled="locked"
         @jump="jumpToTurn"
         @upload-material="drawer = null; fileInput?.click()"
         @review-facts="drawer = null; openFactsReview()"
         @open-actions="drawer = null; openActionsModal()"
         @open-export="drawer = null; openExportModal()"
+        @open-letter="drawer = null; openLetterModal()"
       />
     </Modal>
 
@@ -1558,6 +1654,31 @@ async function regenerate() {
       @close="exportModalOpen = false; caseActions.resetExport()"
       @retry="onRetryExport"
       @download="onDownloadExport"
+    />
+    <!-- Letter Draft Modal -->
+    <LetterDraftModal
+      v-if="letterModalOpen"
+      :letter-data="letterDraft.letterData.value"
+      :loading="letterDraft.letterLoading.value"
+      :error="letterDraft.letterError.value"
+      :saving="letterDraft.letterSaving.value"
+      :save-error="letterDraft.saveError.value"
+      :save-notice="letterDraft.saveNotice.value"
+      :busy="locked"
+      :local-title="letterDraft.localTitle.value"
+      :local-body="letterDraft.localBody.value"
+      :is-dirty="letterDraft.isDirty.value"
+      :is-historical="letterDraft.isHistorical.value"
+      :selected-plan-turn-id="letterDraft.selectedPlanTurnId.value"
+      @close="onCloseLetterModal"
+      @update:local-title="letterDraft.localTitle.value = $event"
+      @update:local-body="letterDraft.localBody.value = $event"
+      @save="onSaveLetter"
+      @select-draft="onSelectLetterDraft"
+      @retry="onRetryLetter"
+      @copy-body="onCopyLetterBody"
+      @download-txt="onDownloadLetterTxt"
+      @discard="letterDraft.discardEdits"
     />
   </div>
 </template>

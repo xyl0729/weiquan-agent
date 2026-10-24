@@ -23,6 +23,8 @@ const props = withDefaults(
     reviewDisabled?: boolean;
     canUseActions?: boolean;
     actionsDisabled?: boolean;
+    canUseLetter?: boolean;
+    letterDisabled?: boolean;
   }>(),
   {
     currentContext: null,
@@ -37,6 +39,8 @@ const props = withDefaults(
     reviewDisabled: false,
     canUseActions: false,
     actionsDisabled: false,
+    canUseLetter: false,
+    letterDisabled: false,
   }
 );
 
@@ -46,6 +50,7 @@ const emit = defineEmits<{
   'review-facts': [];
   'open-actions': [];
   'open-export': [];
+  'open-letter': [];
 }>();
 
 // Resolve active semantic context (emergency / unverified / fact collection vs formal plan)
@@ -231,24 +236,39 @@ const materialCount = computed(() => {
           >
             {{ isHistoricalPlan ? '查看历史方案' : '查看最新方案' }}
           </button>
-          <div v-if="canUseActions" class="case-actions-bar">
-            <button
-              type="button"
-              class="live-text-button case-action-link action-record-btn"
-              :disabled="actionsDisabled"
-              @click="emit('open-actions')"
-            >
-              行动记录
-            </button>
-            <span class="action-link-sep" aria-hidden="true">·</span>
-            <button
-              type="button"
-              class="live-text-button case-action-link export-summary-btn"
-              :disabled="actionsDisabled"
-              @click="emit('open-export')"
-            >
-              导出摘要
-            </button>
+          <div v-if="canUseActions || canUseLetter" class="case-actions-bar">
+            <template v-if="canUseActions">
+              <button
+                type="button"
+                class="live-text-button case-action-link action-record-btn"
+                :disabled="actionsDisabled"
+                @click="emit('open-actions')"
+              >
+                行动记录
+              </button>
+              <span class="action-link-sep" aria-hidden="true">·</span>
+            </template>
+            <template v-if="canUseLetter">
+              <button
+                type="button"
+                class="live-text-button case-action-link letter-draft-btn"
+                :disabled="letterDisabled"
+                @click="emit('open-letter')"
+              >
+                协商文书
+              </button>
+              <span v-if="canUseActions" class="action-link-sep" aria-hidden="true">·</span>
+            </template>
+            <template v-if="canUseActions">
+              <button
+                type="button"
+                class="live-text-button case-action-link export-summary-btn"
+                :disabled="actionsDisabled"
+                @click="emit('open-export')"
+              >
+                导出摘要
+              </button>
+            </template>
           </div>
         </div>
       </div>

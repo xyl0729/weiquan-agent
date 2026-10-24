@@ -13,6 +13,8 @@ import type {
   SessionActionsResponse,
   UpdateActionRequest,
   SessionExportResponse,
+  LetterResponse,
+  SaveLetterRequest,
 } from './types';
 import type { RuntimeConfig, CaptchaConfig, PrivacyPolicy, Account, TrialStart, AttachmentReview } from './account-types';
 export class ApiError extends Error {
@@ -44,6 +46,8 @@ export function updateSessionFacts(sessionId: string, payload: UpdateFactsReques
 export function getSessionActions(sessionId: string): Promise<SessionActionsResponse>;
 export function updateSessionAction(sessionId: string, payload: UpdateActionRequest): Promise<SessionActionsResponse>;
 export function getSessionExport(sessionId: string): Promise<SessionExportResponse>;
+export function getSessionLetter(sessionId: string, planTurnId?: string | null): Promise<LetterResponse>;
+export function saveSessionLetter(sessionId: string, payload: SaveLetterRequest): Promise<LetterResponse>;
 export function uploadAttachment(file: File): Promise<AttachmentReview>;
 export function getAttachment(id: string): Promise<AttachmentReview>;
 export function confirmAttachment(id: string, confirmedText: string): Promise<AttachmentReview>;
@@ -72,6 +76,7 @@ export function validateSessionSummary(value: unknown): SessionSummary;
 export function validateSessionFacts(value: unknown): SessionFactsResponse;
 export function validateSessionActions(value: unknown): SessionActionsResponse;
 export function validateSessionExport(value: unknown): SessionExportResponse;
+export function validateSessionLetter(value: unknown): LetterResponse;
 
 export function getCustomProviderConfig(): Promise<CustomProviderConfigResponse>;
 export function testCustomProvider(profile: CustomProviderRequest): Promise<CustomProviderTestResponse>;

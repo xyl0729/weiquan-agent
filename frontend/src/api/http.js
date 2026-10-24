@@ -427,6 +427,61 @@ export async function getSessionExport(sessionId) {
   );
 }
 
+export async function getSessionLetter(sessionId, planTurnId = null) {
+  assertUuid(sessionId);
+  let path = `/api/sessions/${encodeURIComponent(sessionId)}/letter`;
+  if (planTurnId !== null && planTurnId !== undefined) {
+    assertUuid(planTurnId);
+    path += `?plan_turn_id=${encodeURIComponent(planTurnId)}`;
+  }
+  return requestJson(path, {}, validateSessionLetter);
+}
+
+export async function saveSessionLetter(sessionId, payload) {
+  assertUuid(sessionId);
+  if (!isObject(payload)) {
+    throw invalidRequestError("无效的文书保存请求");
+  }
+  assertUuid(payload.expected_latest_turn_id);
+  assertUuid(payload.plan_turn_id);
+  if (
+    typeof payload.expected_revision !== 'number' ||
+    !Number.isInteger(payload.expected_revision) ||
+    payload.expected_revision < 0
+  ) {
+    throw invalidRequestError("缺少或非法的 expected_revision 版本号");
+  }
+  if (
+    typeof payload.title !== 'string' ||
+    !payload.title.trim() ||
+    payload.title.length > 80
+  ) {
+    throw invalidRequestError("文书标题格式不正确或超过80字");
+  }
+  if (
+    typeof payload.body !== 'string' ||
+    !payload.body.trim() ||
+    payload.body.length > 12000
+  ) {
+    throw invalidRequestError("文书正文格式不正确或超过12000字");
+  }
+  const body = {
+    expected_latest_turn_id: payload.expected_latest_turn_id,
+    plan_turn_id: payload.plan_turn_id,
+    expected_revision: payload.expected_revision,
+    title: payload.title.trim(),
+    body: payload.body.replace(/\r\n/g, '\n').replace(/\r/g, '\n'),
+  };
+  return requestJson(
+    `/api/sessions/${encodeURIComponent(sessionId)}/letter`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    },
+    validateSessionLetter,
+  );
+}
+
 export async function updateSessionMetadata(sessionId, updates) {
   assertUuid(sessionId);
   if (!isObject(updates)) {
@@ -790,6 +845,8 @@ async function responseError(response) {
       "这条咨询刚刚有了更新，请重新提交本次追问。",
     action_conflict:
       "行动记录已被修改或案情已更新，请刷新核对后再保存。",
+    letter_conflict:
+      "文书已被修改或案情已更新，请刷新核对后重试。",
     provider_rate_limited: "模型服务触发请求限流，请稍后重试。",
     provider_rejected: "模型服务认证或访问被拒绝，请核对密钥或端点权限。",
     provider_timeout: "模型服务请求超时，请稍后重试。",
@@ -1186,6 +1243,77 @@ function validateSessionExport(value) {
     throw invalidResponseError();
   }
   expectString(payload.generated_at);
+  return payload;
+}
+
+function validateSessionLetter(value) {
+  const payload = expectObject(value);
+  assertUuid(payload.session_id);
+  assertUuid(payload.latest_turn_id);
+  if (payload.active_plan_turn_id !== null) {
+    assertUuid(payload.active_plan_turn_id);
+  }
+  if (payload.plan_turn_id !== null) {
+    assertUuid(payload.plan_turn_id);
+  }
+  if (typeof payload.is_current !== 'boolean') {
+    throw invalidResponseError();
+  }
+  if (payload.unavailable_reason !== null && typeof payload.unavailable_reason !== 'string') {
+    throw invalidResponseError();
+  }
+  if (payload.source_text !== null && typeof payload.source_text !== 'string') {
+    throw invalidResponseError();
+  }
+  if (!Array.isArray(payload.required_before_send)) {
+    throw invalidResponseError();
+  }
+  for (const item of payload.required_before_send) {
+    expectString(item);
+  }
+  if (payload.draft !== null) {
+    const draft = expectObject(payload.draft);
+    expectString(draft.title);
+    if (!draft.title.trim() || draft.title.length > 80) {
+      throw invalidResponseError();
+    }
+    expectString(draft.body);
+    if (draft.body.length > 12000) {
+      throw invalidResponseError();
+    }
+    if (
+      typeof draft.revision !== 'number' ||
+      !Number.isInteger(draft.revision) ||
+      draft.revision < 0
+    ) {
+      throw invalidResponseError();
+    }
+    if (draft.updated_at !== null) {
+      expectString(draft.updated_at);
+    }
+  }
+  if (!Array.isArray(payload.saved_drafts)) {
+    throw invalidResponseError();
+  }
+  for (const s of payload.saved_drafts) {
+    const item = expectObject(s);
+    assertUuid(item.plan_turn_id);
+    expectString(item.title);
+    if (!item.title.trim() || item.title.length > 80) {
+      throw invalidResponseError();
+    }
+    if (
+      typeof item.revision !== 'number' ||
+      !Number.isInteger(item.revision) ||
+      item.revision < 1
+    ) {
+      throw invalidResponseError();
+    }
+    expectString(item.updated_at);
+    if (typeof item.is_current !== 'boolean') {
+      throw invalidResponseError();
+    }
+  }
   return payload;
 }
 
@@ -1984,7 +2112,7 @@ function invalidResponseError() {
 }
 
 // Shared by the typed SSE transport; credentials and CSRF stay in one place.
-export { safeFetch, responseError, validateConsultResponse, validateSessionSummary, validateSessionFacts, validateSessionActions, validateSessionExport };
+export { safeFetch, responseError, validateConsultResponse, validateSessionSummary, validateSessionFacts, validateSessionActions, validateSessionExport, validateSessionLetter };
 
 function validateCustomProviderConfig(value) {
   const payload = expectObject(value);
