@@ -21,6 +21,8 @@ const props = withDefaults(
     uploadHint?: string;
     canReviewFacts?: boolean;
     reviewDisabled?: boolean;
+    canUseActions?: boolean;
+    actionsDisabled?: boolean;
   }>(),
   {
     currentContext: null,
@@ -33,6 +35,8 @@ const props = withDefaults(
     uploadHint: undefined,
     canReviewFacts: false,
     reviewDisabled: false,
+    canUseActions: false,
+    actionsDisabled: false,
   }
 );
 
@@ -40,6 +44,8 @@ const emit = defineEmits<{
   jump: [turnId: string];
   'upload-material': [];
   'review-facts': [];
+  'open-actions': [];
+  'open-export': [];
 }>();
 
 // Resolve active semantic context (emergency / unverified / fact collection vs formal plan)
@@ -216,14 +222,35 @@ const materialCount = computed(() => {
             <dd class="dl-dd highlight">{{ conclusionText }}</dd>
           </div>
         </dl>
-        <button
-          v-if="latestPlan?.turn_id"
-          type="button"
-          class="live-text-button jump-plan-btn"
-          @click="emit('jump', latestPlan.turn_id)"
-        >
-          {{ isHistoricalPlan ? '查看历史方案' : '查看最新方案' }}
-        </button>
+        <div class="case-links-wrap">
+          <button
+            v-if="latestPlan?.turn_id"
+            type="button"
+            class="live-text-button jump-plan-btn"
+            @click="emit('jump', latestPlan.turn_id)"
+          >
+            {{ isHistoricalPlan ? '查看历史方案' : '查看最新方案' }}
+          </button>
+          <div v-if="canUseActions" class="case-actions-bar">
+            <button
+              type="button"
+              class="live-text-button case-action-link action-record-btn"
+              :disabled="actionsDisabled"
+              @click="emit('open-actions')"
+            >
+              行动记录
+            </button>
+            <span class="action-link-sep" aria-hidden="true">·</span>
+            <button
+              type="button"
+              class="live-text-button case-action-link export-summary-btn"
+              :disabled="actionsDisabled"
+              @click="emit('open-export')"
+            >
+              导出摘要
+            </button>
+          </div>
+        </div>
       </div>
 
       <div class="panel-divider" aria-hidden="true" />
@@ -443,9 +470,48 @@ const materialCount = computed(() => {
   font-weight: var(--weight-semibold);
 }
 
+.case-links-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.case-actions-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.case-action-link {
+  padding: 0;
+  font-size: var(--text-sm);
+  color: var(--color-link);
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.case-action-link:hover:not(:disabled) {
+  color: var(--ink-800);
+}
+
+.case-action-link:disabled {
+  color: var(--gray-400);
+  cursor: not-allowed;
+  text-decoration: none;
+}
+
+.action-link-sep {
+  color: var(--gray-400);
+  user-select: none;
+  font-size: var(--text-xs);
+}
+
 .jump-plan-btn {
   align-self: flex-start;
-  margin-top: 4px;
   padding: 0;
   font-size: var(--text-sm);
   color: var(--color-link);

@@ -93,6 +93,12 @@ const EXTRACTION_BLOCK_FIELDS = new Set([
   "text",
   "confidence",
 ]);
+const ACTION_STATUSES = new Set([
+  "pending",
+  "in_progress",
+  "done",
+]);
+const SAFE_FILENAME_PATTERN = /^[a-zA-Z0-9_-]+\.md$/;
 
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -356,6 +362,68 @@ export async function getSession(sessionId) {
     `/api/sessions/${encodeURIComponent(sessionId)}`,
     {},
     validateSessionDetail,
+  );
+}
+
+export async function getSessionActions(sessionId) {
+  assertUuid(sessionId);
+  return requestJson(
+    `/api/sessions/${encodeURIComponent(sessionId)}/actions`,
+    {},
+    validateSessionActions,
+  );
+}
+
+export async function updateSessionAction(sessionId, payload) {
+  assertUuid(sessionId);
+  if (!isObject(payload)) {
+    throw invalidRequestError("无效的更新请求");
+  }
+  assertUuid(payload.expected_latest_turn_id);
+  assertUuid(payload.plan_turn_id);
+  if (!Number.isInteger(payload.order) || payload.order < 1) {
+    throw invalidRequestError("order 必须为大于等于 1 的整数");
+  }
+  if (!Number.isInteger(payload.expected_revision) || payload.expected_revision < 0) {
+    throw invalidRequestError("expected_revision 必须为非负整数");
+  }
+  if (payload.status === undefined && payload.notes === undefined) {
+    throw invalidRequestError("至少需要提供 status 或 notes 之一");
+  }
+  const body = {
+    expected_latest_turn_id: payload.expected_latest_turn_id,
+    plan_turn_id: payload.plan_turn_id,
+    order: payload.order,
+    expected_revision: payload.expected_revision,
+  };
+  if (payload.status !== undefined) {
+    if (!ACTION_STATUSES.has(payload.status)) {
+      throw invalidRequestError("无效的行动状态");
+    }
+    body.status = payload.status;
+  }
+  if (payload.notes !== undefined) {
+    if (typeof payload.notes !== 'string' || payload.notes.length > 1000) {
+      throw invalidRequestError("办理结果内容格式不正确或超过1000字");
+    }
+    body.notes = payload.notes;
+  }
+  return requestJson(
+    `/api/sessions/${encodeURIComponent(sessionId)}/actions`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    },
+    validateSessionActions,
+  );
+}
+
+export async function getSessionExport(sessionId) {
+  assertUuid(sessionId);
+  return requestJson(
+    `/api/sessions/${encodeURIComponent(sessionId)}/export`,
+    {},
+    validateSessionExport,
   );
 }
 
@@ -720,6 +788,8 @@ async function responseError(response) {
       "当前信息下没有新的处理步骤。请补充对方回复、新材料、新事件或风险变化后再继续。",
     consultation_conflict:
       "这条咨询刚刚有了更新，请重新提交本次追问。",
+    action_conflict:
+      "行动记录已被修改或案情已更新，请刷新核对后再保存。",
     provider_rate_limited: "模型服务触发请求限流，请稍后重试。",
     provider_rejected: "模型服务认证或访问被拒绝，请核对密钥或端点权限。",
     provider_timeout: "模型服务请求超时，请稍后重试。",
@@ -759,6 +829,15 @@ async function responseError(response) {
         "attachment_extraction_timeout",
         "attachment_service_unavailable",
       ].includes(code),
+    });
+  }
+  if (response.status === 409) {
+    return new ApiError({
+      code,
+      status: response.status,
+      message: "Conflict",
+      userMessage: safeMessages[code] || "记录已被修改或案情已更新，请刷新核对后重试。",
+      retryable: false,
     });
   }
   if (response.status === 429) {
@@ -1041,6 +1120,72 @@ function validateSessionFacts(value) {
       assertUuid(attId);
     }
   }
+  return payload;
+}
+
+function validateSessionActions(value) {
+  const payload = expectObject(value);
+  assertUuid(payload.session_id);
+  assertUuid(payload.latest_turn_id);
+  if (payload.scenario_id !== null && typeof payload.scenario_id !== "string") {
+    throw invalidResponseError();
+  }
+  if (payload.plan_turn_id !== null) {
+    assertUuid(payload.plan_turn_id);
+  }
+  if (payload.unavailable_reason !== null && typeof payload.unavailable_reason !== "string") {
+    throw invalidResponseError();
+  }
+  if (!Array.isArray(payload.actions)) {
+    throw invalidResponseError();
+  }
+  for (const item of payload.actions) {
+    const a = expectObject(item);
+    if (!Number.isInteger(a.order) || a.order < 1) {
+      throw invalidResponseError();
+    }
+    expectString(a.text);
+    if (!ACTION_STATUSES.has(a.status)) {
+      throw invalidResponseError();
+    }
+    if (typeof a.notes !== "string" || a.notes.length > 1000) {
+      throw invalidResponseError();
+    }
+    if (!Number.isInteger(a.revision) || a.revision < 0) {
+      throw invalidResponseError();
+    }
+    if (a.updated_at !== null && (typeof a.updated_at !== "string" || !a.updated_at.trim())) {
+      throw invalidResponseError();
+    }
+    if (a.completed_at !== null && (typeof a.completed_at !== "string" || !a.completed_at.trim())) {
+      throw invalidResponseError();
+    }
+  }
+  return payload;
+}
+
+function validateSessionExport(value) {
+  const payload = expectObject(value);
+  assertUuid(payload.session_id);
+  assertUuid(payload.latest_turn_id);
+  if (payload.plan_turn_id !== null) {
+    assertUuid(payload.plan_turn_id);
+  }
+  expectString(payload.filename);
+  if (
+    !SAFE_FILENAME_PATTERN.test(payload.filename) ||
+    payload.filename.includes("/") ||
+    payload.filename.includes("\\")
+  ) {
+    throw invalidResponseError();
+  }
+  if (payload.media_type !== "text/markdown") {
+    throw invalidResponseError();
+  }
+  if (typeof payload.content !== "string") {
+    throw invalidResponseError();
+  }
+  expectString(payload.generated_at);
   return payload;
 }
 
@@ -1839,7 +1984,7 @@ function invalidResponseError() {
 }
 
 // Shared by the typed SSE transport; credentials and CSRF stay in one place.
-export { safeFetch, responseError, validateConsultResponse, validateSessionSummary, validateSessionFacts };
+export { safeFetch, responseError, validateConsultResponse, validateSessionSummary, validateSessionFacts, validateSessionActions, validateSessionExport };
 
 function validateCustomProviderConfig(value) {
   const payload = expectObject(value);

@@ -10,6 +10,9 @@ import type {
   UpdateSessionMetadataRequest,
   SessionFactsResponse,
   UpdateFactsRequest,
+  SessionActionsResponse,
+  UpdateActionRequest,
+  SessionExportResponse,
 } from './types';
 import type { RuntimeConfig, CaptchaConfig, PrivacyPolicy, Account, TrialStart, AttachmentReview } from './account-types';
 export class ApiError extends Error {
@@ -38,6 +41,9 @@ export function updateSessionMetadata(sessionId: string, updates: UpdateSessionM
 export function deleteSession(id: string): Promise<void>;
 export function getSessionFacts(sessionId: string): Promise<SessionFactsResponse>;
 export function updateSessionFacts(sessionId: string, payload: UpdateFactsRequest): Promise<SessionDetail>;
+export function getSessionActions(sessionId: string): Promise<SessionActionsResponse>;
+export function updateSessionAction(sessionId: string, payload: UpdateActionRequest): Promise<SessionActionsResponse>;
+export function getSessionExport(sessionId: string): Promise<SessionExportResponse>;
 export function uploadAttachment(file: File): Promise<AttachmentReview>;
 export function getAttachment(id: string): Promise<AttachmentReview>;
 export function confirmAttachment(id: string, confirmedText: string): Promise<AttachmentReview>;
@@ -64,6 +70,8 @@ export function responseError(response: Response): Promise<ApiError>;
 export function validateConsultResponse(value: unknown): ConsultResponse;
 export function validateSessionSummary(value: unknown): SessionSummary;
 export function validateSessionFacts(value: unknown): SessionFactsResponse;
+export function validateSessionActions(value: unknown): SessionActionsResponse;
+export function validateSessionExport(value: unknown): SessionExportResponse;
 
 export function getCustomProviderConfig(): Promise<CustomProviderConfigResponse>;
 export function testCustomProvider(profile: CustomProviderRequest): Promise<CustomProviderTestResponse>;

@@ -331,6 +331,47 @@ export interface ListSessionsOptions {
   archived?: "active" | "archived" | "all";
 }
 
+/* ---- 行动记录与案件摘要导出 ---- */
+export type ActionStatus = 'pending' | 'in_progress' | 'done';
+
+export interface ActionItem {
+  order: number;
+  text: string;
+  status: ActionStatus;
+  notes: string;
+  revision: number;
+  updated_at: string | null;
+  completed_at: string | null;
+}
+
+export interface SessionActionsResponse {
+  session_id: string;
+  latest_turn_id: string;
+  scenario_id: string | null;
+  plan_turn_id: string | null;
+  unavailable_reason: string | null;
+  actions: ActionItem[];
+}
+
+export interface UpdateActionRequest {
+  expected_latest_turn_id: string;
+  plan_turn_id: string;
+  order: number;
+  expected_revision: number;
+  status?: ActionStatus;
+  notes?: string;
+}
+
+export interface SessionExportResponse {
+  session_id: string;
+  latest_turn_id: string;
+  plan_turn_id: string | null;
+  filename: string;
+  media_type: 'text/markdown';
+  content: string;
+  generated_at: string;
+}
+
 /* ---- 咨询进度流（POST /api/consult/stream、/api/trial/consult/stream） ----
  * 响应为 text/event-stream，每帧 "event: <名称>\ndata: <JSON>\n\n"；以 ":" 开头的行是保活注释，忽略。
  * 事件顺序：若干 stage（步骤只增不减，追问轮会跳过 retrieval 等步骤）→ 一个 result 或一个 error。

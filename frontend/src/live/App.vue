@@ -12,6 +12,9 @@ import HistoryList from './HistoryList.vue';
 import CaseDetails from './CaseDetails.vue';
 import { createCaseManager } from '@/composables/useCaseManagement';
 import FactsReviewModal from './FactsReviewModal.vue';
+import { createCaseActions } from '@/composables/useCaseActions';
+import ActionsRecordModal from './ActionsRecordModal.vue';
+import ExportSummaryModal from './ExportSummaryModal.vue';
 import { resolveSemanticContext } from './semanticContext';
 import ScenarioGrid, { type ScenarioItem } from '@/components/business/ScenarioGrid.vue';
 import UserMessage from '@/components/business/UserMessage.vue';
@@ -80,6 +83,9 @@ const platformModels = createPlatformModelsManager();
 const modelDialogOpen = ref(false);
 const caseManager = createCaseManager(session);
 const factsModalOpen = ref(false);
+const caseActions = createCaseActions(session);
+const actionsModalOpen = ref(false);
+const exportModalOpen = ref(false);
 
 function onSelectPlatformModel(id: string) {
   if (locked.value) return;
@@ -401,6 +407,96 @@ async function openFactsReview() {
       && account.value?.user.id === originalUserId) factsModalOpen.value = true;
 }
 
+async function openActionsModal() {
+  if (locked.value || !sessionId.value) return;
+  const originalSessionId = sessionId.value;
+  const originalIdentity = identity.value;
+  const originalUserId = account.value?.user?.id;
+  const originalTurnId = turns.value.at(-1)?.response?.turn_id ?? null;
+  const originalPlanTurnId = latestPlan.value?.turn_id ?? null;
+  try {
+    await caseActions.loadActions(originalSessionId);
+  } catch {
+    // handled in caseActions
+  }
+  if (
+    sessionId.value === originalSessionId &&
+    identity.value === originalIdentity &&
+    account.value?.user?.id === originalUserId &&
+    (turns.value.at(-1)?.response?.turn_id ?? null) === originalTurnId &&
+    (latestPlan.value?.turn_id ?? null) === originalPlanTurnId
+  ) {
+    actionsModalOpen.value = true;
+  }
+}
+
+async function openExportModal() {
+  if (locked.value || !sessionId.value) return;
+  const originalSessionId = sessionId.value;
+  const originalIdentity = identity.value;
+  const originalUserId = account.value?.user?.id;
+  const originalTurnId = turns.value.at(-1)?.response?.turn_id ?? null;
+  const originalPlanTurnId = latestPlan.value?.turn_id ?? null;
+  try {
+    await caseActions.loadExport(originalSessionId);
+  } catch {
+    // handled in caseActions
+  }
+  if (
+    sessionId.value === originalSessionId &&
+    identity.value === originalIdentity &&
+    account.value?.user?.id === originalUserId &&
+    (turns.value.at(-1)?.response?.turn_id ?? null) === originalTurnId &&
+    (latestPlan.value?.turn_id ?? null) === originalPlanTurnId
+  ) {
+    exportModalOpen.value = true;
+  }
+}
+
+async function onRefreshActions() {
+  if (locked.value || !sessionId.value) return;
+  try {
+    await caseActions.loadActions(sessionId.value);
+  } catch {
+    // handled in caseActions
+  }
+}
+
+async function onRetryExport() {
+  if (locked.value || !sessionId.value) return;
+  try {
+    await caseActions.loadExport(sessionId.value);
+  } catch {
+    // handled in caseActions
+  }
+}
+
+async function onSaveAction(order: number) {
+  if (locked.value) return;
+  localBusy.value = true;
+  try {
+    await caseActions.saveAction(order);
+    if (caseActions.actionsSaveNotice.value) {
+      notice.value = caseActions.actionsSaveNotice.value;
+    } else {
+      notice.value = `第 ${order} 步办理记录已保存。`;
+    }
+  } catch (cause: any) {
+    error.value = caseActions.actionsError.value || safeMessage(cause, '保存行动记录失败，请刷新核对后重试。');
+  } finally {
+    localBusy.value = false;
+  }
+}
+
+function onDownloadExport() {
+  try {
+    caseActions.downloadCurrentExport();
+    notice.value = '案件摘要已生成并下载。';
+  } catch (cause: any) {
+    error.value = safeMessage(cause, '下载案件摘要失败。');
+  }
+}
+
 async function onFactsSubmit(updates: Record<string, string | number | boolean | null>) {
   if (locked.value) return;
   localBusy.value = true;
@@ -434,6 +530,9 @@ async function openSession(id: string) {
   if (locked.value) return;
   factsModalOpen.value = false;
   caseManager.resetFacts();
+  actionsModalOpen.value = false;
+  exportModalOpen.value = false;
+  caseActions.resetAll();
   drawer.value = null;
   if (!recoveryNeeded.value && (draft.value.trim() || attachments.value.length)) {
     error.value = '当前有未发送的内容或材料。请先发送，或点击「新咨询」确认清空后再切换记录。';
@@ -463,6 +562,9 @@ function requestNew() {
   if (locked.value) return;
   factsModalOpen.value = false;
   caseManager.resetFacts();
+  actionsModalOpen.value = false;
+  exportModalOpen.value = false;
+  caseActions.resetAll();
   reviewModalOpen.value = false;
   if (draft.value.trim() || attachments.value.length) {
     confirmation.value = { kind: 'new' };
@@ -498,6 +600,9 @@ async function confirmAction() {
     customModel.clearSecrets();
     factsModalOpen.value = false;
     caseManager.resetFacts();
+    actionsModalOpen.value = false;
+    exportModalOpen.value = false;
+    caseActions.resetAll();
     ok = await perform(session.logout, '退出请求未确认；本页已清空，请刷新页面核实账户状态。');
     confirmation.value = null;
     drawer.value = null;
@@ -1202,9 +1307,13 @@ async function regenerate() {
           :upload-hint="!canUseHistory ? '试用模式不支持上传附件，请登录后使用。' : (attachments.length >= 3 ? '最多上传 3 份材料' : undefined)"
           :can-review-facts="canUseHistory && Boolean(sessionId)"
           :review-disabled="locked"
+          :can-use-actions="canUseHistory && Boolean(sessionId)"
+          :actions-disabled="locked"
           @jump="jumpToTurn"
           @upload-material="fileInput?.click()"
           @review-facts="openFactsReview"
+          @open-actions="openActionsModal"
+          @open-export="openExportModal"
         />
       </aside>
     </div>
@@ -1278,9 +1387,13 @@ async function regenerate() {
         :hide-title="true"
         :can-review-facts="canUseHistory && Boolean(sessionId)"
         :review-disabled="locked"
+        :can-use-actions="canUseHistory && Boolean(sessionId)"
+        :actions-disabled="locked"
         @jump="jumpToTurn"
         @upload-material="drawer = null; fileInput?.click()"
         @review-facts="drawer = null; openFactsReview()"
+        @open-actions="drawer = null; openActionsModal()"
+        @open-export="drawer = null; openExportModal()"
       />
     </Modal>
 
@@ -1418,6 +1531,33 @@ async function regenerate() {
       @submit="onFactsSubmit"
       @jump="jumpToTurn"
       @refresh="openFactsReview"
+    />
+    <!-- Actions Record Modal -->
+    <ActionsRecordModal
+      v-if="actionsModalOpen"
+      :actions-data="caseActions.actionsData.value"
+      :loading="caseActions.actionsLoading.value"
+      :error="caseActions.actionsError.value"
+      :notice="caseActions.actionsSaveNotice.value"
+      :busy="locked"
+      :saving-order="caseActions.actionsSavingOrder.value"
+      :local-edits="caseActions.localEdits"
+      @close="actionsModalOpen = false"
+      @edit="caseActions.editAction"
+      @save="onSaveAction"
+      @refresh="onRefreshActions"
+      @retry="onRefreshActions"
+    />
+    <!-- Export Summary Modal -->
+    <ExportSummaryModal
+      v-if="exportModalOpen"
+      :export-data="caseActions.exportData.value"
+      :loading="caseActions.exportLoading.value"
+      :error="caseActions.exportError.value"
+      :busy="locked"
+      @close="exportModalOpen = false; caseActions.resetExport()"
+      @retry="onRetryExport"
+      @download="onDownloadExport"
     />
   </div>
 </template>
