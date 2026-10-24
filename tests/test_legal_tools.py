@@ -14,6 +14,7 @@ def test_laws_browse_filter_literal_search_and_paging(case):
     data = first.json()
     assert data['total'] == data['total_statutes'] > 2
     assert data['laws'] and data['corpus_notice'] and data['warning']
+    assert 'docs/' not in data['warning'] and '.md' not in data['warning']
     assert data['items'][0]['source_url'].startswith('https://')
     second = client.get('/api/tools/laws', params={'offset': 2, 'limit': 2}).json()
     assert not ({x['ref'] for x in data['items']} & {x['ref'] for x in second['items']})

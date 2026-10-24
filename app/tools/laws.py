@@ -27,9 +27,14 @@ def browse_laws(path: Path, *, query: str, law: str | None, offset: int, limit: 
                                   [*values, limit, offset]).fetchall()
         items = [{key: row[key] for key in ('law_name', 'article_no', 'content', 'chapter', 'effective_date', 'source_url')}
                  | {'ref': f"{row['law_short']}.{row['article_no']}"} for row in rows]
+        # Operational verification notes can contain repository paths. Publish
+        # a product-facing warning without exposing those implementation notes.
+        warning = ('当前法规库含演示内容，不应作为实际法律依据，请先核对官方文本。'
+                   if metadata.get('placeholder_data', '').lower() == 'true'
+                   else '本地收录内容需随法规更新重新核验，请核对官方现行文本。')
         return dict(query=query, selected_law=law, offset=offset, limit=limit, total=total,
                     total_statutes=sum(item['count'] for item in laws), laws=laws, items=items,
-                    ingested_at=metadata.get('ingested_at'), warning=metadata.get('warning', ''),
+                    ingested_at=metadata.get('ingested_at'), warning=warning,
                     corpus_notice='仅搜索本地已收录法条，并非全国完整或实时法规库；适用前请核对官方现行文本。')
     finally:
         connection.close()
