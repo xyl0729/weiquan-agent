@@ -59,3 +59,7 @@ git switch -c restore/v2-before-production checkpoint/v2-before-production-20261
 ## 协商文书草稿（2026-10-24）
 
 功能前检查点`checkpoint/v2-before-letter-drafts-20261024` → `d33b043`；计划`a3d46d9`，后端`f3e0a71`，前端及独立回归`0855ca2`。本地后端1558、浏览器98、Node249及类型/构建通过，见[验收](v2-letter-drafts-acceptance-2026-10-24.md)。最终文档提交后建立`checkpoint/v2-letter-drafts-verified-20261024`。SQLite schema6 / PostgreSQL head0010，新增草稿表；回退必须先保全后续新增数据，匹配代码及数据库，不能只退Git或盲目downgrade。迁移前schema5一致性备份、摘要与哈希见验收。旧归档不含本批功能，本批无推送或部署。
+
+## 材料冲突与法睿参考界面（2026-10-24）
+
+材料修复前`checkpoint/v2-before-material-conflicts-20261024` → `8e67a55`；材料保护`7998aba`，已核查版本`checkpoint/v2-material-conflicts-verified-20261024` → `d487aaf`。视觉改动前另有`checkpoint/v2-before-farui-simplify-20261024`；最新前端`eba04c6`，最终文档后建立`checkpoint/v2-farui-simplified-verified-20261024`。后端1578、浏览器101、Node249和类型/构建通过，参见[当前验收](v2-farui-simplify-acceptance-2026-10-24.md)。恢复时先保全当前工作区和后续数据库数据，核对SQLite schema6 / PostgreSQL0010匹配要求；不盲目reset或覆盖数据。未推送，旧归档不代表当前交付。
