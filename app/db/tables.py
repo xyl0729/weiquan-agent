@@ -911,3 +911,17 @@ case_action_progress = Table(
     CheckConstraint('revision >= 1', name='revision_positive'),
     CheckConstraint("(status = 'done') = (completed_at IS NOT NULL)", name='completion_consistent'),
 )
+
+case_letter_drafts = Table(
+    'case_letter_drafts', metadata,
+    Column('owner_id',_UUID,primary_key=True),
+    Column('session_id',_UUID,primary_key=True),
+    Column('plan_turn_id',_UUID,primary_key=True),
+    Column('title',Text,nullable=False),Column('body',Text,nullable=False),
+    Column('revision',Integer,nullable=False),Column('updated_at',DateTime(timezone=True),nullable=False),
+    ForeignKeyConstraint(['owner_id','session_id'],['consultation_sessions.owner_id','consultation_sessions.id'],ondelete='CASCADE'),
+    ForeignKeyConstraint(['owner_id','session_id','plan_turn_id'],['consultation_turns.owner_id','consultation_turns.session_id','consultation_turns.id'],ondelete='CASCADE'),
+    CheckConstraint('char_length(title) BETWEEN 1 AND 80',name='title_length'),
+    CheckConstraint('char_length(body) BETWEEN 1 AND 12000',name='body_length'),
+    CheckConstraint('revision >= 1',name='revision_positive'),
+)

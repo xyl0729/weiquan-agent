@@ -519,7 +519,7 @@ def test_v2_rows_are_backfilled_to_the_local_owner(tmp_path: Path) -> None:
                 "audit_records",
             )
         }
-    assert version == SCHEMA_VERSION == 5
+    assert version == SCHEMA_VERSION == 6
     assert set(owners.values()) == {LOCAL_DEVELOPMENT_OWNER_ID}
     assert store.require_session(session_id).owner_id == (
         LOCAL_DEVELOPMENT_OWNER_ID

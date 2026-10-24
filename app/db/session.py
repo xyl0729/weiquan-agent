@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from app.agent.regeneration import public_response, stored_response, claim_state, finish_state, RegenerationConflict
 from app.db.case_progress import SQLiteCaseProgressMixin, SQLITE_ACTION_SCHEMA
+from app.db.letter_drafts import SQLiteLetterDraftMixin,SQLITE_LETTER_SCHEMA
 
 import json
 import re
@@ -39,7 +40,7 @@ from app.db.models import (
 )
 
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 _UNSET = object()
 _PURGE_LIMIT = 100
 _SECRET_PATTERN = re.compile(
@@ -339,7 +340,7 @@ ON audit_records(owner_id, session_id, created_at);
 """
 
 
-class SessionStore(SQLiteCaseProgressMixin):
+class SessionStore(SQLiteLetterDraftMixin,SQLiteCaseProgressMixin):
     def __init__(
         self,
         path: Path,
@@ -369,7 +370,7 @@ class SessionStore(SQLiteCaseProgressMixin):
                 return
             if version == 0 and self._has_user_tables(connection):
                 raise RuntimeError("未识别的数据库 schema 版本")
-            if version not in {0, 1, 2, 3, 4}:
+            if version not in {0, 1, 2, 3, 4, 5}:
                 raise RuntimeError("不支持的数据库 schema 版本")
 
             schema = BASE_SCHEMA_SQL if version == 0 else ""
@@ -385,6 +386,7 @@ class SessionStore(SQLiteCaseProgressMixin):
                     owner_schema,
                     "ALTER TABLE sessions ADD COLUMN case_metadata_json TEXT NOT NULL DEFAULT '{}';" if version < 4 else "",
                     SQLITE_ACTION_SCHEMA,
+                    SQLITE_LETTER_SCHEMA,
                     f"PRAGMA user_version = {SCHEMA_VERSION};",
                 )
             )

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from app.agent.regeneration import public_response, stored_response, claim_state, finish_state, RegenerationConflict
 from app.db.case_progress import PostgresCaseProgressMixin
+from app.db.letter_drafts import PostgresLetterDraftMixin
 
 import re
 from collections.abc import Callable, Mapping, Sequence
@@ -90,7 +91,7 @@ _PROCESSING_FAILURE_CODES = frozenset(
 )
 
 
-class PostgresApplicationStore(PostgresCaseProgressMixin):
+class PostgresApplicationStore(PostgresLetterDraftMixin,PostgresCaseProgressMixin):
     def __init__(
         self,
         engine: Engine,

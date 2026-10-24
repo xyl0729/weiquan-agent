@@ -7,6 +7,8 @@ from app.cases.review import CaseReviewService
 from app.cases.progress import CaseProgressService
 from app.cases.export import CaseExportService
 from app.cases.progress_schemas import CaseActionPatch, CaseActionsResponse, CaseExportResponse
+from app.cases.letters import LetterDraftService
+from app.cases.letter_schemas import LetterSaveRequest,LetterResponse
 
 from fastapi import APIRouter, Depends, Response, status, Query, HTTPException
 from app.agent.errors import SessionNotFoundError
@@ -27,6 +29,26 @@ from app.history.service import SessionHistoryService
 
 
 router = APIRouter(prefix="/api/sessions", tags=["consultation history"])
+
+
+@router.get('/{session_id}/letter',response_model=LetterResponse)
+def get_case_letter(session_id:UUID,response:Response,plan_turn_id:UUID|None=None,
+    principal:Principal=Depends(require_read_principal),service:SessionHistoryService=Depends(get_session_history_service)):
+    response.headers['Cache-Control']='no-store'
+    try:
+        return LetterDraftService(service).read(str(session_id),owner_id=principal.user_id,plan_turn_id=str(plan_turn_id) if plan_turn_id else None)
+    except SessionNotFoundError:
+        raise HTTPException(status_code=404,detail={'code':'session_not_found','message':'未找到可访问的文书草稿'}) from None
+
+
+@router.patch('/{session_id}/letter',response_model=LetterResponse)
+def save_case_letter(session_id:UUID,payload:LetterSaveRequest,response:Response,
+    principal:Principal=Depends(require_write_principal),service:SessionHistoryService=Depends(get_session_history_service)):
+    response.headers['Cache-Control']='no-store'
+    try:
+        return LetterDraftService(service).save(str(session_id),owner_id=principal.user_id,payload=payload)
+    except SessionNotFoundError:
+        raise HTTPException(status_code=404,detail={'code':'session_not_found','message':'未找到可访问的文书草稿'}) from None
 
 
 @router.get('/{session_id}/actions', response_model=CaseActionsResponse)
