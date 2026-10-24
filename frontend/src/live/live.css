@@ -82,17 +82,32 @@ summary:focus-visible {
   font-weight: 600;
   font-size: 16px;
   letter-spacing: -0.01em;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.live-brand > span {
+  white-space: nowrap;
+  display: inline-block;
 }
 .live-brand small {
   font-size: 12px;
   font-weight: 400;
   color: var(--color-text-tertiary);
   margin-left: 8px;
+  white-space: nowrap;
 }
 .live-header nav {
   display: flex;
   align-items: center;
   gap: 8px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.live-header nav button,
+.live-header nav .live-button,
+.live-header nav .live-text-button {
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 .live-local-label {
   font-size: 12px;
@@ -1858,7 +1873,14 @@ summary:focus-visible {
 @media (max-width: 360px) {
   .live-model-pill { max-width: 90px; }
   .live-header { padding: 0 8px; }
-  .live-brand { font-size: 14px; gap: 4px; }
+  .live-brand { font-size: 13px; gap: 4px; white-space: nowrap; flex-shrink: 0; }
+  .live-brand > span { white-space: nowrap; }
+  .live-header nav { gap: 3px; flex-shrink: 0; }
+  .live-header nav .live-button, .live-header nav .live-text-button {
+    padding: 3px 5px;
+    font-size: 11px;
+    white-space: nowrap;
+  }
   .live-upload-format { display: none; }
   .case-header-bar { padding: 5px 8px; }
   .desktop-header-row { gap: 6px; }
@@ -2187,4 +2209,131 @@ summary:focus-visible {
     margin-right: 0;
     order: 3;
   }
+}
+
+/* ==========================================================================
+   Tools Workspace & Leftmost Icon Rail Navigation (Farui / Codex Style)
+   ========================================================================== */
+.live-icon-rail {
+  width: 52px;
+  flex: 0 0 52px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 12px 0;
+  gap: 8px;
+  background-color: var(--color-surface, #ffffff);
+  border-right: 1px solid var(--color-border, #e2e6ed);
+  z-index: 5;
+  box-sizing: border-box;
+}
+
+.live-icon-rail .rail-item {
+  width: 42px;
+  height: 44px;
+  max-width: 42px;
+  min-width: 42px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 4px 2px;
+  border-radius: var(--radius-sm, 6px);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--color-text-secondary, #4a5568);
+  cursor: pointer;
+  box-sizing: border-box;
+  transition: all var(--duration-fast, 150ms) ease;
+}
+
+.live-icon-rail .rail-item:hover {
+  background: var(--color-surface-hover, #f1f4f9);
+  color: var(--color-text, #1a202c);
+}
+
+.live-icon-rail .rail-item.is-active {
+  background: var(--ink-50, #f2f6fa);
+  color: var(--ink-700, #1e3a5f);
+  border-color: var(--ink-200, #c5d5e6);
+  font-weight: 600;
+}
+
+.rail-item-name {
+  font-size: 10px;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+@media (max-width: 900px) {
+  .live-icon-rail {
+    display: none !important;
+  }
+}
+
+.sidebar-feature-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sidebar-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm, 6px);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm, 13px);
+  font-weight: 500;
+  cursor: pointer;
+  text-align: left;
+  transition: all var(--duration-fast, 150ms) ease;
+  box-sizing: border-box;
+}
+
+.sidebar-nav-item:hover {
+  background: var(--color-surface-hover, #f1f4f9);
+  color: var(--color-text);
+}
+
+.sidebar-nav-item.is-active {
+  background: var(--ink-50, #f2f6fa);
+  color: var(--ink-700, #1e3a5f);
+  border-color: var(--ink-200, #c5d5e6);
+  font-weight: 600;
+}
+
+.sidebar-nav-divider {
+  height: 1px;
+  background-color: var(--color-border, #e2e6ed);
+  margin: 6px 0;
+}
+
+.sidebar-nav-group-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-text-tertiary);
+  padding: 4px 12px 2px;
+  letter-spacing: 0.5px;
+}
+
+.sidebar-action-divider {
+  height: 1px;
+  background-color: var(--color-border, #e2e6ed);
+  margin: 10px 0;
+}
+
+.live-main.is-tools {
+  padding: 0 !important;
+  max-width: 100% !important;
+  margin: 0 !important;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: hidden;
 }

@@ -31,7 +31,8 @@ import {
   createCompositionTracker,
   shouldSubmitComposer,
 } from './composerKeyboard';
-import { ArrowLeft, FileText, PanelRightClose, PanelRightOpen } from 'lucide-vue-next';
+import ToolsWorkspace, { type ToolType } from '@/components/tools/ToolsWorkspace.vue';
+import { ArrowLeft, FileText, PanelRightClose, PanelRightOpen, BookOpen, FileCheck, FileEdit, MessageSquare } from 'lucide-vue-next';
 import { createCustomModelManager } from '@/composables/useCustomModel';
 import { usePanelWidths } from '@/composables/usePanelWidths';
 import { createPlatformModelsManager } from '@/composables/usePlatformModels';
@@ -69,7 +70,17 @@ const authOpen = ref(false);
 const resetSecret = ref('');
 const policyMode = ref<'read' | 'trial' | 'accept' | null>(null);
 const drawer = ref<'history' | 'details' | null>(null);
-const confirmation = ref<{ kind: 'delete' | 'new' | 'logout'; session?: SessionSummary } | null>(null);
+const currentView = ref<'consultation' | 'tools'>('consultation');
+const activeTool = ref<ToolType>('laws');
+const toolsGeneration = ref(0);
+const toolsWorkspaceRef = ref<InstanceType<typeof ToolsWorkspace> | null>(null);
+const confirmation = ref<{
+  kind: 'delete' | 'new' | 'logout' | 'leave-tool';
+  session?: SessionSummary;
+  targetView?: 'consultation' | 'tools';
+  targetTool?: ToolType;
+  pendingAction?: () => void | Promise<void>;
+} | null>(null);
 const reviewModalOpen = ref(false);
 const composer = ref<HTMLTextAreaElement>();
 const fileInput = ref<HTMLInputElement>();
@@ -265,6 +276,17 @@ watch(
   () => account.value?.privacy_acceptance_required,
   required => {
     if (required) policyMode.value = 'accept';
+  }
+);
+
+watch(
+  [() => identity.value, () => account.value?.user?.id],
+  () => {
+    toolsGeneration.value++;
+    toolsWorkspaceRef.value?.resetAllTools();
+    if (confirmation.value?.kind === 'leave-tool') {
+      confirmation.value = null;
+    }
   }
 );
 
@@ -615,7 +637,67 @@ async function jumpToTurn(id?: string) {
   target?.focus({ preventScroll: true });
 }
 
+function switchView(target: 'consultation' | 'tools') {
+  if (locked.value) return;
+  if (currentView.value === target) return;
+  if (currentView.value === 'tools' && target === 'consultation') {
+    if (toolsWorkspaceRef.value?.isDirty()) {
+      confirmation.value = {
+        kind: 'leave-tool',
+        targetView: 'consultation',
+      };
+      return;
+    }
+  }
+  currentView.value = target;
+  drawer.value = null;
+}
+
+function switchTool(targetTool: ToolType) {
+  if (locked.value) return;
+  if (currentView.value === 'tools' && activeTool.value === targetTool) return;
+  if (currentView.value === 'tools' && toolsWorkspaceRef.value?.isDirty()) {
+    confirmation.value = {
+      kind: 'leave-tool',
+      targetTool,
+      targetView: 'tools',
+    };
+    return;
+  }
+  currentView.value = 'tools';
+  activeTool.value = targetTool;
+  drawer.value = null;
+}
+
+function onSelectTool(targetTool: ToolType) {
+  switchTool(targetTool);
+}
+
+function onBackToConsultation() {
+  switchView('consultation');
+}
+
+function openMobileTools() {
+  if (currentView.value === 'tools') {
+    switchView('consultation');
+  } else {
+    switchTool(activeTool.value);
+  }
+}
+
 async function openSession(id: string) {
+  if (currentView.value === 'tools') {
+    if (toolsWorkspaceRef.value?.isDirty()) {
+      confirmation.value = {
+        kind: 'leave-tool',
+        targetView: 'consultation',
+        pendingAction: () => openSession(id),
+      };
+      drawer.value = null;
+      return;
+    }
+    currentView.value = 'consultation';
+  }
   if (locked.value) return;
   factsModalOpen.value = false;
   caseManager.resetFacts();
@@ -649,6 +731,17 @@ async function checkHistory() {
 
 function requestNew() {
   if (locked.value) return;
+  if (currentView.value === 'tools') {
+    if (toolsWorkspaceRef.value?.isDirty()) {
+      confirmation.value = {
+        kind: 'leave-tool',
+        targetView: 'consultation',
+        pendingAction: () => requestNew(),
+      };
+      return;
+    }
+    currentView.value = 'consultation';
+  }
   factsModalOpen.value = false;
   caseManager.resetFacts();
   actionsModalOpen.value = false;
@@ -685,6 +778,24 @@ async function confirmAction() {
     recoveryNeeded.value = false;
     reviewModalOpen.value = false;
     ok = true;
+  }
+  if (action.kind === 'leave-tool') {
+    toolsWorkspaceRef.value?.resetActiveTool();
+    if (action.targetView === 'consultation') {
+      currentView.value = 'consultation';
+    } else if (action.targetTool) {
+      currentView.value = 'tools';
+      activeTool.value = action.targetTool;
+    }
+    const pending = action.pendingAction;
+    confirmation.value = null;
+    drawer.value = null;
+    if (pending) {
+      await pending();
+    }
+    await nextTick();
+    composer.value?.focus();
+    return;
   }
   if (action.kind === 'logout') {
     poller.stop();
@@ -845,6 +956,16 @@ async function regenerate() {
           记录
         </button>
         <button
+          v-if="currentView !== 'tools'"
+          type="button"
+          class="live-text-button live-mobile-only"
+          :disabled="!initialized || locked"
+          aria-label="打开独立法律工具"
+          @click="openMobileTools"
+        >
+          工具
+        </button>
+        <button
           type="button"
           class="live-text-button"
           :disabled="!initialized || locked"
@@ -874,8 +995,56 @@ async function regenerate() {
       </nav>
     </header>
 
-    <!-- Main Layout: 3-column in Consultation, 2-column in Homepage -->
-    <div class="live-layout" :class="{ 'has-conversation': hasConversation, 'details-collapsed': detailsCollapsed }">
+    <!-- Main Layout: Icon rail + Sidebar + Main Area + Details -->
+    <div class="live-layout" :class="{ 'has-conversation': hasConversation && currentView === 'consultation', 'details-collapsed': detailsCollapsed }">
+      <!-- Leftmost Fixed Narrow Icon Rail (Farui / Codex Style) -->
+      <nav class="sidebar-feature-nav live-icon-rail" aria-label="功能导航">
+        <button
+          type="button"
+          class="rail-item"
+          :class="{ 'is-active': currentView === 'consultation' }"
+          aria-label="智能咨询"
+          title="智能咨询"
+          @click="switchView('consultation')"
+        >
+          <MessageSquare :size="18" aria-hidden="true" />
+          <span class="rail-item-name">咨询</span>
+        </button>
+        <button
+          type="button"
+          class="rail-item"
+          :class="{ 'is-active': currentView === 'tools' && activeTool === 'laws' }"
+          aria-label="法规查询"
+          title="法规查询"
+          @click="switchTool('laws')"
+        >
+          <BookOpen :size="18" aria-hidden="true" />
+          <span class="rail-item-name">法规</span>
+        </button>
+        <button
+          type="button"
+          class="rail-item"
+          :class="{ 'is-active': currentView === 'tools' && activeTool === 'materials' }"
+          aria-label="材料审阅"
+          title="材料审阅"
+          @click="switchTool('materials')"
+        >
+          <FileCheck :size="18" aria-hidden="true" />
+          <span class="rail-item-name">材料</span>
+        </button>
+        <button
+          type="button"
+          class="rail-item"
+          :class="{ 'is-active': currentView === 'tools' && activeTool === 'documents' }"
+          aria-label="文书起草"
+          title="文书起草"
+          @click="switchTool('documents')"
+        >
+          <FileEdit :size="18" aria-hidden="true" />
+          <span class="rail-item-name">文书</span>
+        </button>
+      </nav>
+
       <!-- Column 1: History Sidebar (Desktop) -->
       <aside class="live-sidebar">
         <button
@@ -959,7 +1128,7 @@ async function regenerate() {
       />
 
       <!-- Column 2: Main Area (Home or Active Consultation) -->
-      <main id="live-main" class="live-main" :class="{ 'is-home': !hasConversation }" tabindex="-1">
+      <main id="live-main" class="live-main" :class="{ 'is-home': !hasConversation && currentView === 'consultation', 'is-tools': currentView === 'tools' }" tabindex="-1">
         <!-- Live Feedback -->
         <LiveFeedback
           :error="error"
@@ -970,6 +1139,20 @@ async function regenerate() {
           @clear-polling-notice="dismissPollingNotice"
         />
 
+        <!-- Tools Workspace View -->
+        <ToolsWorkspace
+          v-if="currentView === 'tools'"
+          ref="toolsWorkspaceRef"
+          :active-tool="activeTool"
+          :generation="toolsGeneration"
+          :identity="identity"
+          :user-id="account?.user?.id ?? null"
+          @select-tool="onSelectTool"
+          @back-to-consultation="onBackToConsultation"
+          @login-request="openAuth"
+        />
+
+        <template v-else>
         <!-- Shared Recovery / Reconnect Actions -->
         <div v-if="!initialized" class="live-recovery">
           <p>服务连接未就绪，可保留草稿并重新连接。</p>
@@ -1364,11 +1547,12 @@ async function regenerate() {
             </div>
           </div>
         </div>
+        </template>
       </main>
 
       <!-- Splitter: Main / Case Details (Desktop >= 1200px) -->
       <div
-        v-if="hasConversation"
+        v-if="hasConversation && currentView === 'consultation'"
         class="live-splitter right-splitter desktop-details-col"
         :class="{ 'is-dragging': panels.isDragging.value === 'right' }"
         role="separator"
@@ -1388,7 +1572,7 @@ async function regenerate() {
       />
 
       <!-- Column 3: Case Details Sidebar (Desktop >= 1200px) -->
-      <aside v-if="hasConversation" class="live-details-sidebar desktop-details-col">
+      <aside v-if="hasConversation && currentView === 'consultation'" class="live-details-sidebar desktop-details-col">
         <CaseDetails
           :current-context="currentContext"
           :latest-response="latestResponse"
@@ -1498,7 +1682,7 @@ async function regenerate() {
     <!-- Confirmation Dialogs -->
     <Modal
       v-if="confirmation"
-      :title="confirmation.kind === 'delete' ? '删除这条咨询？' : confirmation.kind === 'logout' ? '退出当前账户？' : '开始新的咨询？'"
+      :title="confirmation.kind === 'delete' ? '删除这条咨询？' : confirmation.kind === 'logout' ? '退出当前账户？' : confirmation.kind === 'leave-tool' ? '离开当前工具？' : '开始新的咨询？'"
       :busy="locked"
       @close="confirmation = null"
     >
@@ -1507,6 +1691,9 @@ async function regenerate() {
       </p>
       <p v-else-if="confirmation.kind === 'logout'">
         本页的咨询、附件与历史列表会清空。已保存的记录可在下次登录后查看。
+      </p>
+      <p v-else-if="confirmation.kind === 'leave-tool'">
+        当前工具中有未保存的输入内容或审阅结果，离开后这些内容将被清空。确定要离开吗？
       </p>
       <p v-else>
         未发送的草稿与材料将从当前咨询移除。已有咨询记录不会删除。
@@ -1528,7 +1715,7 @@ async function regenerate() {
           :disabled="locked"
           @click="confirmAction"
         >
-          {{ locked ? '处理中…' : confirmation.kind === 'delete' ? '确认删除' : confirmation.kind === 'logout' ? '确认退出' : '确认新建' }}
+          {{ locked ? '处理中…' : confirmation.kind === 'delete' ? '确认删除' : confirmation.kind === 'logout' ? '确认退出' : confirmation.kind === 'leave-tool' ? '确认离开' : '确认新建' }}
         </button>
       </div>
     </Modal>

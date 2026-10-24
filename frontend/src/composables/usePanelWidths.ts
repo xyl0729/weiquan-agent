@@ -7,6 +7,7 @@ export const MAX_LEFT_WIDTH = 420;
 export const MIN_RIGHT_WIDTH = 260;
 export const MAX_RIGHT_WIDTH = 520;
 export const MIN_MAIN_WIDTH = 480;
+export const ICON_RAIL_WIDTH = 52;
 
 export const STORAGE_KEY_LEFT = 'weiquan_history_width';
 export const STORAGE_KEY_RIGHT = 'weiquan_summary_width';
@@ -125,19 +126,25 @@ export function usePanelWidths(options?: UsePanelWidthsOptions) {
     return windowWidth.value > 900;
   });
 
+  const railWidth = computed(() => {
+    return windowWidth.value > 900 ? ICON_RAIL_WIDTH : 0;
+  });
+
   const maxLeftWidth = computed(() => {
     const w = windowWidth.value;
+    const reserved = railWidth.value + MIN_MAIN_WIDTH;
     if (!hasRightPanel.value) {
-      return clamp(w - MIN_MAIN_WIDTH, MIN_LEFT_WIDTH, MAX_LEFT_WIDTH);
+      return clamp(w - reserved, MIN_LEFT_WIDTH, MAX_LEFT_WIDTH);
     }
     const currentRight = clamp(preferredRightWidth.value, MIN_RIGHT_WIDTH, MAX_RIGHT_WIDTH);
-    return clamp(w - currentRight - MIN_MAIN_WIDTH, MIN_LEFT_WIDTH, MAX_LEFT_WIDTH);
+    return clamp(w - reserved - currentRight, MIN_LEFT_WIDTH, MAX_LEFT_WIDTH);
   });
 
   const maxRightWidth = computed(() => {
     const w = windowWidth.value;
+    const reserved = railWidth.value + MIN_MAIN_WIDTH;
     const currentLeft = clamp(preferredLeftWidth.value, MIN_LEFT_WIDTH, MAX_LEFT_WIDTH);
-    return clamp(w - currentLeft - MIN_MAIN_WIDTH, MIN_RIGHT_WIDTH, MAX_RIGHT_WIDTH);
+    return clamp(w - reserved - currentLeft, MIN_RIGHT_WIDTH, MAX_RIGHT_WIDTH);
   });
 
   const effectiveLeftWidth = computed(() => {

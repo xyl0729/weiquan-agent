@@ -1,0 +1,1114 @@
+<script setup lang="ts">
+import { computed, reactive, ref, watch, onBeforeUnmount } from 'vue';
+import {
+  previewDocument,
+  generateSafeDownloadFilename,
+  downloadTextFile,
+  formatDocumentAsText,
+  copyTextToClipboard,
+  type DocumentKind,
+  type DocumentPreviewResponse,
+} from '@/api/tools';
+import Modal from '@/live/Modal.vue';
+import {
+  FileEdit,
+  RotateCcw,
+  Copy,
+  Download,
+  AlertCircle,
+  CheckCircle2,
+  Loader2,
+  FileQuestion,
+  ArrowLeft,
+  Info,
+} from 'lucide-vue-next';
+
+const props = defineProps<{
+  generation: number;
+  identity: string;
+  userId?: string | null;
+}>();
+
+const emit = defineEmits<{
+  'dirty-change': [isDirty: boolean];
+  'login-request': [];
+}>();
+
+const selectedKind = ref<DocumentKind>('refund_request');
+
+const form = reactive({
+  facts: '',
+  sender: '',
+  recipient: '',
+  subject: '',
+  request: '',
+  amount: '',
+  deadline: '',
+  date: '',
+});
+
+const loading = ref(false);
+const error = ref('');
+const notice = ref('');
+const previewResult = ref<DocumentPreviewResponse | null>(null);
+const editedTitle = ref('');
+const editedBody = ref('');
+const copySuccess = ref(false);
+
+const unsavedModalOpen = ref(false);
+const pendingDiscardAction = ref<(() => void) | null>(null);
+
+let activeAbortController: AbortController | null = null;
+let draftGen = 0;
+
+const isAuthenticated = computed(() => {
+  return props.identity === 'account' || props.identity === 'local';
+});
+
+const hasPreviewEdits = computed(() => {
+  if (!previewResult.value) return false;
+  return (
+    editedTitle.value !== previewResult.value.title ||
+    editedBody.value !== previewResult.value.body
+  );
+});
+
+const isDirty = computed(() => {
+  const hasFormContent = Boolean(
+    form.facts.trim() ||
+    form.sender.trim() ||
+    form.recipient.trim() ||
+    form.subject.trim() ||
+    form.request.trim() ||
+    form.amount.trim() ||
+    form.deadline.trim() ||
+    form.date.trim()
+  );
+  return hasFormContent || previewResult.value !== null || hasPreviewEdits.value;
+});
+
+const templateInfo = computed(() => {
+  switch (selectedKind.value) {
+    case 'refund_request':
+      return {
+        title: '退款申请',
+        desc: '适用于消费者退款、租房押金退还、服务未履约要求退费等场景。',
+        subjectPlaceholder: '关于要求退还商品货款/服务费用的申请函',
+        requestPlaceholder: '请求对方于指定期限内全额原路退还款项…',
+      };
+    case 'payment_notice':
+      return {
+        title: '催款通知',
+        desc: '适用于劳务报酬结算、借贷催缴、欠款逾期催告等场景。',
+        subjectPlaceholder: '关于尽快结清劳务报酬/欠付款项的催促通知',
+        requestPlaceholder: '请对方核对确认并立即足额结清上述款项…',
+      };
+    case 'factual_statement':
+      return {
+        title: '情况说明',
+        desc: '适用于向消协、监管部门、平台调解客观陈述事实与诉求。',
+        subjectPlaceholder: '关于某消费/合同纠纷事件的客观情况说明',
+        requestPlaceholder: '请求相关机构介入调处或促请对方依法履行责任…',
+      };
+  }
+});
+
+function selectKind(kind: DocumentKind) {
+  if (loading.value) {
+    if (activeAbortController) {
+      activeAbortController.abort();
+      activeAbortController = null;
+    }
+    draftGen++;
+    loading.value = false;
+  }
+  if (kind === selectedKind.value) return;
+  if (activeAbortController) {
+    activeAbortController.abort();
+    activeAbortController = null;
+  }
+  draftGen++;
+  if (previewResult.value && hasPreviewEdits.value) {
+    pendingDiscardAction.value = () => {
+      selectedKind.value = kind;
+      previewResult.value = null;
+      editedTitle.value = '';
+      editedBody.value = '';
+    };
+    unsavedModalOpen.value = true;
+    return;
+  }
+  selectedKind.value = kind;
+  if (previewResult.value) {
+    previewResult.value = null;
+    editedTitle.value = '';
+    editedBody.value = '';
+  }
+}
+
+function handleBackToForm() {
+  if (previewResult.value && hasPreviewEdits.value) {
+    pendingDiscardAction.value = () => {
+      previewResult.value = null;
+      editedTitle.value = '';
+      editedBody.value = '';
+    };
+    unsavedModalOpen.value = true;
+    return;
+  }
+  previewResult.value = null;
+  editedTitle.value = '';
+  editedBody.value = '';
+}
+
+function requestReset() {
+  if (previewResult.value && hasPreviewEdits.value) {
+    pendingDiscardAction.value = () => {
+      reset();
+    };
+    unsavedModalOpen.value = true;
+    return;
+  }
+  reset();
+}
+
+function cancelDiscard() {
+  unsavedModalOpen.value = false;
+  pendingDiscardAction.value = null;
+}
+
+function confirmDiscard() {
+  unsavedModalOpen.value = false;
+  const action = pendingDiscardAction.value;
+  pendingDiscardAction.value = null;
+  if (action) {
+    action();
+  }
+}
+
+async function generatePreview() {
+  if (!form.facts.trim()) {
+    error.value = '事实经过为必填项。';
+    return;
+  }
+  if (form.facts.trim().length > 4000) {
+    error.value = '事实经过最多 4,000 字，请适当精简。';
+    return;
+  }
+
+  if (activeAbortController) {
+    activeAbortController.abort();
+    activeAbortController = null;
+  }
+
+  const thisGen = ++draftGen;
+  const compGen = props.generation;
+  const currentIdentity = props.identity;
+  const currentUserId = props.userId;
+
+  const controller = new AbortController();
+  activeAbortController = controller;
+
+  loading.value = true;
+  error.value = '';
+  notice.value = '';
+
+  try {
+    const res = await previewDocument(
+      {
+        kind: selectedKind.value,
+        facts: form.facts.trim(),
+        sender: form.sender.trim() || undefined,
+        recipient: form.recipient.trim() || undefined,
+        subject: form.subject.trim() || undefined,
+        request: form.request.trim() || undefined,
+        amount: form.amount.trim() || undefined,
+        deadline: form.deadline.trim() || undefined,
+        date: form.date.trim() || undefined,
+      },
+      controller.signal
+    );
+
+    if (
+      thisGen === draftGen &&
+      compGen === props.generation &&
+      props.identity === currentIdentity &&
+      props.userId === currentUserId
+    ) {
+      previewResult.value = res;
+      editedTitle.value = res.title;
+      editedBody.value = res.body;
+      notice.value = res.notice || '文书草稿预览已生成。';
+    }
+  } catch (err: any) {
+    if (err?.name === 'AbortError' || controller.signal.aborted) {
+      return;
+    }
+    if (
+      thisGen === draftGen &&
+      compGen === props.generation &&
+      props.identity === currentIdentity &&
+      props.userId === currentUserId
+    ) {
+      error.value = err?.userMessage || err?.message || '生成文书草稿失败，请稍后重试。';
+    }
+  } finally {
+    if (thisGen === draftGen) {
+      loading.value = false;
+      activeAbortController = null;
+    }
+  }
+}
+
+async function onCopy() {
+  const fullText = formatDocumentAsText(editedTitle.value, editedBody.value);
+  const ok = await copyTextToClipboard(fullText);
+  if (ok) {
+    copySuccess.value = true;
+    notice.value = '文书草稿已复制到剪贴板。';
+    setTimeout(() => {
+      copySuccess.value = false;
+    }, 2500);
+  } else {
+    error.value = '复制失败，请手动选中文本复制。';
+  }
+}
+
+function onDownload() {
+  const filename = generateSafeDownloadFilename('legal-document');
+  const fullText = formatDocumentAsText(editedTitle.value, editedBody.value);
+  downloadTextFile(filename, fullText);
+  notice.value = `文书草稿已成功下载为 ${filename}。`;
+}
+
+function reset() {
+  draftGen++;
+  loading.value = false;
+  if (activeAbortController) {
+    activeAbortController.abort();
+    activeAbortController = null;
+  }
+  form.facts = '';
+  form.sender = '';
+  form.recipient = '';
+  form.subject = '';
+  form.request = '';
+  form.amount = '';
+  form.deadline = '';
+  form.date = '';
+  previewResult.value = null;
+  editedTitle.value = '';
+  editedBody.value = '';
+  error.value = '';
+  notice.value = '';
+  copySuccess.value = false;
+  unsavedModalOpen.value = false;
+  pendingDiscardAction.value = null;
+}
+
+watch(
+  [() => props.generation, () => props.identity, () => props.userId],
+  () => {
+    reset();
+  }
+);
+
+onBeforeUnmount(() => {
+  reset();
+});
+
+defineExpose({
+  isDirty,
+  reset,
+});
+</script>
+
+<template>
+  <div class="document-draft-tool" role="region" aria-label="文书起草工作区">
+    <header class="tool-intro-header">
+      <div class="tool-title-row">
+        <FileEdit :size="20" class="tool-title-icon" aria-hidden="true" />
+        <h2 class="tool-main-title">文书起草</h2>
+      </div>
+      <p class="tool-main-desc">
+        填写事实，生成可编辑的个人文书草稿。
+      </p>
+    </header>
+
+    <!-- Compact Notice Hint with Folded Details -->
+    <div class="draft-short-hint" role="note">
+      <Info :size="14" class="hint-icon" aria-hidden="true" />
+      <span class="hint-text">本工具不保存文书数据，生成后请及时下载保存。</span>
+      <details class="draft-disclaimer-details">
+        <summary class="disclaimer-summary">说明与声明</summary>
+        <div class="disclaimer-body">
+          <p>文书数据不保存在服务器或浏览器缓存中，仅保存在当前页面内存。关闭或刷新将清空，请在生成后及时下载保存。本文书草稿仅供个人维权参考，不具有律师函或司法裁判文书效力。</p>
+        </div>
+      </details>
+    </div>
+
+    <!-- Login Required Prompt -->
+    <div v-if="!isAuthenticated" class="auth-required-card" role="region" aria-label="需要登录">
+      <FileQuestion :size="36" class="auth-card-icon" aria-hidden="true" />
+      <h3 class="auth-card-title">需要登录账户</h3>
+      <p class="auth-card-desc">
+        文书起草涉及您的个人纠纷信息与要素草稿，需登录账户后安全使用。
+      </p>
+      <button
+        type="button"
+        class="live-button live-primary"
+        @click="emit('login-request')"
+      >
+        登录 / 注册账户
+      </button>
+    </div>
+
+    <template v-else>
+      <!-- Mode View A: Form Element Filling -->
+      <div v-if="!previewResult" class="draft-form-view">
+        <!-- Compact Template Selector Pills -->
+        <div class="template-selector-bar" role="radiogroup" aria-label="选择文书种类模板">
+          <button
+            type="button"
+            role="radio"
+            class="template-pill-btn"
+            :class="{ 'is-selected': selectedKind === 'refund_request' }"
+            :aria-checked="selectedKind === 'refund_request'"
+            :disabled="loading"
+            @click="selectKind('refund_request')"
+          >
+            <span class="pill-name">退款申请</span>
+          </button>
+
+          <button
+            type="button"
+            role="radio"
+            class="template-pill-btn"
+            :class="{ 'is-selected': selectedKind === 'payment_notice' }"
+            :aria-checked="selectedKind === 'payment_notice'"
+            :disabled="loading"
+            @click="selectKind('payment_notice')"
+          >
+            <span class="pill-name">催款通知</span>
+          </button>
+
+          <button
+            type="button"
+            role="radio"
+            class="template-pill-btn"
+            :class="{ 'is-selected': selectedKind === 'factual_statement' }"
+            :aria-checked="selectedKind === 'factual_statement'"
+            :disabled="loading"
+            @click="selectKind('factual_statement')"
+          >
+            <span class="pill-name">情况说明</span>
+          </button>
+        </div>
+
+        <!-- Elements Form: Facts first, extra elements folded -->
+        <form class="draft-elements-form" @submit.prevent="generatePreview">
+          <!-- 1. Facts (Required) - Directly Visible in First Screen -->
+          <div class="form-field full-field">
+            <div class="field-header-row">
+              <label for="draft-facts" class="field-label required-label">
+                事实经过（必填，客观陈述主要经过与关键争议）
+              </label>
+              <span class="char-count" :class="{ 'is-limit': form.facts.length > 4000 }">
+                {{ form.facts.length }} / 4,000 字
+              </span>
+            </div>
+            <textarea
+              id="draft-facts"
+              v-model="form.facts"
+              rows="5"
+              class="base-textarea"
+              maxlength="4000"
+              placeholder="例如：本人于2026年3月1日与对方签订租房合同并交纳押金3000元。合同于9月30日正常到期，房屋已验收合格无损坏，但对方至今以各种借口拒绝退还押金…"
+              :disabled="loading"
+            ></textarea>
+          </div>
+
+          <!-- Folded Optional Elements Details -->
+          <details class="extra-elements-details">
+            <summary class="extra-elements-summary">补充文书要素（可选）</summary>
+            <div class="extra-elements-body">
+              <!-- Dual Parties: Sender & Recipient -->
+              <div class="form-row-2">
+                <div class="form-field">
+                  <label for="draft-sender" class="field-label">申请人 / 发件人姓名或名称</label>
+                  <input
+                    id="draft-sender"
+                    v-model="form.sender"
+                    type="text"
+                    maxlength="120"
+                    class="base-input"
+                    placeholder="如：张三（个人）"
+                    :disabled="loading"
+                  />
+                </div>
+
+                <div class="form-field">
+                  <label for="draft-recipient" class="field-label">相对人 / 收件人姓名或主体名称</label>
+                  <input
+                    id="draft-recipient"
+                    v-model="form.recipient"
+                    type="text"
+                    maxlength="120"
+                    class="base-input"
+                    placeholder="如：某某租赁有限公司 / 李四"
+                    :disabled="loading"
+                  />
+                </div>
+              </div>
+
+              <!-- Subject & Amount -->
+              <div class="form-row-2">
+                <div class="form-field">
+                  <label for="draft-subject" class="field-label">文书主旨事由</label>
+                  <input
+                    id="draft-subject"
+                    v-model="form.subject"
+                    type="text"
+                    maxlength="200"
+                    class="base-input"
+                    :placeholder="templateInfo.subjectPlaceholder"
+                    :disabled="loading"
+                  />
+                </div>
+
+                <div class="form-field">
+                  <label for="draft-amount" class="field-label">涉及金额（若适用）</label>
+                  <input
+                    id="draft-amount"
+                    v-model="form.amount"
+                    type="text"
+                    maxlength="80"
+                    class="base-input"
+                    placeholder="如：¥3,500.00 或 人民币叁仟伍佰元整"
+                    :disabled="loading"
+                  />
+                </div>
+              </div>
+
+              <!-- Request Details -->
+              <div class="form-field full-field">
+                <div class="field-header-row">
+                  <label for="draft-request" class="field-label">具体诉求或希望解决的方式</label>
+                  <span class="char-count">{{ form.request.length }} / 2,000 字</span>
+                </div>
+                <textarea
+                  id="draft-request"
+                  v-model="form.request"
+                  rows="2"
+                  class="base-textarea"
+                  maxlength="2000"
+                  :placeholder="templateInfo.requestPlaceholder"
+                  :disabled="loading"
+                ></textarea>
+              </div>
+
+              <!-- Deadline & Date -->
+              <div class="form-row-2">
+                <div class="form-field">
+                  <label for="draft-deadline" class="field-label">履行期限 / 回复截止日期</label>
+                  <input
+                    id="draft-deadline"
+                    v-model="form.deadline"
+                    type="text"
+                    maxlength="100"
+                    class="base-input"
+                    placeholder="如：收到本通知之日起3日内 / 2026年10月31日前"
+                    :disabled="loading"
+                  />
+                </div>
+
+                <div class="form-field">
+                  <label for="draft-date" class="field-label">签署或出具日期</label>
+                  <input
+                    id="draft-date"
+                    v-model="form.date"
+                    type="text"
+                    maxlength="40"
+                    class="base-input"
+                    placeholder="如：2026年10月24日"
+                    :disabled="loading"
+                  />
+                </div>
+              </div>
+            </div>
+          </details>
+
+          <!-- Form Buttons -->
+          <div class="form-actions-bar">
+            <button
+              type="submit"
+              class="live-button live-primary submit-draft-btn"
+              :disabled="loading || !form.facts.trim()"
+            >
+              <Loader2 v-if="loading" :size="14" class="btn-spinner" aria-hidden="true" />
+              <span>{{ loading ? '正在生成…' : '生成文书草稿预览' }}</span>
+            </button>
+
+            <button
+              v-if="isDirty"
+              type="button"
+              class="live-button reset-btn"
+              :disabled="loading"
+              @click="requestReset"
+            >
+              <RotateCcw :size="13" aria-hidden="true" />
+              <span>清空输入</span>
+            </button>
+          </div>
+        </form>
+      </div>
+
+      <!-- Mode View B: Editable Preview & Export -->
+      <div v-else class="draft-preview-view">
+        <!-- Missing Fields Tag Alert -->
+        <div
+          v-if="previewResult.missing_fields.length > 0"
+          class="missing-fields-banner"
+          role="note"
+        >
+          <div class="missing-banner-header">
+            <AlertCircle :size="15" aria-hidden="true" />
+            <span>待完善要素提示：文书中以下要素未填写，已在草稿中用【待填写】标出：</span>
+          </div>
+          <div class="missing-tags-list">
+            <span
+              v-for="field in previewResult.missing_fields"
+              :key="field"
+              class="missing-field-tag"
+            >
+              {{ field }}
+            </span>
+          </div>
+        </div>
+
+        <!-- Editable Preview Box -->
+        <div class="preview-editor-box">
+          <div class="editor-header-bar">
+            <div class="editor-title-wrap">
+              <label for="doc-edit-title" class="field-label">文书标题（可在线修改）</label>
+              <input
+                id="doc-edit-title"
+                v-model="editedTitle"
+                type="text"
+                maxlength="120"
+                class="base-input title-editor-input"
+              />
+            </div>
+
+            <div class="editor-actions-wrap">
+              <button
+                type="button"
+                class="live-button live-button-sm copy-btn"
+                @click="onCopy"
+              >
+                <Copy :size="13" aria-hidden="true" />
+                <span>{{ copySuccess ? '已复制！' : '复制全文' }}</span>
+              </button>
+
+              <button
+                type="button"
+                class="live-button live-button-sm live-primary download-btn"
+                @click="onDownload"
+              >
+                <Download :size="13" aria-hidden="true" />
+                <span>下载文书 (TXT)</span>
+              </button>
+
+              <button
+                type="button"
+                class="live-button live-button-sm re-edit-btn"
+                @click="handleBackToForm"
+              >
+                <ArrowLeft :size="13" aria-hidden="true" />
+                <span>返回修改要素</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="editor-body-wrap">
+            <label for="doc-edit-body" class="field-label">文书正文（可在线直接编辑完善）</label>
+            <textarea
+              id="doc-edit-body"
+              v-model="editedBody"
+              rows="18"
+              class="base-textarea body-editor-textarea"
+            ></textarea>
+          </div>
+
+          <footer class="editor-footer-hint">
+            <span>
+              提示：此文书草稿仅保存在您当前浏览器内存中，刷新或切换身份将清空。请在修改完成后点击「下载文书」或「复制全文」妥善保存。
+            </span>
+          </footer>
+        </div>
+      </div>
+
+      <!-- Feedback Alerts -->
+      <div v-if="error" class="feedback-banner error-banner" role="alert">
+        <AlertCircle :size="15" aria-hidden="true" />
+        <span>{{ error }}</span>
+      </div>
+
+      <div v-if="notice" class="feedback-banner notice-banner" role="status">
+        <CheckCircle2 :size="15" aria-hidden="true" />
+        <span>{{ notice }}</span>
+      </div>
+    </template>
+
+    <!-- Discard Changes Confirmation Modal -->
+    <Modal
+      v-if="unsavedModalOpen"
+      title="未保存的文书修改"
+      :busy="loading"
+      @close="cancelDiscard"
+    >
+      <p>当前草稿有未保存的修改，放弃修改将丢失正文编辑内容，已填写的表单事实仍会保留。确定要放弃修改吗？</p>
+      <div class="live-dialog-actions">
+        <button
+          type="button"
+          class="live-button"
+          data-initial-focus
+          @click="cancelDiscard"
+        >
+          继续编辑
+        </button>
+        <button
+          type="button"
+          class="live-button live-primary"
+          @click="confirmDiscard"
+        >
+          放弃修改
+        </button>
+      </div>
+    </Modal>
+  </div>
+</template>
+
+<style scoped>
+.document-draft-tool {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.tool-intro-header {
+  margin-bottom: 2px;
+}
+
+.tool-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.tool-title-icon {
+  color: var(--color-primary);
+  flex-shrink: 0;
+}
+
+.tool-main-title {
+  margin: 0;
+  font-size: var(--text-lg, 18px);
+  font-weight: 600;
+  color: var(--color-text);
+  line-height: var(--leading-tight, 1.35);
+}
+
+.tool-main-desc {
+  margin: 0;
+  font-size: var(--text-sm, 13px);
+  color: var(--color-text-secondary);
+  line-height: var(--leading-normal, 1.6);
+}
+
+.draft-short-hint {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  padding: 6px 12px;
+  background-color: var(--color-surface-sunken, #f8fafc);
+  border: 1px solid var(--color-border, #e2e6ed);
+  border-radius: 6px;
+  font-size: var(--text-xs, 12px);
+  color: var(--color-text-secondary);
+}
+
+.hint-icon {
+  color: var(--color-primary);
+  flex-shrink: 0;
+}
+
+.hint-text {
+  font-weight: 500;
+}
+
+.draft-disclaimer-details {
+  font-size: 11px;
+}
+
+.disclaimer-summary {
+  cursor: pointer;
+  color: var(--color-primary);
+  font-weight: 500;
+}
+
+.disclaimer-summary:hover {
+  text-decoration: underline;
+}
+
+.disclaimer-body {
+  margin-top: 4px;
+  padding: 4px 8px;
+  background: var(--color-surface, #ffffff);
+  border: 1px solid var(--color-border, #e2e6ed);
+  border-radius: 4px;
+  color: var(--color-text-tertiary);
+}
+
+.disclaimer-body p {
+  margin: 0;
+}
+
+.auth-required-card {
+  text-align: center;
+  padding: 40px 20px;
+  background: var(--color-surface, #ffffff);
+  border: 1px dashed var(--color-border, #e2e6ed);
+  border-radius: 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+.auth-card-icon {
+  color: var(--color-primary);
+}
+
+.auth-card-title {
+  margin: 0;
+  font-size: var(--text-base, 14px);
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.auth-card-desc {
+  margin: 0;
+  font-size: var(--text-xs, 12px);
+  color: var(--color-text-secondary);
+  max-width: 320px;
+}
+
+.template-selector-bar {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.template-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 14px;
+  background: var(--color-surface, #ffffff);
+  border: 1px solid var(--color-border, #e2e6ed);
+  border-radius: 6px;
+  font-size: var(--text-xs, 12px);
+  font-weight: 500;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  transition: all var(--duration-fast, 150ms) ease;
+}
+
+.template-pill-btn:hover {
+  background-color: var(--color-surface-hover, #f1f4f9);
+  color: var(--color-text);
+}
+
+.template-pill-btn.is-selected {
+  background-color: var(--ink-50, #f2f6fa);
+  border-color: var(--ink-300, #93b3d5);
+  color: var(--ink-700, #1e3a5f);
+  font-weight: 600;
+}
+
+.template-pill-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.draft-elements-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+  background-color: var(--color-surface, #ffffff);
+  border: 1px solid var(--color-border, #e2e6ed);
+  border-radius: 8px;
+}
+
+.form-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.field-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.field-label {
+  font-size: var(--text-xs, 12px);
+  font-weight: 500;
+  color: var(--color-text-secondary);
+}
+
+.required-label::after {
+  content: ' *';
+  color: var(--color-status-escalate, #dc2626);
+}
+
+.char-count {
+  font-size: var(--text-xs, 11px);
+  color: var(--color-text-tertiary);
+  white-space: nowrap;
+  flex-shrink: 0;
+  text-align: right;
+}
+
+.char-count.is-limit {
+  color: var(--color-status-escalate, #dc2626);
+  font-weight: 600;
+}
+
+.base-textarea {
+  width: 100%;
+  padding: 8px 12px;
+  border: 1px solid var(--color-border, #e2e6ed);
+  border-radius: 6px;
+  background: var(--color-surface, #ffffff);
+  color: var(--color-text);
+  font-size: var(--text-sm, 13px);
+  line-height: var(--leading-relaxed, 1.6);
+  font-family: inherit;
+  resize: vertical;
+  box-sizing: border-box;
+}
+
+.base-textarea:focus {
+  border-color: var(--color-primary);
+  outline: none;
+  box-shadow: 0 0 0 2px var(--color-primary-soft, rgba(30, 58, 95, 0.15));
+}
+
+.extra-elements-details {
+  border: 1px solid var(--color-border, #e2e6ed);
+  border-radius: 6px;
+  padding: 8px 12px;
+  background: var(--color-surface-sunken, #f8fafc);
+}
+
+.extra-elements-summary {
+  cursor: pointer;
+  font-size: var(--text-xs, 12px);
+  font-weight: 600;
+  color: var(--color-text-secondary);
+}
+
+.extra-elements-summary:hover {
+  color: var(--color-primary);
+}
+
+.extra-elements-body {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.form-row-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+@media (max-width: 640px) {
+  .form-row-2 {
+    grid-template-columns: 1fr;
+  }
+}
+
+.base-input {
+  width: 100%;
+  height: 36px;
+  padding: 6px 12px;
+  border: 1px solid var(--color-border, #e2e6ed);
+  border-radius: 6px;
+  background: var(--color-surface, #ffffff);
+  color: var(--color-text);
+  font-size: var(--text-sm, 13px);
+  box-sizing: border-box;
+}
+
+.base-input:focus {
+  border-color: var(--color-primary);
+  outline: none;
+  box-shadow: 0 0 0 2px var(--color-primary-soft, rgba(30, 58, 95, 0.15));
+}
+
+.form-actions-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.submit-draft-btn {
+  min-width: 140px;
+}
+
+.btn-spinner {
+  animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.reset-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.feedback-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: 6px;
+  font-size: var(--text-sm, 13px);
+}
+
+.error-banner {
+  background-color: var(--color-status-escalate-soft, #fef2f2);
+  border: 1px solid var(--color-status-escalate-border, #fca5a5);
+  color: var(--color-status-escalate, #dc2626);
+}
+
+.notice-banner {
+  background-color: var(--ink-50, #f2f6fa);
+  border: 1px solid var(--ink-200, #c5d5e6);
+  color: var(--ink-700, #1e3a5f);
+}
+
+.draft-preview-view {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.missing-fields-banner {
+  padding: 10px 14px;
+  background-color: #fffbeb;
+  border: 1px solid #fef3c7;
+  border-left: 3px solid #f59e0b;
+  border-radius: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.missing-banner-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-xs, 12px);
+  color: #92400e;
+  font-weight: 500;
+}
+
+.missing-tags-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.missing-field-tag {
+  display: inline-block;
+  padding: 2px 8px;
+  background: #fef3c7;
+  border: 1px solid #fde68a;
+  border-radius: 4px;
+  font-size: 11px;
+  color: #92400e;
+  font-weight: 600;
+}
+
+.preview-editor-box {
+  padding: 16px;
+  background: var(--color-surface, #ffffff);
+  border: 1px solid var(--color-border, #e2e6ed);
+  border-radius: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.editor-header-bar {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.editor-title-wrap {
+  flex: 1;
+  min-width: 200px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.title-editor-input {
+  font-weight: 600;
+}
+
+.editor-actions-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.editor-body-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.body-editor-textarea {
+  font-family: var(--font-mono, monospace);
+  line-height: 1.7;
+}
+
+.editor-footer-hint {
+  font-size: var(--text-xs, 11px);
+  color: var(--color-text-tertiary);
+  line-height: 1.5;
+}
+</style>

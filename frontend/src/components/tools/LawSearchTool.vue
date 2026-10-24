@@ -1,0 +1,689 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue';
+import { searchLaws, type LawItem, type LawCorpusLaw, type LawSearchResponse } from '@/api/tools';
+import { Search, RotateCcw, ExternalLink, BookOpen, AlertCircle, Loader2 } from 'lucide-vue-next';
+
+const props = defineProps<{
+  generation: number;
+}>();
+
+const query = ref('');
+const selectedLaw = ref('');
+const loading = ref(false);
+const error = ref('');
+const responseData = ref<LawSearchResponse | null>(null);
+
+const offset = ref(0);
+const limit = ref(10);
+
+const items = computed<LawItem[]>(() => responseData.value?.items ?? []);
+const total = computed(() => responseData.value?.total ?? 0);
+const lawsList = computed<LawCorpusLaw[]>(() => responseData.value?.laws ?? []);
+const totalPages = computed(() => Math.max(1, Math.ceil(total.value / limit.value)));
+const currentPage = computed(() => Math.floor(offset.value / limit.value) + 1);
+
+const formattedIngestedDate = computed(() => {
+  if (!responseData.value?.ingested_at) return '';
+  return responseData.value.ingested_at.slice(0, 10);
+});
+
+const isDemoWarning = computed(() => {
+  const w = responseData.value?.warning;
+  return Boolean(w && w.includes('演示'));
+});
+
+const routineWarning = computed(() => {
+  const w = responseData.value?.warning;
+  if (w && !w.includes('演示')) {
+    return w;
+  }
+  return '';
+});
+
+let activeAbortController: AbortController | null = null;
+let searchGen = 0;
+
+async function doSearch(resetPage = true) {
+  if (resetPage) {
+    offset.value = 0;
+  }
+  if (activeAbortController) {
+    activeAbortController.abort();
+    activeAbortController = null;
+  }
+
+  const thisSearchGen = ++searchGen;
+  const currentComponentGen = props.generation;
+  const controller = new AbortController();
+  activeAbortController = controller;
+
+  loading.value = true;
+  error.value = '';
+
+  try {
+    const res = await searchLaws(
+      {
+        q: query.value.trim(),
+        law: selectedLaw.value || null,
+        offset: offset.value,
+        limit: limit.value,
+      },
+      controller.signal
+    );
+
+    if (thisSearchGen === searchGen && currentComponentGen === props.generation) {
+      responseData.value = res;
+    }
+  } catch (err: any) {
+    if (err?.name === 'AbortError' || controller.signal.aborted) {
+      return;
+    }
+    if (thisSearchGen === searchGen && currentComponentGen === props.generation) {
+      error.value = err?.userMessage || err?.message || '法规查询失败，请稍后重试。';
+    }
+  } finally {
+    if (thisSearchGen === searchGen) {
+      loading.value = false;
+      activeAbortController = null;
+    }
+  }
+}
+
+function onReset() {
+  query.value = '';
+  selectedLaw.value = '';
+  offset.value = 0;
+  void doSearch(true);
+}
+
+function prevPage() {
+  if (offset.value >= limit.value) {
+    offset.value -= limit.value;
+    void doSearch(false);
+  }
+}
+
+function nextPage() {
+  if (offset.value + limit.value < total.value) {
+    offset.value += limit.value;
+    void doSearch(false);
+  }
+}
+
+function isSafeHttps(url: string): boolean {
+  if (!url || typeof url !== 'string') return false;
+  return url.toLowerCase().startsWith('https://');
+}
+
+onMounted(() => {
+  void doSearch(true);
+});
+</script>
+
+<template>
+  <div class="law-search-tool" role="region" aria-label="法规查询工作区">
+    <header class="tool-intro-header">
+      <div class="tool-title-row">
+        <BookOpen :size="20" class="tool-title-icon" aria-hidden="true" />
+        <h2 class="tool-main-title">法规查询</h2>
+      </div>
+      <p class="tool-main-desc">
+        查询已收录的民商事与劳动维权常用法律法规条文。支持按关键词原文包含匹配及按法规全名精准筛选。
+      </p>
+    </header>
+
+    <!-- Quiet Coverage Notice Banner (Short quiet coverage line) -->
+    <div class="law-quiet-banner" role="note">
+      <div class="quiet-banner-main">
+        <span class="quiet-banner-text">
+          本语料库收录常用民商事与劳动维权法律法规，并非全国完整或实时法规库。
+        </span>
+        <details class="corpus-details">
+          <summary class="corpus-details-summary">语料说明</summary>
+          <div class="corpus-details-body">
+            <p v-if="responseData?.corpus_notice" class="corpus-notice-full">{{ responseData.corpus_notice }}</p>
+            <p v-if="routineWarning" class="corpus-warning-routine">{{ routineWarning }}</p>
+            <p v-if="formattedIngestedDate" class="corpus-ingested-date">采集时间：{{ formattedIngestedDate }}</p>
+          </div>
+        </details>
+      </div>
+    </div>
+
+    <!-- Prominent Demo Corpus Warning Banner (Cannot be hidden) -->
+    <div v-if="isDemoWarning" class="law-warning-banner" role="alert">
+      <AlertCircle :size="14" aria-hidden="true" />
+      <span>{{ responseData?.warning }}</span>
+    </div>
+
+    <!-- Search Form -->
+    <form class="law-search-form" @submit.prevent="doSearch(true)">
+      <div class="law-inputs-grid">
+        <div class="form-field query-field">
+          <label for="law-search-input" class="field-label">条文关键词</label>
+          <div class="input-with-icon">
+            <Search :size="16" class="field-icon" aria-hidden="true" />
+            <input
+              id="law-search-input"
+              v-model="query"
+              type="text"
+              maxlength="120"
+              class="base-input query-input"
+              placeholder="输入关键词（如：押金、违约金、退款、试用期）"
+              :disabled="loading"
+            />
+          </div>
+        </div>
+
+        <div class="form-field select-field">
+          <label for="law-category-select" class="field-label">法规分类</label>
+          <select
+            id="law-category-select"
+            v-model="selectedLaw"
+            class="base-select category-select"
+            :disabled="loading"
+            @change="doSearch(true)"
+          >
+            <option value="">全部已收录法规</option>
+            <option
+              v-for="law in lawsList"
+              :key="law.law_name"
+              :value="law.law_name"
+            >
+              {{ law.law_name }} ({{ law.count }})
+            </option>
+          </select>
+        </div>
+      </div>
+
+      <div class="search-actions-row">
+        <button
+          type="submit"
+          class="live-button live-primary search-submit-btn"
+          :disabled="loading"
+        >
+          <Loader2 v-if="loading" :size="14" class="btn-spinner" aria-hidden="true" />
+          <span>{{ loading ? '查询中…' : '查询法规' }}</span>
+        </button>
+        <button
+          v-if="query.trim() || selectedLaw"
+          type="button"
+          class="live-button reset-btn"
+          :disabled="loading"
+          @click="onReset"
+        >
+          <RotateCcw :size="13" aria-hidden="true" />
+          <span>重置</span>
+        </button>
+      </div>
+    </form>
+
+    <!-- Error Alert -->
+    <div v-if="error" class="law-error-banner" role="alert">
+      <AlertCircle :size="16" aria-hidden="true" />
+      <span>{{ error }}</span>
+    </div>
+
+    <!-- Results Overview -->
+    <div class="results-stats-bar">
+      <span class="stats-total">
+        共找到 <strong>{{ total }}</strong> 条相关法条
+      </span>
+      <span v-if="formattedIngestedDate" class="stats-date">
+        语料收录时间：{{ formattedIngestedDate }}
+      </span>
+    </div>
+
+    <!-- Results List -->
+    <div v-if="items.length > 0" class="law-results-list" role="feed" aria-label="法规条文列表">
+      <article
+        v-for="item in items"
+        :key="item.ref"
+        class="law-item-card"
+        :aria-labelledby="`law-ref-${item.ref}`"
+      >
+        <header class="law-item-header">
+          <div class="law-badges-wrap">
+            <h3 :id="`law-ref-${item.ref}`" class="law-title-text">
+              {{ item.law_name }} {{ item.article_no }}
+            </h3>
+            <span v-if="item.chapter" class="law-chapter-badge">
+              {{ item.chapter }}
+            </span>
+          </div>
+
+          <div class="law-meta-wrap">
+            <span class="effective-date-text">生效：{{ item.effective_date }}</span>
+            <a
+              v-if="isSafeHttps(item.source_url)"
+              :href="item.source_url"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="law-source-link"
+              title="查看权威法律数据库出处"
+            >
+              <span>权威出处</span>
+              <ExternalLink :size="12" aria-hidden="true" />
+            </a>
+            <span v-else class="law-source-plain">
+              出处：{{ item.source_url }}
+            </span>
+          </div>
+        </header>
+
+        <div class="law-item-body">
+          <p class="law-content-text">{{ item.content }}</p>
+        </div>
+      </article>
+    </div>
+
+    <!-- Empty State -->
+    <div v-else-if="!loading && !error" class="law-empty-state">
+      <BookOpen :size="32" class="empty-icon" aria-hidden="true" />
+      <p class="empty-title">未找到相关条文</p>
+      <p class="empty-desc">
+        请尝试简化或替换关键词，或切换法规分类后重试。
+      </p>
+    </div>
+
+    <!-- Pagination -->
+    <footer v-if="total > limit" class="law-pagination-bar" aria-label="法规分页导航">
+      <button
+        type="button"
+        class="live-button live-button-sm"
+        :disabled="offset === 0 || loading"
+        @click="prevPage"
+      >
+        上一页
+      </button>
+
+      <span class="pagination-info">
+        第 {{ currentPage }} / {{ totalPages }} 页（共 {{ total }} 条）
+      </span>
+
+      <button
+        type="button"
+        class="live-button live-button-sm"
+        :disabled="offset + limit >= total || loading"
+        @click="nextPage"
+      >
+        下一页
+      </button>
+    </footer>
+  </div>
+</template>
+
+<style scoped>
+.law-search-tool {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.tool-intro-header {
+  margin-bottom: 4px;
+}
+
+.tool-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.tool-title-icon {
+  color: var(--color-primary);
+  flex-shrink: 0;
+}
+
+.tool-main-title {
+  margin: 0;
+  font-size: var(--text-lg, 18px);
+  font-weight: 600;
+  color: var(--color-text);
+  line-height: var(--leading-tight, 1.35);
+}
+
+.tool-main-desc {
+  margin: 0;
+  font-size: var(--text-sm, 13px);
+  color: var(--color-text-secondary);
+  line-height: var(--leading-normal, 1.6);
+}
+
+.law-quiet-banner {
+  display: flex;
+  flex-direction: column;
+  padding: 8px 12px;
+  background-color: var(--color-surface-sunken, #f8fafc);
+  border: 1px solid var(--color-border, #e2e6ed);
+  border-radius: 6px;
+  font-size: var(--text-xs, 12px);
+  color: var(--color-text-secondary);
+  line-height: 1.5;
+}
+
+.quiet-banner-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+
+.quiet-banner-text {
+  flex: 1;
+  min-width: 200px;
+}
+
+.corpus-details {
+  font-size: 11px;
+}
+
+.corpus-details-summary {
+  cursor: pointer;
+  color: var(--color-primary);
+  font-weight: 500;
+}
+
+.corpus-details-summary:hover {
+  text-decoration: underline;
+}
+
+.corpus-details-body {
+  margin-top: 6px;
+  padding: 6px 8px;
+  background: var(--color-surface, #ffffff);
+  border: 1px solid var(--color-border, #e2e6ed);
+  border-radius: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.corpus-details-body p {
+  margin: 0;
+}
+
+.law-warning-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background-color: #fffbeb;
+  border: 1px solid #fef3c7;
+  border-left: 3px solid #f59e0b;
+  border-radius: 4px;
+  font-size: var(--text-xs, 12px);
+  color: #92400e;
+}
+
+.law-error-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  background-color: var(--color-status-escalate-soft, #fef2f2);
+  border: 1px solid var(--color-status-escalate-border, #fca5a5);
+  border-radius: 6px;
+  color: var(--color-status-escalate, #dc2626);
+  font-size: var(--text-sm, 13px);
+}
+
+.law-search-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+  background-color: var(--color-surface, #ffffff);
+  border: 1px solid var(--color-border, #e2e6ed);
+  border-radius: 8px;
+}
+
+.law-inputs-grid {
+  display: grid;
+  grid-template-columns: 2fr 1fr;
+  gap: 12px;
+}
+
+@media (max-width: 640px) {
+  .law-inputs-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.form-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.field-label {
+  font-size: var(--text-xs, 12px);
+  font-weight: 500;
+  color: var(--color-text-secondary);
+}
+
+.input-with-icon {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.field-icon {
+  position: absolute;
+  left: 10px;
+  color: var(--color-text-tertiary);
+  pointer-events: none;
+}
+
+.base-input {
+  width: 100%;
+  height: 36px;
+  padding: 6px 12px;
+  border: 1px solid var(--color-border, #e2e6ed);
+  border-radius: 6px;
+  background: var(--color-surface, #ffffff);
+  color: var(--color-text);
+  font-size: var(--text-sm, 13px);
+  box-sizing: border-box;
+}
+
+.base-input:focus {
+  border-color: var(--color-primary);
+  outline: none;
+  box-shadow: 0 0 0 2px var(--color-primary-soft, rgba(30, 58, 95, 0.15));
+}
+
+.query-input {
+  padding-left: 32px;
+}
+
+.base-select {
+  width: 100%;
+  height: 36px;
+  padding: 6px 10px;
+  border: 1px solid var(--color-border, #e2e6ed);
+  border-radius: 6px;
+  background: var(--color-surface, #ffffff);
+  color: var(--color-text);
+  font-size: var(--text-sm, 13px);
+  box-sizing: border-box;
+}
+
+.base-select:focus {
+  border-color: var(--color-primary);
+  outline: none;
+  box-shadow: 0 0 0 2px var(--color-primary-soft, rgba(30, 58, 95, 0.15));
+}
+
+.search-actions-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.search-submit-btn {
+  min-width: 100px;
+}
+
+.btn-spinner {
+  animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.reset-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.results-stats-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: var(--text-xs, 12px);
+  color: var(--color-text-tertiary);
+  padding: 0 4px;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.stats-total strong {
+  color: var(--color-text);
+}
+
+.law-results-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.law-item-card {
+  padding: 14px 16px;
+  background-color: var(--color-surface, #ffffff);
+  border: 1px solid var(--color-border, #e2e6ed);
+  border-radius: 8px;
+  transition: border-color var(--duration-fast, 150ms) ease;
+}
+
+.law-item-card:hover {
+  border-color: var(--ink-300, #93b3d5);
+}
+
+.law-item-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+  flex-wrap: wrap;
+}
+
+.law-badges-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.law-title-text {
+  margin: 0;
+  font-size: var(--text-base, 14px);
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.law-chapter-badge {
+  font-size: 11px;
+  color: var(--color-primary);
+  background-color: var(--color-primary-soft, #f0f4f8);
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--color-border, #e2e6ed);
+}
+
+.law-meta-wrap {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: var(--text-xs, 12px);
+  color: var(--color-text-tertiary);
+  flex-shrink: 0;
+}
+
+.law-source-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--color-link, #1e3a5f);
+  text-decoration: none;
+  font-weight: 500;
+}
+
+.law-source-link:hover {
+  text-decoration: underline;
+}
+
+.law-item-body {
+  margin-top: 4px;
+}
+
+.law-content-text {
+  margin: 0;
+  font-size: var(--text-sm, 13px);
+  color: var(--color-text);
+  line-height: var(--leading-relaxed, 1.65);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.law-empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 48px 16px;
+  text-align: center;
+  background-color: var(--color-surface, #ffffff);
+  border: 1px dashed var(--color-border, #e2e6ed);
+  border-radius: 8px;
+}
+
+.empty-icon {
+  color: var(--color-text-tertiary);
+  margin-bottom: 12px;
+}
+
+.empty-title {
+  margin: 0 0 6px 0;
+  font-size: var(--text-base, 14px);
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.empty-desc {
+  margin: 0;
+  font-size: var(--text-xs, 12px);
+  color: var(--color-text-secondary);
+}
+
+.law-pagination-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 12px 0 24px;
+}
+
+.pagination-info {
+  font-size: var(--text-xs, 12px);
+  color: var(--color-text-secondary);
+}
+</style>
