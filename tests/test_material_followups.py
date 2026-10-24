@@ -140,3 +140,61 @@ def test_history_keeps_recent_complete_materials_with_explicit_omission(tmp_path
         session_id=first.session_id,
     )
     assert selected == () and omitted
+
+
+@pytest.mark.parametrize("message,facts,expected", [
+    ("商品价款不是1200元。", {"purchase_amount": 1200}, {}),
+    ("商品价款并非１２００元。", {"purchase_amount": 1200}, {}),
+    ("商品价款不到1200元。", {"purchase_amount": 1200}, {}),
+    ("商品价款我不确定，先不确认这个金额。", {"purchase_amount": 1200}, {}),
+    ("商品价款先撤回，稍后核对收据。", {"purchase_amount": 1200}, {}),
+    ("合同是否有扣款条款我不确定。", {"contract_has_deduction_term": True}, {}),
+    ("我不确定有没有退房照片。", {"has_checkout_photos": True}, {}),
+    ("商品价款不是1200元，房东扣款500元。", {"purchase_amount": 1200, "withheld_amount": 500}, {"withheld_amount": 500}),
+    ("商品价款我不确定，房东有维修发票。", {"purchase_amount": 1200, "landlord_has_receipt": True}, {"landlord_has_receipt": True}),
+    ("如果商品价款不是1200元怎么办？", {"purchase_amount": 1200}, {"purchase_amount": 1200}),
+    ("商品价款是不是1200元？", {"purchase_amount": 1200}, {"purchase_amount": 1200}),
+    ("如果合同没有扣款条款呢？", {"contract_has_deduction_term": True}, {"contract_has_deduction_term": True}),
+    ("这份材料的商品价款是1200元，合同约定可以扣款。", {"purchase_amount": 1200, "contract_has_deduction_term": True}, {"purchase_amount": 1200, "contract_has_deduction_term": True}),
+    ("刚才商品价款不确定。现在已核对，商品价款实际1200元。", {"purchase_amount": 1200}, {"purchase_amount": 1200}),
+    ("撤回刚才的商品价款。商品价款现在确认1200元。", {"purchase_amount": 1200}, {"purchase_amount": 1200}),
+    ("刚才合同条款我不确定。现在核对合同约定可以扣款。", {"contract_has_deduction_term": True}, {"contract_has_deduction_term": True}),
+    ("商品价款1200元。现在商品价款不确定了。", {"purchase_amount": 1200}, {}),
+])
+def test_current_denial_or_uncertainty_blocks_only_conflicting_material_fact(message, facts, expected):
+    material = "商品价款1200元。房东扣款500元。合同约定可以扣款。我有退房照片。房东有维修发票。"
+    assert filter_asserted_facts(message, facts, evidence_texts=[material]) == expected
+
+
+@pytest.mark.parametrize("message", [
+    "收据金额不准确，商品价款不是1200元，按哪个处理？",
+    "商品价款我不确定，先不确认材料里的这个金额。",
+])
+def test_denied_supplemental_receipt_does_not_overwrite_existing_case_amount(tmp_path, message):
+    provider = InspectingProvider(continuation_responses=[CaseContinuationResult(
+        route="same_case", scenario_id="return_refused", facts={"purchase_amount": 1200},
+        answer="请核对真实金额后再补充，不能直接把收据金额当作案情。",
+        confidence=0.99, provider="fake", model="fake-deterministic-v1",
+    )])
+    pipeline, store = make_pipeline(tmp_path, provider=provider)
+    first = run(pipeline.consult(message="网购商品有质量问题，商家拒绝退货，价款800元"))
+    material = create_confirmed_attachment(pipeline, text="订单商品价款1200元。")
+    result = run(pipeline.consult(session_id=first.session_id, message=message, attachment_ids=[material]))
+    assert not result.degraded
+    assert store.require_session(first.session_id).facts["purchase_amount"] == 800
+    assert result.turn_kind == "followup_answer"
+    assert [str(item.id) for item in result.attachments] == [material]
+
+
+def test_initial_material_with_denied_amount_does_not_create_confirmed_price(tmp_path):
+    provider = FakeProvider(responses=[ExtractionResult(
+        candidate_topic_id="return_refused", facts={"purchase_amount": 1200},
+        turn_intent="question", explicit_question="商品价款不是1200元，拒绝退货怎么办？",
+        bounded_answer="先核对真实价款，保留订单和付款记录。", confidence=0.99,
+        provider="fake", model="fake-deterministic-v1",
+    )])
+    pipeline, store = make_pipeline(tmp_path, provider=provider)
+    material = create_confirmed_attachment(pipeline, text="订单商品价款1200元。")
+    result = run(pipeline.consult(message="商品有质量问题，商家拒绝退货。商品价款不是1200元，怎么办？", attachment_ids=[material]))
+    assert not result.degraded
+    assert "purchase_amount" not in store.require_session(result.session_id).facts

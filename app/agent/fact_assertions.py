@@ -128,14 +128,37 @@ def filter_asserted_facts(
         combined = "\n".join((*evidence_texts, message))
         retained = filter_asserted_facts(combined, facts)
         current = asserted_text(message)
+        current_with_uncertainty = asserted_text(message, include_uncertainty=True)
         for name, value in list(retained.items()):
             cues = _FACT_CUES.get(name, ())
+            scoped_statements = [
+                clause for clause in current_with_uncertainty.split("；")
+                if any(cue in clause for cue in cues)
+            ]
+            # Only the user's current, non-hypothetical statement can dispute
+            # a material fact. OCR remains a clue rather than an instruction.
+            disputed = False
+            for clause in scoped_statements:
+                if _UNCERTAIN.search(clause) or _RETRACTION.search(clause):
+                    disputed = True
+                elif isinstance(value, bool) and name in _BOOLEAN_SLOTS:
+                    if _boolean_assertion(clause, name) is value:
+                        disputed = False
+                elif isinstance(value, (int, float)) and not isinstance(value, bool):
+                    if Decimal(str(value)) in asserted_numbers(clause):
+                        disputed = False
+            if disputed:
+                del retained[name]
+                continue
             relevant = "；".join(
                 clause for clause in current.split("；") if any(cue in clause for cue in cues)
             )
             if isinstance(value, (int, float)) and not isinstance(value, bool):
                 current_numbers = asserted_numbers(relevant)
-                if current_numbers and Decimal(str(value)) not in current_numbers:
+                numeric = Decimal(str(value))
+                mentioned = {Decimal(match.group()) for match in _NUMBER.finditer(relevant)}
+                if ((current_numbers and numeric not in current_numbers)
+                    or (numeric in mentioned and numeric not in current_numbers)):
                     del retained[name]
             elif isinstance(value, bool) and name in _BOOLEAN_SLOTS:
                 polarity = _boolean_assertion(current, name)
