@@ -9,6 +9,7 @@
 - 定向265项通过：事实断言、材料上下文、话题可靠性和真实管线；`.tmp/v2-material-conflicts-targeted-20261024.xml`及同名`.log`。
 - 完整后端1578项通过，0失败/错误/跳过，208.56秒；含真实隔离PostgreSQL；`.tmp/v2-material-conflicts-backend-final-20261024.xml`及同名`.log`。
 - 297份后端/迁移/测试指纹`.tmp/v2-material-conflicts-backend-fingerprint-20261024.json`，测试后核对无变化。前端正在独立视觉调整，本报告不把旧249 Node/98浏览器当成新界面验收。
-- 没有真实模型调用、额外费用、推送或部署。无数据库/HTTP契约变化，SQLite仍schema6、PostgreSQL仍0010。本地预览须受控重启后才采用本次Python修复，最终整批预览检查统一记录。
+- 修复提交`7998aba`，暂存秘密扫描无泄漏（`.tmp/v2-material-conflicts-staged-scan-20261024.json`）。没有真实模型调用、额外费用、推送或部署。无数据库/HTTP契约变化，SQLite仍schema6、PostgreSQL仍0010。
+- 已核对原8000端口进程属于本任务预览脚本，再创建schema6一致性备份`.tmp/v2-ui-demo/app-before-material-conflicts-20261024-164844.db`，SHA256 `de15701c3a1cdf2417085cd1f9969d860122376246993ec9a0171114940cddd8`，integrity=ok；受控停止原预览并隐藏启动新版，未覆盖数据库或附件。摘要`.tmp/v2-material-conflicts-preview-backup-20261024.json`。重启后live/ready/静态资源200，API no-store，schema6/integrity=ok。前端简化仍独立进行，本次不宣称新视觉完成。
 
 恢复检查点`checkpoint/v2-before-material-conflicts-20261024` → `8e67a55`；修复前保留了已验收的协商草稿功能。原dirty环境模板与本地脚本不读、不改、不暂存。此保护基于可识别的本轮槽位陈述，是模型之外的一层过滤，不代表任意中文冲突都能自动判断。
