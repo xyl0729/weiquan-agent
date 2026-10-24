@@ -17,6 +17,13 @@ def history_panel(page):
     return panel.last
 
 
+def history_action(panel, name):
+    action = panel.get_by_role('button', name=name, exact=True).first
+    if not action.is_visible():
+        panel.get_by_role('button', name='更多操作', exact=True).first.click()
+    return action
+
+
 def facts_dialog(page):
     button = page.get_by_role('button', name='核对案件事实', exact=True)
     if button.count() == 0:
@@ -48,13 +55,13 @@ def test_history_search_rename_pin_archive_restore_preserves_current_draft(
         expect(field).to_be_enabled()
         field.fill('DRAFT MUST SURVIVE CASE ORGANIZATION')
         panel = history_panel(page)
-        panel.get_by_role('button', name='修改咨询标题', exact=True).first.click()
+        history_action(panel, '修改咨询标题').click()
         title = panel.get_by_role('textbox', name='修改咨询标题', exact=True)
         title.fill('押金案件验收记录')
         title.press('Enter')
         expect(panel.locator('.live-history-open')).to_contain_text('押金案件验收记录')
-        panel.get_by_role('button', name='置顶咨询', exact=True).first.click()
-        expect(panel.get_by_role('button', name='取消置顶', exact=True)).to_have_count(1)
+        history_action(panel, '置顶咨询').click()
+        expect(panel.locator('.pinned-indicator-icon')).to_have_count(1)
         search = panel.get_by_role('searchbox', name='搜索咨询记录', exact=True)
         search.fill('没有这个案件')
         search.press('Enter')
@@ -62,13 +69,13 @@ def test_history_search_rename_pin_archive_restore_preserves_current_draft(
         search.fill('押金案件验收记录')
         search.press('Enter')
         expect(panel.locator('.live-history-open')).to_have_count(1)
-        panel.get_by_role('button', name='归档咨询', exact=True).first.click()
+        history_action(panel, '归档咨询').click()
         expect(panel.locator('.live-history-open')).to_have_count(0)
         panel.get_by_role('tab', name='已归档', exact=True).click()
         expect(panel.locator('.live-history-open')).to_have_count(1)
         OUT.mkdir(parents=True, exist_ok=True)
         page.screenshot(path=str(OUT / f'case-history-{width}.png'), animations='disabled')
-        panel.get_by_role('button', name='恢复咨询', exact=True).first.click()
+        history_action(panel, '恢复咨询').click()
         expect(panel.locator('.live-history-open')).to_have_count(0)
         panel.get_by_role('tab', name=re.compile('进行中|未归档')).click()
         expect(panel.locator('.live-history-open')).to_have_count(1)

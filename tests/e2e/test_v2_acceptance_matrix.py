@@ -321,6 +321,7 @@ def test_history_delete_requires_confirmation_and_persists(local_full_test_serve
             history = page.get_by_role('dialog')
         else:
             history = page.locator('.live-sidebar')
+        history.get_by_role('button', name='更多操作', exact=True).first.click()
         remove = history.locator('.live-history-delete').first
         remove.click()
         dialog = page.get_by_role('dialog', name='删除这条咨询？')

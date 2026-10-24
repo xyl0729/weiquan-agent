@@ -132,6 +132,7 @@ def test_escape_after_failed_delete_closes_only_confirmation_not_history(local_f
         page.get_by_role('button', name='查看历史咨询记录', exact=True).click()
         history = page.get_by_role('dialog').filter(has=page.locator('.live-history-open'))
         expect(history).to_be_visible()
+        history.get_by_role('button', name='更多操作', exact=True).first.click()
         history.locator('.live-history-delete').first.click()
         confirmation = page.get_by_role('dialog', name='删除这条咨询？', exact=True)
 

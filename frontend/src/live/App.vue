@@ -28,6 +28,7 @@ import {
 } from './composerKeyboard';
 import { ArrowLeft, FileText } from 'lucide-vue-next';
 import { createCustomModelManager } from '@/composables/useCustomModel';
+import { usePanelWidths } from '@/composables/usePanelWidths';
 import { createPlatformModelsManager } from '@/composables/usePlatformModels';
 import ModelDialog from './ModelDialog.vue';
 import ModelPicker from '@/components/business/ModelPicker.vue';
@@ -137,6 +138,7 @@ const maxLength = session.maxMessageLength;
 const draftLength = computed(() => Array.from(draft.value).length);
 const quotaText = computed(() => quotaLabel(identity.value, quota.value));
 const hasConversation = computed(() => Boolean(turns.value.length || busy.value));
+const panels = usePanelWidths({ hasConversation: () => hasConversation.value });
 const hasUnconfirmedAttachments = computed(() => attachments.value.some(item => item.status !== 'confirmed'));
 const currentContext = computed(() => resolveSemanticContext(turns.value, latestResponse.value));
 
@@ -256,6 +258,7 @@ watch(
 );
 
 onBeforeUnmount(() => {
+  panels.destroy();
   poller.stop();
   resetSecret.value = '';
   compositionTracker.destroy();
@@ -749,6 +752,26 @@ async function regenerate() {
         </div>
       </aside>
 
+      <!-- Splitter: History / Main -->
+      <div
+        class="live-splitter left-splitter"
+        :class="{ 'is-dragging': panels.isDragging.value === 'left' }"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="调整咨询记录宽度"
+        tabindex="0"
+        :aria-valuemin="panels.MIN_LEFT_WIDTH"
+        :aria-valuemax="panels.maxLeftWidth.value"
+        :aria-valuenow="Math.round(panels.effectiveLeftWidth.value)"
+        @pointerdown="panels.onPointerDown('left', $event)"
+        @pointermove="panels.onPointerMove($event)"
+        @pointerup="panels.onPointerUp($event)"
+        @pointercancel="panels.onPointerCancel($event)"
+        @lostpointercapture="panels.onLostPointerCapture($event)"
+        @keydown="panels.onKeyDown('left', $event)"
+        @dblclick="panels.resetDefault('left')"
+      />
+
       <!-- Column 2: Main Area (Home or Active Consultation) -->
       <main id="live-main" class="live-main" :class="{ 'is-home': !hasConversation }" tabindex="-1">
         <!-- Live Feedback -->
@@ -1146,6 +1169,27 @@ async function regenerate() {
           </div>
         </div>
       </main>
+
+      <!-- Splitter: Main / Case Details (Desktop >= 1200px) -->
+      <div
+        v-if="hasConversation"
+        class="live-splitter right-splitter desktop-details-col"
+        :class="{ 'is-dragging': panels.isDragging.value === 'right' }"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="调整案件资料宽度"
+        tabindex="0"
+        :aria-valuemin="panels.MIN_RIGHT_WIDTH"
+        :aria-valuemax="panels.maxRightWidth.value"
+        :aria-valuenow="Math.round(panels.effectiveRightWidth.value)"
+        @pointerdown="panels.onPointerDown('right', $event)"
+        @pointermove="panels.onPointerMove($event)"
+        @pointerup="panels.onPointerUp($event)"
+        @pointercancel="panels.onPointerCancel($event)"
+        @lostpointercapture="panels.onLostPointerCapture($event)"
+        @keydown="panels.onKeyDown('right', $event)"
+        @dblclick="panels.resetDefault('right')"
+      />
 
       <!-- Column 3: Case Details Sidebar (Desktop >= 1200px) -->
       <aside v-if="hasConversation" class="live-details-sidebar desktop-details-col">

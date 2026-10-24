@@ -13,6 +13,7 @@ import {
   Edit2,
   Search,
   X,
+  MoreHorizontal,
 } from 'lucide-vue-next';
 
 const props = withDefaults(
@@ -98,6 +99,14 @@ function onFilterChange(filter: 'active' | 'archived' | 'all') {
   emit('filter-change', filter);
 }
 
+
+// Inline action row toggle state
+const expandedSessionId = ref<string | null>(null);
+
+function toggleActions(sessionId: string) {
+  expandedSessionId.value = expandedSessionId.value === sessionId ? null : sessionId;
+}
+
 // Inline Rename state with array-compatible template ref handling
 const editingSessionId = ref<string | null>(null);
 const editTitle = ref('');
@@ -110,6 +119,7 @@ function setRenameInput(el: any) {
 }
 
 function startRename(item: SessionSummary) {
+  expandedSessionId.value = null;
   editingSessionId.value = item.session_id;
   editTitle.value = item.title;
   void nextTick(() => {
@@ -296,31 +306,51 @@ function statusLabel(status?: string): string {
 
           <!-- Normal Display Mode -->
           <template v-else>
-            <button
-              type="button"
-              class="live-history-open"
-              :disabled="busy"
-              :aria-current="selected === item.session_id ? 'page' : undefined"
-              @click="emit('open', item.session_id)"
-            >
-              <div class="history-title-row">
-                <Pin v-if="item.pinned" :size="11" class="pinned-indicator-icon" aria-hidden="true" />
-                <span class="history-item-title">{{ item.title }}</span>
-                <span v-if="item.archived" class="history-archived-tag">已归档</span>
-              </div>
-              <div class="history-item-meta">
-                <span v-if="statusLabel(item.status)" class="history-status-indicator" :class="`status-${item.status}`">
-                  <span class="status-dot" aria-hidden="true" />
-                  <span class="status-name">{{ statusLabel(item.status) }}</span>
-                  <span class="meta-separator">·</span>
-                </span>
-                <Clock :size="11" class="history-clock-icon" aria-hidden="true" />
-                <small>{{ shortDate(item.updated_at) }}</small>
-              </div>
-            </button>
+            <div class="history-item-main-row">
+              <button
+                type="button"
+                class="live-history-open"
+                :disabled="busy"
+                :aria-current="selected === item.session_id ? 'page' : undefined"
+                @click="emit('open', item.session_id)"
+              >
+                <div class="history-title-row">
+                  <Pin v-if="item.pinned" :size="11" class="pinned-indicator-icon" aria-hidden="true" />
+                  <span class="history-item-title">{{ item.title }}</span>
+                  <span v-if="item.archived" class="history-archived-tag">已归档</span>
+                </div>
+                <div class="history-item-meta">
+                  <span v-if="statusLabel(item.status)" class="history-status-indicator" :class="`status-${item.status}`">
+                    <span class="status-dot" aria-hidden="true" />
+                    <span class="status-name">{{ statusLabel(item.status) }}</span>
+                    <span class="meta-separator">·</span>
+                  </span>
+                  <Clock :size="11" class="history-clock-icon" aria-hidden="true" />
+                  <small class="history-time">{{ shortDate(item.updated_at) }}</small>
+                </div>
+              </button>
 
-            <!-- Compact Actions Toolbar -->
-            <div class="history-row-actions">
+              <button
+                type="button"
+                class="history-action-btn history-more-btn"
+                :class="{ active: expandedSessionId === item.session_id }"
+                :disabled="busy"
+                aria-label="更多操作"
+                title="更多操作"
+                :aria-expanded="expandedSessionId === item.session_id"
+                @click.stop="toggleActions(item.session_id)"
+              >
+                <MoreHorizontal :size="14" aria-hidden="true" />
+              </button>
+            </div>
+
+            <!-- Inline Second Row Actions Toolbar (Expanded) -->
+            <div
+              v-if="expandedSessionId === item.session_id"
+              class="history-row-actions"
+              role="toolbar"
+              :aria-label="`咨询操作：${item.title}`"
+            >
               <button
                 type="button"
                 class="history-action-btn pin-action-btn"
@@ -332,6 +362,7 @@ function statusLabel(status?: string): string {
               >
                 <PinOff v-if="item.pinned" :size="12" aria-hidden="true" />
                 <Pin v-else :size="12" aria-hidden="true" />
+                <span class="history-action-text">{{ item.pinned ? '取消置顶' : '置顶' }}</span>
               </button>
               <button
                 type="button"
@@ -342,6 +373,7 @@ function statusLabel(status?: string): string {
                 @click.stop="startRename(item)"
               >
                 <Edit2 :size="12" aria-hidden="true" />
+                <span class="history-action-text">改名</span>
               </button>
               <button
                 type="button"
@@ -354,6 +386,7 @@ function statusLabel(status?: string): string {
               >
                 <ArchiveRestore v-if="item.archived" :size="12" aria-hidden="true" />
                 <Archive v-else :size="12" aria-hidden="true" />
+                <span class="history-action-text">{{ item.archived ? '恢复' : '归档' }}</span>
               </button>
               <button
                 type="button"
@@ -363,7 +396,7 @@ function statusLabel(status?: string): string {
                 title="删除咨询"
                 @click.stop="emit('remove', item)"
               >
-                <Trash2 :size="13" class="delete-icon" aria-hidden="true" />
+                <Trash2 :size="12" class="delete-icon" aria-hidden="true" />
                 <span class="delete-text">删除</span>
               </button>
             </div>
@@ -458,15 +491,27 @@ function statusLabel(status?: string): string {
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
 }
 
+.history-item-main-row {
+  display: flex;
+  align-items: flex-start;
+  width: 100%;
+  position: relative;
+}
+
 .history-title-row {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 4px;
+  padding-right: 26px;
+  min-width: 0;
 }
+
+.history-item-title { flex: 1; min-width: 0; }
 
 .pinned-indicator-icon {
   color: var(--ink-700);
   flex-shrink: 0;
+  margin-top: 3px;
 }
 
 .history-archived-tag {
@@ -476,43 +521,97 @@ function statusLabel(status?: string): string {
   padding: 1px 4px;
   border-radius: var(--radius-xs);
   flex-shrink: 0;
+  align-self: flex-start;
+  margin-top: 2px;
+}
+
+.history-more-btn {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  margin: 0;
+  flex: none;
+  padding: 3px;
+  width: 24px;
+  height: 24px;
+  min-height: 24px;
+  border-radius: var(--radius-xs);
+  color: var(--gray-400);
+  background: transparent;
+  border: 1px solid transparent;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0.75;
+  transition: opacity var(--duration-fast), color var(--duration-fast), background-color var(--duration-fast);
+}
+
+.live-history-item:hover .history-more-btn,
+.live-history-item:focus-within .history-more-btn,
+.history-more-btn.active {
+  opacity: 1;
+}
+
+.history-more-btn:hover:not(:disabled),
+.history-more-btn:focus-visible {
+  color: var(--ink-900);
+  background-color: var(--color-surface-hover);
+  border-color: var(--color-border);
+}
+
+.history-more-btn.active {
+  color: var(--color-primary);
+  background-color: rgba(29, 61, 99, 0.08);
+  border-color: var(--color-primary-soft);
 }
 
 .history-row-actions {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: center;
-  gap: 2px;
-  padding-right: 4px;
-  opacity: 0.8;
-  transition: opacity var(--duration-fast);
-}
-
-.live-history-item:hover .history-row-actions,
-.live-history-item:focus-within .history-row-actions {
-  opacity: 1;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 4px 8px 8px 10px;
+  width: 100%;
+  box-sizing: border-box;
+  border-top: 1px dashed var(--color-divider);
 }
 
 .history-action-btn {
   background: transparent;
-  border: none;
-  color: var(--gray-400);
+  border: 1px solid var(--color-border);
+  color: var(--color-text-secondary);
   cursor: pointer;
-  padding: 4px;
+  padding: 3px 4px;
   border-radius: var(--radius-xs);
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 3px;
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+  min-height: 26px;
+  transition: background-color var(--duration-fast), color var(--duration-fast), border-color var(--duration-fast);
 }
 
 .history-action-btn:hover:not(:disabled) {
-  color: var(--ink-800);
+  color: var(--ink-900);
   background-color: var(--color-surface-hover);
+  border-color: var(--color-primary-soft);
 }
 
 .history-action-btn.active {
-  color: var(--ink-700);
+  color: var(--color-primary);
+  border-color: var(--color-primary);
+  background-color: rgba(29, 61, 99, 0.06);
 }
 
+.history-action-text {
+  font-size: 11px;
+  white-space: nowrap;
+}
 .history-rename-box {
   padding: 8px;
   width: 100%;

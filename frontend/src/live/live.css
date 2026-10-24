@@ -312,6 +312,42 @@ summary:focus-visible {
   font-size: 12px;
 }
 
+/* Splitter Resizer (Desktop) */
+.live-splitter {
+  width: 8px;
+  margin-left: -4px;
+  margin-right: -4px;
+  z-index: 10;
+  cursor: col-resize;
+  position: relative;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  touch-action: none;
+  user-select: none;
+  background: transparent;
+}
+.live-splitter::after {
+  content: '';
+  width: 2px;
+  height: 100%;
+  background-color: transparent;
+  transition: background-color var(--duration-fast) var(--ease-standard);
+}
+.live-splitter:hover::after,
+.live-splitter:focus-visible::after,
+.live-splitter.is-dragging::after {
+  background-color: var(--color-primary);
+}
+.live-splitter:focus-visible {
+  outline: none;
+}
+.live-splitter:focus-visible::after {
+  box-shadow: 0 0 0 2px rgba(29, 61, 99, 0.25);
+}
+
+
 /* History List Component Styling */
 .live-history {
   display: flex;
@@ -363,12 +399,15 @@ summary:focus-visible {
 }
 .live-history-item {
   display: flex;
-  align-items: center;
+  flex-direction: column;
+  align-items: stretch;
   border-radius: var(--radius-sm);
   border-left: 3px solid transparent;
   transition: background-color var(--duration-fast) var(--ease-standard);
   position: relative;
   background: transparent;
+  width: 100%;
+  box-sizing: border-box;
 }
 .live-history-item:hover {
   background-color: var(--color-surface-hover);
@@ -378,11 +417,17 @@ summary:focus-visible {
   border-left-color: var(--color-primary);
   box-shadow: var(--shadow-sm);
 }
+.history-item-main-row {
+  display: flex;
+  align-items: flex-start;
+  width: 100%;
+  box-sizing: border-box;
+}
 .live-history-open {
   flex: 1;
   min-width: 0;
-  min-height: 50px;
-  padding: 8px 10px;
+  min-height: 44px;
+  padding: 8px 6px 8px 10px;
   text-align: left;
   border: 0;
   background: transparent;
@@ -393,23 +438,29 @@ summary:focus-visible {
   display: block;
   font-size: 13px;
   font-weight: 500;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.45;
   color: var(--color-text);
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 .history-item-meta {
   display: flex;
   align-items: center;
-  gap: 4px;
+  flex-wrap: nowrap;
+  gap: 5px;
   font-size: 11px;
   color: var(--color-text-tertiary);
-  margin-top: 4px;
+  margin-top: 5px;
+  white-space: nowrap;
+  line-height: 1.2;
 }
 .history-status-indicator {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 .history-status-indicator.status-ready { color: var(--color-status-ready); }
 .history-status-indicator.status-need { color: var(--color-status-need); }
@@ -425,25 +476,28 @@ summary:focus-visible {
 
 /* History Delete Button */
 .live-history-delete {
-  flex-shrink: 0;
+  flex: 1;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  justify-content: center;
+  gap: 3px;
   min-width: auto;
-  min-height: 30px;
-  padding: 4px 8px;
-  margin-right: 6px;
-  border: 0;
+  min-height: 26px;
+  padding: 3px 6px;
+  border: 1px solid var(--color-border);
   background: transparent;
   color: var(--color-text-tertiary);
-  font-size: 12px;
+  font-size: 11px;
+  font-weight: 500;
   white-space: nowrap;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-xs);
   cursor: pointer;
+  transition: background-color var(--duration-fast), color var(--duration-fast), border-color var(--duration-fast);
 }
 .live-history-delete:hover:not(:disabled) {
   color: var(--color-status-escalate);
   background-color: var(--color-status-escalate-soft);
+  border-color: var(--color-status-escalate);
 }
 .delete-icon { flex-shrink: 0; }
 .delete-text { white-space: nowrap; }
@@ -1519,6 +1573,7 @@ summary:focus-visible {
 /* Responsive: Screen < 1200px (Tablets & Narrow Desktops) */
 @media (max-width: 1199px) {
   .desktop-details-col { display: none !important; }
+  .right-splitter { display: none !important; }
   .desktop-hide-lg { display: inline-flex !important; }
 }
 
@@ -1526,6 +1581,7 @@ summary:focus-visible {
 @media (max-width: 900px) {
   .live-header { padding: 0 16px; }
   .live-sidebar { display: none !important; }
+  .left-splitter { display: none !important; }
   .live-mobile-only { display: inline-flex !important; }
 }
 
@@ -1779,6 +1835,8 @@ summary:focus-visible {
 @media (pointer: coarse) {
   .live-upload-btn,
   .live-history-delete,
+  .history-more-btn,
+  .history-action-btn,
   .live-jump-latest-btn,
   .live-feedback-close,
   .drawer-toggle-btn,
@@ -1787,6 +1845,8 @@ summary:focus-visible {
   }
   .live-upload-btn::after,
   .live-history-delete::after,
+  .history-more-btn::after,
+  .history-action-btn::after,
   .live-jump-latest-btn::after,
   .live-feedback-close::after,
   .drawer-toggle-btn::after,
