@@ -45,6 +45,17 @@ def test_material_review_has_exact_paragraph_provenance_and_no_legal_verdict(cas
     assert 'no-store' in response.headers['cache-control']
 
 
+def test_material_amount_clues_preserve_explicit_signs(case):
+    client, _, _, _ = case
+    text = '余额-300元，冲销人民币-200元，调整+100元，另一账户−50元，退款-￥40元，记账¥-20元。'
+    response = client.post('/api/tools/materials/review', json={'text': text})
+    assert response.status_code == 200
+    hits = response.json()['sources'][0]['hits']
+    assert [hit['excerpt'] for hit in hits if hit['kind'] == 'amount'] == [
+        '-300元', '人民币-200元', '+100元', '−50元', '-￥40元', '¥-20元',
+    ]
+
+
 @pytest.mark.parametrize('kind', ['refund_request', 'payment_notice', 'factual_statement'])
 def test_document_templates_keep_user_elements_and_show_missing_fields(case, kind):
     client, _, _, _ = case
@@ -63,6 +74,9 @@ def test_document_templates_keep_user_elements_and_show_missing_fields(case, kin
     {'attachment_ids': [str(uuid4())]*2}, {'attachment_ids': [str(uuid4()) for _ in range(4)]},
     {'text': 'x', 'extra': True}, {'text': 123}, {'text': 'x\x00y'},
     {'text': 'sk-notarealkey1234567890'}, {'text': '\n'.join(['x']*501)},
+    {'text': '密钥sk-notarealkey1234567890'},
+    {'text': '凭据Bearer syntheticcredential12345'},
+    {'text': '访问凭据：sk-notarealkey1234567890'},
 ])
 def test_invalid_material_inputs_are_rejected(case, body):
     client, _, _, _ = case
@@ -73,6 +87,9 @@ def test_invalid_material_inputs_are_rejected(case, body):
     {'kind': 'lawyer_letter'}, {'facts': ''}, {'facts': 'x'*4001}, {'sender': 'a\nb'},
     {'amount': 100}, {'date': None}, {'extra': 'no'}, {'facts': 'x\x00y'},
     {'facts': 'sk-notarealkey1234567890'}, {'sender': 'x'*121},
+    {'facts': '密钥sk-notarealkey1234567890'},
+    {'request': '凭据Bearer syntheticcredential12345'},
+    {'sender': '访问凭据：sk-notarealkey1234567890'},
 ])
 def test_invalid_document_inputs_are_rejected(case, changes):
     client, _, _, _ = case

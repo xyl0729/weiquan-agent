@@ -7,7 +7,9 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 ActionStatus = Literal['pending', 'in_progress', 'done']
-SECRET_TEXT = re.compile(r'(?i)\bsk-[A-Za-z0-9_.-]{12,}|\bbearer\s+[A-Za-z0-9._-]{12,}')
+# Chinese prose can directly precede a credential; Unicode \b treats both as
+# word characters, so use an explicit ASCII token boundary instead.
+SECRET_TEXT = re.compile(r'(?i)(?<![A-Za-z0-9_])(?:sk-[A-Za-z0-9_.-]{12,}|bearer\s+[A-Za-z0-9._-]{12,})')
 
 
 def checked_notes(value: str) -> str:
