@@ -63,3 +63,11 @@ git switch -c restore/v2-before-production checkpoint/v2-before-production-20261
 ## 材料冲突与法睿参考界面（2026-10-24）
 
 材料修复前`checkpoint/v2-before-material-conflicts-20261024` → `8e67a55`；材料保护`7998aba`，已核查版本`checkpoint/v2-material-conflicts-verified-20261024` → `d487aaf`。视觉改动前另有`checkpoint/v2-before-farui-simplify-20261024`；最新前端`eba04c6`，最终文档后建立`checkpoint/v2-farui-simplified-verified-20261024`。后端1578、浏览器101、Node249和类型/构建通过，参见[当前验收](v2-farui-simplify-acceptance-2026-10-24.md)。恢复时先保全当前工作区和后续数据库数据，核对SQLite schema6 / PostgreSQL0010匹配要求；不盲目reset或覆盖数据。未推送，旧归档不代表当前交付。
+
+## 独立法律工具与窄导航（2026-10-24）
+
+- 功能前检查点`checkpoint/v2-before-legal-tools-20261024` → `fa9525d`，可以查看本批之前的界面与功能。
+- 计划`42a57f9`；后端工具`8983066`；公开语料提示`8daa0ab`；凭据边界和带符号金额修正`2d64f56`。
+- 前端及根浏览器测试`d1d4e36`。前端由Antigravity实现，审查由主代理自己的子代理完成，最终后台独立验证后端1620、浏览器119、Node275及类型/构建通过。
+- `checkpoint/v2-legal-tools-verified-20261024`指向本批最终验收记录提交，源码/构建指纹及证据见[验收](v2-legal-tools-acceptance-2026-10-24.md)。无数据库迁移，仍SQLite schema6 / PostgreSQL0010；保留本地演示数据库与附件，重启前有一致性备份。
+- 恢复时先保全后续工作和数据，再从检查点建立独立分支查看；不要reset、覆盖数据库或以旧归档代替本批交付。未推送或部署。

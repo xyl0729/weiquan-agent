@@ -1,6 +1,8 @@
 # v2 部署交接文档（交给接手模型）
 
-当前最新本地版本（2026-10-24）：法睿参考界面`eba04c6`、材料冲突保护`7998aba`；后端1578、浏览器101、Node249及类型/构建通过，精确范围与当前工作区说明见[界面验收](v2-farui-simplify-acceptance-2026-10-24.md)及[材料验收](v2-material-conflicts-acceptance-2026-10-24.md)。SQLite仍schema6 / PostgreSQL0010，预览保留数据库和附件并受控重启；下方计数是各历史批次快照。未调用真实模型、未推送或部署。
+当前最新本地版本（2026-10-24）：独立法规查询、材料线索审阅、个人文书起草及最左窄图标导航。后端`8983066`/`8daa0ab`/`2d64f56`、前端与根浏览器测试`d1d4e36`；完整后端1620、浏览器119、Node275及类型/构建通过，见[本批验收](v2-legal-tools-acceptance-2026-10-24.md)。无数据库迁移，SQLite仍schema6 / PostgreSQL head `20261024_0010`。功能前检查点`checkpoint/v2-before-legal-tools-20261024` → `fa9525d`；最终记录提交后建立`checkpoint/v2-legal-tools-verified-20261024`。预览保留数据库与附件，重启前有一致性备份，地址127.0.0.1:8000。未调用真实模型、未推送或部署；Linux镜像、生产邮件/CAPTCHA/OSS、异机恢复及真实供应商稳定性仍需目标环境验收。后续主代理采用后台测试，可见UI操作交Antigravity，审查用主代理自己的子代理。
+
+上一批法睿参考界面`eba04c6`、材料冲突保护`7998aba`；后端1578、浏览器101、Node249及类型/构建通过，精确范围与当时工作区说明见[界面验收](v2-farui-simplify-acceptance-2026-10-24.md)及[材料验收](v2-material-conflicts-acceptance-2026-10-24.md)。下方计数是历史批次快照。
 
 2026-10-24协商文书草稿批次本地验收完成：后端`f3e0a71`、前端`0855ca2`，完整后端1558、浏览器98、Node249项及类型/构建通过，SQLite升级为schema6，PostgreSQL head为`20261024_0010`，新增`case_letter_drafts`。准确证据见[协商草稿验收](v2-letter-drafts-acceptance-2026-10-24.md)。批次前检查点`checkpoint/v2-before-letter-drafts-20261024`指向`d33b043`；本地迁移前schema5一致性备份位于`.tmp/v2-ui-demo/app-before-letter-migration-20261024-132107.db`。回退须先保全后续数据并匹配代码与数据库，不能只退Git或直接覆盖数据库。生产未迁移，本批无真实模型调用、推送或部署。
 
