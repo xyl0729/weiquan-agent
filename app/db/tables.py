@@ -888,3 +888,26 @@ Index(
     content_audit_records.c.audit_id,
     content_audit_records.c.created_at,
 )
+
+
+case_action_progress = Table(
+    'case_action_progress', metadata,
+    Column('owner_id', _UUID, primary_key=True),
+    Column('session_id', _UUID, primary_key=True),
+    Column('plan_turn_id', _UUID, primary_key=True),
+    Column('action_order', Integer, primary_key=True),
+    Column('status', String(20), nullable=False),
+    Column('notes', Text, nullable=False, server_default=text("''")),
+    Column('revision', Integer, nullable=False),
+    Column('updated_at', DateTime(timezone=True), nullable=False),
+    Column('completed_at', DateTime(timezone=True)),
+    ForeignKeyConstraint(['owner_id','session_id'],
+                         ['consultation_sessions.owner_id','consultation_sessions.id'], ondelete='CASCADE'),
+    ForeignKeyConstraint(['owner_id','session_id','plan_turn_id'],
+                         ['consultation_turns.owner_id','consultation_turns.session_id','consultation_turns.id'], ondelete='CASCADE'),
+    CheckConstraint('action_order BETWEEN 1 AND 100', name='order_range'),
+    CheckConstraint("status IN ('pending','in_progress','done')", name='status_allowed'),
+    CheckConstraint('char_length(notes) <= 1000', name='notes_length'),
+    CheckConstraint('revision >= 1', name='revision_positive'),
+    CheckConstraint("(status = 'done') = (completed_at IS NOT NULL)", name='completion_consistent'),
+)

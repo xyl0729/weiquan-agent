@@ -4,6 +4,9 @@ from uuid import UUID
 from typing import Literal
 from app.cases.schemas import CaseMetadataPatch, FactReviewRequest
 from app.cases.review import CaseReviewService
+from app.cases.progress import CaseProgressService
+from app.cases.export import CaseExportService
+from app.cases.progress_schemas import CaseActionPatch, CaseActionsResponse, CaseExportResponse
 
 from fastapi import APIRouter, Depends, Response, status, Query, HTTPException
 from app.agent.errors import SessionNotFoundError
@@ -24,6 +27,39 @@ from app.history.service import SessionHistoryService
 
 
 router = APIRouter(prefix="/api/sessions", tags=["consultation history"])
+
+
+@router.get('/{session_id}/actions', response_model=CaseActionsResponse)
+def get_case_actions(session_id: UUID, response: Response,
+    principal: Principal = Depends(require_read_principal),
+    service: SessionHistoryService = Depends(get_session_history_service)):
+    response.headers['Cache-Control'] = 'no-store'
+    try:
+        return CaseProgressService(service).read(str(session_id),owner_id=principal.user_id)
+    except SessionNotFoundError:
+        raise HTTPException(status_code=404,detail={'code':'session_not_found','message':'未找到可访问的咨询记录'}) from None
+
+
+@router.patch('/{session_id}/actions', response_model=CaseActionsResponse)
+def update_case_actions(session_id: UUID, payload: CaseActionPatch, response: Response,
+    principal: Principal = Depends(require_write_principal),
+    service: SessionHistoryService = Depends(get_session_history_service)):
+    response.headers['Cache-Control'] = 'no-store'
+    try:
+        return CaseProgressService(service).apply(str(session_id),owner_id=principal.user_id,payload=payload)
+    except SessionNotFoundError:
+        raise HTTPException(status_code=404,detail={'code':'session_not_found','message':'未找到可访问的咨询记录'}) from None
+
+
+@router.get('/{session_id}/export', response_model=CaseExportResponse)
+def export_case_summary(session_id: UUID, response: Response,
+    principal: Principal = Depends(require_read_principal),
+    service: SessionHistoryService = Depends(get_session_history_service)):
+    response.headers['Cache-Control'] = 'no-store'
+    try:
+        return CaseExportService(service).read(str(session_id),owner_id=principal.user_id)
+    except SessionNotFoundError:
+        raise HTTPException(status_code=404,detail={'code':'session_not_found','message':'未找到可访问的咨询记录'}) from None
 
 
 @router.get("", response_model=SessionListResponse)

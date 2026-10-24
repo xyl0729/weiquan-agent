@@ -96,6 +96,9 @@ class CaseReviewService:
 
     def read(self, session_id, *, owner_id):
         session, records = self._snapshot(session_id, owner_id)
+        return self.render_snapshot(session_id, session, records)
+
+    def render_snapshot(self, session_id, session, records):
         scenario = _active_scenario(session, records[-1].turn)
         fields = []
         if scenario is not None:
