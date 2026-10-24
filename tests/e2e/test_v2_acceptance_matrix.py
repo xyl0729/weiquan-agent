@@ -49,7 +49,12 @@ def test_special_states(local_full_test_server, browser, width, height, name, me
         if kind == 'emergency_guidance':
             expect(response.locator('a[href="tel:120"]')).to_be_in_viewport()
             expect(response.locator('.live-emergency-alert')).to_contain_text('立即就医')
-            materials = response.locator('details').filter(has_text='证据').first
+            # Generation disclosure can also mention evidence protection.
+            # Exercise the emergency follow-up section rather than the first
+            # details element containing that word anywhere in its body.
+            materials = response.locator('details.live-emergency-followup')
+            expect(materials).to_have_count(1)
+            expect(materials.locator(':scope > summary')).to_contain_text('安全之后再处理')
             expect(materials).not_to_have_attribute('open', '')
             materials.locator(':scope > summary').click()
             expect(materials).to_have_attribute('open', '')

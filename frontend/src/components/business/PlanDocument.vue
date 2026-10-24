@@ -148,6 +148,12 @@ const handleSelectCitationRef = (ref: string) => {
         {{ verdict.key_point }}
       </p>
 
+      <!-- Prominent Immediate First Step upfront -->
+      <div v-if="actions && actions.length > 0" class="plan-first-step-bar">
+        <span class="first-step-badge">建议第一步</span>
+        <span class="first-step-text">{{ actions[0] }}</span>
+      </div>
+
       <p v-if="cleanSummary" class="verdict-summary-text">
         {{ cleanSummary }}
       </p>
@@ -266,10 +272,10 @@ const handleSelectCitationRef = (ref: string) => {
 
 <style scoped>
 .plan-document-box {
-  background-color: var(--color-surface);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  padding: var(--space-6);
+  background-color: transparent;
+  border: none;
+  border-radius: 0;
+  padding: 0;
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
@@ -283,7 +289,7 @@ const handleSelectCitationRef = (ref: string) => {
 .plan-divider {
   height: 1px;
   background-color: var(--color-divider);
-  margin: var(--space-5) 0;
+  margin: 16px 0;
 }
 
 /* Escalate alert banner */
@@ -319,13 +325,13 @@ const handleSelectCitationRef = (ref: string) => {
 .verdict-stage-pill {
   font-size: var(--text-xs);
   font-weight: var(--weight-bold);
-  color: var(--gray-600);
+  color: var(--ink-700);
   letter-spacing: 0.02em;
 }
 
 .verdict-title {
   margin: 0;
-  font-size: 22px;
+  font-size: 20px;
   font-weight: var(--weight-bold);
   color: var(--ink-900);
   letter-spacing: -0.01em;
@@ -334,9 +340,34 @@ const handleSelectCitationRef = (ref: string) => {
 
 .verdict-key-point {
   margin: 0;
-  font-size: var(--text-md);
+  font-size: var(--text-base);
   font-weight: var(--weight-medium);
   color: var(--gray-800);
+  line-height: var(--leading-normal);
+}
+
+/* Prominent immediate first step callout */
+.plan-first-step-bar {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 4px 0 6px;
+  padding: 8px 12px;
+  background-color: var(--ink-50);
+  border-left: 3px solid var(--ink-700);
+  border-radius: var(--radius-sm);
+}
+
+.first-step-badge {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-bold);
+  color: var(--ink-700);
+  white-space: nowrap;
+}
+
+.first-step-text {
+  font-size: var(--text-sm);
+  color: var(--color-text);
   line-height: var(--leading-normal);
 }
 
@@ -354,8 +385,8 @@ const handleSelectCitationRef = (ref: string) => {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
-  margin-top: var(--space-3);
-  padding-top: var(--space-3);
+  margin-top: var(--space-2);
+  padding-top: var(--space-2);
   border-top: 1px dashed var(--color-divider);
 }
 
@@ -379,16 +410,12 @@ const handleSelectCitationRef = (ref: string) => {
 
 /* Limitations Footer */
 .plan-limitations-footer {
-  margin-top: var(--space-5);
-  padding-top: var(--space-4);
+  margin-top: var(--space-4);
+  padding-top: var(--space-3);
   border-top: 1px solid var(--color-divider);
 }
 
 @media (max-width: 768px) {
-  .plan-document-box {
-    padding: var(--space-4);
-  }
-
   .verdict-title {
     font-size: var(--text-lg);
   }

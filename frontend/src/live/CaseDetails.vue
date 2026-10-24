@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import type { ConsultResponse } from '@/api/types';
-import { Plus } from 'lucide-vue-next';
+import { Plus, PanelRightClose, FileText, ListTodo, Download, CheckSquare } from 'lucide-vue-next';
 import { resolveSemanticContext, type SemanticContext } from './semanticContext';
 
 interface FactItem {
@@ -51,6 +51,7 @@ const emit = defineEmits<{
   'open-actions': [];
   'open-export': [];
   'open-letter': [];
+  collapse: [];
 }>();
 
 // Resolve active semantic context (emergency / unverified / fact collection vs formal plan)
@@ -213,7 +214,55 @@ const materialCount = computed(() => {
       <!-- Panel Header -->
       <div v-if="!hideTitle" class="summary-header">
         <h3 class="panel-title">案件资料</h3>
+        <button
+          type="button"
+          class="live-icon-button close-details-btn desktop-only"
+          aria-label="收起案件资料"
+          title="收起案件资料"
+          @click="emit('collapse')"
+        >
+          <PanelRightClose :size="15" aria-hidden="true" />
+        </button>
       </div>
+
+      <!-- Quick Tools: Centralized & Discoverable -->
+      <div v-if="canUseLetter || canUseActions" class="summary-section tools-section">
+        <h4 class="section-title">维权工具</h4>
+        <div class="case-tools-grid case-actions-bar">
+          <button
+            v-if="canUseLetter"
+            type="button"
+            class="live-button live-button-sm case-tool-btn case-action-link letter-draft-btn"
+            :disabled="letterDisabled"
+            @click="emit('open-letter')"
+          >
+            <FileText :size="13" aria-hidden="true" />
+            <span>协商文书</span>
+          </button>
+          <button
+            v-if="canUseActions"
+            type="button"
+            class="live-button live-button-sm case-tool-btn case-action-link action-record-btn"
+            :disabled="actionsDisabled"
+            @click="emit('open-actions')"
+          >
+            <ListTodo :size="13" aria-hidden="true" />
+            <span>行动记录</span>
+          </button>
+          <button
+            v-if="canUseActions"
+            type="button"
+            class="live-button live-button-sm case-tool-btn case-action-link export-summary-btn"
+            :disabled="actionsDisabled"
+            @click="emit('open-export')"
+          >
+            <Download :size="13" aria-hidden="true" />
+            <span>导出摘要</span>
+          </button>
+        </div>
+      </div>
+
+      <div v-if="canUseLetter || canUseActions" class="panel-divider" aria-hidden="true" />
 
       <!-- Section 1: Overview -->
       <div class="summary-section">
@@ -236,40 +285,6 @@ const materialCount = computed(() => {
           >
             {{ isHistoricalPlan ? '查看历史方案' : '查看最新方案' }}
           </button>
-          <div v-if="canUseActions || canUseLetter" class="case-actions-bar">
-            <template v-if="canUseActions">
-              <button
-                type="button"
-                class="live-text-button case-action-link action-record-btn"
-                :disabled="actionsDisabled"
-                @click="emit('open-actions')"
-              >
-                行动记录
-              </button>
-              <span class="action-link-sep" aria-hidden="true">·</span>
-            </template>
-            <template v-if="canUseLetter">
-              <button
-                type="button"
-                class="live-text-button case-action-link letter-draft-btn"
-                :disabled="letterDisabled"
-                @click="emit('open-letter')"
-              >
-                协商文书
-              </button>
-              <span v-if="canUseActions" class="action-link-sep" aria-hidden="true">·</span>
-            </template>
-            <template v-if="canUseActions">
-              <button
-                type="button"
-                class="live-text-button case-action-link export-summary-btn"
-                :disabled="actionsDisabled"
-                @click="emit('open-export')"
-              >
-                导出摘要
-              </button>
-            </template>
-          </div>
         </div>
       </div>
 
@@ -287,6 +302,7 @@ const materialCount = computed(() => {
             aria-label="核对案件事实"
             @click="emit('review-facts')"
           >
+            <CheckSquare :size="12" aria-hidden="true" />
             <span>核对事实</span>
           </button>
         </div>
@@ -310,7 +326,7 @@ const materialCount = computed(() => {
 
       <!-- Section 3: Time Limit -->
       <div class="summary-section">
-        <h4 class="section-title">法定期限</h4>
+        <h4 class="section-title">法定保护期限</h4>
         <div v-if="activeTimeLimit" class="timelimit-desc">
           <span v-if="activeTimeLimit.deadline">{{ activeTimeLimit.deadline }} 截止</span>
           <span v-if="activeTimeLimit.deadline && activeTimeLimit.remaining_days !== null"> · </span>
@@ -394,23 +410,38 @@ const materialCount = computed(() => {
 }
 
 .summary-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   padding-bottom: var(--space-3);
   border-bottom: 1px solid var(--color-divider);
-  margin-bottom: var(--space-3);
 }
 
 .panel-title {
-  margin: 0;
   font-size: var(--text-md);
   font-weight: var(--weight-bold);
   color: var(--ink-900);
-  line-height: var(--leading-tight);
+  margin: 0;
 }
 
-.panel-divider {
-  border: 0;
-  border-top: 1px solid var(--color-divider);
-  margin: var(--space-3) 0;
+.close-details-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-sm);
+  color: var(--color-text-secondary);
+  background: transparent;
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: all var(--duration-fast) var(--ease-standard);
+}
+
+.close-details-btn:hover {
+  background-color: var(--color-surface-hover);
+  color: var(--color-text);
+  border-color: var(--color-border);
 }
 
 .summary-section {
@@ -420,6 +451,49 @@ const materialCount = computed(() => {
   min-width: 0;
 }
 
+.tools-section {
+  padding-top: var(--space-2);
+}
+
+.case-tools-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(90px, 1fr));
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.case-tool-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 30px;
+  padding: 0 6px;
+  font-size: 12px;
+  white-space: nowrap;
+  background-color: var(--white);
+  border: 1px solid var(--color-border);
+  color: var(--ink-800);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: all var(--duration-fast) var(--ease-standard);
+}
+
+.case-tool-btn:hover:not(:disabled) {
+  background-color: var(--color-surface-hover);
+  border-color: var(--color-border-strong);
+  color: var(--ink-900);
+}
+
+.section-title {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-bold);
+  color: var(--gray-600);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  margin: 0;
+}
+
 .facts-section-header {
   display: flex;
   align-items: center;
@@ -427,31 +501,29 @@ const materialCount = computed(() => {
 }
 
 .review-facts-btn {
-  font-size: var(--text-xs);
-  min-height: 24px;
-  padding: 2px 8px;
-  color: var(--color-primary);
-  border-color: var(--color-primary-border);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  font-size: 11px;
+  background: var(--white);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  color: var(--ink-700);
+  cursor: pointer;
+  transition: all var(--duration-fast) var(--ease-standard);
 }
 
 .review-facts-btn:hover:not(:disabled) {
-  background-color: var(--color-primary-soft);
-}
-
-.section-title {
-  margin: 0;
-  font-size: var(--text-sm);
-  font-weight: var(--weight-bold);
-  color: var(--ink-900);
-  line-height: var(--leading-tight);
+  background: var(--ink-50);
+  border-color: var(--ink-200);
 }
 
 .summary-dl {
-  margin: 0;
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  padding: 0;
+  margin: 0;
   min-width: 0;
 }
 
@@ -467,7 +539,7 @@ const materialCount = computed(() => {
   min-width: 68px;
   max-width: 88px;
   flex-shrink: 0;
-  color: var(--gray-600);
+  color: var(--color-text-secondary);
   font-size: var(--text-sm);
   line-height: var(--leading-normal);
   white-space: nowrap;
@@ -477,6 +549,7 @@ const materialCount = computed(() => {
   margin: 0;
   color: var(--color-text);
   font-size: var(--text-base);
+  font-weight: var(--weight-regular);
   text-align: left;
   line-height: var(--leading-normal);
   word-break: break-word;
@@ -486,63 +559,27 @@ const materialCount = computed(() => {
 }
 
 .dl-dd.highlight {
-  color: var(--ink-900);
   font-weight: var(--weight-semibold);
+  color: var(--ink-900);
 }
 
 .case-links-wrap {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  margin-top: 4px;
-}
-
-.case-actions-bar {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
-.case-action-link {
-  padding: 0;
-  font-size: var(--text-sm);
-  color: var(--color-link);
-  background: transparent;
-  border: none;
-  cursor: pointer;
-  text-decoration: underline;
-}
-
-.case-action-link:hover:not(:disabled) {
-  color: var(--ink-800);
-}
-
-.case-action-link:disabled {
-  color: var(--gray-400);
-  cursor: not-allowed;
-  text-decoration: none;
-}
-
-.action-link-sep {
-  color: var(--gray-400);
-  user-select: none;
-  font-size: var(--text-xs);
+  gap: var(--space-2);
+  margin-top: var(--space-1);
 }
 
 .jump-plan-btn {
   align-self: flex-start;
-  padding: 0;
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
   color: var(--color-link);
-  background: transparent;
-  border: none;
+  padding: 0;
   cursor: pointer;
-  text-decoration: underline;
 }
 
 .jump-plan-btn:hover {
-  color: var(--ink-800);
+  text-decoration: underline;
 }
 
 .timelimit-desc {
@@ -552,17 +589,20 @@ const materialCount = computed(() => {
 }
 
 .timelimit-reminder {
-  margin: var(--space-1) 0 0;
   font-size: var(--text-xs);
-  color: var(--color-text-secondary);
-  line-height: var(--leading-normal);
+  color: var(--color-text-tertiary);
+  margin: var(--space-1) 0 0 0;
 }
 
 .timelimit-empty-text {
+  font-size: var(--text-xs);
+  color: var(--color-text-tertiary);
   margin: 0;
-  font-size: var(--text-sm);
-  color: var(--color-text-secondary);
   line-height: var(--leading-normal);
+}
+
+.materials-section {
+  gap: var(--space-2);
 }
 
 .materials-header {
@@ -573,50 +613,75 @@ const materialCount = computed(() => {
 
 .material-count {
   font-size: var(--text-xs);
-  color: var(--color-text-tertiary);
-  font-variant-numeric: tabular-nums;
+  color: var(--color-text-secondary);
+  font-weight: var(--weight-medium);
 }
 
 .materials-desc {
-  margin: 0;
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
   color: var(--color-text-secondary);
+  margin: 0;
   line-height: var(--leading-normal);
 }
 
 .materials-btn-wrap {
-  margin-top: 4px;
+  margin-top: var(--space-1);
 }
 
 .upload-material-btn {
-  font-size: var(--text-sm);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  justify-content: center;
+  height: 32px;
+  font-size: 12px;
+  background-color: var(--white);
+  border: 1px dashed var(--color-border-strong);
+  color: var(--ink-800);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: all var(--duration-fast) var(--ease-standard);
+}
+
+.upload-material-btn:hover:not(:disabled) {
+  background-color: var(--ink-50);
+  border-color: var(--ink-700);
+  color: var(--ink-900);
 }
 
 .upload-hint-text {
-  margin: var(--space-1) 0 0;
   font-size: var(--text-xs);
-  color: var(--cinnabar-600);
-  line-height: var(--leading-normal);
+  color: var(--color-text-tertiary);
+  margin: 0;
 }
 
 .pending-hint {
-  margin: var(--space-1) 0 0;
   font-size: var(--text-xs);
-  line-height: var(--leading-normal);
+  margin: 0;
+}
+
+.panel-divider {
+  height: 1px;
+  background-color: var(--color-divider);
+  margin: var(--space-3) 0;
+  border: none;
+  border-top: 1px solid var(--color-divider);
 }
 
 .summary-footer {
   margin-top: auto;
-  padding-top: var(--space-3);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--color-divider);
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
 }
 
 .footer-notice {
-  margin: 0;
   font-size: var(--text-xs);
   color: var(--color-text-tertiary);
+  margin: 0;
   line-height: var(--leading-normal);
 }
 
@@ -624,10 +689,19 @@ const materialCount = computed(() => {
   font-size: var(--text-xs);
   color: var(--color-link);
   text-decoration: none;
-  width: fit-content;
 }
 
 .hotline-link:hover {
   text-decoration: underline;
+}
+
+.desktop-only {
+  display: flex;
+}
+
+@media (max-width: 1023px) {
+  .desktop-only {
+    display: none;
+  }
 }
 </style>

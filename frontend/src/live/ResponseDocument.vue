@@ -7,7 +7,7 @@ import AttachmentReview from './AttachmentReview.vue';
 import GenerationDisclosure from './GenerationDisclosure.vue';
 import PlanDocument from '@/components/business/PlanDocument.vue';
 import BrandMark from '@/components/common/BrandMark.vue';
-import { RefreshCw, FileClock, Info, Phone } from 'lucide-vue-next';
+import { RefreshCw, FileClock, Phone } from 'lucide-vue-next';
 
 const props = withDefaults(
   defineProps<{
@@ -204,7 +204,8 @@ async function copyLetter() {
       <span v-if="actualModelBadge" class="live-kind-badge live-model-badge" :title="actualModelTitle">{{ actualModelBadge }}</span>
     </header>
 
-    <GenerationDisclosure :response="response" />
+    <!-- Consolidated Generation Disclosure (Preserving accurate disclosure while merging workflow hint) -->
+    <GenerationDisclosure :response="response" :coverage-notice="response.coverage?.notice" />
 
     <!-- Degraded notice banner (clean card with icon & retry button) -->
     <div v-if="response.degraded" class="live-degraded" role="status">
@@ -225,16 +226,10 @@ async function copyLetter() {
       <p v-else class="live-muted live-degraded-hint">保留本轮已有判断，继续前请核对事实与材料。</p>
     </div>
 
-    <!-- Scope / Coverage notice if any -->
-    <div v-if="response.coverage?.notice" class="live-scope-banner">
-      <Info :size="14" class="live-scope-icon" aria-hidden="true" />
-      <span>{{ response.coverage.notice }}</span>
-    </div>
-
     <!-- Case 1: Plan with verdict (Initial Plan or Plan Update) -->
     <template v-if="plan && response.verdict">
       <p v-if="guidance?.direct_answer" class="live-plain live-direct-text">{{ guidance.direct_answer }}</p>
-      <p v-if="response.reply?.text" class="live-plain live-direct-text">{{ response.reply.text }}</p>
+      <p v-if="response.reply?.text && response.turn_kind === 'plan_update'" class="live-plain live-direct-text">{{ response.reply.text }}</p>
 
       <PlanDocument
         :turn-id="response.turn_id"
@@ -414,7 +409,6 @@ async function copyLetter() {
           <a v-if="legalSource(citation.source_url)" :href="legalSource(citation.source_url)" target="_blank" rel="noopener noreferrer">查看法条来源（新窗口）</a>
         </details>
       </section>
-
     </template>
 
     <!-- Questions Block (for fact_collection, followup, or emergency next_question) -->

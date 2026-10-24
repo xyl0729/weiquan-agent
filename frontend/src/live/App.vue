@@ -31,7 +31,7 @@ import {
   createCompositionTracker,
   shouldSubmitComposer,
 } from './composerKeyboard';
-import { ArrowLeft, FileText } from 'lucide-vue-next';
+import { ArrowLeft, FileText, PanelRightClose, PanelRightOpen } from 'lucide-vue-next';
 import { createCustomModelManager } from '@/composables/useCustomModel';
 import { usePanelWidths } from '@/composables/usePanelWidths';
 import { createPlatformModelsManager } from '@/composables/usePlatformModels';
@@ -83,6 +83,7 @@ const isComposing = ref(false);
 const customModel = createCustomModelManager();
 const platformModels = createPlatformModelsManager();
 const modelDialogOpen = ref(false);
+const detailsCollapsed = ref(false);
 const caseManager = createCaseManager(session);
 const factsModalOpen = ref(false);
 const caseActions = createCaseActions(session);
@@ -830,18 +831,7 @@ async function regenerate() {
         <span>维权助手<small>把事情说清，把下一步理清</small></span>
       </a>
 
-      <div class="live-header-center">
-        <ModelPicker
-          :platform-manager="platformModels"
-          :custom-active="customModel.isCustomActive.value"
-          :custom-label="customModel.shortLabel.value"
-          :custom-title="customModel.fullTitle.value"
-          :disabled="locked"
-          placement="bottom"
-          @select-platform="onSelectPlatformModel"
-          @open-settings="openModelDialog"
-        />
-      </div>
+      <div class="live-header-center"></div>
 
       <nav aria-label="主要操作">
         <button
@@ -885,7 +875,7 @@ async function regenerate() {
     </header>
 
     <!-- Main Layout: 3-column in Consultation, 2-column in Homepage -->
-    <div class="live-layout" :class="{ 'has-conversation': hasConversation }">
+    <div class="live-layout" :class="{ 'has-conversation': hasConversation, 'details-collapsed': detailsCollapsed }">
       <!-- Column 1: History Sidebar (Desktop) -->
       <aside class="live-sidebar">
         <button
@@ -922,18 +912,19 @@ async function regenerate() {
             <span v-if="account?.user.status && account.user.status !== 'active'" class="live-badge">未验证</span>
           </p>
           <div class="live-sidebar-model-wrap">
-            <ModelPicker
-              :platform-manager="platformModels"
-              :custom-active="customModel.isCustomActive.value"
-              :custom-label="customModel.shortLabel.value"
-              :custom-title="customModel.fullTitle.value"
-              :disabled="locked"
-              placement="bottom"
-              full-width
-              compact
-              @select-platform="onSelectPlatformModel"
-              @open-settings="openModelDialog"
-            />
+            <div class="live-sidebar-model-info">
+              <span class="live-sidebar-model-label">当前模型：</span>
+              <span class="live-sidebar-model-name">{{ customModel.isCustomActive.value ? customModel.shortLabel.value : platformModels.shortLabel.value }}</span>
+              <button
+                type="button"
+                class="live-inline-action-link live-model-config-link"
+                :disabled="locked"
+                aria-label="打开模型与咨询引擎设置"
+                @click="openModelDialog"
+              >
+                设置
+              </button>
+            </div>
           </div>
           <p class="live-quota">{{ quotaText }}</p>
           <button
@@ -1067,7 +1058,7 @@ async function regenerate() {
           <section class="live-home">
             <h1>先把事情说清楚</h1>
             <p class="live-home-intro">
-              说说发生了什么。我会先问清几个关键事实，再给你处理步骤、证据清单和可以直接发给对方的文字。
+              说说遇到了什么。先理清关键事实，再给出维权步骤、证据清单与发函参考。
             </p>
           </section>
 
@@ -1207,6 +1198,16 @@ async function regenerate() {
                 </span>
               </div>
               <div class="case-header-right">
+                <button
+                  type="button"
+                  class="live-text-button desktop-details-toggle-btn desktop-only"
+                  :aria-label="detailsCollapsed ? '展开案件资料' : '收起案件资料'"
+                  :title="detailsCollapsed ? '展开案件资料' : '收起案件资料'"
+                  @click="detailsCollapsed = !detailsCollapsed"
+                >
+                  <component :is="detailsCollapsed ? PanelRightOpen : PanelRightClose" :size="16" aria-hidden="true" />
+                  <span>{{ detailsCollapsed ? '展开资料' : '收起资料' }}</span>
+                </button>
                 <button
                   type="button"
                   class="live-text-button live-mobile-only drawer-toggle-btn"
@@ -1407,6 +1408,7 @@ async function regenerate() {
           @open-actions="openActionsModal"
           @open-export="openExportModal"
           @open-letter="openLetterModal"
+          @collapse="detailsCollapsed = true"
         />
       </aside>
     </div>

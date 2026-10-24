@@ -100,7 +100,7 @@ const emit = defineEmits<{
 
 <template>
   <div class="scenario-grid-wrap">
-    <div class="scenario-grid-caption">从常见情况开始</div>
+    <div class="scenario-grid-caption">常见咨询场景</div>
 
     <!-- Row-by-category semantic layout -->
     <div class="scenario-rows-container" :class="{ 'is-expanded': mobileExpanded }">
@@ -144,43 +144,46 @@ const emit = defineEmits<{
 
 <style scoped>
 .scenario-grid-wrap {
-  margin-top: var(--space-4);
+  margin-top: 24px;
   width: 100%;
 }
 
 .scenario-grid-caption {
-  font-size: var(--text-sm);
-  color: var(--gray-700);
-  font-weight: var(--weight-bold);
-  margin-bottom: var(--space-3);
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+  font-weight: var(--weight-medium);
+  letter-spacing: 0.02em;
+  margin-bottom: 12px;
+  text-align: left;
 }
 
 .scenario-rows-container {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
+  gap: 10px;
 }
 
 .scenario-category-row {
   display: flex;
-  align-items: baseline;
-  gap: var(--space-3);
+  align-items: center;
+  gap: 12px;
 }
 
 .category-name {
-  width: 80px;
+  width: 74px;
   flex-shrink: 0;
   font-size: var(--text-xs);
-  font-weight: var(--weight-semibold);
-  color: var(--color-text-secondary);
+  font-weight: var(--weight-medium);
+  color: var(--color-text-tertiary);
   white-space: nowrap;
+  text-align: right;
 }
 
 .category-pills {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-2);
+  gap: 8px;
   flex: 1;
 }
 
@@ -188,11 +191,11 @@ const emit = defineEmits<{
   display: inline-flex;
   align-items: center;
   height: 32px;
-  padding: 0 var(--space-3);
-  background-color: var(--color-surface);
+  padding: 0 12px;
+  background-color: var(--white);
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-full);
-  color: var(--ink-800);
+  border-radius: var(--radius-sm);
+  color: var(--gray-700);
   font-size: var(--text-sm);
   font-weight: var(--weight-regular);
   text-align: left;
@@ -203,13 +206,13 @@ const emit = defineEmits<{
 }
 
 .starter:hover {
-  background-color: var(--ink-50);
-  border-color: var(--ink-200);
+  background-color: var(--color-surface-hover);
+  border-color: var(--color-border-strong);
   color: var(--ink-900);
 }
 
 .starter:active {
-  background-color: var(--ink-100);
+  background-color: var(--gray-100);
 }
 
 .scenario-toggle-wrap {
@@ -222,7 +225,7 @@ const emit = defineEmits<{
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 36px;
+  height: 34px;
   padding: 0 var(--space-3);
   background: transparent;
   border: 1px dashed var(--color-border);
@@ -247,6 +250,10 @@ const emit = defineEmits<{
     display: flex;
   }
 
+  .category-name {
+    text-align: left;
+  }
+
   .scenario-category-row {
     flex-direction: column;
     align-items: flex-start;
@@ -259,7 +266,7 @@ const emit = defineEmits<{
   }
 
   .starter {
-    height: 38px;
+    height: 36px;
     padding: 0 var(--space-3);
     font-size: var(--text-sm);
   }
