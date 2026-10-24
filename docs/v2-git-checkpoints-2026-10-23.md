@@ -55,3 +55,7 @@ git switch -c restore/v2-before-production checkpoint/v2-before-production-20261
 - 后端`e7320a7`：个人行动记录表与当前案件摘要，完整后端1529项含真实隔离PostgreSQL通过。SQLite schema5，PostgreSQL head `20261024_0009`。
 - 前端与独立浏览器回归`1fabb5a`：完整89浏览器、225 Node、类型/构建通过；包含历史可读性与双侧拖动的回归，不以早期分段82项结果代替当前验收。
 - schema4一致性备份和代码/数据恢复限制见[办理进度验收](v2-case-progress-acceptance-2026-10-24.md)。不要用旧代码直接打开schema5，也不要用旧备份覆盖后来新增数据。
+
+## 协商文书草稿（2026-10-24）
+
+功能前检查点`checkpoint/v2-before-letter-drafts-20261024` → `d33b043`；计划`a3d46d9`，后端`f3e0a71`，前端及独立回归`0855ca2`。本地后端1558、浏览器98、Node249及类型/构建通过，见[验收](v2-letter-drafts-acceptance-2026-10-24.md)。最终文档提交后建立`checkpoint/v2-letter-drafts-verified-20261024`。SQLite schema6 / PostgreSQL head0010，新增草稿表；回退必须先保全后续新增数据，匹配代码及数据库，不能只退Git或盲目downgrade。迁移前schema5一致性备份、摘要与哈希见验收。旧归档不含本批功能，本批无推送或部署。

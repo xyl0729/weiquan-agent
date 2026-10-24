@@ -1,5 +1,7 @@
 # v2 部署交接文档（交给接手模型）
 
+2026-10-24协商文书草稿批次本地验收完成：后端`f3e0a71`、前端`0855ca2`，完整后端1558、浏览器98、Node249项及类型/构建通过，SQLite升级为schema6，PostgreSQL head为`20261024_0010`，新增`case_letter_drafts`。准确证据见[协商草稿验收](v2-letter-drafts-acceptance-2026-10-24.md)。批次前检查点`checkpoint/v2-before-letter-drafts-20261024`指向`d33b043`；本地迁移前schema5一致性备份位于`.tmp/v2-ui-demo/app-before-letter-migration-20261024-132107.db`。回退须先保全后续数据并匹配代码与数据库，不能只退Git或直接覆盖数据库。生产未迁移，本批无真实模型调用、推送或部署。
+
 2026-10-24最新批次：历史文字与可拖宽度`b0224d6`，行动记录/摘要后端`e7320a7`，前端与浏览器回归`1fabb5a`。完整本地后端1529、浏览器89、Node225通过，类型/构建通过，准确证据见[本批验收](v2-case-progress-acceptance-2026-10-24.md)。SQLite为schema5，PostgreSQL head为`20261024_0009`，新增`case_action_progress`。本地预览已受控迁移且保留迁移前schema4一致性备份；生产尚未迁移。不要只退代码，也不要把旧源码压缩包当作本批交付。用户原dirty环境模板和本地脚本仍排除；本批没有真实模型请求、推送或部署。
 
 2026-10-23后续案情核对/历史管理批次见[本批验收](v2-case-management-acceptance-2026-10-23.md)：最新本地pytest1577（后端1500/浏览器77）、Node193、类型与构建通过。SQLite schema4及PostgreSQL head `20261023_0008`，部署/回退须核对匹配代码与数据，不能只退Git。Qwen稳定性按用户要求暂缓，本批无真实模型调用。旧 `.tmp/v2-delivery-20261023/` 保留，本批包在独立目录 `.tmp/v2-case-management-delivery-20261023/`，最终提交与摘要以其清单为准。
