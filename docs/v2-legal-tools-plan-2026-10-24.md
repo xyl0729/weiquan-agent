@@ -12,7 +12,7 @@
 
 ### GET /api/tools/laws
 
-参数 q 默认空字符串（最多120字）、law 可选法律全名（最多120字）、offset 默认0且非负、limit 默认10且1至20。空查询浏览，非空按原文/法律名/条号包含匹配，支持空白分隔关键词同时匹配；law 为精确全名过滤。排序法律全名、条文数字、id。参数化 SQL，用户百分号和下划线按字面匹配。
+参数 q 默认空字符串（最多120字）、law 可选法律全名（最多120字）、offset 默认0且为0至2147483647、limit 默认10且1至20。空查询浏览，非空按原文/法律名/条号包含匹配，支持空白分隔关键词同时匹配；law 为精确全名过滤。排序法律全名、条文数字、id。参数化 SQL，用户百分号和下划线按字面匹配。
 
 返回 `{query,selected_law,offset,limit,total,total_statutes,ingested_at,warning,corpus_notice,laws,items}`。laws 项 `{law_name,law_short,count}`；items 项 `{ref,law_name,article_no,content,chapter,effective_date,source_url}`。chapter、ingested_at 可为 null，其余为字符串/整数。仅查询现有本地语料，展示收录范围/更新提示，不能标称全国完整实时法规库。原始出处必须可查看，仅 HTTPS 来源可点击。数据库不可用返回503 `law_library_unavailable`，不暴露路径。
 

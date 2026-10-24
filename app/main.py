@@ -27,6 +27,7 @@ from app.api.providers import router as providers_router
 from app.api.runtime import router as runtime_router
 from app.api.sessions import router as sessions_router
 from app.api.trial import router as trial_router
+from app.api.tools import router as tools_router
 from app.auth.dependencies import initialize_auth_dependencies
 from app.config import Settings, get_settings
 from app.deps import (
@@ -201,6 +202,7 @@ def create_app(
     application.include_router(providers_router)
     application.include_router(sessions_router)
     application.include_router(admin_router)
+    application.include_router(tools_router)
     application.mount(
         "/static",
         StaticFiles(directory=selected_web_root),

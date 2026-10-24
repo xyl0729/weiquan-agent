@@ -1,0 +1,35 @@
+"""Read-only, literal search over the maintained local statute corpus."""
+import sqlite3
+from pathlib import Path
+
+
+def _literal(value: str) -> str:
+    return value.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
+
+
+def browse_laws(path: Path, *, query: str, law: str | None, offset: int, limit: int) -> dict:
+    # mode=ro prevents a missing corpus from silently creating an empty file.
+    connection = sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True)
+    connection.row_factory = sqlite3.Row
+    try:
+        metadata = dict(connection.execute('SELECT key,value FROM metadata').fetchall())
+        laws = [dict(row) for row in connection.execute(
+            'SELECT law_name,law_short,count(*) AS count FROM statutes GROUP BY law_name,law_short ORDER BY law_name')]
+        clauses, values = [], []
+        if law:
+            clauses.append('law_name = ?'); values.append(law)
+        for token in query.split():
+            clauses.append("(law_name || ' ' || law_short || ' ' || article_no || ' ' || content) LIKE ? ESCAPE '\\'")
+            values.append('%' + _literal(token) + '%')
+        where = ' WHERE ' + ' AND '.join(clauses) if clauses else ''
+        total = connection.execute('SELECT count(*) FROM statutes' + where, values).fetchone()[0]
+        rows = connection.execute('SELECT * FROM statutes' + where + ' ORDER BY law_name,article_num,id LIMIT ? OFFSET ?',
+                                  [*values, limit, offset]).fetchall()
+        items = [{key: row[key] for key in ('law_name', 'article_no', 'content', 'chapter', 'effective_date', 'source_url')}
+                 | {'ref': f"{row['law_short']}.{row['article_no']}"} for row in rows]
+        return dict(query=query, selected_law=law, offset=offset, limit=limit, total=total,
+                    total_statutes=sum(item['count'] for item in laws), laws=laws, items=items,
+                    ingested_at=metadata.get('ingested_at'), warning=metadata.get('warning', ''),
+                    corpus_notice='仅搜索本地已收录法条，并非全国完整或实时法规库；适用前请核对官方现行文本。')
+    finally:
+        connection.close()
