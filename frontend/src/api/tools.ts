@@ -159,6 +159,43 @@ function invalidRequestError(message: string): ApiError {
   });
 }
 
+export function validateQuota(value: unknown): Quota | null {
+  if (value === null || value === undefined) return null;
+  if (!isObject(value)) throw invalidResponseError();
+  const q = value as Record<string, unknown>;
+  if ('remaining_total' in q) {
+    if (
+      typeof q.remaining_total !== 'number' ||
+      !Number.isInteger(q.remaining_total) ||
+      q.remaining_total < 0 ||
+      q.remaining_total > 5
+    ) {
+      throw invalidResponseError();
+    }
+    return { remaining_total: q.remaining_total };
+  }
+  if (
+    typeof q.remaining_daily !== 'number' ||
+    !Number.isInteger(q.remaining_daily) ||
+    q.remaining_daily < 0 ||
+    q.remaining_daily > 10 ||
+    typeof q.remaining_monthly !== 'number' ||
+    !Number.isInteger(q.remaining_monthly) ||
+    q.remaining_monthly < 0 ||
+    q.remaining_monthly > 50 ||
+    typeof q.day_resets_at !== 'string' ||
+    typeof q.month_resets_at !== 'string'
+  ) {
+    throw invalidResponseError();
+  }
+  return {
+    remaining_daily: q.remaining_daily,
+    remaining_monthly: q.remaining_monthly,
+    day_resets_at: q.day_resets_at,
+    month_resets_at: q.month_resets_at,
+  };
+}
+
 export function validateLawSearchResponse(value: unknown): LawSearchResponse {
   if (!isObject(value)) throw invalidResponseError();
   const res = value as Record<string, unknown>;
@@ -322,16 +359,14 @@ export function validateDocumentGenerateResponse(
   ) {
     throw invalidResponseError();
   }
-  if (res.quota !== undefined && res.quota !== null && !isObject(res.quota)) {
-    throw invalidResponseError();
-  }
+  const validatedQuota = validateQuota(res.quota);
   return {
     ...base,
     generation_mode: 'ai',
     provider_id: res.provider_id,
     model: res.model,
     usage: res.usage as unknown as Usage,
-    quota: (res.quota as Quota | null) ?? null,
+    quota: validatedQuota,
   };
 }
 

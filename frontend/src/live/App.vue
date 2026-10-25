@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { createConsultation } from '@/composables/useConsultation';
-import type { SessionSummary } from '@/api/types';
+import type { SessionSummary, Quota } from '@/api/types';
 import BrandMark from '@/components/common/BrandMark.vue';
 import Modal from './Modal.vue';
 import AuthDialog from './AuthDialog.vue';
@@ -673,6 +673,12 @@ function onSelectTool(targetTool: ToolType) {
   switchTool(targetTool);
 }
 
+function onQuotaUpdate(newQuota: Quota) {
+  if (newQuota && typeof newQuota === 'object') {
+    quota.value = newQuota;
+  }
+}
+
 function onBackToConsultation() {
   switchView('consultation');
 }
@@ -1155,6 +1161,7 @@ async function regenerate() {
           @select-tool="onSelectTool"
           @back-to-consultation="onBackToConsultation"
           @login-request="openAuth"
+          @quota-update="onQuotaUpdate"
         />
 
         <template v-else>

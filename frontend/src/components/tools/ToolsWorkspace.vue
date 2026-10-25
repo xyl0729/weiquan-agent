@@ -3,7 +3,7 @@ import { computed, ref } from 'vue';
 import LawSearchTool from './LawSearchTool.vue';
 import MaterialReviewTool from './MaterialReviewTool.vue';
 import DocumentDraftTool from './DocumentDraftTool.vue';
-import type { CustomProviderRequest, ProviderItem } from '@/api/types';
+import type { CustomProviderRequest, ProviderItem, Quota } from '@/api/types';
 import { BookOpen, FileCheck, FileEdit, ArrowLeft, Wrench } from 'lucide-vue-next';
 
 export type ToolType = 'laws' | 'materials' | 'documents';
@@ -35,6 +35,7 @@ const emit = defineEmits<{
   'select-tool': [tool: ToolType];
   'back-to-consultation': [];
   'login-request': [];
+  'quota-update': [quota: Quota];
 }>();
 
 const materialToolRef = ref<InstanceType<typeof MaterialReviewTool> | null>(null);
@@ -166,6 +167,7 @@ defineExpose({
           :selected-provider-id="selectedProviderId"
           :active-provider="activeProvider"
           @login-request="emit('login-request')"
+          @quota-update="emit('quota-update', $event)"
         />
       </div>
     </main>
@@ -198,18 +200,6 @@ defineExpose({
   box-sizing: border-box;
 }
 
-@media (max-width: 640px) {
-  .tools-navbar {
-    padding: 0 10px;
-    height: auto;
-    min-height: 48px;
-    flex-wrap: wrap;
-    gap: 8px;
-    padding-top: 6px;
-    padding-bottom: 6px;
-  }
-}
-
 .tools-navbar-left {
   display: flex;
   align-items: center;
@@ -220,17 +210,15 @@ defineExpose({
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  background-color: var(--color-surface, #ffffff);
+  padding: 4px 10px;
+  font-size: var(--text-xs, 12px);
+  background: var(--color-surface, #ffffff);
   border: 1px solid var(--color-border, #e2e6ed);
   color: var(--color-text);
-  font-weight: 500;
-  padding: 5px 12px;
   border-radius: 6px;
-  cursor: pointer;
 }
 
 .back-consult-btn:hover {
-  background-color: var(--color-surface-hover, #f1f4f9);
   border-color: var(--color-primary);
   color: var(--color-primary);
 }
@@ -239,13 +227,9 @@ defineExpose({
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 10px;
-  background-color: var(--ink-50, #f2f6fa);
-  border: 1px solid var(--ink-200, #c5d5e6);
-  border-radius: 12px;
-  font-size: var(--text-xs, 12px);
+  font-size: var(--text-sm, 13px);
   font-weight: 600;
-  color: var(--ink-700, #1e3a5f);
+  color: var(--color-text);
 }
 
 .tools-tag-icon {
@@ -255,45 +239,44 @@ defineExpose({
 .tools-tabs-nav {
   display: flex;
   align-items: center;
-  gap: 6px;
-  background: var(--color-surface-sunken, #f8fafc);
+  gap: 4px;
+  background-color: var(--color-surface-sunken, #f1f4f8);
   padding: 3px;
-  border: 1px solid var(--color-border, #e2e6ed);
   border-radius: 8px;
+  border: 1px solid var(--color-border, #e2e6ed);
 }
 
 .tool-tab-btn {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 14px;
-  font-size: var(--text-sm, 13px);
+  padding: 5px 14px;
+  font-size: var(--text-xs, 12px);
   font-weight: 500;
   color: var(--color-text-secondary);
   background: transparent;
-  border: 1px solid transparent;
+  border: none;
   border-radius: 6px;
   cursor: pointer;
   transition: all var(--duration-fast, 150ms) ease;
 }
 
-.tool-tab-btn:hover {
+.tool-tab-btn:hover:not(.is-active) {
   color: var(--color-text);
-  background: rgba(255, 255, 255, 0.6);
+  background-color: rgba(255, 255, 255, 0.6);
 }
 
 .tool-tab-btn.is-active {
-  background: var(--color-surface, #ffffff);
-  color: var(--color-primary);
+  background-color: var(--color-surface, #ffffff);
+  color: var(--color-primary, #1e3a5f);
   font-weight: 600;
-  border-color: var(--color-border, #e2e6ed);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
 }
 
 .tools-content-area {
   flex: 1;
-  overflow-y: auto;
   min-height: 0;
+  overflow-y: auto;
   padding: 20px;
   box-sizing: border-box;
 }
@@ -305,8 +288,20 @@ defineExpose({
 }
 
 @media (max-width: 640px) {
+  .tools-navbar {
+    padding: 0 12px;
+    height: 48px;
+    min-height: 48px;
+  }
+  .tools-brand-tag {
+    display: none;
+  }
   .tools-content-area {
-    padding: 12px 10px;
+    padding: 12px;
+  }
+  .tool-tab-btn {
+    padding: 4px 8px;
+    font-size: 11px;
   }
 }
 </style>

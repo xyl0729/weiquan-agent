@@ -442,7 +442,7 @@ test('DocumentDraftTool.vue SSR render: guest prompts login required, account re
   assert.match(accountHtml, /催款通知/);
   assert.match(accountHtml, /情况说明/);
   assert.match(accountHtml, /事实经过（必填/);
-  assert.match(accountHtml, /生成文书草稿预览/);
+  assert.match(accountHtml, /免费模板起草/);
   assert.match(accountHtml, /文书数据不保存在服务器或浏览器缓存/);
 });
 

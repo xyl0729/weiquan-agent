@@ -12,7 +12,7 @@ import {
   type DocumentPreviewResponse,
   type DocumentGenerateResponse,
 } from '@/api/tools';
-import type { CustomProviderRequest, ProviderItem } from '@/api/types';
+import type { CustomProviderRequest, ProviderItem, Quota } from '@/api/types';
 import Modal from '@/live/Modal.vue';
 import {
   FileEdit,
@@ -53,6 +53,7 @@ const props = withDefaults(
 const emit = defineEmits<{
   'dirty-change': [isDirty: boolean];
   'login-request': [];
+  'quota-update': [quota: Quota];
 }>();
 
 const selectedKind = ref<DocumentKind>('refund_request');
@@ -387,6 +388,11 @@ async function generateAiDraft() {
       editedTitle.value = res.title;
       editedBody.value = res.body;
       notice.value = res.notice || 'AI智能起草已完成，请核对。';
+
+      // 成功当前请求才更新，平台错误保持之前值，BYOK不误扣平台
+      if (!isCustom && res.quota) {
+        emit('quota-update', res.quota);
+      }
     }
   } catch (err: any) {
     if (err?.name === 'AbortError' || controller.signal.aborted) {
@@ -461,18 +467,39 @@ function reset() {
   pendingDiscardAction.value = null;
 }
 
+// Watch identity, userId, or generation: clears sensitive user data
 watch(
   [
     () => props.generation,
     () => props.identity,
     () => props.userId,
-    () => props.selectedProviderId,
-    () => props.isCustomModel,
   ],
   () => {
     reset();
   }
 );
+
+// Compute stable model configuration tuple to track genuine model/profile changes without watching object identity
+const effectiveModelKey = computed(() => {
+  if (!props.isCustomModel) {
+    return `platform:${props.selectedProviderId || 'default'}`;
+  }
+  const snap = props.customModelSnapshot;
+  if (!snap) return 'custom:empty';
+  return `custom:${snap.base_url || ''}|${snap.model || ''}|${snap.api_key || ''}|${Boolean(snap.reasoning_enabled)}`;
+});
+
+watch(effectiveModelKey, (newVal, oldVal) => {
+  if (newVal === oldVal) return;
+  // Cancel pending request and invalidate generation, but PRESERVE form and edits!
+  if (activeAbortController) {
+    activeAbortController.abort();
+    activeAbortController = null;
+  }
+  draftGen++;
+  loading.value = false;
+  loadingAction.value = null;
+});
 
 onBeforeUnmount(() => {
   reset();
@@ -492,7 +519,7 @@ defineExpose({
         <h2 class="tool-main-title">文书起草</h2>
       </div>
       <p class="tool-main-desc">
-        填写事实要点，可选用本地免费模板或当前配置的AI模型辅助起草个人维权文书草稿。
+        填写事实要点，可选选用本地免费模板或当前配置的AI模型辅助起草个人维权文书草稿。
       </p>
     </header>
 
@@ -761,7 +788,7 @@ defineExpose({
             >
               <Loader2 v-if="loading && loadingAction === 'template'" :size="14" class="btn-spinner" aria-hidden="true" />
               <FileText v-else :size="14" aria-hidden="true" />
-              <span>{{ loading && loadingAction === 'template' ? '正在整理…' : '生成文书草稿预览（免费模板起草）' }}</span>
+              <span>{{ loading && loadingAction === 'template' ? '正在整理…' : '免费模板起草' }}</span>
             </button>
 
             <!-- Explicit AI Generation Button -->
@@ -836,7 +863,7 @@ defineExpose({
         <div class="preview-editor-box">
           <div class="editor-header-bar">
             <div class="editor-title-wrap">
-              <label for="doc-edit-title" class="field-label">文书标题（可在在线修改）</label>
+              <label for="doc-edit-title" class="field-label">文书标题（可直接修改）</label>
               <input
                 id="doc-edit-title"
                 v-model="editedTitle"
@@ -868,7 +895,7 @@ defineExpose({
 
               <button
                 type="button"
-                class="live-button live-button-sm live-primary download-btn"
+                class="live-button live-button-sm download-btn"
                 @click="onDownload"
               >
                 <Download :size="13" aria-hidden="true" />
@@ -893,42 +920,44 @@ defineExpose({
         </div>
       </div>
 
-      <!-- Feedback Alerts -->
-      <div v-if="error" class="feedback-banner error-banner" role="alert">
-        <AlertCircle :size="15" aria-hidden="true" />
-        <span>{{ error }}</span>
-      </div>
-
-      <div v-if="notice" class="feedback-banner notice-banner" role="status">
+      <!-- Action Notices & Errors -->
+      <div v-if="notice" class="live-notice feedback-banner" role="status">
         <CheckCircle2 :size="15" aria-hidden="true" />
         <span>{{ notice }}</span>
       </div>
+
+      <div v-if="error" class="live-error feedback-banner" role="alert">
+        <AlertCircle :size="15" aria-hidden="true" />
+        <span>{{ error }}</span>
+      </div>
     </template>
 
-    <!-- Discard Changes Confirmation Modal -->
+    <!-- Discard Edits Confirmation Modal -->
     <Modal
       v-if="unsavedModalOpen"
-      title="未保存的文书修改"
-      :busy="loading"
+      title="存在未保存的文书修改"
+      role="dialog"
+      aria-label="放弃修改确认"
       @close="cancelDiscard"
     >
-      <p>当前草稿有未保存的修改，放弃修改将丢失正文编辑内容，已填写的表单事实仍会保留。确定要放弃修改吗？</p>
-      <div class="live-dialog-actions">
-        <button
-          type="button"
-          class="live-button"
-          data-initial-focus
-          @click="cancelDiscard"
-        >
-          继续编辑
-        </button>
-        <button
-          type="button"
-          class="live-button live-primary"
-          @click="confirmDiscard"
-        >
-          放弃修改
-        </button>
+      <div class="discard-modal-body">
+        <p>您对当前文书草稿进行了在线修改，返回或切换将丢失这些修改。确定放弃未保存的修改吗？</p>
+        <div class="modal-actions-row">
+          <button
+            type="button"
+            class="live-button"
+            @click="cancelDiscard"
+          >
+            继续编辑
+          </button>
+          <button
+            type="button"
+            class="live-button live-button-danger"
+            @click="confirmDiscard"
+          >
+            放弃修改并继续
+          </button>
+        </div>
       </div>
     </Modal>
   </div>
@@ -938,21 +967,21 @@ defineExpose({
 .document-draft-tool {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
   width: 100%;
   max-width: 100%;
   box-sizing: border-box;
 }
 
 .tool-intro-header {
-  margin-bottom: 2px;
+  margin-bottom: 4px;
 }
 
 .tool-title-row {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-bottom: 4px;
+  margin-bottom: 6px;
 }
 
 .tool-title-icon {
@@ -978,14 +1007,14 @@ defineExpose({
 .draft-short-hint {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 6px 10px;
-  padding: 6px 12px;
+  gap: 8px;
+  padding: 8px 12px;
   background-color: var(--color-surface-sunken, #f8fafc);
   border: 1px solid var(--color-border, #e2e6ed);
   border-radius: 6px;
   font-size: var(--text-xs, 12px);
   color: var(--color-text-secondary);
+  flex-wrap: wrap;
 }
 
 .hint-icon {
@@ -994,7 +1023,8 @@ defineExpose({
 }
 
 .hint-text {
-  font-weight: 500;
+  flex: 1;
+  min-width: 220px;
 }
 
 .draft-disclaimer-details {
@@ -1012,12 +1042,11 @@ defineExpose({
 }
 
 .disclaimer-body {
-  margin-top: 4px;
-  padding: 4px 8px;
+  margin-top: 6px;
+  padding: 6px 8px;
   background: var(--color-surface, #ffffff);
   border: 1px solid var(--color-border, #e2e6ed);
   border-radius: 4px;
-  color: var(--color-text-tertiary);
 }
 
 .disclaimer-body p {
@@ -1025,48 +1054,53 @@ defineExpose({
 }
 
 .auth-required-card {
-  text-align: center;
-  padding: 40px 20px;
-  background: var(--color-surface, #ffffff);
-  border: 1px dashed var(--color-border, #e2e6ed);
-  border-radius: 8px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 12px;
+  justify-content: center;
+  padding: 48px 24px;
+  background-color: var(--color-surface, #ffffff);
+  border: 1px solid var(--color-border, #e2e6ed);
+  border-radius: 8px;
+  text-align: center;
 }
 
 .auth-card-icon {
-  color: var(--color-primary);
+  color: var(--color-text-tertiary);
+  margin-bottom: 14px;
 }
 
 .auth-card-title {
-  margin: 0;
+  margin: 0 0 8px 0;
   font-size: var(--text-base, 14px);
   font-weight: 600;
   color: var(--color-text);
 }
 
 .auth-card-desc {
-  margin: 0;
+  margin: 0 0 16px 0;
   font-size: var(--text-xs, 12px);
   color: var(--color-text-secondary);
-  max-width: 320px;
+  max-width: 360px;
+  line-height: 1.5;
 }
 
+/* Template Selector Bar */
 .template-selector-bar {
   display: flex;
+  align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+  padding-bottom: 4px;
 }
 
 .template-pill-btn {
   display: inline-flex;
   align-items: center;
   padding: 6px 14px;
-  background: var(--color-surface, #ffffff);
+  background-color: var(--color-surface, #ffffff);
   border: 1px solid var(--color-border, #e2e6ed);
-  border-radius: 6px;
+  border-radius: 20px;
   font-size: var(--text-xs, 12px);
   font-weight: 500;
   color: var(--color-text-secondary);
@@ -1074,16 +1108,15 @@ defineExpose({
   transition: all var(--duration-fast, 150ms) ease;
 }
 
-.template-pill-btn:hover {
-  background-color: var(--color-surface-hover, #f1f4f9);
-  color: var(--color-text);
+.template-pill-btn:hover:not(:disabled) {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
 }
 
 .template-pill-btn.is-selected {
-  background-color: var(--ink-50, #f2f6fa);
-  border-color: var(--ink-300, #93b3d5);
-  color: var(--ink-700, #1e3a5f);
-  font-weight: 600;
+  background-color: var(--color-primary, #1e3a5f);
+  border-color: var(--color-primary, #1e3a5f);
+  color: #ffffff;
 }
 
 .template-pill-btn:disabled {
@@ -1095,7 +1128,7 @@ defineExpose({
   display: flex;
   flex-direction: column;
   gap: 12px;
-  padding: 14px 16px;
+  padding: 16px;
   background-color: var(--color-surface, #ffffff);
   border: 1px solid var(--color-border, #e2e6ed);
   border-radius: 8px;
@@ -1107,11 +1140,22 @@ defineExpose({
   gap: 5px;
 }
 
+.form-row-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+@media (max-width: 640px) {
+  .form-row-2 {
+    grid-template-columns: 1fr;
+  }
+}
+
 .field-header-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
 }
 
 .field-label {
@@ -1126,73 +1170,13 @@ defineExpose({
 }
 
 .char-count {
-  font-size: var(--text-xs, 11px);
+  font-size: 11px;
   color: var(--color-text-tertiary);
-  white-space: nowrap;
-  flex-shrink: 0;
-  text-align: right;
 }
 
 .char-count.is-limit {
   color: var(--color-status-escalate, #dc2626);
   font-weight: 600;
-}
-
-.base-textarea {
-  width: 100%;
-  padding: 8px 12px;
-  border: 1px solid var(--color-border, #e2e6ed);
-  border-radius: 6px;
-  background: var(--color-surface, #ffffff);
-  color: var(--color-text);
-  font-size: var(--text-sm, 13px);
-  line-height: var(--leading-relaxed, 1.6);
-  font-family: inherit;
-  resize: vertical;
-  box-sizing: border-box;
-}
-
-.base-textarea:focus {
-  border-color: var(--color-primary);
-  outline: none;
-  box-shadow: 0 0 0 2px var(--color-primary-soft, rgba(30, 58, 95, 0.15));
-}
-
-.extra-elements-details {
-  border: 1px solid var(--color-border, #e2e6ed);
-  border-radius: 6px;
-  padding: 8px 12px;
-  background: var(--color-surface-sunken, #f8fafc);
-}
-
-.extra-elements-summary {
-  cursor: pointer;
-  font-size: var(--text-xs, 12px);
-  font-weight: 600;
-  color: var(--color-text-secondary);
-}
-
-.extra-elements-summary:hover {
-  color: var(--color-primary);
-}
-
-.extra-elements-body {
-  margin-top: 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.form-row-2 {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
-}
-
-@media (max-width: 640px) {
-  .form-row-2 {
-    grid-template-columns: 1fr;
-  }
 }
 
 .base-input {
@@ -1211,6 +1195,54 @@ defineExpose({
   border-color: var(--color-primary);
   outline: none;
   box-shadow: 0 0 0 2px var(--color-primary-soft, rgba(30, 58, 95, 0.15));
+}
+
+.base-textarea {
+  width: 100%;
+  padding: 8px 12px;
+  border: 1px solid var(--color-border, #e2e6ed);
+  border-radius: 6px;
+  background: var(--color-surface, #ffffff);
+  color: var(--color-text);
+  font-size: var(--text-sm, 13px);
+  line-height: 1.5;
+  box-sizing: border-box;
+  font-family: inherit;
+  resize: vertical;
+}
+
+.base-textarea:focus {
+  border-color: var(--color-primary);
+  outline: none;
+  box-shadow: 0 0 0 2px var(--color-primary-soft, rgba(30, 58, 95, 0.15));
+}
+
+.extra-elements-details {
+  border: 1px solid var(--color-border, #e2e6ed);
+  border-radius: 6px;
+  padding: 8px 12px;
+  background-color: var(--color-surface-sunken, #f8fafc);
+}
+
+.extra-elements-summary {
+  cursor: pointer;
+  font-size: var(--text-xs, 12px);
+  font-weight: 500;
+  color: var(--color-primary);
+  user-select: none;
+}
+
+.extra-elements-summary:hover {
+  text-decoration: underline;
+}
+
+.extra-elements-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--color-border, #e2e6ed);
 }
 
 /* Tone Selector Section */
@@ -1343,18 +1375,7 @@ defineExpose({
   font-size: var(--text-sm, 13px);
 }
 
-.error-banner {
-  background-color: var(--color-status-escalate-soft, #fef2f2);
-  border: 1px solid var(--color-status-escalate-border, #fca5a5);
-  color: var(--color-status-escalate, #dc2626);
-}
-
-.notice-banner {
-  background-color: var(--ink-50, #f2f6fa);
-  border: 1px solid var(--ink-200, #c5d5e6);
-  color: var(--ink-700, #1e3a5f);
-}
-
+/* Preview View Styling */
 .draft-preview-view {
   display: flex;
   flex-direction: column;
@@ -1410,45 +1431,41 @@ defineExpose({
   border: 1px solid #fef3c7;
   border-left: 3px solid #f59e0b;
   border-radius: 6px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+  font-size: var(--text-xs, 12px);
+  color: #92400e;
 }
 
 .missing-banner-header {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: var(--text-xs, 12px);
-  color: #92400e;
   font-weight: 500;
+  margin-bottom: 6px;
 }
 
 .missing-tags-list {
   display: flex;
-  flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
+  flex-wrap: wrap;
 }
 
 .missing-field-tag {
-  display: inline-block;
-  padding: 2px 8px;
-  background: #fef3c7;
-  border: 1px solid #fde68a;
+  background-color: #ffffff;
+  border: 1px solid #fcd34d;
+  padding: 1px 6px;
   border-radius: 4px;
   font-size: 11px;
-  color: #92400e;
-  font-weight: 600;
 }
 
 .preview-editor-box {
-  padding: 16px;
-  background: var(--color-surface, #ffffff);
+  background-color: var(--color-surface, #ffffff);
   border: 1px solid var(--color-border, #e2e6ed);
   border-radius: 8px;
+  padding: 16px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
 }
 
 .editor-header-bar {
@@ -1461,7 +1478,7 @@ defineExpose({
 
 .editor-title-wrap {
   flex: 1;
-  min-width: 200px;
+  min-width: 240px;
   display: flex;
   flex-direction: column;
   gap: 5px;
@@ -1469,6 +1486,7 @@ defineExpose({
 
 .title-editor-input {
   font-weight: 600;
+  font-size: var(--text-base, 14px);
 }
 
 .editor-actions-wrap {
@@ -1478,21 +1496,48 @@ defineExpose({
   flex-wrap: wrap;
 }
 
+.copy-btn.is-success {
+  color: #065f46;
+  border-color: #6ee7b7;
+  background-color: #ecfdf5;
+}
+
 .editor-body-wrap {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 5px;
 }
 
 .body-editor-textarea {
-  font-family: var(--font-mono, monospace);
-  line-height: 1.7;
+  font-family: inherit;
+  line-height: var(--leading-relaxed, 1.65);
 }
 
 .editor-footer-hint {
-  font-size: var(--text-xs, 11px);
+  font-size: 11px;
   color: var(--color-text-tertiary);
   line-height: 1.5;
+}
+
+.discard-modal-body {
+  padding: 16px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.discard-modal-body p {
+  margin: 0;
+  font-size: var(--text-sm, 13px);
+  color: var(--color-text);
+  line-height: 1.5;
+}
+
+.modal-actions-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
 }
 
 @media (max-width: 480px) {

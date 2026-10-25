@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
   searchLaws,
   formatLawItemAsText,
@@ -8,6 +8,7 @@ import {
   type LawCorpusLaw,
   type LawSearchResponse,
 } from '@/api/tools';
+import { createCompositionTracker } from '@/live/composerKeyboard';
 import {
   Search,
   RotateCcw,
@@ -27,15 +28,21 @@ const props = defineProps<{
   generation: number;
 }>();
 
-const query = ref('');
-const selectedLaw = ref('');
-const loading = ref(false);
-const error = ref('');
+// Draft form state (unsubmitted user input)
+const queryInput = ref('');
+const selectedLawDraft = ref('');
+const limitSelect = ref(10);
+const jumpInput = ref('');
+
+// Committed applied state (drives results, pagination, and paging requests)
+const appliedQuery = ref('');
+const appliedLaw = ref('');
+const committedOffset = ref(0);
+const committedLimit = ref(10);
 const responseData = ref<LawSearchResponse | null>(null);
 
-const offset = ref(0);
-const limit = ref(10);
-const jumpInput = ref('');
+const loading = ref(false);
+const error = ref('');
 const copiedRef = ref('');
 
 const resultsContainerRef = ref<HTMLElement | null>(null);
@@ -43,8 +50,8 @@ const resultsContainerRef = ref<HTMLElement | null>(null);
 const items = computed<LawItem[]>(() => responseData.value?.items ?? []);
 const total = computed(() => responseData.value?.total ?? 0);
 const lawsList = computed<LawCorpusLaw[]>(() => responseData.value?.laws ?? []);
-const totalPages = computed(() => Math.max(1, Math.ceil(total.value / limit.value)));
-const currentPage = computed(() => Math.floor(offset.value / limit.value) + 1);
+const totalPages = computed(() => Math.max(1, Math.ceil(total.value / committedLimit.value)));
+const currentPage = computed(() => Math.floor(committedOffset.value / committedLimit.value) + 1);
 
 const visiblePageNumbers = computed<Array<number | string>>(() => {
   const pages: Array<number | string> = [];
@@ -93,10 +100,17 @@ const routineWarning = computed(() => {
 
 let activeAbortController: AbortController | null = null;
 let searchGen = 0;
+let copyTimer: ReturnType<typeof setTimeout> | null = null;
+const jumpTracker = createCompositionTracker();
 
-async function doSearch(resetPage = true, targetOffset = 0) {
-  const requestOffset = resetPage ? 0 : targetOffset;
-
+async function executeSearch(options: {
+  q?: string;
+  law?: string | null;
+  offset: number;
+  limit: number;
+  mode: 'commit_search' | 'commit_category' | 'commit_limit' | 'paging' | 'initial';
+  targetElement?: HTMLSelectElement | null;
+}) {
   if (activeAbortController) {
     activeAbortController.abort();
     activeAbortController = null;
@@ -113,19 +127,24 @@ async function doSearch(resetPage = true, targetOffset = 0) {
   try {
     const res = await searchLaws(
       {
-        q: query.value.trim(),
-        law: selectedLaw.value || null,
-        offset: requestOffset,
-        limit: limit.value,
+        q: options.q,
+        law: options.law,
+        offset: options.offset,
+        limit: options.limit,
       },
       controller.signal
     );
 
     if (thisSearchGen === searchGen && currentComponentGen === props.generation) {
       responseData.value = res;
-      offset.value = requestOffset;
+      appliedQuery.value = res.query ?? '';
+      appliedLaw.value = res.selected_law ?? '';
+      committedOffset.value = res.offset;
+      committedLimit.value = res.limit;
+      limitSelect.value = res.limit;
+      selectedLawDraft.value = res.selected_law ?? '';
 
-      if (!resetPage && resultsContainerRef.value) {
+      if (options.mode === 'paging' && resultsContainerRef.value) {
         resultsContainerRef.value.scrollIntoView({ behavior: 'smooth', block: 'start' });
       }
     }
@@ -135,6 +154,18 @@ async function doSearch(resetPage = true, targetOffset = 0) {
     }
     if (thisSearchGen === searchGen && currentComponentGen === props.generation) {
       error.value = err?.userMessage || err?.message || '法规查询失败，请稍后重试。';
+      // Failure recovery: keep committed result and restore inputs
+      if (options.mode === 'commit_limit') {
+        limitSelect.value = committedLimit.value;
+        if (options.targetElement) {
+          options.targetElement.value = String(committedLimit.value);
+        }
+      } else if (options.mode === 'commit_category') {
+        selectedLawDraft.value = appliedLaw.value;
+        if (options.targetElement) {
+          options.targetElement.value = appliedLaw.value;
+        }
+      }
     }
   } finally {
     if (thisSearchGen === searchGen) {
@@ -145,29 +176,66 @@ async function doSearch(resetPage = true, targetOffset = 0) {
 }
 
 function onSearchSubmit() {
-  void doSearch(true, 0);
+  void executeSearch({
+    q: queryInput.value.trim(),
+    law: selectedLawDraft.value || null,
+    offset: 0,
+    limit: committedLimit.value,
+    mode: 'commit_search',
+  });
 }
 
-function onCategoryChange() {
-  void doSearch(true, 0);
+function onCategoryChange(event: Event) {
+  const target = event.target as HTMLSelectElement | null;
+  const newLaw = target?.value ?? selectedLawDraft.value;
+  selectedLawDraft.value = newLaw;
+  void executeSearch({
+    q: queryInput.value.trim(),
+    law: newLaw || null,
+    offset: 0,
+    limit: committedLimit.value,
+    mode: 'commit_category',
+    targetElement: target,
+  });
 }
 
-function onLimitChange() {
-  void doSearch(true, 0);
+function onLimitChange(event: Event) {
+  const target = event.target as HTMLSelectElement | null;
+  const newLimit = target ? Number(target.value) : limitSelect.value;
+  void executeSearch({
+    q: appliedQuery.value,
+    law: appliedLaw.value || null,
+    offset: 0,
+    limit: newLimit,
+    mode: 'commit_limit',
+    targetElement: target,
+  });
 }
 
 function onReset() {
-  query.value = '';
-  selectedLaw.value = '';
-  void doSearch(true, 0);
+  queryInput.value = '';
+  selectedLawDraft.value = '';
+  void executeSearch({
+    q: '',
+    law: null,
+    offset: 0,
+    limit: committedLimit.value,
+    mode: 'commit_search',
+  });
 }
 
 function goToPage(page: number) {
   if (loading.value || total.value === 0) return;
   const safePage = Math.max(1, Math.min(totalPages.value, page));
   if (safePage === currentPage.value) return;
-  const targetOffset = (safePage - 1) * limit.value;
-  void doSearch(false, targetOffset);
+  const targetOffset = (safePage - 1) * committedLimit.value;
+  void executeSearch({
+    q: appliedQuery.value,
+    law: appliedLaw.value || null,
+    offset: targetOffset,
+    limit: committedLimit.value,
+    mode: 'paging',
+  });
 }
 
 function firstPage() {
@@ -195,7 +263,13 @@ function lastPage() {
 }
 
 function handleJumpEnter(event: KeyboardEvent) {
-  if (event.isComposing) {
+  if (
+    event.isComposing ||
+    event.keyCode === 229 ||
+    event.which === 229 ||
+    jumpTracker.isComposing ||
+    jumpTracker.isRecentlyEnded()
+  ) {
     return;
   }
   handleJump();
@@ -204,10 +278,10 @@ function handleJumpEnter(event: KeyboardEvent) {
 function handleJump() {
   if (loading.value || total.value === 0) return;
   const raw = jumpInput.value.trim();
-  if (!raw) return;
-  const parsed = parseInt(raw, 10);
   jumpInput.value = '';
-  if (isNaN(parsed)) return;
+  if (!/^\d+$/.test(raw)) return;
+  const parsed = Number(raw);
+  if (!Number.isSafeInteger(parsed) || parsed < 1) return;
   goToPage(parsed);
 }
 
@@ -215,12 +289,18 @@ async function copyLaw(item: LawItem) {
   const text = formatLawItemAsText(item);
   const ok = await copyTextToClipboard(text);
   if (ok) {
+    error.value = '';
     copiedRef.value = item.ref;
-    setTimeout(() => {
+    if (copyTimer) {
+      clearTimeout(copyTimer);
+    }
+    copyTimer = setTimeout(() => {
       if (copiedRef.value === item.ref) {
         copiedRef.value = '';
       }
     }, 2000);
+  } else {
+    error.value = '复制法条失败，请手动选中文本复制。';
   }
 }
 
@@ -229,8 +309,42 @@ function isSafeHttps(url: string): boolean {
   return url.toLowerCase().startsWith('https://');
 }
 
+watch(
+  () => props.generation,
+  () => {
+    queryInput.value = '';
+    selectedLawDraft.value = '';
+    appliedQuery.value = '';
+    appliedLaw.value = '';
+    committedOffset.value = 0;
+    committedLimit.value = 10;
+    limitSelect.value = 10;
+    void executeSearch({
+      offset: 0,
+      limit: 10,
+      mode: 'initial',
+    });
+  }
+);
+
 onMounted(() => {
-  void doSearch(true, 0);
+  void executeSearch({
+    offset: 0,
+    limit: committedLimit.value,
+    mode: 'initial',
+  });
+});
+
+onBeforeUnmount(() => {
+  if (activeAbortController) {
+    activeAbortController.abort();
+    activeAbortController = null;
+  }
+  if (copyTimer) {
+    clearTimeout(copyTimer);
+    copyTimer = null;
+  }
+  jumpTracker.destroy();
 });
 </script>
 
@@ -278,7 +392,7 @@ onMounted(() => {
             <Search :size="16" class="field-icon" aria-hidden="true" />
             <input
               id="law-search-input"
-              v-model="query"
+              v-model="queryInput"
               type="text"
               maxlength="120"
               class="base-input query-input"
@@ -292,7 +406,7 @@ onMounted(() => {
           <label for="law-category-select" class="field-label">法规分类</label>
           <select
             id="law-category-select"
-            v-model="selectedLaw"
+            :value="selectedLawDraft"
             class="base-select category-select"
             :disabled="loading"
             @change="onCategoryChange"
@@ -319,7 +433,7 @@ onMounted(() => {
           <span>{{ loading ? '查询中…' : '查询法规' }}</span>
         </button>
         <button
-          v-if="query.trim() || selectedLaw"
+          v-if="queryInput.trim() || selectedLawDraft"
           type="button"
           class="live-button reset-btn"
           :disabled="loading"
@@ -354,7 +468,7 @@ onMounted(() => {
           <label for="top-limit-select" class="sr-only">每页条数</label>
           <select
             id="top-limit-select"
-            v-model.number="limit"
+            :value="limitSelect"
             class="base-select limit-select"
             :disabled="loading"
             @change="onLimitChange"
@@ -466,6 +580,7 @@ onMounted(() => {
           class="live-button live-button-sm pager-btn"
           :disabled="currentPage === 1 || loading"
           title="跳转到第一页"
+          aria-label="跳转到第一页"
           @click="firstPage"
         >
           <ChevronsLeft :size="14" aria-hidden="true" />
@@ -478,6 +593,7 @@ onMounted(() => {
           class="live-button live-button-sm pager-btn"
           :disabled="currentPage === 1 || loading"
           title="上一页"
+          aria-label="上一页"
           @click="prevPage"
         >
           <ChevronLeft :size="14" aria-hidden="true" />
@@ -508,6 +624,7 @@ onMounted(() => {
           class="live-button live-button-sm pager-btn"
           :disabled="currentPage === totalPages || loading"
           title="下一页"
+          aria-label="下一页"
           @click="nextPage"
         >
           <span>下一页</span>
@@ -520,6 +637,7 @@ onMounted(() => {
           class="live-button live-button-sm pager-btn"
           :disabled="currentPage === totalPages || loading"
           title="跳转到末页"
+          aria-label="跳转到末页"
           @click="lastPage"
         >
           <span class="btn-text-desktop">末页</span>
@@ -544,6 +662,8 @@ onMounted(() => {
             class="base-input jump-input"
             placeholder="页码"
             :disabled="loading"
+            @compositionstart="jumpTracker.onCompositionStart"
+            @compositionend="jumpTracker.onCompositionEnd"
             @keydown.enter="handleJumpEnter"
           />
           <span class="jump-label">页</span>
@@ -911,7 +1031,6 @@ onMounted(() => {
   font-size: var(--text-xs, 12px);
   color: var(--color-text-tertiary);
   flex-shrink: 0;
-  flex-wrap: wrap;
 }
 
 .law-source-link {

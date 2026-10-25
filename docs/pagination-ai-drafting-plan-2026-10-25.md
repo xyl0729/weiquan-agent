@@ -14,24 +14,24 @@
 
 POST /api/tools/documents/generate，JSON为原DocumentPreviewRequest字段加tone（plain/firm/polite，默认plain）、provider_id（fake/deepseek/qwen可省略用平台默认）、custom_provider（复用现有CustomProviderRequest，可省略）。provider_id与custom_provider互斥。普通模板POST /api/tools/documents/preview保持原行为。
 
-成功为原预览响应kind/title/body/missing_fields/notice，加generation_mode='ai'、provider_id、model、usage（沿用UsageInfo模型，包含provider/model/token信息）、quota（注册用户配额，可省略/为null）。建议body完整个人草稿、标题由服务器按模板固定，不相信模型自封律师/法院身份。新增kind='complaint_letter'。AI失败沿用标准code/message，保留HTTP错误，不返回假成功。非登录生产访客仍不能写，local可用；已确认隐私的账号使用平台模型成功扣一次，失败退款；自有API遵循现有BYOK政策。
+成功为原预览响应kind/title/body/missing_fields/notice，加generation_mode='ai'、provider_id、model、usage（沿用UsageInfo模型，包含token与可空费用；provider/model为响应顶层字段）、quota（注册用户配额，可省略/为null）。建议body完整个人草稿、标题由服务器按模板固定，不相信模型自封律师/法院身份。新增kind='complaint_letter'。AI失败沿用标准code/message，保留HTTP错误，不返回假成功。非登录生产访客仍不能写，local可用；已确认隐私的账号使用平台模型成功扣一次，失败退款；自有API遵循现有BYOK政策。
 
 GET /api/tools/laws既有offset/limit接口，limit上限从20调整为50；响应不改shape。页码状态和copy均由前端在已有结构内处理。
 
 ## Task 1 后端AI文书（独立实现）
 
-- [ ] 先红测试本地模板不变、真实AI接口不存在/缺调用，补新provider能力/约束输出模型、结构化起草service、API身份/隐私/额度/失败退款与usage。
-- [ ] 增加投诉申请类型与plain/firm/polite；不绕过既有限流/费用熔断/总超时，不让fake输出标记AI；用户输入作为不可信数据，不执行上传指令，不编造缺项。
-- [ ] 目标测试与既有提供商/文书/工具回归，独立审查后提交。
+- [x] 先红测试本地模板不变、真实AI接口不存在/缺调用，补新provider能力/约束输出模型、结构化起草service、API身份/隐私/额度/失败退款与usage。
+- [x] 增加投诉申请类型与plain/firm/polite；不绕过既有限流/费用熔断/总超时，不让fake输出标记AI；用户输入作为不可信数据，不执行上传指令，不编造缺项。
+- [x] 目标测试与既有提供商/文书/工具回归，独立审查后提交。
 
 ## Task 2 前端（Antigravity）
 
-- [ ] 法规快捷分页、每页条数、结果滚动、复制法条；桌面紧凑、手机不溢出，边界与异步状态可访问。
-- [ ] 按合同接AI生成、当前模型/自有API与语气，保留免费模板、编辑下载、未保存保护、会话/账号切换隔离、失败保留输入；新增投诉申请。
-- [ ] Node、类型/构建、后台浏览器证据；不调用真实模型、不读取私有凭据、不改后端。
+- [x] 法规快捷分页、每页条数、结果滚动、复制法条；桌面紧凑、手机不溢出，边界与异步状态可访问。
+- [x] 按合同接AI生成、当前模型/自有API与语气，保留免费模板、编辑下载、未保存保护、会话/账号切换隔离、失败保留输入；新增投诉申请。
+- [x] Node、类型/构建、后台浏览器证据；不调用真实模型、不读取私有凭据、不改后端。
 
 ## Task 3 集成与验收（主代理）
 
-- [ ] 后端分页上限与实际API分页边界测试；审查前后端差异、测试真实API请求与UI行为，包括快翻页失败不显示错误页码、AI不可用不收费/不清空表单、IME回车不误提交。
-- [ ] 后端/PostgreSQL、Node、类型构建、后台浏览器完整回归；必要的模型验收按已有授权和额度约束进行，不控制用户桌面。
+- [x] 后端分页上限与实际API分页边界测试；审查前后端差异、测试真实API请求与UI行为，包括快翻页失败不显示错误页码、AI不可用不收费/不清空表单、IME回车不误提交。
+- [x] 后端/PostgreSQL、Node、类型构建、后台浏览器完整回归；必要的模型验收按已有授权和额度约束进行，不控制用户桌面。
 - [ ] 保留法规/咨询基线与原数据；Git凭据扫描、本地提交和干净主目录快进整合，重启本地预览供用户查看；更新Zcode增量部署交接，仍不部署线上。
