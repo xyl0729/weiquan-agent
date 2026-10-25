@@ -1,0 +1,216 @@
+import hashlib
+import importlib
+import json
+import sqlite3
+import zipfile
+from datetime import date
+from xml.etree import ElementTree as ET
+
+import pytest
+
+AS_OF = date(2026, 10, 25)
+
+
+def api():
+    return importlib.import_module('app.retrieval.machine_release')
+
+
+def dump(path, data):
+    path.write_text(json.dumps(data, ensure_ascii=False), encoding='utf-8')
+
+
+def seal(batch):
+    (batch / 'checksums.sha256').write_text(''.join(hashlib.sha256(p.read_bytes()).hexdigest() + '  ' + p.relative_to(batch).as_posix() + '\n' for p in sorted(batch.rglob('*')) if p.is_file() and p.name != 'checksums.sha256'), encoding='utf-8')
+
+
+@pytest.fixture
+def fixture(tmp_path):
+    batch = tmp_path / 'batch'; batch.mkdir(); (batch / 'sources').mkdir()
+    root = ET.Element('{http://schemas.openxmlformats.org/wordprocessingml/2006/main}document')
+    body = ET.SubElement(root, '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}body')
+    for text in ['测试法', '第一编 总则', '第一条 正文。', '第二分编 分则', '第二条 本法自2021年1月1日起施行。']:
+        p = ET.SubElement(body, '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}p')
+        ET.SubElement(p, '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}t').text = text
+    source = batch / 'sources/law.docx'
+    with zipfile.ZipFile(source, 'w') as archive:
+        archive.writestr('word/document.xml', ET.tostring(root))
+    sha = hashlib.sha256(source.read_bytes()).hexdigest()
+    doc = dict(document_id='doc', version_id='flkv-abc', law_name='测试法', law_short='测试法', jurisdiction='全国', publication_date='2020-01-01', effective_date='2021-01-01', expiry_date=None, validity_status='effective', source_url='https://flk.npc.gov.cn/detail?id=abc', source_file='law.docx', source_sha256=sha, review_status='pending_human_review', quality_flags=[])
+    articles = [dict(doc, article_id=f'abc:{i}', article_no=no, article_num=i, content=text) for i, no, text in [(1, '第一条', '第一条 正文。\n第二分编 分则'), (2, '第二条', '第二条 本法自2021年1月1日起施行。')]]
+    dump(batch / 'manifest.json', {'batch_id': 'batch'})
+    dump(batch / 'documents.jsonl', doc)
+    (batch / 'articles.jsonl').write_text('\n'.join(json.dumps(a, ensure_ascii=False) for a in articles), encoding='utf-8')
+    dump(batch / 'sources/detail-abc.json', dict(bbbs='abc', title='测试法', sxx=3, sxrq='2021-01-01', gbrq='2020-01-01'))
+    seed = tmp_path / 'seed.yaml'; seed.write_text('statutes:\n  - law_name: 旧法\n    law_short: 旧法\n    article_no: 第一条\n    article_num: 1\n    content: 第一条  旧正文。\n    effective_date: 2020-01-01\n    source_url: https://example.test/old\n', encoding='utf-8')
+    return batch, seed, tmp_path / 'release', doc, articles
+
+
+def build(fixture):
+    return api().build_machine_release([fixture[0]], fixture[1], fixture[2], as_of=AS_OF)
+
+
+def test_full_machine_release_repairs_heading_and_preserves_seed(fixture):
+    report = build(fixture)
+    assert report['activated_documents'] == 1
+    assert report['seed_articles'] == 1 and report['total_articles'] == 3
+    rows = [json.loads(line) for line in (fixture[2] / 'machine-statutes.jsonl').read_text(encoding='utf-8').splitlines()]
+    assert rows[0]['content'] == '第一条  旧正文。'
+    assert rows[1]['content'] == '第一条 正文。'
+    assert rows[1]['review_status'] == 'machine_verified'
+    assert rows[1]['original_review_status'] == 'pending_human_review'
+    assert report['documents'][0]['corrected_headings'] == ['第一条']
+    with sqlite3.connect(fixture[2] / 'statutes.db') as con:
+        assert con.execute('select count(*) from statutes').fetchone()[0] == 3
+    assert api().verify_machine_release(fixture[2])['valid'] is True
+
+
+@pytest.mark.parametrize('change,reason', [('source_sha256', 'source_hash_mismatch'), ('jurisdiction', 'non_national'), ('effective_date', 'effective_date_mismatch')])
+def test_bad_document_is_excluded_whole(fixture, change, reason):
+    fixture[3][change] = {'source_sha256': '0' * 64, 'jurisdiction': '某省', 'effective_date': '2022-01-01'}[change]
+    dump(fixture[0] / 'documents.jsonl', fixture[3])
+    report = build(fixture)
+    assert report['total_articles'] == 1
+    assert reason in report['documents'][0]['errors']
+
+
+def test_duplicate_article_and_arbitrary_content_never_longest_fallback(fixture):
+    fixture[4].append(dict(fixture[4][0], content='第一条 假正文更长。'))
+    (fixture[0] / 'articles.jsonl').write_text('\n'.join(json.dumps(a, ensure_ascii=False) for a in fixture[4]), encoding='utf-8')
+    assert 'duplicate_candidate_article' in build(fixture)['documents'][0]['errors']
+
+
+def test_unsafe_and_existing_output_rejected_without_partial_publish(fixture):
+    fixture[2].mkdir()
+    with pytest.raises(ValueError):
+        build(fixture)
+    assert list(fixture[2].iterdir()) == []
+
+
+def test_unknown_official_evidence_excludes(fixture):
+    (fixture[0] / 'sources/detail-abc.json').unlink()
+    assert 'official_evidence_missing' in build(fixture)['documents'][0]['errors']
+
+
+def test_checksum_deviation_retained_and_manifest_tamper_detected(fixture):
+    (fixture[0] / 'review-report.md').write_text('original report', encoding='utf-8')
+    seal(fixture[0])
+    (fixture[0] / 'review-report.md').write_text('changed report', encoding='utf-8')
+    report = build(fixture)
+    assert report['checksum_deviations'][0]['path'] == 'review-report.md'
+    assert report['activated_documents'] == 1
+    (fixture[2] / 'machine-statutes.jsonl').write_text('tamper', encoding='utf-8')
+    with pytest.raises(ValueError):
+        api().verify_machine_release(fixture[2])
+
+
+def test_exact_final_article_date_can_supply_missing_official_date(fixture):
+    dump(fixture[0] / 'sources/detail-abc.json', dict(bbbs='abc', title='测试法', sxx=3, sxrq=None, gbrq='2020-01-01'))
+    assert build(fixture)['activated_documents'] == 1
+
+
+def test_future_and_wrong_official_title_excluded(fixture):
+    dump(fixture[0] / 'sources/detail-abc.json', dict(bbbs='abc', title='另一部法律', sxx=3, sxrq='2027-01-01'))
+    report = build(fixture)
+    assert report['activated_documents'] == 0
+    assert 'official_title_mismatch' in report['documents'][0]['errors']
+
+
+def test_saved_bundle_installs_without_sources_or_sqlite(fixture, tmp_path):
+    import shutil
+    build(fixture)
+    shutil.rmtree(fixture[0])
+    (fixture[2] / 'statutes.db').unlink()
+    output = tmp_path / 'installed.db'
+    result = api().install_machine_bundle(fixture[2], output, as_of=AS_OF)
+    assert result['total_articles'] == 3
+    with pytest.raises(ValueError):
+        api().install_machine_bundle(fixture[2], output, as_of=AS_OF)
+    with sqlite3.connect(output) as con:
+        assert con.execute('select content from statutes where law_short=?', ('旧法',)).fetchone()[0] == '第一条  旧正文。'
+        metadata = dict(con.execute('select key,value from metadata'))
+        assert metadata['verification_mode'] == 'machine_verified'
+        assert metadata['verification_as_of'] == AS_OF.isoformat()
+
+
+def test_arbitrary_candidate_edit_is_not_repaired(fixture):
+    fixture[4][0]['content'] = '第一条 被替换的正文。'
+    (fixture[0] / 'articles.jsonl').write_text('\n'.join(json.dumps(a, ensure_ascii=False) for a in fixture[4]), encoding='utf-8')
+    assert 'candidate_word_content_mismatch' in build(fixture)['documents'][0]['errors']
+
+
+def test_seed_reference_conflict_rejects_entire_document(fixture):
+    fixture[1].write_text('statutes:\n  - law_name: 测试法\n    law_short: 测试法\n    article_no: 第一条\n    article_num: 1\n    content: 第一条 旧版本不同正文。\n    effective_date: 2021-01-01\n    source_url: https://example.test/old\n', encoding='utf-8')
+    report = build(fixture)
+    assert report['total_articles'] == 1
+    assert report['documents'][0]['errors'] == ['seed_or_release_reference_conflict']
+
+
+def test_changed_official_source_body_is_rejected_even_when_candidate_hash_updated(fixture):
+    source = fixture[0] / 'sources/law.docx'
+    with zipfile.ZipFile(source, 'r') as archive:
+        tree = ET.fromstring(archive.read('word/document.xml'))
+        for element in tree.iter():
+            if element.text == '第一条 正文。':
+                element.text = '第一条 不同正文。'
+        xml = ET.tostring(tree)
+    with zipfile.ZipFile(source, 'w') as archive:
+        archive.writestr('word/document.xml', xml)
+    fixture[3]['source_sha256'] = hashlib.sha256(source.read_bytes()).hexdigest()
+    dump(fixture[0] / 'documents.jsonl', fixture[3])
+    assert build(fixture)['activated_documents'] == 0
+
+
+def test_release_is_deterministic(fixture, tmp_path):
+    build(fixture)
+    another = tmp_path / 'another'
+    api().build_machine_release([fixture[0]], fixture[1], another, as_of=AS_OF)
+    assert (fixture[2] / 'manifest.json').read_bytes() == (another / 'manifest.json').read_bytes()
+
+
+def test_sensitive_input_is_rejected_before_reading(fixture):
+    path = fixture[0] / 'raw'; path.mkdir()
+    (path / 'credentials.json').write_text('must never parse', encoding='utf-8')
+    with pytest.raises(ValueError, match='sensitive_input'):
+        api()._read(path / 'credentials.json', fixture[0])
+
+
+def test_bundle_source_url_provenance_checked_even_if_manifest_resigned(fixture):
+    build(fixture)
+    path = fixture[2] / 'machine-statutes.jsonl'
+    rows = [json.loads(line) for line in path.read_text(encoding='utf-8').splitlines()]
+    rows[1]['source_url'] = 'https://example.test/fake'
+    path.write_text('\n'.join(json.dumps(row, ensure_ascii=False) for row in rows), encoding='utf-8')
+    manifest_path = fixture[2] / 'manifest.json'
+    manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+    manifest['files'][path.name] = hashlib.sha256(path.read_bytes()).hexdigest()
+    dump(manifest_path, manifest)
+    with pytest.raises(ValueError, match='provenance'):
+        api().verify_machine_release(fixture[2])
+
+
+def test_original_inventory_prevents_consistently_rehashed_candidate_source_edits(fixture):
+    seal(fixture[0])
+    source = fixture[0] / 'sources/law.docx'
+    with zipfile.ZipFile(source, 'r') as archive:
+        tree = ET.fromstring(archive.read('word/document.xml'))
+        for element in tree.iter():
+            if element.text == '第一条 正文。':
+                element.text = '第一条 同时篡改的正文。'
+    with zipfile.ZipFile(source, 'w') as archive:
+        archive.writestr('word/document.xml', ET.tostring(tree))
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    fixture[3]['source_sha256'] = digest
+    dump(fixture[0] / 'documents.jsonl', fixture[3])
+    for article in fixture[4]:
+        article['source_sha256'] = digest
+        article['content'] = article['content'].replace('正文。', '同时篡改的正文。')
+    (fixture[0] / 'articles.jsonl').write_text('\n'.join(json.dumps(a, ensure_ascii=False) for a in fixture[4]), encoding='utf-8')
+    with pytest.raises(ValueError, match='original_inventory_hash_mismatch'):
+        build(fixture)
+    assert not fixture[2].exists()
+
+
+def test_incomplete_original_inventory_rejected(fixture):
+    (fixture[0] / 'checksums.sha256').write_text(hashlib.sha256((fixture[0] / 'manifest.json').read_bytes()).hexdigest() + '  manifest.json\n', encoding='utf-8')
+    with pytest.raises(ValueError, match='original_inventory_missing_entries'):
+        build(fixture)
