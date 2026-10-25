@@ -1,0 +1,12 @@
+{
+  "as_of": "2026-10-25",
+  "files": {
+    "machine-statutes.jsonl": "921ae10a24dc66b3036366e4cc5c65e4d18ce1ecce07a25ce3c5fd03240c71cb",
+    "statutes.db": "0791f5bc2eb3aee75bbc5f0895ebdfce328878ae628809c137ab5f2ab88da853",
+    "verification-report.json": "eb823f8de8c940e3a9b5dc584ae23d14bc9ab676638c2f55b39c1d5170eb12ba"
+  },
+  "schema_version": 1,
+  "seed_articles": 97,
+  "seed_sha256": "6662a188028c5672c68ab1cc7abc6697a68ec182a817a0b25e1b15c1a44f0210",
+  "total_articles": 5562
+}

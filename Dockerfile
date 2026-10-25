@@ -72,10 +72,14 @@ COPY deploy/backup /app/deploy/backup
 COPY alembic.ini /app/alembic.ini
 COPY data/seed_statutes.yaml /app/data/seed_statutes.yaml
 COPY data/retrieval_benchmark.yaml /app/data/retrieval_benchmark.yaml
+COPY data/legal_library/2026-10-25 /app/data/legal_library/2026-10-25
 
 RUN python scripts/ingest_statutes.py \
     && python scripts/verify_refs.py \
-    && python scripts/check_recall.py
+    && python scripts/check_recall.py \
+    && python scripts/build_machine_statutes.py \
+        --bundle data/legal_library/2026-10-25 \
+        --output data/law-library.db --as-of 2026-10-25
 
 RUN install -d \
         -o 10001 \
@@ -85,6 +89,7 @@ RUN install -d \
         /srv/weiquan/logs \
     && chmod 0555 /app \
     && chmod 0444 /app/data/statutes.db \
+    && chmod 0444 /app/data/law-library.db \
     && find /app/deploy/backup -type f -name '*.sh' -exec chmod 0555 {} +
 
 USER 10001:10001

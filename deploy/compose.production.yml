@@ -18,6 +18,7 @@ services:
       BACKUP_STAGING_DIR: /srv/weiquan/backup-staging
       LOG_DIR: /srv/weiquan/logs
       STATUTES_DB_PATH: /app/data/statutes.db
+      LAW_LIBRARY_DB_PATH: /app/data/law-library.db
     command:
       - python
       - -m

@@ -3,3 +3,6 @@ tests/fixtures/attachments/*.png -text -diff
 tests/fixtures/attachments/*.jpg -text -diff
 tests/fixtures/attachments/*.jpeg -text -diff
 *.sh text eol=lf
+# Release manifests bind the exact bytes, including line endings.
+data/legal_library/*/*.json -text
+data/legal_library/*/*.jsonl -text
