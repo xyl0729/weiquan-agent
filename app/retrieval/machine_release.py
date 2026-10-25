@@ -26,7 +26,9 @@ from app.retrieval.schema import SeedBundle, StatuteSeed, load_seed_bundle
 
 NUM = '零〇一二三四五六七八九十百千万两0-9'
 ARTICLE = re.compile(rf'^(第([{NUM}]+)条(?:之[{NUM}]+)?)(.*)$')
-HEADING = re.compile(rf'^第[{NUM}]+(分编|编|章|节)(?:\s|　|[^条])*')
+HEADING = re.compile(rf'^第[{NUM}]+(分编|编|章|节)(?:\s+\S.*)?$')
+NATIONAL_PAIRS = {('全国人民代表大会', '法律'), ('全国人民代表大会常务委员会', '法律'),
+                  ('国务院', '行政法规'), ('最高人民法院', '司法解释')}
 W = '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}'
 FIELDS = tuple(StatuteSeed.model_fields)
 
@@ -113,7 +115,7 @@ def _parse_word(data):
     tree = ET.fromstring(xml)
     paragraphs = [''.join(t.text or '' for t in p.iter(W + 't')).strip() for p in tree.iter(W + 'p')]
     paragraphs = [p for p in paragraphs if p]
-    articles = []; current = None; chapters = {}
+    articles = []; current = None; chapters = {}; following_headings = {}
     def flush():
         nonlocal current
         if current:
@@ -122,6 +124,8 @@ def _parse_word(data):
         heading = HEADING.match(paragraph)
         if heading:
             flush()
+            if articles:
+                following_headings.setdefault(articles[-1]['article_no'], []).append(paragraph)
             level = {'编': 0, '分编': 1, '章': 2, '节': 3}[heading[1]]
             chapters = {k: v for k, v in chapters.items() if k < level}
             chapters[level] = paragraph
@@ -142,7 +146,7 @@ def _parse_word(data):
     base = [a['article_num'] for a in articles if '之' not in a['article_no']]
     if base != list(range(1, max(base or [0]) + 1)):
         raise ValueError('noncontiguous_word_articles')
-    return paragraphs, articles
+    return paragraphs, articles, following_headings
 
 
 def _metadata(batch, document, inputs):
@@ -160,16 +164,29 @@ def _metadata(batch, document, inputs):
             for key in ['detail', 'chosen']:
                 if isinstance(result.get(key), dict):
                     candidates.append((result[key], path.relative_to(batch).as_posix() + '#' + key))
-    valid = [(m, path) for m, path in candidates if m.get('bbbs') == version and m.get('sxx') in (3, '3')]
+    same_version = [(m, path) for m, path in candidates if m.get('bbbs') == version]
+    statuses = {str(m.get('sxx')) for m, _ in same_version if m.get('sxx') is not None}
+    if len(statuses) > 1:
+        raise ValueError('official_status_conflict')
+    valid = [(m, path) for m, path in same_version if m.get('sxx') in (3, '3')]
     if not valid:
         raise ValueError('official_evidence_missing')
     for metadata, _ in valid:
         if _compact(metadata.get('title', '')) != _compact(document['law_name']):
             raise ValueError('official_title_mismatch')
+    issuers = {m.get('zdjgName') for m, _ in same_version if m.get('zdjgName')}
+    kinds = {m.get('flxz') for m, _ in same_version if m.get('flxz')}
+    if len(issuers) != 1 or not issuers <= {issuer for issuer, _ in NATIONAL_PAIRS} or len(kinds) > 1:
+        raise ValueError('national_scope_unconfirmed')
+    national_pair = (next(iter(issuers)), next(iter(kinds), None))
+    # Missing type is retained as missing. Exact official national issuer proves
+    # national legislative origin independently of candidate jurisdiction/type.
+    if kinds and national_pair not in NATIONAL_PAIRS:
+        raise ValueError('national_scope_unconfirmed')
     dates = {m.get('sxrq') for m, _ in valid if m.get('sxrq')}
     if len(dates) > 1:
         raise ValueError('official_date_conflict')
-    return valid, next(iter(dates), None)
+    return valid, next(iter(dates), None), national_pair
 
 
 def _verify_document(batch, doc, candidate_articles, inputs, as_of):
@@ -193,10 +210,10 @@ def _verify_document(batch, doc, candidate_articles, inputs, as_of):
         inputs[source.relative_to(batch).as_posix()] = digest
         if digest != doc.get('source_sha256'):
             raise ValueError('source_hash_mismatch')
-        paragraphs, articles = _parse_word(data)
+        paragraphs, articles, following_headings = _parse_word(data)
         if _compact(doc['law_name']) not in _compact(''.join(paragraphs[:20])):
             raise ValueError('word_title_mismatch')
-        metadata, effective = _metadata(batch, doc, inputs)
+        metadata, effective, national_pair = _metadata(batch, doc, inputs)
         date_basis = 'official_sxrq'
         if not effective:
             matches = re.findall(r'(?:本法|本条例|本规定|本解释|本办法|本决定)自(\d{4})年(\d{1,2})月(\d{1,2})日起施行[。；;]?', _compact(articles[-1]['content']))
@@ -209,10 +226,16 @@ def _verify_document(batch, doc, candidate_articles, inputs, as_of):
         if _day(doc.get('effective_date')) != effective_day:
             raise ValueError('effective_date_mismatch')
         publication_dates = {m.get('gbrq') for m, _ in metadata if m.get('gbrq')}
+        if not publication_dates:
+            raise ValueError('publication_date_unconfirmed')
         if len(publication_dates) > 1 or any(_day(d) > as_of for d in publication_dates):
             raise ValueError('publication_date_conflict_or_future')
+        if publication_dates != {doc.get('publication_date')}:
+            raise ValueError('publication_date_mismatch')
         result.update(effective_date=effective, effective_date_basis=date_basis,
-                      evidence_paths=sorted({p for _, p in metadata}), source_sha256=digest)
+                      evidence_paths=sorted({p for _, p in metadata}), source_sha256=digest,
+                      official_issuer=national_pair[0], official_document_type=national_pair[1], publication_date=next(iter(publication_dates)),
+                      national_scope_basis='official_issuer_and_type' if national_pair[1] else 'official_issuer_only')
         if len({a['article_no'] for a in candidate_articles}) != len(candidate_articles):
             raise ValueError('duplicate_candidate_article')
         by_no = {a['article_no']: a for a in candidate_articles}
@@ -227,8 +250,12 @@ def _verify_document(batch, doc, candidate_articles, inputs, as_of):
                 raise ValueError('candidate_article_title_mismatch')
             if _content_key(old['content']) != _content_key(article['content']):
                 lines = old['content'].splitlines()
-                while lines and HEADING.match(lines[-1].strip()):
-                    lines.pop()
+                source_boundaries = following_headings.get(article['article_no'], [])
+                removed = []
+                while lines and lines[-1].strip() in source_boundaries:
+                    removed.insert(0, lines.pop().strip())
+                if removed and removed != [h for h in source_boundaries if h in removed]:
+                    raise ValueError('candidate_heading_boundary_mismatch')
                 if _content_key('\n'.join(lines)) != _content_key(article['content']):
                     raise ValueError('candidate_word_content_mismatch')
                 result['corrected_headings'].append(article['article_no'])
@@ -237,6 +264,8 @@ def _verify_document(batch, doc, candidate_articles, inputs, as_of):
                        original_review_status=old.get('review_status'), original_batch_ids=[batch.name],
                        document_id=doc['document_id'], version_id=doc['version_id'], article_id=old.get('article_id'),
                        source_sha256=digest, content_sha256=_sha(article['content'].encode()),
+                       official_issuer=national_pair[0], official_document_type=national_pair[1], publication_date=next(iter(publication_dates)),
+                       national_scope_basis=result['national_scope_basis'],
                        machine_checks=['official_identity', 'source_sha256', 'independent_word_xml', 'complete_article_sequence', 'content_consistency', 'national_current_effective'],
                        effective_date_basis=date_basis)
             StatuteSeed.model_validate({key: row[key] for key in FIELDS})
@@ -417,6 +446,10 @@ def _load_machine_bundle(bundle_dir: Path, *, as_of: date | None = None):
             evidence = [outcomes.get((batch, row['version_id'])) for batch in row['original_batch_ids']]
             if not evidence or any(not d or d.get('document_id') != row['document_id'] or d.get('source_sha256') != row['source_sha256'] or d.get('effective_date') != row['effective_date'] for d in evidence):
                 raise ValueError('report_provenance_mismatch')
+            if any(any(d.get(key) != row.get(key) for key in ['official_issuer', 'official_document_type', 'publication_date', 'national_scope_basis']) for d in evidence):
+                raise ValueError('report_official_metadata_mismatch')
+            if _day(row.get('publication_date')) > (as_of or date.today()):
+                raise ValueError('future_bundle_publication')
         if _day(row['effective_date']) > (as_of or date.today()):
             raise ValueError('future_bundle_article')
     if baseline != manifest['seed_articles'] or baseline != report.get('seed_articles'):

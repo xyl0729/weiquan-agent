@@ -40,7 +40,7 @@ def fixture(tmp_path):
     dump(batch / 'manifest.json', {'batch_id': 'batch'})
     dump(batch / 'documents.jsonl', doc)
     (batch / 'articles.jsonl').write_text('\n'.join(json.dumps(a, ensure_ascii=False) for a in articles), encoding='utf-8')
-    dump(batch / 'sources/detail-abc.json', dict(bbbs='abc', title='测试法', sxx=3, sxrq='2021-01-01', gbrq='2020-01-01'))
+    dump(batch / 'sources/detail-abc.json', dict(bbbs='abc', title='测试法', sxx=3, sxrq='2021-01-01', gbrq='2020-01-01', zdjgName='全国人民代表大会常务委员会', flxz='法律'))
     seed = tmp_path / 'seed.yaml'; seed.write_text('statutes:\n  - law_name: 旧法\n    law_short: 旧法\n    article_no: 第一条\n    article_num: 1\n    content: 第一条  旧正文。\n    effective_date: 2020-01-01\n    source_url: https://example.test/old\n', encoding='utf-8')
     return batch, seed, tmp_path / 'release', doc, articles
 
@@ -104,7 +104,7 @@ def test_checksum_deviation_retained_and_manifest_tamper_detected(fixture):
 
 
 def test_exact_final_article_date_can_supply_missing_official_date(fixture):
-    dump(fixture[0] / 'sources/detail-abc.json', dict(bbbs='abc', title='测试法', sxx=3, sxrq=None, gbrq='2020-01-01'))
+    dump(fixture[0] / 'sources/detail-abc.json', dict(bbbs='abc', title='测试法', sxx=3, sxrq=None, gbrq='2020-01-01', zdjgName='全国人民代表大会常务委员会', flxz='法律'))
     assert build(fixture)['activated_documents'] == 1
 
 
@@ -214,3 +214,91 @@ def test_incomplete_original_inventory_rejected(fixture):
     (fixture[0] / 'checksums.sha256').write_text(hashlib.sha256((fixture[0] / 'manifest.json').read_bytes()).hexdigest() + '  manifest.json\n', encoding='utf-8')
     with pytest.raises(ValueError, match='original_inventory_missing_entries'):
         build(fixture)
+
+
+def test_legal_reference_continuation_is_preserved(fixture):
+    source = fixture[0] / 'sources/law.docx'
+    with zipfile.ZipFile(source) as archive:
+        tree = ET.fromstring(archive.read('word/document.xml'))
+    body = list(tree)[0]
+    paragraph = ET.Element('{http://schemas.openxmlformats.org/wordprocessingml/2006/main}p')
+    ET.SubElement(paragraph, '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}t').text = '第一章规定的义务继续适用。'
+    body.insert(3, paragraph)
+    with zipfile.ZipFile(source, 'w') as archive:
+        archive.writestr('word/document.xml', ET.tostring(tree))
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    fixture[3]['source_sha256'] = digest
+    dump(fixture[0] / 'documents.jsonl', fixture[3])
+    for article in fixture[4]:
+        article['source_sha256'] = digest
+    fixture[4][0]['content'] = '第一条 正文。\n第一章规定的义务继续适用。\n第二分编 分则'
+    (fixture[0] / 'articles.jsonl').write_text('\n'.join(json.dumps(a, ensure_ascii=False) for a in fixture[4]), encoding='utf-8')
+    assert build(fixture)['activated_documents'] == 1
+    rows = [json.loads(s) for s in (fixture[2] / 'machine-statutes.jsonl').read_text(encoding='utf-8').splitlines()]
+    assert rows[1]['content'] == '第一条 正文。\n第一章规定的义务继续适用。'
+
+
+def test_conflicting_saved_official_status_excludes(fixture):
+    path = fixture[0] / 'raw'; path.mkdir()
+    dump(path / '测试法.json', {'result': {'bbbs': 'abc', 'chosen': {'bbbs': 'abc', 'title': '测试法', 'sxx': 2}}})
+    assert 'official_status_conflict' in build(fixture)['documents'][0]['errors']
+
+
+@pytest.mark.parametrize('field,value,reason', [('gbrq', None, 'publication_date_unconfirmed'), ('gbrq', '2019-01-01', 'publication_date_mismatch'), ('zdjgName', '北京市人民代表大会常务委员会', 'national_scope_unconfirmed'), ('flxz', '地方性法规', 'national_scope_unconfirmed')])
+def test_authoritative_publication_and_national_scope_required(fixture, field, value, reason):
+    path = fixture[0] / 'sources/detail-abc.json'
+    data = json.loads(path.read_text(encoding='utf-8')); data[field] = value; dump(path, data)
+    report = build(fixture)
+    assert report['activated_documents'] == 0
+    assert reason in report['documents'][0]['errors']
+
+
+def test_heading_repair_must_match_actual_source_boundary(fixture):
+    fixture[4][0]['content'] = '第一条 正文。\n第三分编 伪造标题'
+    (fixture[0] / 'articles.jsonl').write_text('\n'.join(json.dumps(a, ensure_ascii=False) for a in fixture[4]), encoding='utf-8')
+    assert 'candidate_word_content_mismatch' in build(fixture)['documents'][0]['errors']
+
+
+def test_three_same_date_versions_cannot_reactivate_ambiguous_law(fixture, tmp_path):
+    import shutil
+    first = fixture[0]
+    second = tmp_path / 'second'; third = tmp_path / 'third'
+    shutil.copytree(first, second); shutil.copytree(first, third)
+    source = second / 'sources/law.docx'
+    with zipfile.ZipFile(source) as archive:
+        tree = ET.fromstring(archive.read('word/document.xml'))
+    for element in tree.iter():
+        if element.text == '第一条 正文。':
+            element.text = '第一条 不同正文。'
+    with zipfile.ZipFile(source, 'w') as archive:
+        archive.writestr('word/document.xml', ET.tostring(tree))
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    doc = dict(fixture[3], source_sha256=digest); dump(second / 'documents.jsonl', doc)
+    articles = [dict(a, source_sha256=digest, content=a['content'].replace('正文。', '不同正文。')) for a in fixture[4]]
+    (second / 'articles.jsonl').write_text('\n'.join(json.dumps(a, ensure_ascii=False) for a in articles), encoding='utf-8')
+    result = api().build_machine_release([first, second, third], fixture[1], fixture[2], as_of=AS_OF)
+    assert result['activated_documents'] == 0
+    assert result['total_articles'] == 1
+
+
+def test_saved_national_issuer_alone_confirms_scope_without_inventing_type(fixture):
+    path = fixture[0] / 'sources/detail-abc.json'
+    metadata = json.loads(path.read_text(encoding='utf-8')); metadata.pop('flxz'); dump(path, metadata)
+    report = build(fixture)
+    assert report['activated_documents'] == 1
+    assert report['documents'][0]['national_scope_basis'] == 'official_issuer_only'
+    assert report['documents'][0]['official_document_type'] is None
+
+
+def test_unknown_issuer_without_type_excluded(fixture):
+    path = fixture[0] / 'sources/detail-abc.json'
+    metadata = json.loads(path.read_text(encoding='utf-8')); metadata.pop('flxz'); metadata['zdjgName'] = '未知机关'; dump(path, metadata)
+    assert 'national_scope_unconfirmed' in build(fixture)['documents'][0]['errors']
+
+
+def test_missing_type_does_not_bypass_other_saved_local_type(fixture):
+    path = fixture[0] / 'sources/detail-abc.json'
+    metadata = json.loads(path.read_text(encoding='utf-8')); metadata.pop('flxz'); dump(path, metadata)
+    raw = fixture[0] / 'raw'; raw.mkdir()
+    dump(raw / '测试法.json', {'result': {'bbbs': 'abc', 'chosen': dict(metadata, flxz='地方性法规')}})
+    assert 'national_scope_unconfirmed' in build(fixture)['documents'][0]['errors']
