@@ -1,0 +1,141 @@
+{
+ "format_version": 1,
+ "batch_id": "2026-10-25-batch-02",
+ "collected_at": "2026-10-25T03:03:44Z",
+ "collector_version": "collect_flk.py v1 (flk.npc.gov.cn 公开接口, 官方 docx 原文拆分)",
+ "source_endpoints": [
+  "https://flk.npc.gov.cn/law-search/search/list",
+  "https://flk.npc.gov.cn/law-search/search/flfgDetails",
+  "https://flk.npc.gov.cn/law-search/download/pc"
+ ],
+ "rate_limit": {
+  "concurrency": 1,
+  "interval_seconds": 1.5,
+  "retries": 3,
+  "retry_backoff_seconds": [
+   2,
+   4,
+   8
+  ]
+ },
+ "documents": 28,
+ "versions": 28,
+ "articles": 1445,
+ "source_files": 47,
+ "failures": [],
+ "targets_status": [
+  {
+   "law_name": "最高人民法院关于适用《中华人民共和国民法典》侵权责任编的解释（一）",
+   "status": "collected"
+  },
+  {
+   "law_name": "最高人民法院关于适用《中华人民共和国民法典》总则编若干问题的解释",
+   "status": "collected"
+  },
+  {
+   "law_name": "最高人民法院关于审理买卖合同纠纷案件适用法律问题的解释",
+   "status": "collected"
+  },
+  {
+   "law_name": "最高人民法院关于审理物业服务纠纷案件适用法律若干问题的解释",
+   "status": "collected"
+  },
+  {
+   "law_name": "最高人民法院关于审理建筑物区分所有权纠纷案件适用法律若干问题的解释",
+   "status": "collected"
+  },
+  {
+   "law_name": "最高人民法院关于审理道路交通事故损害赔偿案件适用法律若干问题的解释",
+   "status": "collected"
+  },
+  {
+   "law_name": "最高人民法院关于审理医疗损害责任纠纷案件适用法律若干问题的解释",
+   "status": "collected"
+  },
+  {
+   "law_name": "最高人民法院关于审理银行卡民事纠纷案件若干问题的规定",
+   "status": "collected"
+  },
+  {
+   "law_name": "最高人民法院关于审理利用信息网络侵害人身权益民事纠纷案件适用法律若干问题的规定",
+   "status": "collected"
+  },
+  {
+   "law_name": "最高人民法院关于审理旅游纠纷案件适用法律若干问题的规定",
+   "status": "collected"
+  },
+  {
+   "law_name": "最高人民法院关于适用《中华人民共和国民事诉讼法》的解释",
+   "status": "collected"
+  },
+  {
+   "law_name": "最高人民法院关于人民法院办理执行异议和复议案件若干问题的规定",
+   "status": "collected"
+  },
+  {
+   "law_name": "最高人民法院关于限制被执行人高消费及有关消费的若干规定",
+   "status": "collected"
+  },
+  {
+   "law_name": "最高人民法院关于人民法院民事执行中查封、扣押、冻结财产的规定",
+   "status": "collected"
+  },
+  {
+   "law_name": "最高人民法院关于适用《中华人民共和国民法典》婚姻家庭编的解释（二）",
+   "status": "collected"
+  },
+  {
+   "law_name": "最高人民法院关于审理工伤保险行政案件若干问题的规定",
+   "status": "collected"
+  },
+  {
+   "law_name": "中华人民共和国劳动合同法实施条例",
+   "status": "collected"
+  },
+  {
+   "law_name": "劳动保障监察条例",
+   "status": "collected"
+  },
+  {
+   "law_name": "职工带薪年休假条例",
+   "status": "collected"
+  },
+  {
+   "law_name": "中华人民共和国社会保险法",
+   "status": "collected"
+  },
+  {
+   "law_name": "中华人民共和国反不正当竞争法",
+   "status": "collected"
+  },
+  {
+   "law_name": "中华人民共和国人民调解法",
+   "status": "collected"
+  },
+  {
+   "law_name": "中华人民共和国法律援助法",
+   "status": "collected"
+  },
+  {
+   "law_name": "中华人民共和国仲裁法",
+   "status": "collected"
+  },
+  {
+   "law_name": "诉讼费用交纳办法",
+   "status": "collected"
+  },
+  {
+   "law_name": "快递暂行条例",
+   "status": "collected"
+  },
+  {
+   "law_name": "中华人民共和国邮政法",
+   "status": "collected"
+  },
+  {
+   "law_name": "建设工程质量管理条例",
+   "status": "collected"
+  }
+ ],
+ "notes": "version_id/article_id 已按完整官方 bbbs 从 source_url 重建并去重"
+}

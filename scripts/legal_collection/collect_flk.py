@@ -450,7 +450,7 @@ def collect_one(target: dict, out_dir: Path, src_dir: Path) -> tuple[dict | None
     }
     document = {
         "document_id": "flkdoc-" + hashlib.sha256(law_name.encode("utf-8")).hexdigest()[:12],
-        "version_id": "flkv-" + bbbs[:16],
+        "version_id": "flkv-" + bbbs,
         "law_name": law_name,
         "law_short": target.get("law_short") or law_name,
         "document_type": target.get("document_type") or "unknown",
