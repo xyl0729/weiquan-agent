@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+import sqlite3
 from typing import Any
 
 from fastapi import APIRouter, Depends, Request
@@ -236,6 +237,21 @@ def _readiness_checks(
         )
     except Exception:
         checks["statute_database"] = "unavailable"
+
+    if settings.law_library_db_path is not None:
+        try:
+            path = settings.law_library_database_path
+            connection = sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)
+            try:
+                metadata = dict(connection.execute('SELECT key,value FROM metadata'))
+                count = connection.execute('SELECT count(*) FROM statutes').fetchone()[0]
+            finally:
+                connection.close()
+            checks['law_library'] = ('ok' if count > 0
+                and metadata.get('placeholder_data') == 'false'
+                and metadata.get('verification_mode') == 'machine_verified' else 'unverified')
+        except Exception:
+            checks['law_library'] = 'unavailable'
 
     try:
         registry = PlaybookRegistry.from_directory(

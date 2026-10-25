@@ -191,6 +191,7 @@ class Settings(BaseSettings):
 
     db_path: Path = Path("./data/app.db")
     statutes_db_path: Path = Path("./data/statutes.db")
+    law_library_db_path: Path | None = None
     playbook_dir: Path = Path("./app/playbooks")
     template_dir: Path = Path("./app/rendering/templates")
     jurisdiction_config_path: Path = Path("./app/jurisdiction/data.yaml")
@@ -559,6 +560,9 @@ class Settings(BaseSettings):
         ):
             invalid.add("STATUTES_DB_PATH")
 
+        if self.law_library_db_path is not None and not self.law_library_database_path.is_file():
+            invalid.add("LAW_LIBRARY_DB_PATH")
+
         private_paths = {
             "ATTACHMENT_TEMP_DIR": self.attachment_temp_path,
             "LOG_DIR": self.logs_path,
@@ -621,6 +625,11 @@ class Settings(BaseSettings):
     @property
     def statute_database_path(self) -> Path:
         return self.absolute_path(self.statutes_db_path)
+
+    @property
+    def law_library_database_path(self) -> Path:
+        return (self.absolute_path(self.law_library_db_path)
+                if self.law_library_db_path is not None else self.statute_database_path)
 
     @property
     def playbooks_path(self) -> Path:

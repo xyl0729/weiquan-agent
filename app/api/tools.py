@@ -21,7 +21,7 @@ def laws(q: str = Query(default='', max_length=120), law: str | None = Query(def
          offset: int = Query(default=0, ge=0, le=2147483647), limit: int = Query(default=10, ge=1, le=20),
          settings: Settings = Depends(get_active_settings)):
     try:
-        return browse_laws(settings.statute_database_path, query=q.strip(), law=law.strip() if law else None,
+        return browse_laws(settings.law_library_database_path, query=q.strip(), law=law.strip() if law else None,
                            offset=offset, limit=limit)
     except (OSError, sqlite3.Error):
         raise HTTPException(503, detail={'code': 'law_library_unavailable', 'message': '本地法规库暂不可用，请稍后重试'}) from None
