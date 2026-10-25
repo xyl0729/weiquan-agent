@@ -157,6 +157,9 @@ def _historical_citation_refs(
     ]
     if len(refs) != len(value) or len(refs) != len(set(refs)):
         raise ValueError("历史方案法条引用无效")
+    # Supplemental general references are displayed alongside the formal plan,
+    # but do not enter its locked rule/case-specific continuation whitelist.
+    refs = [item['ref'] for item in value if item.get('basis_scope') != 'general']
     if not set(refs).issubset(all_refs):
         raise ValueError("历史方案包含场景外法条引用")
     return refs

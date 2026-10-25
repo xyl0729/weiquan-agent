@@ -925,3 +925,15 @@ case_letter_drafts = Table(
     CheckConstraint('char_length(body) BETWEEN 1 AND 12000',name='body_length'),
     CheckConstraint('revision >= 1',name='revision_positive'),
 )
+
+case_workbench = Table(
+    'case_workbench', metadata,
+    Column('owner_id', _UUID, primary_key=True),
+    Column('session_id', _UUID, primary_key=True),
+    Column('data_json', Text, nullable=False),
+    Column('revision', Integer, nullable=False),
+    Column('updated_at', DateTime(timezone=True), nullable=False),
+    ForeignKeyConstraint(['owner_id','session_id'], ['consultation_sessions.owner_id','consultation_sessions.id'], ondelete='CASCADE'),
+    CheckConstraint('char_length(data_json) <= 400000', name='data_length'),
+    CheckConstraint('revision >= 1', name='revision_positive'),
+)

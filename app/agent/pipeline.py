@@ -1978,6 +1978,11 @@ class ConsultationPipeline:
             locked_draft = artifacts.draft
         else:
             locked_draft = self._merge_grounded_plan(artifacts, grounded)
+        if self.settings.law_library_db_path is not None:
+            citations = list(locked_draft.plan.citations)
+            present = {item.ref for item in citations}
+            citations.extend(item for item in self._grounded_citations(packet, grounded) if item.ref not in present)
+            locked_draft = locked_draft.model_copy(update={'plan': locked_draft.plan.model_copy(update={'citations': citations})})
         run.begin("rendering")
         try:
             rendered = self.renderer.render(
@@ -2571,6 +2576,10 @@ class ConsultationPipeline:
     ) -> GroundingPacket:
         if coverage.mode != "emergency_guidance":
             turns = self._topic_turns(turns, coverage.topic_id)
+        if self.settings.law_library_db_path is not None and coverage.topic_id == 'unknown':
+            from app.retrieval.consultation import needs_previous_context
+            if not needs_previous_context(message):
+                turns = ()
         intent = turn_intent or classify_turn_intent(message)
         recent_messages = [
             turn.user_message.strip()
@@ -2620,6 +2629,23 @@ class ConsultationPipeline:
             for statute in statutes
         ]
         # 正文三字段来自已构建好的模板 guide：收件人和沟通目标作为改写红线，
+        if self.settings.law_library_db_path is not None and coverage.mode != 'emergency_guidance':
+            from app.retrieval.consultation import retrieve_expanded_statutes, needs_previous_context, LAW_MENTION, ARTICLE
+            search_query = message
+            if needs_previous_context(message) and turns:
+                search_query = turns[-1].user_message + '；' + message
+            candidates = retrieve_expanded_statutes(self.settings.law_library_database_path, search_query)
+            if not candidates and (LAW_MENTION.search(message) or ARTICLE.search(message)):
+                limitations = [*limitations, '扩充法规库未检索到所问的明确法律或条号，不能用其他法律的相同条号代替。']
+            existing = {item.statute_id: item for item in grounding_statutes}
+            for item in candidates:
+                if item.ref in existing:
+                    if existing[item.ref].verified_text.strip() != item.content.strip():
+                        raise DataIntegrityError('consultation_library_conflict', '核心库与扩充库存在正文冲突，暂不可混用')
+                    continue
+                if len(grounding_statutes) >= 12:
+                    break
+                grounding_statutes.append(GroundingStatute.from_statute(item, basis_scope='general'))
         # message 作为草稿。模型只能在草稿基础上重写，不能凭空生成正文，
         # 因此 letter 缺失时三者一并为 None，_merged_letter 会拒绝任何正文。
         letter_recipient = letter.recipient if letter is not None else None
@@ -3437,7 +3463,9 @@ class ConsultationPipeline:
             reply=PipelineReply(
                 text=self._grounded_followup_text(reply_draft),
                 suggested_actions=tuple(draft.actions[:3]),
+                citation_refs=tuple(item.ref for item in self._grounded_citations(packet, draft)),
             ),
+            reply_citations=self._grounded_citations(packet, draft),
         )
 
     def _retrieve_statutes(
@@ -3455,6 +3483,10 @@ class ConsultationPipeline:
         message: str,
         turns: Sequence[TurnRecord] = (),
     ) -> list[StatuteRecord]:
+        if self.settings.law_library_db_path is not None and topic_id == 'unknown':
+            from app.retrieval.consultation import needs_previous_context
+            if not needs_previous_context(message):
+                turns = ()
         recent_messages = [
             turn.user_message.strip()
             for turn in turns[-4:]

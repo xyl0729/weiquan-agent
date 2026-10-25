@@ -202,6 +202,8 @@ def create_app(
     application.include_router(regeneration_router)
     application.include_router(providers_router)
     application.include_router(sessions_router)
+    from app.api.workbench import router as workbench_router
+    application.include_router(workbench_router)
     application.include_router(admin_router)
     application.include_router(tools_router)
     application.include_router(document_generation_router)

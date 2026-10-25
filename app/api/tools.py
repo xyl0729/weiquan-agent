@@ -27,9 +27,7 @@ def laws(q: str = Query(default='', max_length=120), law: str | None = Query(def
         raise HTTPException(503, detail={'code': 'law_library_unavailable', 'message': '本地法规库暂不可用，请稍后重试'}) from None
 
 
-@router.post('/materials/review')
-def materials(payload: MaterialReviewRequest, principal: Principal = Depends(require_write_principal),
-              service: AttachmentService = Depends(get_attachment_service)):
+def material_sources(payload, principal, service):
     if payload.text:
         sources = [dict(source_id='pasted-text', attachment_id=None, name='粘贴的材料', origin='pasted_text', text=payload.text)]
     else:
@@ -40,7 +38,20 @@ def materials(payload: MaterialReviewRequest, principal: Principal = Depends(req
                 raise HTTPException(409, detail={'code': 'material_confirmation_required', 'message': '请先核对并确认材料文字'})
             sources.append(dict(source_id=str(attachment_id), attachment_id=str(attachment_id),
                                 name=record.original_name, origin='confirmed_attachment', text=record.confirmed_text or ''))
-    return review_sources(sources)
+    return sources
+
+
+@router.post('/materials/review')
+def materials(payload: MaterialReviewRequest, principal: Principal = Depends(require_write_principal),
+              service: AttachmentService = Depends(get_attachment_service)):
+    return review_sources(material_sources(payload, principal, service))
+
+
+@router.post('/contracts/review')
+def contracts(payload: MaterialReviewRequest, principal: Principal = Depends(require_write_principal),
+              service: AttachmentService = Depends(get_attachment_service)):
+    from app.tools.contracts import review_contract
+    return review_contract(material_sources(payload, principal, service))
 
 
 @router.post('/documents/preview')
