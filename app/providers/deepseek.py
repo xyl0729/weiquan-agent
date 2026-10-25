@@ -1093,10 +1093,9 @@ class DeepSeekProvider:
     ) -> tuple[str, UsageInfo, str | None]:
         try:
             body = response.json()
-            content = body["choices"][0]["message"]["content"]
         except (ValueError, KeyError, IndexError, TypeError) as exc:
             raise ProviderOutputError() from exc
-        if not isinstance(content, str):
+        if not isinstance(body, dict):
             raise ProviderOutputError()
 
         raw_usage = body.get("usage", {})
@@ -1112,6 +1111,17 @@ class DeepSeekProvider:
             )
         except (TypeError, ValueError, ValidationError) as exc:
             raise ProviderOutputError() from exc
+
+        # Usage can be billable even when the upstream content is absent or
+        # unusable. Retain only validated counters, never the rejected body.
+        try:
+            content = body["choices"][0]["message"]["content"]
+            if not isinstance(content, str):
+                raise ValueError()
+        except (ValueError, KeyError, IndexError, TypeError):
+            error = ProviderOutputError()
+            error.usage = usage
+            raise error from None
 
         request_id = body.get("id") or response.headers.get("x-request-id")
         if request_id is not None and not isinstance(request_id, str):

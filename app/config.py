@@ -187,6 +187,7 @@ class Settings(BaseSettings):
     key_mode: Literal["byok", "server", "hybrid"] = "byok"
     server_api_key: SecretStr | None = None
     free_quota_per_day: int = Field(default=2, ge=0)
+    document_generation_attempt_limit_per_day: int = Field(default=30, ge=1, le=1000)
     daily_spend_limit_usd: float = Field(default=5.0, gt=0)
 
     db_path: Path = Path("./data/app.db")

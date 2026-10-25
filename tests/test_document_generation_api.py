@@ -13,6 +13,8 @@ from app.auth.dependencies import require_write_principal, get_auth_service
 from app.auth.principal import RegisteredPrincipal
 from app.deps import get_quota_service
 from app.limits.reservations import QuotaService, InMemoryQuotaStore
+from datetime import datetime, UTC
+from app.limits.rate_limit import hash_client_identifier
 
 
 class DraftProvider(FakeProvider):
@@ -160,3 +162,58 @@ def test_selected_platform_usage_controls_charge_tokens_on_rejected_draft(tmp_pa
         assert response.status_code == 503
         assert response.json()['detail']['code'] == 'provider_invalid_output'
     assert events == ['before', 30]
+
+
+def test_attempt_limit_persists_across_requests_models_and_apps_and_records_failed_usage(tmp_path):
+    pipeline, store = make_pipeline(tmp_path)
+    settings = pipeline.settings.model_copy(update={'document_generation_attempt_limit_per_day':3})
+    calls = []
+    class PaidInvalidProvider(DraftProvider):
+        async def generate_document(self, packet, **kw):
+            calls.append(True)
+            error = ProviderOutputError()
+            error.usage = UsageInfo(input_tokens=10, output_tokens=20)
+            raise error
+    pipeline.platform_provider = lambda provider_id: PaidInvalidProvider()
+    quota = QuotaService(InMemoryQuotaStore())
+    def app():
+        application = create_app(settings, pipeline=pipeline)
+        application.dependency_overrides[require_write_principal] = lambda: RegisteredPrincipal('bounded-user','session','user')
+        application.dependency_overrides[get_auth_service] = lambda: SimpleNamespace(requires_privacy_acceptance=lambda **kw: False)
+        application.dependency_overrides[get_quota_service] = lambda: quota
+        return application
+    for index in range(5):
+        with TestClient(app()) as client:
+            response = client.post('/api/tools/documents/generate',json={'kind':'refund_request','facts':'事实','provider_id':'qwen' if index % 2 else 'deepseek'})
+            assert response.status_code == (503 if index < 3 else 429)
+    assert len(calls) == 3
+    assert quota.registered_status('bounded-user').remaining_daily == 10
+    usage = store.get_usage(day=datetime.now(UTC).date(), client_hash=hash_client_identifier('0.0.0.0'), provider='qwen')
+    assert usage is not None and usage.total_tokens == 90
+
+
+def test_generation_attempt_config_has_non_disableable_bounds():
+    from app.config import Settings
+    from pydantic import ValidationError
+    assert Settings(_env_file=None).document_generation_attempt_limit_per_day == 30
+    for value in [0, -1, 1001]:
+        with pytest.raises(ValidationError):
+            Settings(_env_file=None, document_generation_attempt_limit_per_day=value)
+
+
+@pytest.mark.parametrize('content', [None, '{"facts":"已付款，尚未交付。","request":""}'])
+def test_real_qwen_transport_usage_is_durable_without_controls(tmp_path, content):
+    import httpx
+    from app.providers.qwen import QwenProvider
+    pipeline, store = make_pipeline(tmp_path)
+    def handler(request):
+        return httpx.Response(200,json={'choices':[{'message':{'content':content}}], 'usage':{'prompt_tokens':10,'completion_tokens':20,'total_tokens':30}})
+    transport_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    pipeline.provider = QwenProvider(api_key='fixture-only', model='qwen-fixture', client=transport_client)
+    with TestClient(create_app(pipeline.settings,pipeline=pipeline)) as client:
+        result = client.post('/api/tools/documents/generate',json={'kind':'refund_request','facts':'已付款，尚未交付。'})
+        assert result.status_code == (503 if content is None else 200), result.text
+    usage = store.get_usage(day=datetime.now(UTC).date(),client_hash=hash_client_identifier('0.0.0.0'),provider='qwen')
+    assert usage is not None and usage.request_count == 1 and usage.total_tokens == 30
+    assert usage.estimated_cost_usd is None
+    asyncio.run(transport_client.aclose())

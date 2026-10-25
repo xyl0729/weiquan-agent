@@ -77,7 +77,9 @@ class OpenAICompatibleProvider(DeepSeekProvider):
         except (ValueError, TypeError):
             decoded = content
         if secret and (secret in content or secret in decoded or secret in (request_id or "")):
-            raise ProviderOutputError("接口返回内容未通过安全校验")
+            error = ProviderOutputError("接口返回内容未通过安全校验")
+            error.usage = usage
+            raise error
         return content, usage, request_id
 
     async def test_connection(self):

@@ -69,3 +69,16 @@ def test_invalid_output_retains_usage_for_cost_accounting():
                 await provider.generate_document(packet())
             assert exc.value.usage.total_tokens > 0
     asyncio.run(run())
+
+
+@pytest.mark.parametrize('message', [{}, {'content': None}, {'content': '{"facts":"fixture-key","request":""}'}])
+def test_rejected_paid_compatible_response_retains_usage(message):
+    async def run():
+        body = {'choices':[{'message':message}], 'usage':{'prompt_tokens':10,'completion_tokens':20,'total_tokens':30}}
+        async with httpx.AsyncClient(transport=httpx.MockTransport(lambda req: httpx.Response(200,json=body))) as client:
+            provider = QwenProvider(api_key='fixture-key', model='qwen-fixture', client=client)
+            with pytest.raises(ProviderOutputError) as exc:
+                await provider.generate_document(packet())
+            assert exc.value.usage.total_tokens == 30
+            assert 'fixture-key' not in str(exc.value)
+    asyncio.run(run())

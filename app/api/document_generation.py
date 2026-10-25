@@ -18,6 +18,8 @@ from app.deps import get_active_settings, get_consultation_pipeline, get_quota_s
 from app.health.system import require_new_work_capacity
 from app.limits.quota import RegisteredQuotaStatus
 from app.limits.reservations import QuotaCallController, QuotaService
+from app.limits.rate_limit import DailyRateLimiter
+from app.limits.usage import UsageTracker
 from app.tools.ai_documents import DocumentGenerationRequest, assemble_document
 from app.tools.schemas import DocumentKind
 
@@ -56,12 +58,28 @@ async def generate_document(
     provider = custom if custom is not None else pipeline.platform_provider(payload.provider_id)
     if provider.name == 'fake' or not callable(getattr(provider, 'generate_document', None)):
         raise ProviderUnavailableError('当前模型不支持AI文书生成，请使用免费模板或选择在线模型')
+    # Durable, identity-wide attempt budget is deliberately independent of
+    # refundable success quotas and model selection (including BYOK).
+    DailyRateLimiter(pipeline.store, limit=settings.document_generation_attempt_limit_per_day).check_and_increment(
+        f'document-generation:{principal.user_id}'
+    )
     controls = pipeline.regeneration_usage_controls(provider) if custom is None else None
     client_id = request_client_ip(request)
     call = None
     if isinstance(principal, RegisteredPrincipal) and custom is None:
         call = QuotaCallController(quota, kind='registered', subject_id=principal.user_id, logical_call_id=str(uuid4()))
     usage_recorded = False
+
+    def record_usage(usage: UsageInfo) -> UsageInfo:
+        if controls is not None:
+            usage = controls.after_call(client_id, usage)
+        if custom is None and (controls is None or not getattr(controls, 'enabled', True)):
+            # Qwen and production need durable token accounting even when no
+            # consultation-specific usage controls were configured. Unknown
+            # pricing remains unknown; never invent a dollar amount.
+            UsageTracker(pipeline.store).record(client_identifier=client_id, provider=provider.name, usage=usage)
+        return usage
+
     try:
         if controls is not None:
             controls.before_call(client_id)
@@ -69,9 +87,8 @@ async def generate_document(
             call.reserve()
         composition = await provider.generate_document(payload.packet())
         usage = composition.usage
-        if controls is not None:
-            usage = controls.after_call(client_id, usage)
-            usage_recorded = True
+        usage = record_usage(usage)
+        usage_recorded = True
         result = assemble_document(payload, composition)
         response = DocumentGenerationResponse(**result, provider_id=provider.name, model=provider.model, usage=usage)
         if isinstance(principal, RegisteredPrincipal):
@@ -83,6 +100,6 @@ async def generate_document(
         if call is not None:
             call.refund()
         measured_usage = getattr(exc, 'usage', None)
-        if controls is not None and not usage_recorded and isinstance(measured_usage, UsageInfo):
-            controls.after_call(client_id, measured_usage)
+        if not usage_recorded and isinstance(measured_usage, UsageInfo):
+            record_usage(measured_usage)
         raise
