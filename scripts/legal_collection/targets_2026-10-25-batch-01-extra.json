@@ -1,0 +1,20 @@
+{
+  "batch_id": "2026-10-25-batch-01",
+  "description": "用户要求扩采：预付消费/食品安全/损害赔偿/装修施工/商品房/物业/工伤/个信/广告/价格/婚姻继承等领域补充",
+  "targets": [
+    {"law_name": "最高人民法院关于审理预付式消费民事纠纷案件适用法律若干问题的解释", "law_short": "预付式消费司法解释", "document_type": "judicial_interpretation", "priority": "P1", "expected_id": null},
+    {"law_name": "最高人民法院关于审理食品安全民事纠纷案件适用法律若干问题的解释（一）", "law_short": "食品安全民事司法解释（一）", "document_type": "judicial_interpretation", "priority": "P1", "expected_id": null},
+    {"law_name": "最高人民法院关于审理食品药品惩罚性赔偿纠纷案件适用法律若干问题的解释", "law_short": "食品药品惩罚性赔偿司法解释", "document_type": "judicial_interpretation", "priority": "P1", "expected_id": null},
+    {"law_name": "最高人民法院关于审理人身损害赔偿案件适用法律若干问题的解释", "law_short": "人身损害赔偿司法解释", "document_type": "judicial_interpretation", "priority": "P1", "expected_id": null},
+    {"law_name": "最高人民法院关于确定民事侵权精神损害赔偿责任若干问题的解释", "law_short": "精神损害赔偿司法解释", "document_type": "judicial_interpretation", "priority": "P1", "expected_id": null},
+    {"law_name": "最高人民法院关于审理建设工程施工合同纠纷案件适用法律若干问题的解释（一）", "law_short": "建设工程施工司法解释（一）", "document_type": "judicial_interpretation", "priority": "P1", "expected_id": null, "alt_names": ["最高人民法院关于审理建设工程施工合同纠纷案件适用法律问题的解释（一）"]},
+    {"law_name": "最高人民法院关于审理商品房买卖合同纠纷案件适用法律若干问题的解释", "law_short": "商品房买卖司法解释", "document_type": "judicial_interpretation", "priority": "P1", "expected_id": null},
+    {"law_name": "物业管理条例", "law_short": "物业管理条例", "document_type": "administrative_regulation", "priority": "P1", "expected_id": null},
+    {"law_name": "工伤保险条例", "law_short": "工伤保险条例", "document_type": "administrative_regulation", "priority": "P1", "expected_id": null},
+    {"law_name": "中华人民共和国个人信息保护法", "law_short": "个人信息保护法", "document_type": "law", "priority": "P2", "expected_id": null},
+    {"law_name": "中华人民共和国广告法", "law_short": "广告法", "document_type": "law", "priority": "P1", "expected_id": null},
+    {"law_name": "中华人民共和国价格法", "law_short": "价格法", "document_type": "law", "priority": "P1", "expected_id": null},
+    {"law_name": "最高人民法院关于适用《中华人民共和国民法典》婚姻家庭编的解释（一）", "law_short": "婚姻家庭编司法解释（一）", "document_type": "judicial_interpretation", "priority": "P2", "expected_id": null},
+    {"law_name": "最高人民法院关于适用《中华人民共和国民法典》继承编的解释（一）", "law_short": "继承编司法解释（一）", "document_type": "judicial_interpretation", "priority": "P2", "expected_id": null}
+  ]
+}

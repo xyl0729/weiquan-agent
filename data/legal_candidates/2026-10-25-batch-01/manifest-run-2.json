@@ -1,0 +1,437 @@
+{
+ "format_version": 1,
+ "batch_id": "2026-10-25-batch-01",
+ "collected_at": "2026-10-25T02:25:02Z",
+ "collector_version": "collect_flk.py v1 (flk.npc.gov.cn 公开接口, 官方 docx 原文拆分)",
+ "source_endpoints": [
+  "https://flk.npc.gov.cn/law-search/search/list",
+  "https://flk.npc.gov.cn/law-search/search/flfgDetails",
+  "https://flk.npc.gov.cn/law-search/download/pc"
+ ],
+ "rate_limit": {
+  "concurrency": 1,
+  "interval_seconds": 1.5,
+  "retries": 3,
+  "retry_backoff_seconds": [
+   2,
+   4,
+   8
+  ]
+ },
+ "documents": 11,
+ "versions": 11,
+ "articles": 428,
+ "source_files": 17,
+ "failures": [
+  {
+   "law_name": "最高人民法院关于审理建设工程施工合同纠纷案件适用法律若干问题的解释（一）",
+   "error": "搜索无精确标题匹配"
+  },
+  {
+   "law_name": "中华人民共和国广告法",
+   "error": "请求失败 https://flk.npc.gov.cn/law-search/search/flfgDetails?id=ff8081817ab231eb017abd6bd860052d&bbbs=ff8081817ab231eb017abd6bd860052d: The read operation timed out"
+  },
+  {
+   "law_name": "中华人民共和国价格法",
+   "error": "请求失败 https://flk.npc.gov.cn/law-search/search/flfgDetails?id=2c909fdd678bf17901678bf5e05801ef&bbbs=2c909fdd678bf17901678bf5e05801ef: The read operation timed out"
+  }
+ ],
+ "targets_status": [
+  {
+   "law_name": "最高人民法院关于审理预付式消费民事纠纷案件适用法律若干问题的解释",
+   "status": "collected",
+   "stats": {
+    "bbbs": "ff808181927f0e7b0195d1a1c52d0287",
+    "title": "最高人民法院关于审理预付式消费民事纠纷案件适用法律若干问题的解释",
+    "issuer": "最高人民法院",
+    "gbrq": "2025-03-13",
+    "sxrq": "2025-05-01",
+    "sxx": 3,
+    "document_number": "法释〔2025〕4号",
+    "articles_docx": 27,
+    "articles_tree": 0,
+    "tree_only": [],
+    "docx_only": [],
+    "issues": [],
+    "files": {
+     "docx": {
+      "file": "最高人民法院关于审理预付式消费民事纠纷案件适用法律若干问题的解释_ff808181927f0e7b0195d1a1c52d0287.docx",
+      "sha256": "d41325542d391890443061afde9b20d4a302cf4697b263a1f5116280c448a773",
+      "size": 21990,
+      "origin_url": "https://flkoss.obs-bj2.cucloud.cn/prod/20250313/bd7ccd68dbf244c49f56bc10d6dae984.docx",
+      "detected_format": "docx"
+     },
+     "pdf": {
+      "file": "最高人民法院关于审理预付式消费民事纠纷案件适用法律若干问题的解释_ff808181927f0e7b0195d1a1c52d0287.pdf",
+      "sha256": "260f835e5bbc2e4119ea557504fd8e79db8366aef4958520dafab9fe09b1df8a",
+      "size": 378914,
+      "origin_url": "https://flkoss.obs-bj2.cucloud.cn/prod/20250313/6aa55bc6037f46bea13349f0e705fadc.pdf",
+      "detected_format": "pdf"
+     }
+    },
+    "search_rows_seen": {
+     "最高人民法院关于审理预付式消费民事纠纷案件适用法律若干问题的解释": 60
+    }
+   }
+  },
+  {
+   "law_name": "最高人民法院关于审理食品安全民事纠纷案件适用法律若干问题的解释（一）",
+   "status": "collected",
+   "stats": {
+    "bbbs": "ff808081777d07c50177d837054c61da",
+    "title": "最高人民法院关于审理食品安全民事纠纷案件适用法律若干问题的解释（一）",
+    "issuer": "最高人民法院",
+    "gbrq": "2020-12-08",
+    "sxrq": "2021-01-01",
+    "sxx": 3,
+    "document_number": "法释〔2020〕14号",
+    "articles_docx": 14,
+    "articles_tree": 0,
+    "tree_only": [],
+    "docx_only": [],
+    "issues": [],
+    "files": {
+     "docx": {
+      "file": "最高人民法院关于审理食品安全民事纠纷案件适用法律若干问题的解释（一）_ff808081777d07c50177d837054c61da.docx",
+      "sha256": "4283d7ec5b26aa599c6c3eca199a6376f19a510be7f36385ed51128d318e54f9",
+      "size": 24910,
+      "origin_url": "https://flkoss.obs-bj2.cucloud.cn/prod/20201208/c2a13e3a9f71409184869e124d97a180.docx",
+      "detected_format": "docx"
+     },
+     "pdf": {
+      "file": "最高人民法院关于审理食品安全民事纠纷案件适用法律若干问题的解释（一）_ff808081777d07c50177d837054c61da.pdf",
+      "sha256": "7554fb548d9be9a1550762dddb5fed16ebcdac78b06147f8bac59a237cd8d6fa",
+      "size": 952766,
+      "origin_url": "https://flkoss.obs-bj2.cucloud.cn/prod/20201208/0c0fa377960140a491da9269f8db3bd3.pdf",
+      "detected_format": "pdf"
+     }
+    },
+    "search_rows_seen": {
+     "最高人民法院关于审理食品安全民事纠纷案件适用法律若干问题的解释（一）": 60
+    }
+   }
+  },
+  {
+   "law_name": "最高人民法院关于审理食品药品惩罚性赔偿纠纷案件适用法律若干问题的解释",
+   "status": "collected",
+   "stats": {
+    "bbbs": "ff80818192289516019240c1c890324a",
+    "title": "最高人民法院关于审理食品药品惩罚性赔偿纠纷案件适用法律若干问题的解释",
+    "issuer": "最高人民法院",
+    "gbrq": "2024-08-21",
+    "sxrq": "2024-08-22",
+    "sxx": 3,
+    "document_number": "法释〔2024〕9号",
+    "articles_docx": 19,
+    "articles_tree": 0,
+    "tree_only": [],
+    "docx_only": [],
+    "issues": [],
+    "files": {
+     "docx": {
+      "file": "最高人民法院关于审理食品药品惩罚性赔偿纠纷案件适用法律若干问题的解释_ff80818192289516019240c1c890324a.docx",
+      "sha256": "f2b3f6c1470c2d146927051e42efe6456534fd6a072c1ab6f0c46f9579682ebb",
+      "size": 19064,
+      "origin_url": "https://flkoss.obs-bj2.cucloud.cn/prod/20240821/ba9b9d20d1ec489cb6aba363069342a7.docx",
+      "detected_format": "docx"
+     },
+     "pdf": {
+      "file": "最高人民法院关于审理食品药品惩罚性赔偿纠纷案件适用法律若干问题的解释_ff80818192289516019240c1c890324a.pdf",
+      "sha256": "5dce8dea637ad7328e97a66cf09a4141c8047fb0a9f810bee9011260a9aa57bb",
+      "size": 369211,
+      "origin_url": "https://flkoss.obs-bj2.cucloud.cn/prod/20240821/b1b382258be749d88370e3d0e2ebb3da.pdf",
+      "detected_format": "pdf"
+     }
+    },
+    "search_rows_seen": {
+     "最高人民法院关于审理食品药品惩罚性赔偿纠纷案件适用法律若干问题的解释": 60
+    }
+   }
+  },
+  {
+   "law_name": "最高人民法院关于审理人身损害赔偿案件适用法律若干问题的解释",
+   "status": "collected",
+   "stats": {
+    "bbbs": "ff80818181d823c50181ffd1b39b5e54",
+    "title": "最高人民法院关于审理人身损害赔偿案件适用法律若干问题的解释",
+    "issuer": "最高人民法院",
+    "gbrq": "2022-04-24",
+    "sxrq": "2022-05-01",
+    "sxx": 3,
+    "document_number": null,
+    "articles_docx": 24,
+    "articles_tree": 0,
+    "tree_only": [],
+    "docx_only": [],
+    "issues": [],
+    "files": {
+     "docx": {
+      "file": "最高人民法院关于审理人身损害赔偿案件适用法律若干问题的解释_ff80818181d823c50181ffd1b39b5e54.docx",
+      "sha256": "038eba3a9e4a2767e87c96c8a17809f67fe60b5c1693a06a4acc528efad49cef",
+      "size": 21065,
+      "origin_url": "https://flkoss.obs-bj2.cucloud.cn/prod/20220424/965cfe20f3c94fe58461530b2a2bb743.docx",
+      "detected_format": "docx"
+     }
+    },
+    "search_rows_seen": {
+     "最高人民法院关于审理人身损害赔偿案件适用法律若干问题的解释": 60,
+     "download_error_pdf": "下载接口未返回地址(pdf)"
+    }
+   }
+  },
+  {
+   "law_name": "最高人民法院关于确定民事侵权精神损害赔偿责任若干问题的解释",
+   "status": "collected",
+   "stats": {
+    "bbbs": "ff808181799df6140179abacd81117d3",
+    "title": "最高人民法院关于确定民事侵权精神损害赔偿责任若干问题的解释",
+    "issuer": "最高人民法院",
+    "gbrq": "2020-12-29",
+    "sxrq": "2021-01-01",
+    "sxx": 3,
+    "document_number": null,
+    "articles_docx": 0,
+    "articles_tree": 0,
+    "tree_only": [],
+    "docx_only": [],
+    "issues": [
+     "官方文件为旧版 .doc，未拆分正文"
+    ],
+    "files": {
+     "docx": {
+      "file": "最高人民法院关于确定民事侵权精神损害赔偿责任若干问题的解释_ff808181799df6140179abacd81117d3.doc",
+      "sha256": "c040a5bcc2db03a671c2cfbc406c92883f91ef03af74d56a1aa1f7df643f9f56",
+      "size": 17920,
+      "origin_url": "https://flkoss.obs-bj2.cucloud.cn/prod/20201229/fa657504bb0f4688b8948310e7a044ab.doc",
+      "detected_format": "doc"
+     }
+    },
+    "search_rows_seen": {
+     "最高人民法院关于确定民事侵权精神损害赔偿责任若干问题的解释": 60,
+     "download_error_pdf": "下载接口未返回地址(pdf)"
+    }
+   }
+  },
+  {
+   "law_name": "最高人民法院关于审理建设工程施工合同纠纷案件适用法律若干问题的解释（一）",
+   "status": "failed",
+   "detail": {
+    "最高人民法院关于审理建设工程施工合同纠纷案件适用法律若干问题的解释（一）": 60
+   }
+  },
+  {
+   "law_name": "最高人民法院关于审理商品房买卖合同纠纷案件适用法律若干问题的解释",
+   "status": "collected",
+   "stats": {
+    "bbbs": "ff808181799def980179b09c45801846",
+    "title": "最高人民法院关于审理商品房买卖合同纠纷案件适用法律若干问题的解释",
+    "issuer": "最高人民法院",
+    "gbrq": "2020-12-29",
+    "sxrq": "2021-01-01",
+    "sxx": 3,
+    "document_number": null,
+    "articles_docx": 0,
+    "articles_tree": 0,
+    "tree_only": [],
+    "docx_only": [],
+    "issues": [
+     "官方文件为旧版 .doc，未拆分正文"
+    ],
+    "files": {
+     "docx": {
+      "file": "最高人民法院关于审理商品房买卖合同纠纷案件适用法律若干问题的解释_ff808181799def980179b09c45801846.doc",
+      "sha256": "e3be816af57343cd90c3eb7422eaf469908770e14f5b7aed8bfdce1392bb03f5",
+      "size": 26624,
+      "origin_url": "https://flkoss.obs-bj2.cucloud.cn/prod/20201229/38e431befd6446079b840993711d6ced.doc",
+      "detected_format": "doc"
+     },
+     "pdf": {
+      "file": "最高人民法院关于审理商品房买卖合同纠纷案件适用法律若干问题的解释_ff808181799def980179b09c45801846.pdf",
+      "sha256": "89ac31a9f794b067704223b915090f02d159ed6eef50de125f30f888d9c33e8a",
+      "size": 1364244,
+      "origin_url": "https://flkoss.obs-bj2.cucloud.cn/prod/20201229/e8ca80bdd8444bc984f22f8a72d9ee02.pdf",
+      "detected_format": "pdf"
+     }
+    },
+    "search_rows_seen": {
+     "最高人民法院关于审理商品房买卖合同纠纷案件适用法律若干问题的解释": 60
+    }
+   }
+  },
+  {
+   "law_name": "物业管理条例",
+   "status": "collected",
+   "stats": {
+    "bbbs": "ff8080816f3cbb3c016f40daebf30779",
+    "title": "物业管理条例",
+    "issuer": "国务院",
+    "gbrq": "2018-03-19",
+    "sxrq": "2018-03-19",
+    "sxx": 3,
+    "document_number": "国务院令第379号",
+    "articles_docx": 67,
+    "articles_tree": 0,
+    "tree_only": [],
+    "docx_only": [],
+    "issues": [],
+    "files": {
+     "docx": {
+      "file": "物业管理条例_ff8080816f3cbb3c016f40daebf30779.docx",
+      "sha256": "04bb9431f77f7b06bc2060b263bcf05b1b9f8adbc489ca6d5c12be20ba4fe490",
+      "size": 28264,
+      "origin_url": "https://flkoss.obs-bj2.cucloud.cn/prod/20180319/098b5c6bcb3a40b2ba4b8e8b61eed2c1.docx",
+      "detected_format": "docx"
+     }
+    },
+    "search_rows_seen": {
+     "物业管理条例": 60,
+     "download_error_pdf": "下载接口未返回地址(pdf)"
+    }
+   }
+  },
+  {
+   "law_name": "工伤保险条例",
+   "status": "collected",
+   "stats": {
+    "bbbs": "ff8080816f3cbb3c016f40d5bc0f0659",
+    "title": "工伤保险条例",
+    "issuer": "国务院",
+    "gbrq": "2010-12-20",
+    "sxrq": "2011-01-01",
+    "sxx": 3,
+    "document_number": "国务院令第375号",
+    "articles_docx": 67,
+    "articles_tree": 0,
+    "tree_only": [],
+    "docx_only": [],
+    "issues": [],
+    "files": {
+     "docx": {
+      "file": "工伤保险条例_ff8080816f3cbb3c016f40d5bc0f0659.docx",
+      "sha256": "4c68623fbe60b6d86d50e793d8f3e48f9775d81b2121c3bf41c306bbbad83dad",
+      "size": 27214,
+      "origin_url": "https://flkoss.obs-bj2.cucloud.cn/prod/20101220/1c6edb499bf548d7ac800385feaa7870.docx",
+      "detected_format": "docx"
+     },
+     "pdf": {
+      "file": "工伤保险条例_ff8080816f3cbb3c016f40d5bc0f0659.pdf",
+      "sha256": "68c2d7788cc8037e3070a215031a1ed2b7fa284ed4ea876e0bd34be42c2daef5",
+      "size": 10002024,
+      "origin_url": "https://flkoss.obs-bj2.cucloud.cn/prod/20101220/9fd077a3f06e4ff5924edbdaa4dc6cd5.pdf",
+      "detected_format": "pdf"
+     }
+    },
+    "search_rows_seen": {
+     "工伤保险条例": 60
+    }
+   }
+  },
+  {
+   "law_name": "中华人民共和国个人信息保护法",
+   "status": "collected",
+   "stats": {
+    "bbbs": "ff8081817b6472a3017b656cc2040044",
+    "title": "中华人民共和国个人信息保护法",
+    "issuer": "全国人民代表大会常务委员会",
+    "gbrq": "2021-08-20",
+    "sxrq": "2021-11-01",
+    "sxx": 3,
+    "document_number": null,
+    "articles_docx": 74,
+    "articles_tree": 74,
+    "tree_only": [],
+    "docx_only": [],
+    "issues": [],
+    "files": {
+     "docx": {
+      "file": "中华人民共和国个人信息保护法_ff8081817b6472a3017b656cc2040044.docx",
+      "sha256": "1815f84f43dd5011442c817a197d745c9aef631f5db3b6c7a75be1acc2b5cd8b",
+      "size": 30818,
+      "origin_url": "https://flkoss.obs-bj2.cucloud.cn/prod/20210820/25a02f9550c14835aa178b7c2610360f.docx",
+      "detected_format": "docx"
+     },
+     "pdf": {
+      "file": "中华人民共和国个人信息保护法_ff8081817b6472a3017b656cc2040044.pdf",
+      "sha256": "79ad67e808596dfcd1b93b02ce6a4a1bd5ef846e13b58e82021078a03e881e70",
+      "size": 911771,
+      "origin_url": "https://flkoss.obs-bj2.cucloud.cn/prod/20210820/f67af9f12e1b4c83a998cf5a876ce0e4.pdf",
+      "detected_format": "pdf"
+     }
+    },
+    "search_rows_seen": {
+     "中华人民共和国个人信息保护法": 60
+    }
+   }
+  },
+  {
+   "law_name": "中华人民共和国广告法",
+   "status": "failed"
+  },
+  {
+   "law_name": "中华人民共和国价格法",
+   "status": "failed"
+  },
+  {
+   "law_name": "最高人民法院关于适用《中华人民共和国民法典》婚姻家庭编的解释（一）",
+   "status": "collected",
+   "stats": {
+    "bbbs": "ff80808177e75f880178006736f21aaf",
+    "title": "最高人民法院关于适用《中华人民共和国民法典》婚姻家庭编的解释（一）",
+    "issuer": "最高人民法院",
+    "gbrq": "2020-12-29",
+    "sxrq": "2021-01-01",
+    "sxx": 3,
+    "document_number": "法释〔2020〕22号",
+    "articles_docx": 91,
+    "articles_tree": 0,
+    "tree_only": [],
+    "docx_only": [],
+    "issues": [],
+    "files": {
+     "docx": {
+      "file": "最高人民法院关于适用《中华人民共和国民法典》婚姻家庭编的解释（一）_ff80808177e75f880178006736f21aaf.docx",
+      "sha256": "cb232a8a30dd3f1916cf36a6596e8d89435a8c0809ac807dfc930c01c5c5b4b1",
+      "size": 30047,
+      "origin_url": "https://flkoss.obs-bj2.cucloud.cn/prod/20201229/847b1a3eb05b42958efb29f64d1565b2.docx",
+      "detected_format": "docx"
+     }
+    },
+    "search_rows_seen": {
+     "最高人民法院关于适用《中华人民共和国民法典》婚姻家庭编的解释（一）": 60,
+     "download_error_pdf": "下载接口未返回地址(pdf)"
+    }
+   }
+  },
+  {
+   "law_name": "最高人民法院关于适用《中华人民共和国民法典》继承编的解释（一）",
+   "status": "collected",
+   "stats": {
+    "bbbs": "ff80808177e75f880178006a30861ac3",
+    "title": "最高人民法院关于适用《中华人民共和国民法典》继承编的解释（一）",
+    "issuer": "最高人民法院",
+    "gbrq": "2020-12-29",
+    "sxrq": "2021-01-01",
+    "sxx": 3,
+    "document_number": "法释〔2020〕23号",
+    "articles_docx": 45,
+    "articles_tree": 0,
+    "tree_only": [],
+    "docx_only": [],
+    "issues": [],
+    "files": {
+     "docx": {
+      "file": "最高人民法院关于适用《中华人民共和国民法典》继承编的解释（一）_ff80808177e75f880178006a30861ac3.docx",
+      "sha256": "005f02ec92055a44a468addcd7355292f8c25d2b6f79a08ad11428f9c8bff7bc",
+      "size": 23018,
+      "origin_url": "https://flkoss.obs-bj2.cucloud.cn/prod/20201229/05abea8240874850b1b48195c99feaa4.docx",
+      "detected_format": "docx"
+     }
+    },
+    "search_rows_seen": {
+     "最高人民法院关于适用《中华人民共和国民法典》继承编的解释（一）": 60,
+     "download_error_pdf": "下载接口未返回地址(pdf)"
+    }
+   }
+  }
+ ]
+}

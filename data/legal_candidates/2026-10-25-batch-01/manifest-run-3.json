@@ -1,0 +1,67 @@
+{
+ "format_version": 1,
+ "batch_id": "2026-10-25-batch-01",
+ "collected_at": "2026-10-25T02:34:32Z",
+ "collector_version": "collect_flk.py v1 (flk.npc.gov.cn 公开接口, 官方 docx 原文拆分)",
+ "source_endpoints": [
+  "https://flk.npc.gov.cn/law-search/search/list",
+  "https://flk.npc.gov.cn/law-search/search/flfgDetails",
+  "https://flk.npc.gov.cn/law-search/download/pc"
+ ],
+ "rate_limit": {
+  "concurrency": 1,
+  "interval_seconds": 1.5,
+  "retries": 3,
+  "retry_backoff_seconds": [
+   2,
+   4,
+   8
+  ]
+ },
+ "documents": 1,
+ "versions": 1,
+ "articles": 0,
+ "source_files": 2,
+ "failures": [],
+ "targets_status": [
+  {
+   "law_name": "最高人民法院关于审理城镇房屋租赁合同纠纷案件适用法律若干问题的解释",
+   "status": "collected",
+   "stats": {
+    "bbbs": "ff808181799df4000179b08eafc8176e",
+    "title": "最高人民法院关于审理城镇房屋租赁合同纠纷案件具体应用法律若干问题的解释",
+    "issuer": "最高人民法院",
+    "gbrq": "2020-12-29",
+    "sxrq": "2021-01-01",
+    "sxx": 3,
+    "document_number": null,
+    "articles_docx": 0,
+    "articles_tree": 0,
+    "tree_only": [],
+    "docx_only": [],
+    "issues": [
+     "官方文件为旧版 .doc，未拆分正文"
+    ],
+    "files": {
+     "docx": {
+      "file": "最高人民法院关于审理城镇房屋租赁合同纠纷案件适用法律若干问题的解释_ff808181799df4000179b08eafc8176e.doc",
+      "sha256": "72a28809deaf6ac4cf0310d28cb6666e1168c2cb95abb96b873cfd522c66f6f2",
+      "size": 23552,
+      "origin_url": "https://flkoss.obs-bj2.cucloud.cn/prod/20201229/0f3cf3eb47bc42bba29eb8d727f2c6a8.doc",
+      "detected_format": "doc"
+     },
+     "pdf": {
+      "file": "最高人民法院关于审理城镇房屋租赁合同纠纷案件适用法律若干问题的解释_ff808181799df4000179b08eafc8176e.pdf",
+      "sha256": "a6feb95277c49706bb25c7b76adf3606d9f5e09b2f7b9f53effb5b3b96fad38a",
+      "size": 862710,
+      "origin_url": "https://flkoss.obs-bj2.cucloud.cn/prod/20201229/29175c441f904662bea573ca007f6eb7.pdf",
+      "detected_format": "pdf"
+     }
+    },
+    "search_rows_seen": {
+     "最高人民法院关于审理城镇房屋租赁合同纠纷案件适用法律若干问题的解释": 60
+    }
+   }
+  }
+ ]
+}
