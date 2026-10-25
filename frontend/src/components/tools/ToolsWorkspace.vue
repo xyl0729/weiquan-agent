@@ -3,6 +3,7 @@ import { computed, ref } from 'vue';
 import LawSearchTool from './LawSearchTool.vue';
 import MaterialReviewTool from './MaterialReviewTool.vue';
 import DocumentDraftTool from './DocumentDraftTool.vue';
+import type { CustomProviderRequest, ProviderItem } from '@/api/types';
 import { BookOpen, FileCheck, FileEdit, ArrowLeft, Wrench } from 'lucide-vue-next';
 
 export type ToolType = 'laws' | 'materials' | 'documents';
@@ -13,10 +14,20 @@ const props = withDefaults(
     generation: number;
     identity: string;
     userId?: string | null;
+    activeModelLabel?: string;
+    isCustomModel?: boolean;
+    customModelSnapshot?: CustomProviderRequest | null;
+    selectedProviderId?: string | null;
+    activeProvider?: ProviderItem | null;
   }>(),
   {
     activeTool: 'laws',
     userId: null,
+    activeModelLabel: '平台默认 (DeepSeek)',
+    isCustomModel: false,
+    customModelSnapshot: null,
+    selectedProviderId: null,
+    activeProvider: null,
   }
 );
 
@@ -149,6 +160,11 @@ defineExpose({
           :generation="generation"
           :identity="identity"
           :user-id="userId"
+          :active-model-label="activeModelLabel"
+          :is-custom-model="isCustomModel"
+          :custom-model-snapshot="customModelSnapshot"
+          :selected-provider-id="selectedProviderId"
+          :active-provider="activeProvider"
           @login-request="emit('login-request')"
         />
       </div>
@@ -203,24 +219,33 @@ defineExpose({
 .back-consult-btn {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  font-size: var(--text-xs, 12px);
-  padding: 4px 10px;
+  gap: 6px;
+  background-color: var(--color-surface, #ffffff);
+  border: 1px solid var(--color-border, #e2e6ed);
+  color: var(--color-text);
+  font-weight: 500;
+  padding: 5px 12px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.back-consult-btn:hover {
+  background-color: var(--color-surface-hover, #f1f4f9);
+  border-color: var(--color-primary);
+  color: var(--color-primary);
 }
 
 .tools-brand-tag {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
+  padding: 4px 10px;
+  background-color: var(--ink-50, #f2f6fa);
+  border: 1px solid var(--ink-200, #c5d5e6);
+  border-radius: 12px;
   font-size: var(--text-xs, 12px);
-  font-weight: 500;
-  color: var(--color-text-secondary);
-}
-
-@media (max-width: 480px) {
-  .tools-brand-tag {
-    display: none;
-  }
+  font-weight: 600;
+  color: var(--ink-700, #1e3a5f);
 }
 
 .tools-tag-icon {
@@ -230,68 +255,58 @@ defineExpose({
 .tools-tabs-nav {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   background: var(--color-surface-sunken, #f8fafc);
+  padding: 3px;
   border: 1px solid var(--color-border, #e2e6ed);
   border-radius: 8px;
-  padding: 3px;
-  max-width: 100%;
-  overflow-x: auto;
 }
 
 .tool-tab-btn {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 12px;
-  font-size: var(--text-xs, 12px);
+  padding: 6px 14px;
+  font-size: var(--text-sm, 13px);
   font-weight: 500;
   color: var(--color-text-secondary);
   background: transparent;
-  border: none;
+  border: 1px solid transparent;
   border-radius: 6px;
   cursor: pointer;
-  white-space: nowrap;
   transition: all var(--duration-fast, 150ms) ease;
 }
 
 .tool-tab-btn:hover {
   color: var(--color-text);
-  background: var(--color-surface-hover, #f1f4f9);
+  background: rgba(255, 255, 255, 0.6);
 }
 
 .tool-tab-btn.is-active {
-  color: var(--ink-700, #1e3a5f);
   background: var(--color-surface, #ffffff);
+  color: var(--color-primary);
   font-weight: 600;
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+  border-color: var(--color-border, #e2e6ed);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
 }
 
 .tools-content-area {
   flex: 1;
   overflow-y: auto;
-  overflow-x: hidden;
-  padding: 24px 32px;
+  min-height: 0;
+  padding: 20px;
   box-sizing: border-box;
-  display: flex;
-  justify-content: center;
-}
-
-@media (max-width: 900px) {
-  .tools-content-area {
-    padding: 16px 14px;
-  }
-}
-
-@media (max-width: 360px) {
-  .tools-content-area {
-    padding: 12px 8px;
-  }
 }
 
 .tools-content-inner {
+  max-width: 900px;
+  margin: 0 auto;
   width: 100%;
-  max-width: 960px;
-  box-sizing: border-box;
+}
+
+@media (max-width: 640px) {
+  .tools-content-area {
+    padding: 12px 10px;
+  }
 }
 </style>

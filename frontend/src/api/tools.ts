@@ -1,4 +1,10 @@
 import { safeFetch, responseError, ApiError } from './http.js';
+import type {
+  CustomProviderRequest,
+  PlatformProviderId,
+  Usage,
+  Quota,
+} from './types';
 
 export interface LawCorpusLaw {
   law_name: string;
@@ -87,7 +93,13 @@ export interface MaterialReviewRequest {
   attachment_ids?: string[];
 }
 
-export type DocumentKind = 'refund_request' | 'payment_notice' | 'factual_statement';
+export type DocumentKind =
+  | 'refund_request'
+  | 'payment_notice'
+  | 'factual_statement'
+  | 'complaint_letter';
+
+export type DocumentTone = 'plain' | 'firm' | 'polite';
 
 export interface DocumentPreviewRequest {
   kind: DocumentKind;
@@ -107,6 +119,20 @@ export interface DocumentPreviewResponse {
   body: string;
   missing_fields: string[];
   notice: string;
+}
+
+export interface DocumentGenerateRequest extends DocumentPreviewRequest {
+  tone?: DocumentTone;
+  provider_id?: PlatformProviderId | string | null;
+  custom_provider?: CustomProviderRequest | null;
+}
+
+export interface DocumentGenerateResponse extends DocumentPreviewResponse {
+  generation_mode: 'ai';
+  provider_id: string;
+  model: string;
+  usage: Usage;
+  quota?: Quota | null;
 }
 
 function isObject(val: unknown): val is Record<string, unknown> {
@@ -262,7 +288,8 @@ export function validateDocumentPreviewResponse(
 ): DocumentPreviewResponse {
   if (!isObject(value)) throw invalidResponseError();
   const res = value as Record<string, unknown>;
-  if (res.kind !== 'refund_request' && res.kind !== 'payment_notice' && res.kind !== 'factual_statement') {
+  const validKinds: DocumentKind[] = ['refund_request', 'payment_notice', 'factual_statement', 'complaint_letter'];
+  if (!validKinds.includes(res.kind as DocumentKind)) {
     throw invalidResponseError();
   }
   if (expectedKind && res.kind !== expectedKind) {
@@ -273,6 +300,39 @@ export function validateDocumentPreviewResponse(
   if (!Array.isArray(res.missing_fields) || res.missing_fields.some(f => typeof f !== 'string')) throw invalidResponseError();
   if (typeof res.notice !== 'string') throw invalidResponseError();
   return res as unknown as DocumentPreviewResponse;
+}
+
+export function validateDocumentGenerateResponse(
+  value: unknown,
+  expectedKind?: DocumentKind
+): DocumentGenerateResponse {
+  const base = validateDocumentPreviewResponse(value, expectedKind);
+  const res = value as Record<string, unknown>;
+  if (res.generation_mode !== 'ai') {
+    throw invalidResponseError('AI文书起草返回的模式无效，已停止展示。');
+  }
+  if (typeof res.provider_id !== 'string') throw invalidResponseError();
+  if (typeof res.model !== 'string') throw invalidResponseError();
+  if (!isObject(res.usage)) throw invalidResponseError();
+  const u = res.usage as Record<string, unknown>;
+  if (
+    typeof u.input_tokens !== 'number' ||
+    typeof u.output_tokens !== 'number' ||
+    typeof u.total_tokens !== 'number'
+  ) {
+    throw invalidResponseError();
+  }
+  if (res.quota !== undefined && res.quota !== null && !isObject(res.quota)) {
+    throw invalidResponseError();
+  }
+  return {
+    ...base,
+    generation_mode: 'ai',
+    provider_id: res.provider_id,
+    model: res.model,
+    usage: res.usage as unknown as Usage,
+    quota: (res.quota as Quota | null) ?? null,
+  };
 }
 
 async function requestToolsJson<T>(
@@ -337,8 +397,8 @@ export async function searchLaws(
     params.set('offset', String(options.offset));
   }
   if (options.limit !== undefined && options.limit !== null) {
-    if (!Number.isInteger(options.limit) || options.limit < 1 || options.limit > 20) {
-      throw invalidRequestError('分页 limit 必须为1至20之间的整数。');
+    if (!Number.isInteger(options.limit) || options.limit < 1 || options.limit > 50) {
+      throw invalidRequestError('分页 limit 必须为1至50之间的整数。');
     }
     params.set('limit', String(options.limit));
   }
@@ -393,11 +453,18 @@ export async function reviewMaterials(
 const CONTROL_CHARS_REGEX = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/;
 const NEWLINE_REGEX = /[\r\n]/;
 
-export async function previewDocument(
-  payload: DocumentPreviewRequest,
-  signal?: AbortSignal
-): Promise<DocumentPreviewResponse> {
-  if (!['refund_request', 'payment_notice', 'factual_statement'].includes(payload.kind)) {
+const SHORT_FIELDS: Array<[keyof DocumentPreviewRequest, number, string]> = [
+  ['sender', 120, '申请人/发件人'],
+  ['recipient', 120, '被申请人/收件人'],
+  ['subject', 200, '主旨事由'],
+  ['amount', 80, '涉及金额'],
+  ['deadline', 100, '履行期限'],
+  ['date', 40, '文书日期'],
+];
+
+function validateDocumentFields(payload: DocumentPreviewRequest): Record<string, string> {
+  const validKinds: DocumentKind[] = ['refund_request', 'payment_notice', 'factual_statement', 'complaint_letter'];
+  if (!validKinds.includes(payload.kind)) {
     throw invalidRequestError('不支持的文书类型。');
   }
   if (!payload.facts || !payload.facts.trim()) {
@@ -415,16 +482,7 @@ export async function previewDocument(
     facts: payload.facts.trim(),
   };
 
-  const shortFields: Array<[keyof DocumentPreviewRequest, number, string]> = [
-    ['sender', 120, '申请人/发件人'],
-    ['recipient', 120, '被申请人/收件人'],
-    ['subject', 200, '主旨事由'],
-    ['amount', 80, '涉及金额'],
-    ['deadline', 100, '履行期限'],
-    ['date', 40, '文书日期'],
-  ];
-
-  for (const [key, maxLen, label] of shortFields) {
+  for (const [key, maxLen, label] of SHORT_FIELDS) {
     const val = payload[key];
     if (val !== undefined && val !== null && typeof val === 'string') {
       const trimmed = val.trim();
@@ -452,6 +510,15 @@ export async function previewDocument(
     body.request = trimmedReq;
   }
 
+  return body;
+}
+
+export async function previewDocument(
+  payload: DocumentPreviewRequest,
+  signal?: AbortSignal
+): Promise<DocumentPreviewResponse> {
+  const body = validateDocumentFields(payload);
+
   return requestToolsJson(
     '/api/tools/documents/preview',
     {
@@ -459,6 +526,51 @@ export async function previewDocument(
       body: JSON.stringify(body),
     },
     (val) => validateDocumentPreviewResponse(val, payload.kind),
+    signal
+  );
+}
+
+export async function generateDocument(
+  payload: DocumentGenerateRequest,
+  signal?: AbortSignal
+): Promise<DocumentGenerateResponse> {
+  const baseBody = validateDocumentFields(payload);
+
+  if (payload.tone !== undefined && payload.tone !== null) {
+    if (!['plain', 'firm', 'polite'].includes(payload.tone)) {
+      throw invalidRequestError('不支持的语气选项。');
+    }
+  }
+
+  const hasProviderId = Boolean(payload.provider_id);
+  const hasCustomProvider = Boolean(payload.custom_provider);
+
+  if (hasProviderId && hasCustomProvider) {
+    throw invalidRequestError('provider_id 与 custom_provider 不能同时提供。');
+  }
+
+  const body: Record<string, unknown> = {
+    ...baseBody,
+    tone: payload.tone || 'plain',
+  };
+
+  if (hasCustomProvider) {
+    const cp = payload.custom_provider!;
+    if (!cp.base_url || !cp.model || !cp.api_key || !cp.data_processing_accepted) {
+      throw invalidRequestError('自有模型配置不完整或未同意数据处理条款。');
+    }
+    body.custom_provider = cp;
+  } else if (hasProviderId) {
+    body.provider_id = payload.provider_id;
+  }
+
+  return requestToolsJson(
+    '/api/tools/documents/generate',
+    {
+      method: 'POST',
+      body: JSON.stringify(body),
+    },
+    (val) => validateDocumentGenerateResponse(val, payload.kind),
     signal
   );
 }
@@ -533,6 +645,21 @@ export function formatDocumentAsText(title: string, body: string): string {
   lines.push('--------------------------------------------------');
   lines.push('声明：本文书草稿由要素式文书起草工具辅助生成，内容仅供参考，不具有律师函或司法裁判文书效力。请根据实际情况核对修改并妥善保存。本工具不保存文书数据至服务器或浏览器。');
   return lines.join('\n');
+}
+
+export function formatLawItemAsText(item: LawItem): string {
+  const parts: string[] = [];
+  const title = `${item.law_name} ${item.article_no}`.trim();
+  if (item.chapter) {
+    parts.push(`【${title}】（${item.chapter}）`);
+  } else {
+    parts.push(`【${title}】`);
+  }
+  parts.push(item.content);
+  if (item.source_url) {
+    parts.push(`官方来源：${item.source_url}`);
+  }
+  return parts.join('\n');
 }
 
 export async function copyTextToClipboard(text: string): Promise<boolean> {

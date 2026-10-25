@@ -78,7 +78,7 @@ test('tools API: searchLaws validates input parameters', async () => {
   );
   await assert.rejects(
     async () => toolsApi.searchLaws({ limit: 0 }),
-    /1至20之间/
+    /1至50之间/
   );
 });
 

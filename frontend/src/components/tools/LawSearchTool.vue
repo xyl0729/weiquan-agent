@@ -1,7 +1,27 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
-import { searchLaws, type LawItem, type LawCorpusLaw, type LawSearchResponse } from '@/api/tools';
-import { Search, RotateCcw, ExternalLink, BookOpen, AlertCircle, Loader2 } from 'lucide-vue-next';
+import {
+  searchLaws,
+  formatLawItemAsText,
+  copyTextToClipboard,
+  type LawItem,
+  type LawCorpusLaw,
+  type LawSearchResponse,
+} from '@/api/tools';
+import {
+  Search,
+  RotateCcw,
+  ExternalLink,
+  BookOpen,
+  AlertCircle,
+  Loader2,
+  ChevronLeft,
+  ChevronRight,
+  ChevronsLeft,
+  ChevronsRight,
+  Copy,
+  Check,
+} from 'lucide-vue-next';
 
 const props = defineProps<{
   generation: number;
@@ -15,12 +35,43 @@ const responseData = ref<LawSearchResponse | null>(null);
 
 const offset = ref(0);
 const limit = ref(10);
+const jumpInput = ref('');
+const copiedRef = ref('');
+
+const resultsContainerRef = ref<HTMLElement | null>(null);
 
 const items = computed<LawItem[]>(() => responseData.value?.items ?? []);
 const total = computed(() => responseData.value?.total ?? 0);
 const lawsList = computed<LawCorpusLaw[]>(() => responseData.value?.laws ?? []);
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / limit.value)));
 const currentPage = computed(() => Math.floor(offset.value / limit.value) + 1);
+
+const visiblePageNumbers = computed<Array<number | string>>(() => {
+  const pages: Array<number | string> = [];
+  const maxPages = totalPages.value;
+  const current = currentPage.value;
+
+  if (maxPages <= 7) {
+    for (let i = 1; i <= maxPages; i++) {
+      pages.push(i);
+    }
+  } else {
+    pages.push(1);
+    if (current > 3) {
+      pages.push('...');
+    }
+    const start = Math.max(2, current - 1);
+    const end = Math.min(maxPages - 1, current + 1);
+    for (let i = start; i <= end; i++) {
+      pages.push(i);
+    }
+    if (current < maxPages - 2) {
+      pages.push('...');
+    }
+    pages.push(maxPages);
+  }
+  return pages;
+});
 
 const formattedIngestedDate = computed(() => {
   if (!responseData.value?.ingested_at) return '';
@@ -43,10 +94,9 @@ const routineWarning = computed(() => {
 let activeAbortController: AbortController | null = null;
 let searchGen = 0;
 
-async function doSearch(resetPage = true) {
-  if (resetPage) {
-    offset.value = 0;
-  }
+async function doSearch(resetPage = true, targetOffset = 0) {
+  const requestOffset = resetPage ? 0 : targetOffset;
+
   if (activeAbortController) {
     activeAbortController.abort();
     activeAbortController = null;
@@ -65,7 +115,7 @@ async function doSearch(resetPage = true) {
       {
         q: query.value.trim(),
         law: selectedLaw.value || null,
-        offset: offset.value,
+        offset: requestOffset,
         limit: limit.value,
       },
       controller.signal
@@ -73,6 +123,11 @@ async function doSearch(resetPage = true) {
 
     if (thisSearchGen === searchGen && currentComponentGen === props.generation) {
       responseData.value = res;
+      offset.value = requestOffset;
+
+      if (!resetPage && resultsContainerRef.value) {
+        resultsContainerRef.value.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
     }
   } catch (err: any) {
     if (err?.name === 'AbortError' || controller.signal.aborted) {
@@ -89,24 +144,83 @@ async function doSearch(resetPage = true) {
   }
 }
 
+function onSearchSubmit() {
+  void doSearch(true, 0);
+}
+
+function onCategoryChange() {
+  void doSearch(true, 0);
+}
+
+function onLimitChange() {
+  void doSearch(true, 0);
+}
+
 function onReset() {
   query.value = '';
   selectedLaw.value = '';
-  offset.value = 0;
-  void doSearch(true);
+  void doSearch(true, 0);
+}
+
+function goToPage(page: number) {
+  if (loading.value || total.value === 0) return;
+  const safePage = Math.max(1, Math.min(totalPages.value, page));
+  if (safePage === currentPage.value) return;
+  const targetOffset = (safePage - 1) * limit.value;
+  void doSearch(false, targetOffset);
+}
+
+function firstPage() {
+  if (currentPage.value > 1) {
+    goToPage(1);
+  }
 }
 
 function prevPage() {
-  if (offset.value >= limit.value) {
-    offset.value -= limit.value;
-    void doSearch(false);
+  if (currentPage.value > 1) {
+    goToPage(currentPage.value - 1);
   }
 }
 
 function nextPage() {
-  if (offset.value + limit.value < total.value) {
-    offset.value += limit.value;
-    void doSearch(false);
+  if (currentPage.value < totalPages.value) {
+    goToPage(currentPage.value + 1);
+  }
+}
+
+function lastPage() {
+  if (currentPage.value < totalPages.value) {
+    goToPage(totalPages.value);
+  }
+}
+
+function handleJumpEnter(event: KeyboardEvent) {
+  if (event.isComposing) {
+    return;
+  }
+  handleJump();
+}
+
+function handleJump() {
+  if (loading.value || total.value === 0) return;
+  const raw = jumpInput.value.trim();
+  if (!raw) return;
+  const parsed = parseInt(raw, 10);
+  jumpInput.value = '';
+  if (isNaN(parsed)) return;
+  goToPage(parsed);
+}
+
+async function copyLaw(item: LawItem) {
+  const text = formatLawItemAsText(item);
+  const ok = await copyTextToClipboard(text);
+  if (ok) {
+    copiedRef.value = item.ref;
+    setTimeout(() => {
+      if (copiedRef.value === item.ref) {
+        copiedRef.value = '';
+      }
+    }, 2000);
   }
 }
 
@@ -116,7 +230,7 @@ function isSafeHttps(url: string): boolean {
 }
 
 onMounted(() => {
-  void doSearch(true);
+  void doSearch(true, 0);
 });
 </script>
 
@@ -156,7 +270,7 @@ onMounted(() => {
     </div>
 
     <!-- Search Form -->
-    <form class="law-search-form" @submit.prevent="doSearch(true)">
+    <form class="law-search-form" @submit.prevent="onSearchSubmit">
       <div class="law-inputs-grid">
         <div class="form-field query-field">
           <label for="law-search-input" class="field-label">条文关键词</label>
@@ -181,7 +295,7 @@ onMounted(() => {
             v-model="selectedLaw"
             class="base-select category-select"
             :disabled="loading"
-            @change="doSearch(true)"
+            @change="onCategoryChange"
           >
             <option value="">全部已收录法规</option>
             <option
@@ -223,14 +337,58 @@ onMounted(() => {
       <span>{{ error }}</span>
     </div>
 
-    <!-- Results Overview -->
-    <div class="results-stats-bar">
-      <span class="stats-total">
-        共找到 <strong>{{ total }}</strong> 条相关法条
-      </span>
-      <span v-if="formattedIngestedDate" class="stats-date">
-        语料收录时间：{{ formattedIngestedDate }}
-      </span>
+    <!-- Results Overview & Top Pagination Toolbar -->
+    <div ref="resultsContainerRef" class="results-stats-bar">
+      <div class="stats-left">
+        <span class="stats-total">
+          共找到 <strong>{{ total }}</strong> 条相关法条
+        </span>
+        <span v-if="formattedIngestedDate" class="stats-date">
+          （语料收录：{{ formattedIngestedDate }}）
+        </span>
+      </div>
+
+      <!-- Top Compact Paging & Limit Controls -->
+      <div class="stats-controls">
+        <div class="limit-selector-wrap">
+          <label for="top-limit-select" class="sr-only">每页条数</label>
+          <select
+            id="top-limit-select"
+            v-model.number="limit"
+            class="base-select limit-select"
+            :disabled="loading"
+            @change="onLimitChange"
+          >
+            <option :value="10">10条/页</option>
+            <option :value="20">20条/页</option>
+            <option :value="50">50条/页</option>
+          </select>
+        </div>
+
+        <div v-if="totalPages > 1" class="top-pager-buttons" role="navigation" aria-label="顶部紧凑分页">
+          <button
+            type="button"
+            class="live-button live-button-xs pager-nav-btn"
+            :disabled="currentPage === 1 || loading"
+            title="上一页"
+            aria-label="上一页"
+            @click="prevPage"
+          >
+            <ChevronLeft :size="13" aria-hidden="true" />
+          </button>
+          <span class="top-page-text">{{ currentPage }} / {{ totalPages }}</span>
+          <button
+            type="button"
+            class="live-button live-button-xs pager-nav-btn"
+            :disabled="currentPage === totalPages || loading"
+            title="下一页"
+            aria-label="下一页"
+            @click="nextPage"
+          >
+            <ChevronRight :size="13" aria-hidden="true" />
+          </button>
+        </div>
+      </div>
     </div>
 
     <!-- Results List -->
@@ -267,6 +425,20 @@ onMounted(() => {
             <span v-else class="law-source-plain">
               出处：{{ item.source_url }}
             </span>
+
+            <!-- Single Law Copy Action Button -->
+            <button
+              type="button"
+              class="law-copy-btn"
+              :class="{ 'is-copied': copiedRef === item.ref }"
+              :title="copiedRef === item.ref ? '已复制到剪贴板' : '复制法条及出处'"
+              :aria-label="copiedRef === item.ref ? '已复制' : '复制法条'"
+              @click="copyLaw(item)"
+            >
+              <Check v-if="copiedRef === item.ref" :size="12" class="copy-icon-success" aria-hidden="true" />
+              <Copy v-else :size="12" aria-hidden="true" />
+              <span>{{ copiedRef === item.ref ? '已复制' : '复制' }}</span>
+            </button>
           </div>
         </header>
 
@@ -285,29 +457,106 @@ onMounted(() => {
       </p>
     </div>
 
-    <!-- Pagination -->
-    <footer v-if="total > limit" class="law-pagination-bar" aria-label="法规分页导航">
-      <button
-        type="button"
-        class="live-button live-button-sm"
-        :disabled="offset === 0 || loading"
-        @click="prevPage"
-      >
-        上一页
-      </button>
+    <!-- Comprehensive Bottom Pagination Navigation -->
+    <footer class="law-pagination-bar" aria-label="法规分页导航">
+      <div class="pagination-main-group">
+        <!-- First Page -->
+        <button
+          type="button"
+          class="live-button live-button-sm pager-btn"
+          :disabled="currentPage === 1 || loading"
+          title="跳转到第一页"
+          @click="firstPage"
+        >
+          <ChevronsLeft :size="14" aria-hidden="true" />
+          <span class="btn-text-desktop">首页</span>
+        </button>
 
-      <span class="pagination-info">
-        第 {{ currentPage }} / {{ totalPages }} 页（共 {{ total }} 条）
-      </span>
+        <!-- Previous Page -->
+        <button
+          type="button"
+          class="live-button live-button-sm pager-btn"
+          :disabled="currentPage === 1 || loading"
+          title="上一页"
+          @click="prevPage"
+        >
+          <ChevronLeft :size="14" aria-hidden="true" />
+          <span>上一页</span>
+        </button>
 
-      <button
-        type="button"
-        class="live-button live-button-sm"
-        :disabled="offset + limit >= total || loading"
-        @click="nextPage"
-      >
-        下一页
-      </button>
+        <!-- Compact Page Numbers Pill Group -->
+        <div class="page-numbers-group" role="group" aria-label="页码列表">
+          <template v-for="(p, idx) in visiblePageNumbers" :key="idx">
+            <span v-if="p === '...'" class="page-ellipsis">…</span>
+            <button
+              v-else
+              type="button"
+              class="page-number-btn"
+              :class="{ 'is-active': p === currentPage }"
+              :disabled="loading || p === currentPage"
+              :aria-current="p === currentPage ? 'page' : undefined"
+              @click="goToPage(p as number)"
+            >
+              {{ p }}
+            </button>
+          </template>
+        </div>
+
+        <!-- Next Page -->
+        <button
+          type="button"
+          class="live-button live-button-sm pager-btn"
+          :disabled="currentPage === totalPages || loading"
+          title="下一页"
+          @click="nextPage"
+        >
+          <span>下一页</span>
+          <ChevronRight :size="14" aria-hidden="true" />
+        </button>
+
+        <!-- Last Page -->
+        <button
+          type="button"
+          class="live-button live-button-sm pager-btn"
+          :disabled="currentPage === totalPages || loading"
+          title="跳转到末页"
+          @click="lastPage"
+        >
+          <span class="btn-text-desktop">末页</span>
+          <ChevronsRight :size="14" aria-hidden="true" />
+        </button>
+      </div>
+
+      <!-- Jump Input & Page Size Controls -->
+      <div class="pagination-extra-group">
+        <span class="pagination-info">
+          第 {{ currentPage }} / {{ totalPages }} 页（共 {{ total }} 条）
+        </span>
+
+        <div class="jump-control-wrap">
+          <label for="bottom-jump-input" class="jump-label">跳至</label>
+          <input
+            id="bottom-jump-input"
+            v-model="jumpInput"
+            type="text"
+            inputmode="numeric"
+            pattern="[0-9]*"
+            class="base-input jump-input"
+            placeholder="页码"
+            :disabled="loading"
+            @keydown.enter="handleJumpEnter"
+          />
+          <span class="jump-label">页</span>
+          <button
+            type="button"
+            class="live-button live-button-sm jump-confirm-btn"
+            :disabled="loading || !jumpInput.trim()"
+            @click="handleJump"
+          >
+            跳转
+          </button>
+        </div>
+      </div>
     </footer>
   </div>
 </template>
@@ -550,13 +799,59 @@ onMounted(() => {
   justify-content: space-between;
   font-size: var(--text-xs, 12px);
   color: var(--color-text-tertiary);
-  padding: 0 4px;
+  padding: 4px 6px;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: 8px;
+  background-color: var(--color-surface-sunken, #f8fafc);
+  border: 1px solid var(--color-border, #e2e6ed);
+  border-radius: 6px;
+  scroll-margin-top: 16px;
+}
+
+.stats-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
 }
 
 .stats-total strong {
   color: var(--color-text);
+}
+
+.stats-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.limit-selector-wrap .limit-select {
+  height: 28px;
+  padding: 2px 6px;
+  font-size: 12px;
+  border-radius: 4px;
+}
+
+.top-pager-buttons {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.top-page-text {
+  font-size: 11px;
+  color: var(--color-text-secondary);
+  font-weight: 500;
+  padding: 0 4px;
+}
+
+.pager-nav-btn {
+  padding: 2px 6px;
+  height: 26px;
+  min-width: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .law-results-list {
@@ -612,10 +907,11 @@ onMounted(() => {
 .law-meta-wrap {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   font-size: var(--text-xs, 12px);
   color: var(--color-text-tertiary);
   flex-shrink: 0;
+  flex-wrap: wrap;
 }
 
 .law-source-link {
@@ -629,6 +925,36 @@ onMounted(() => {
 
 .law-source-link:hover {
   text-decoration: underline;
+}
+
+.law-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  font-size: 11px;
+  color: var(--color-text-secondary);
+  background: var(--color-surface-sunken, #f8fafc);
+  border: 1px solid var(--color-border, #e2e6ed);
+  border-radius: 4px;
+  cursor: pointer;
+  transition: all var(--duration-fast, 150ms) ease;
+}
+
+.law-copy-btn:hover {
+  background: #ffffff;
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+}
+
+.law-copy-btn.is-copied {
+  background: #ecfdf5;
+  border-color: #6ee7b7;
+  color: #065f46;
+}
+
+.copy-icon-success {
+  color: #059669;
 }
 
 .law-item-body {
@@ -674,16 +1000,147 @@ onMounted(() => {
   color: var(--color-text-secondary);
 }
 
+/* Bottom Pagination Navigation Bar */
 .law-pagination-bar {
   display: flex;
+  flex-direction: column;
   align-items: center;
-  justify-content: center;
   gap: 12px;
-  padding: 12px 0 24px;
+  padding: 16px 0 24px;
+  border-top: 1px solid var(--color-border, #e2e6ed);
+  margin-top: 8px;
 }
 
-.pagination-info {
+.pagination-main-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.pager-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  font-size: 12px;
+  height: 32px;
+}
+
+.page-numbers-group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.page-number-btn {
+  min-width: 30px;
+  height: 30px;
+  padding: 0 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 500;
+  background: var(--color-surface, #ffffff);
+  border: 1px solid var(--color-border, #e2e6ed);
+  border-radius: 4px;
+  color: var(--color-text);
+  cursor: pointer;
+  transition: all var(--duration-fast, 150ms) ease;
+}
+
+.page-number-btn:hover:not(:disabled) {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+}
+
+.page-number-btn.is-active {
+  background: var(--color-primary, #1e3a5f);
+  border-color: var(--color-primary, #1e3a5f);
+  color: #ffffff;
+  cursor: default;
+}
+
+.page-ellipsis {
+  padding: 0 4px;
+  font-size: 12px;
+  color: var(--color-text-tertiary);
+}
+
+.pagination-extra-group {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  justify-content: center;
   font-size: var(--text-xs, 12px);
   color: var(--color-text-secondary);
+}
+
+.jump-control-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.jump-label {
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}
+
+.jump-input {
+  width: 50px;
+  height: 28px;
+  padding: 2px 6px;
+  text-align: center;
+  font-size: 12px;
+}
+
+.jump-confirm-btn {
+  height: 28px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border-width: 0;
+}
+
+/* Mobile responsive compact styling (324px / 390px) */
+@media (max-width: 480px) {
+  .btn-text-desktop {
+    display: none;
+  }
+  .pager-btn {
+    padding: 4px 6px;
+  }
+  .page-number-btn {
+    min-width: 26px;
+    height: 28px;
+    padding: 0 4px;
+    font-size: 11px;
+  }
+  .results-stats-bar {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .stats-controls {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .pagination-extra-group {
+    flex-direction: column;
+    gap: 8px;
+  }
 }
 </style>

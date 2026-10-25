@@ -2,13 +2,17 @@
 import { computed, reactive, ref, watch, onBeforeUnmount } from 'vue';
 import {
   previewDocument,
+  generateDocument,
   generateSafeDownloadFilename,
   downloadTextFile,
   formatDocumentAsText,
   copyTextToClipboard,
   type DocumentKind,
+  type DocumentTone,
   type DocumentPreviewResponse,
+  type DocumentGenerateResponse,
 } from '@/api/tools';
+import type { CustomProviderRequest, ProviderItem } from '@/api/types';
 import Modal from '@/live/Modal.vue';
 import {
   FileEdit,
@@ -21,13 +25,30 @@ import {
   FileQuestion,
   ArrowLeft,
   Info,
+  Sparkles,
+  FileText,
 } from 'lucide-vue-next';
 
-const props = defineProps<{
-  generation: number;
-  identity: string;
-  userId?: string | null;
-}>();
+const props = withDefaults(
+  defineProps<{
+    generation: number;
+    identity: string;
+    userId?: string | null;
+    activeModelLabel?: string;
+    isCustomModel?: boolean;
+    customModelSnapshot?: CustomProviderRequest | null;
+    selectedProviderId?: string | null;
+    activeProvider?: ProviderItem | null;
+  }>(),
+  {
+    userId: null,
+    activeModelLabel: '平台默认 (DeepSeek)',
+    isCustomModel: false,
+    customModelSnapshot: null,
+    selectedProviderId: null,
+    activeProvider: null,
+  }
+);
 
 const emit = defineEmits<{
   'dirty-change': [isDirty: boolean];
@@ -35,6 +56,7 @@ const emit = defineEmits<{
 }>();
 
 const selectedKind = ref<DocumentKind>('refund_request');
+const selectedTone = ref<DocumentTone>('plain');
 
 const form = reactive({
   facts: '',
@@ -48,9 +70,13 @@ const form = reactive({
 });
 
 const loading = ref(false);
+const loadingAction = ref<'template' | 'ai' | null>(null);
 const error = ref('');
 const notice = ref('');
-const previewResult = ref<DocumentPreviewResponse | null>(null);
+const previewResult = ref<DocumentPreviewResponse | DocumentGenerateResponse | null>(null);
+const generationMode = ref<'template' | 'ai'>('template');
+const aiMetadata = ref<{ provider_id: string; model: string; total_tokens: number } | null>(null);
+
 const editedTitle = ref('');
 const editedBody = ref('');
 const copySuccess = ref(false);
@@ -110,6 +136,13 @@ const templateInfo = computed(() => {
         subjectPlaceholder: '关于某消费/合同纠纷事件的客观情况说明',
         requestPlaceholder: '请求相关机构介入调处或促请对方依法履行责任…',
       };
+    case 'complaint_letter':
+      return {
+        title: '投诉申请',
+        desc: '适用于向行政主管部门、消协、行业监管平台提交正式投诉与查处申请。',
+        subjectPlaceholder: '关于请求依法查处某某公司违规行为的投诉申请',
+        requestPlaceholder: '请求主管部门依法调查并责令对方退赔、纠正违规行为并通报处理…',
+      };
   }
 });
 
@@ -121,6 +154,7 @@ function selectKind(kind: DocumentKind) {
     }
     draftGen++;
     loading.value = false;
+    loadingAction.value = null;
   }
   if (kind === selectedKind.value) return;
   if (activeAbortController) {
@@ -134,6 +168,8 @@ function selectKind(kind: DocumentKind) {
       previewResult.value = null;
       editedTitle.value = '';
       editedBody.value = '';
+      generationMode.value = 'template';
+      aiMetadata.value = null;
     };
     unsavedModalOpen.value = true;
     return;
@@ -143,6 +179,8 @@ function selectKind(kind: DocumentKind) {
     previewResult.value = null;
     editedTitle.value = '';
     editedBody.value = '';
+    generationMode.value = 'template';
+    aiMetadata.value = null;
   }
 }
 
@@ -152,6 +190,8 @@ function handleBackToForm() {
       previewResult.value = null;
       editedTitle.value = '';
       editedBody.value = '';
+      generationMode.value = 'template';
+      aiMetadata.value = null;
     };
     unsavedModalOpen.value = true;
     return;
@@ -159,6 +199,8 @@ function handleBackToForm() {
   previewResult.value = null;
   editedTitle.value = '';
   editedBody.value = '';
+  generationMode.value = 'template';
+  aiMetadata.value = null;
 }
 
 function requestReset() {
@@ -210,6 +252,7 @@ async function generatePreview() {
   activeAbortController = controller;
 
   loading.value = true;
+  loadingAction.value = 'template';
   error.value = '';
   notice.value = '';
 
@@ -236,6 +279,8 @@ async function generatePreview() {
       props.userId === currentUserId
     ) {
       previewResult.value = res;
+      generationMode.value = 'template';
+      aiMetadata.value = null;
       editedTitle.value = res.title;
       editedBody.value = res.body;
       notice.value = res.notice || '文书草稿预览已生成。';
@@ -250,11 +295,118 @@ async function generatePreview() {
       props.identity === currentIdentity &&
       props.userId === currentUserId
     ) {
+      if (err?.status === 401) {
+        emit('login-request');
+      }
       error.value = err?.userMessage || err?.message || '生成文书草稿失败，请稍后重试。';
     }
   } finally {
     if (thisGen === draftGen) {
       loading.value = false;
+      loadingAction.value = null;
+      activeAbortController = null;
+    }
+  }
+}
+
+async function generateAiDraft() {
+  if (!isAuthenticated.value) {
+    emit('login-request');
+    return;
+  }
+  if (!form.facts.trim()) {
+    error.value = '事实经过为必填项。';
+    return;
+  }
+  if (form.facts.trim().length > 4000) {
+    error.value = '事实经过最多 4,000 字，请适当精简。';
+    return;
+  }
+
+  // Check offline / fake model
+  if (!props.isCustomModel && (props.activeProvider?.id === 'fake' || props.activeProvider?.offline)) {
+    error.value = '当前处于离线演示模式，暂不可使用AI起草；您仍可使用“免费模板起草”生成文书草稿。';
+    return;
+  }
+
+  // Snapshot model settings at exact click time
+  const isCustom = Boolean(props.isCustomModel);
+  const customSnapshot = isCustom && props.customModelSnapshot ? { ...props.customModelSnapshot } : null;
+  const platformProviderId = isCustom ? undefined : (props.selectedProviderId || undefined);
+
+  if (activeAbortController) {
+    activeAbortController.abort();
+    activeAbortController = null;
+  }
+
+  const thisGen = ++draftGen;
+  const compGen = props.generation;
+  const currentIdentity = props.identity;
+  const currentUserId = props.userId;
+
+  const controller = new AbortController();
+  activeAbortController = controller;
+
+  loading.value = true;
+  loadingAction.value = 'ai';
+  error.value = '';
+  notice.value = '';
+
+  try {
+    const res = await generateDocument(
+      {
+        kind: selectedKind.value,
+        facts: form.facts.trim(),
+        sender: form.sender.trim() || undefined,
+        recipient: form.recipient.trim() || undefined,
+        subject: form.subject.trim() || undefined,
+        request: form.request.trim() || undefined,
+        amount: form.amount.trim() || undefined,
+        deadline: form.deadline.trim() || undefined,
+        date: form.date.trim() || undefined,
+        tone: selectedTone.value,
+        provider_id: platformProviderId,
+        custom_provider: customSnapshot,
+      },
+      controller.signal
+    );
+
+    if (
+      thisGen === draftGen &&
+      compGen === props.generation &&
+      props.identity === currentIdentity &&
+      props.userId === currentUserId
+    ) {
+      previewResult.value = res;
+      generationMode.value = 'ai';
+      aiMetadata.value = {
+        provider_id: res.provider_id,
+        model: res.model,
+        total_tokens: res.usage?.total_tokens ?? 0,
+      };
+      editedTitle.value = res.title;
+      editedBody.value = res.body;
+      notice.value = res.notice || 'AI智能起草已完成，请核对。';
+    }
+  } catch (err: any) {
+    if (err?.name === 'AbortError' || controller.signal.aborted) {
+      return;
+    }
+    if (
+      thisGen === draftGen &&
+      compGen === props.generation &&
+      props.identity === currentIdentity &&
+      props.userId === currentUserId
+    ) {
+      if (err?.status === 401) {
+        emit('login-request');
+      }
+      error.value = err?.userMessage || err?.message || 'AI文书起草失败，请稍后重试。';
+    }
+  } finally {
+    if (thisGen === draftGen) {
+      loading.value = false;
+      loadingAction.value = null;
       activeAbortController = null;
     }
   }
@@ -284,6 +436,7 @@ function onDownload() {
 function reset() {
   draftGen++;
   loading.value = false;
+  loadingAction.value = null;
   if (activeAbortController) {
     activeAbortController.abort();
     activeAbortController = null;
@@ -297,6 +450,8 @@ function reset() {
   form.deadline = '';
   form.date = '';
   previewResult.value = null;
+  generationMode.value = 'template';
+  aiMetadata.value = null;
   editedTitle.value = '';
   editedBody.value = '';
   error.value = '';
@@ -307,7 +462,13 @@ function reset() {
 }
 
 watch(
-  [() => props.generation, () => props.identity, () => props.userId],
+  [
+    () => props.generation,
+    () => props.identity,
+    () => props.userId,
+    () => props.selectedProviderId,
+    () => props.isCustomModel,
+  ],
   () => {
     reset();
   }
@@ -331,7 +492,7 @@ defineExpose({
         <h2 class="tool-main-title">文书起草</h2>
       </div>
       <p class="tool-main-desc">
-        填写事实，生成可编辑的个人文书草稿。
+        填写事实要点，可选用本地免费模板或当前配置的AI模型辅助起草个人维权文书草稿。
       </p>
     </header>
 
@@ -402,6 +563,18 @@ defineExpose({
             @click="selectKind('factual_statement')"
           >
             <span class="pill-name">情况说明</span>
+          </button>
+
+          <button
+            type="button"
+            role="radio"
+            class="template-pill-btn"
+            :class="{ 'is-selected': selectedKind === 'complaint_letter' }"
+            :aria-checked="selectedKind === 'complaint_letter'"
+            :disabled="loading"
+            @click="selectKind('complaint_letter')"
+          >
+            <span class="pill-name">投诉申请</span>
           </button>
         </div>
 
@@ -538,17 +711,78 @@ defineExpose({
             </div>
           </details>
 
-          <!-- Form Buttons -->
+          <!-- Tone Options Selector (plain / firm / polite) -->
+          <div class="tone-selector-section">
+            <span class="tone-label">语气风格：</span>
+            <div class="tone-options-group" role="radiogroup" aria-label="文书语气风格">
+              <button
+                type="button"
+                role="radio"
+                class="tone-pill-btn"
+                :class="{ 'is-selected': selectedTone === 'plain' }"
+                :aria-checked="selectedTone === 'plain'"
+                :disabled="loading"
+                @click="selectedTone = 'plain'"
+              >
+                <span>客观严谨（默认）</span>
+              </button>
+              <button
+                type="button"
+                role="radio"
+                class="tone-pill-btn"
+                :class="{ 'is-selected': selectedTone === 'firm' }"
+                :aria-checked="selectedTone === 'firm'"
+                :disabled="loading"
+                @click="selectedTone = 'firm'"
+              >
+                <span>坚定有力</span>
+              </button>
+              <button
+                type="button"
+                role="radio"
+                class="tone-pill-btn"
+                :class="{ 'is-selected': selectedTone === 'polite' }"
+                :aria-checked="selectedTone === 'polite'"
+                :disabled="loading"
+                @click="selectedTone = 'polite'"
+              >
+                <span>诚恳协商</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Model Tag & Action Buttons Bar -->
           <div class="form-actions-bar">
+            <!-- Free Template Button -->
             <button
               type="submit"
-              class="live-button live-primary submit-draft-btn"
+              class="live-button draft-template-btn"
               :disabled="loading || !form.facts.trim()"
             >
-              <Loader2 v-if="loading" :size="14" class="btn-spinner" aria-hidden="true" />
-              <span>{{ loading ? '正在生成…' : '生成文书草稿预览' }}</span>
+              <Loader2 v-if="loading && loadingAction === 'template'" :size="14" class="btn-spinner" aria-hidden="true" />
+              <FileText v-else :size="14" aria-hidden="true" />
+              <span>{{ loading && loadingAction === 'template' ? '正在整理…' : '生成文书草稿预览（免费模板起草）' }}</span>
             </button>
 
+            <!-- Explicit AI Generation Button -->
+            <button
+              type="button"
+              class="live-button live-primary draft-ai-btn"
+              :disabled="loading || !form.facts.trim()"
+              @click="generateAiDraft"
+            >
+              <Loader2 v-if="loading && loadingAction === 'ai'" :size="14" class="btn-spinner" aria-hidden="true" />
+              <Sparkles v-else :size="14" aria-hidden="true" />
+              <span>{{ loading && loadingAction === 'ai' ? 'AI起草中…' : 'AI 智能起草' }}</span>
+            </button>
+
+            <!-- Model Indicator -->
+            <div class="active-model-indicator" :title="'当前生效模型（点击AI起草时使用）'">
+              <span class="indicator-dot" :class="{ 'is-custom': isCustomModel }"></span>
+              <span class="indicator-text">{{ activeModelLabel || '平台默认 (DeepSeek)' }}</span>
+            </div>
+
+            <!-- Clear Form Button -->
             <button
               v-if="isDirty"
               type="button"
@@ -565,6 +799,18 @@ defineExpose({
 
       <!-- Mode View B: Editable Preview & Export -->
       <div v-else class="draft-preview-view">
+        <!-- AI Mode Banner / Template Mode Banner -->
+        <div v-if="generationMode === 'ai'" class="ai-mode-status-bar" role="status">
+          <div class="ai-status-left">
+            <span class="ai-status-badge">
+              <Sparkles :size="12" aria-hidden="true" />
+              <span>AI 智能起草</span>
+            </span>
+            <span class="ai-status-model">模型：{{ aiMetadata?.model || activeModelLabel }}</span>
+          </div>
+          <span class="ai-status-disclaimer">· AI起草内容仅供参考，请核对法律事实后再行使用</span>
+        </div>
+
         <!-- Missing Fields Tag Alert -->
         <div
           v-if="previewResult.missing_fields.length > 0"
@@ -590,7 +836,7 @@ defineExpose({
         <div class="preview-editor-box">
           <div class="editor-header-bar">
             <div class="editor-title-wrap">
-              <label for="doc-edit-title" class="field-label">文书标题（可在线修改）</label>
+              <label for="doc-edit-title" class="field-label">文书标题（可在在线修改）</label>
               <input
                 id="doc-edit-title"
                 v-model="editedTitle"
@@ -603,11 +849,21 @@ defineExpose({
             <div class="editor-actions-wrap">
               <button
                 type="button"
+                class="live-button live-button-sm back-edit-btn"
+                @click="handleBackToForm"
+              >
+                <ArrowLeft :size="13" aria-hidden="true" />
+                <span>返回修改要素</span>
+              </button>
+
+              <button
+                type="button"
                 class="live-button live-button-sm copy-btn"
+                :class="{ 'is-success': copySuccess }"
                 @click="onCopy"
               >
                 <Copy :size="13" aria-hidden="true" />
-                <span>{{ copySuccess ? '已复制！' : '复制全文' }}</span>
+                <span>{{ copySuccess ? '已复制' : '复制全文' }}</span>
               </button>
 
               <button
@@ -616,35 +872,24 @@ defineExpose({
                 @click="onDownload"
               >
                 <Download :size="13" aria-hidden="true" />
-                <span>下载文书 (TXT)</span>
-              </button>
-
-              <button
-                type="button"
-                class="live-button live-button-sm re-edit-btn"
-                @click="handleBackToForm"
-              >
-                <ArrowLeft :size="13" aria-hidden="true" />
-                <span>返回修改要素</span>
+                <span>下载 TXT</span>
               </button>
             </div>
           </div>
 
           <div class="editor-body-wrap">
-            <label for="doc-edit-body" class="field-label">文书正文（可在线直接编辑完善）</label>
+            <label for="doc-edit-body" class="field-label">文书正文（可直接在此修改）</label>
             <textarea
               id="doc-edit-body"
               v-model="editedBody"
-              rows="18"
+              rows="15"
               class="base-textarea body-editor-textarea"
             ></textarea>
           </div>
 
-          <footer class="editor-footer-hint">
-            <span>
-              提示：此文书草稿仅保存在您当前浏览器内存中，刷新或切换身份将清空。请在修改完成后点击「下载文书」或「复制全文」妥善保存。
-            </span>
-          </footer>
+          <div class="editor-footer-hint">
+            <span>提示：文书内容仅存储在当前页面内存中，刷新将重置。请在核对无误后下载或复制保存。</span>
+          </div>
         </div>
       </div>
 
@@ -968,15 +1213,109 @@ defineExpose({
   box-shadow: 0 0 0 2px var(--color-primary-soft, rgba(30, 58, 95, 0.15));
 }
 
-.form-actions-bar {
+/* Tone Selector Section */
+.tone-selector-section {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-top: 4px;
+  padding: 6px 0;
+  flex-wrap: wrap;
 }
 
-.submit-draft-btn {
-  min-width: 140px;
+.tone-label {
+  font-size: var(--text-xs, 12px);
+  font-weight: 500;
+  color: var(--color-text-secondary);
+}
+
+.tone-options-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.tone-pill-btn {
+  padding: 4px 10px;
+  font-size: 11px;
+  background: var(--color-surface-sunken, #f8fafc);
+  border: 1px solid var(--color-border, #e2e6ed);
+  border-radius: 4px;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  transition: all var(--duration-fast, 150ms) ease;
+}
+
+.tone-pill-btn:hover {
+  background: #ffffff;
+  color: var(--color-text);
+}
+
+.tone-pill-btn.is-selected {
+  background: var(--ink-50, #f2f6fa);
+  border-color: var(--ink-300, #93b3d5);
+  color: var(--ink-700, #1e3a5f);
+  font-weight: 600;
+}
+
+.form-actions-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 6px;
+  flex-wrap: wrap;
+}
+
+.draft-template-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 14px;
+  font-size: 13px;
+  background: var(--color-surface, #ffffff);
+  border: 1px solid var(--color-border, #e2e6ed);
+  color: var(--color-text);
+}
+
+.draft-template-btn:hover:not(:disabled) {
+  border-color: var(--ink-300, #93b3d5);
+  background: var(--color-surface-hover, #f1f4f9);
+}
+
+.draft-ai-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 16px;
+  font-size: 13px;
+  font-weight: 600;
+  background: var(--color-primary, #1e3a5f);
+  color: #ffffff;
+}
+
+.active-model-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  background: var(--color-surface-sunken, #f8fafc);
+  border: 1px solid var(--color-border, #e2e6ed);
+  border-radius: 4px;
+  font-size: 11px;
+  color: var(--color-text-tertiary);
+}
+
+.indicator-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #10b981;
+}
+
+.indicator-dot.is-custom {
+  background: #6366f1;
 }
 
 .btn-spinner {
@@ -992,6 +1331,7 @@ defineExpose({
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  margin-left: auto;
 }
 
 .feedback-banner {
@@ -1019,6 +1359,49 @@ defineExpose({
   display: flex;
   flex-direction: column;
   gap: 14px;
+}
+
+.ai-mode-status-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  background: var(--color-surface-sunken, #f8fafc);
+  border: 1px solid var(--color-border, #e2e6ed);
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ai-status-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ai-status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  background: var(--ink-50, #f2f6fa);
+  border: 1px solid var(--ink-300, #93b3d5);
+  border-radius: 4px;
+  color: var(--ink-700, #1e3a5f);
+  font-weight: 600;
+  font-size: 11px;
+}
+
+.ai-status-model {
+  font-size: 11px;
+  color: var(--color-text-tertiary);
+}
+
+.ai-status-disclaimer {
+  font-size: 11px;
+  color: var(--color-text-tertiary);
 }
 
 .missing-fields-banner {
@@ -1110,5 +1493,28 @@ defineExpose({
   font-size: var(--text-xs, 11px);
   color: var(--color-text-tertiary);
   line-height: 1.5;
+}
+
+@media (max-width: 480px) {
+  .form-actions-bar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .draft-template-btn, .draft-ai-btn {
+    width: 100%;
+    justify-content: center;
+  }
+  .reset-btn {
+    margin-left: 0;
+    width: 100%;
+    justify-content: center;
+  }
+  .editor-header-bar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .editor-actions-wrap {
+    justify-content: flex-start;
+  }
 }
 </style>
