@@ -99,6 +99,8 @@ def _article_number(article):
     if type(number) is not int or not 1 <= number <= 100_000 or not match:
         raise ReleaseError('invalid article number')
     text = match[1]
+    if any(c.isascii() for c in text) and not text.isascii():
+        raise ReleaseError('invalid article number')
     digits = {'零':0, '〇':0, '一':1, '二':2, '两':2, '三':3, '四':4, '五':5, '六':6, '七':7, '八':8, '九':9}
     if text.isascii():
         parsed = int(text)
@@ -148,7 +150,9 @@ def _approvals(path, as_of):
     if path is None:
         return []
     path = Path(path)
-    if _sensitive_path(path.name):
+    if path.is_symlink():
+        raise ReleaseError('approval ledger symlinks are not accepted')
+    if _sensitive_path(path.name) or _sensitive_path(path.resolve().name):
         raise ReleaseError('sensitive approval ledger path is not accepted')
     if not path.is_file() or path.stat().st_size > 8 * 1024 * 1024:
         raise ReleaseError('missing or oversized approval ledger')

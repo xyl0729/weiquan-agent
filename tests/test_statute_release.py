@@ -293,3 +293,38 @@ def test_evidence_parent_symlink_or_junction_escape_rejected(setup):
     finally:
         if junction: link.rmdir()
         else: link.unlink()
+
+
+@pytest.mark.parametrize('article_no', ['第一2条', '第1十条'])
+def test_mixed_arabic_chinese_numerals_raise_fixed_gate_error(setup, article_no):
+    change_catalog(setup, 'candidate_articles', article_no=article_no)
+    with closing(sqlite3.connect(setup[0])) as connection, connection:
+        connection.execute('UPDATE candidate_articles SET article_no=?', (article_no,))
+    with pytest.raises(api().ReleaseError) as caught:
+        build(setup)
+    assert caught.value.code == 'invalid_article_number'
+    result = cli('build', '--catalog', setup[0], '--seed', setup[1], '--output', setup[2], '--approvals', setup[3], '--as-of', '2026-10-25')
+    assert result.returncode != 0 and json.loads(result.stdout)['code'] == 'invalid_article_number'
+    assert 'Traceback' not in result.stderr and not setup[2].exists()
+
+
+@pytest.mark.parametrize('kind', ['leaf_symlink', 'sensitive_resolved_basename'])
+def test_ledger_alias_metadata_rejected_before_read(setup, monkeypatch, kind):
+    # File symlinks require unavailable Windows privileges. Model only that OS
+    # metadata boundary; validation, the ledger, and release remain real.
+    ledger = setup[3]
+    real_link, real_resolve, real_read = Path.is_symlink, Path.resolve, Path.read_text
+    reads = []
+    def linked(path):
+        return True if path == ledger and kind == 'leaf_symlink' else real_link(path)
+    def resolved(path, *args, **kwargs):
+        if path == ledger and kind == 'sensitive_resolved_basename': return ledger.with_name('.env')
+        return real_resolve(path, *args, **kwargs)
+    def read(path, *args, **kwargs):
+        if path == ledger: reads.append(path)
+        return real_read(path, *args, **kwargs)
+    monkeypatch.setattr(Path, 'is_symlink', linked)
+    monkeypatch.setattr(Path, 'resolve', resolved)
+    monkeypatch.setattr(Path, 'read_text', read)
+    with pytest.raises(api().ReleaseError): build(setup)
+    assert reads == [] and not setup[2].exists()
