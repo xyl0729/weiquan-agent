@@ -302,3 +302,53 @@ def test_missing_type_does_not_bypass_other_saved_local_type(fixture):
     raw = fixture[0] / 'raw'; raw.mkdir()
     dump(raw / '测试法.json', {'result': {'bbbs': 'abc', 'chosen': dict(metadata, flxz='地方性法规')}})
     assert 'national_scope_unconfirmed' in build(fixture)['documents'][0]['errors']
+
+
+def test_concurrent_empty_output_directory_is_preserved(fixture, monkeypatch):
+    original = api().os.mkdir
+    claimed = []
+    def racing_mkdir(path, *args, **kwargs):
+        if __import__('pathlib').Path(path) == fixture[2]:
+            original(path)
+            claimed.append(path)
+        return original(path, *args, **kwargs)
+    monkeypatch.setattr(api().os, 'mkdir', racing_mkdir)
+    with pytest.raises(FileExistsError):
+        build(fixture)
+    assert claimed
+    assert fixture[2].is_dir() and list(fixture[2].iterdir()) == []
+
+
+def test_publication_failure_removes_only_owned_files(fixture, monkeypatch):
+    original = api().os.link
+    published = []
+    def failing_link(source, target, *args, **kwargs):
+        if len(published) == 1:
+            (fixture[2] / 'competitor.txt').write_text('preserve', encoding='utf-8')
+            raise OSError('simulated publication failure')
+        result = original(source, target, *args, **kwargs)
+        published.append(__import__('pathlib').Path(target).name)
+        return result
+    monkeypatch.setattr(api().os, 'link', failing_link)
+    with pytest.raises(OSError, match='simulated publication failure'):
+        build(fixture)
+    assert [p.name for p in fixture[2].iterdir()] == ['competitor.txt']
+    assert not list(fixture[2].parent.glob('.machine-release-*'))
+
+
+def test_manifest_is_last_exclusive_publication_commit_point(fixture, monkeypatch):
+    original = api().os.link
+    published = []
+    def recording_link(source, target, *args, **kwargs):
+        name = __import__('pathlib').Path(target).name
+        if name != 'manifest.json':
+            assert not (fixture[2] / 'manifest.json').exists()
+            with pytest.raises(ValueError):
+                api().verify_machine_release(fixture[2])
+        result = original(source, target, *args, **kwargs)
+        published.append(name)
+        return result
+    monkeypatch.setattr(api().os, 'link', recording_link)
+    build(fixture)
+    assert published[-1] == 'manifest.json'
+    assert set(published) == {'manifest.json', 'verification-report.json', 'machine-statutes.jsonl', 'statutes.db'}

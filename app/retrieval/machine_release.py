@@ -302,6 +302,36 @@ def _new_output(path, inputs):
     return path
 
 
+def _publish_directory(temporary: Path, output: Path):
+    """Exclusively reserve output; manifest is the final readable commit point.
+
+    Directory rename can replace an empty concurrent directory on POSIX. mkdir
+    reserves this namespace without replacement; each completed file is then
+    hardlinked exclusively on the same volume. Readers require the manifest.
+    """
+    os.mkdir(output)
+    published = []
+    try:
+        files = sorted(p for p in temporary.iterdir() if p.name != 'manifest.json')
+        for source in [*files, temporary / 'manifest.json']:
+            target = output / source.name
+            os.link(source, target)
+            published.append((source, target))
+    except BaseException:
+        for source, target in reversed(published):
+            # Preserve any concurrent replacement of our published filename.
+            try:
+                if target.samefile(source):
+                    target.unlink()
+            except OSError:
+                pass
+        try:
+            output.rmdir()  # Only removes our reservation when still empty.
+        except OSError:
+            pass
+        raise
+
+
 def build_machine_release(batch_dirs: list[Path], seed_path: Path, output_dir: Path, *, as_of: date) -> dict:
     batches = [Path(p) for p in batch_dirs]; seed_path = Path(seed_path)
     if not batches or len({p.resolve() for p in batches}) != len(batches):
@@ -406,9 +436,7 @@ def build_machine_release(batch_dirs: list[Path], seed_path: Path, output_dir: P
         manifest = dict(schema_version=1, as_of=as_of.isoformat(), total_articles=len(rows), seed_articles=len(seed.statutes),
                         seed_sha256=_sha(_read(seed_path)), files={p.name: _sha(p.read_bytes()) for p in sorted(temporary.iterdir())})
         _write_json(temporary / 'manifest.json', manifest)
-        if output.exists():
-            raise ValueError('output_must_be_new')
-        os.rename(temporary, output)
+        _publish_directory(temporary, output)
     finally:
         if temporary.exists():
             shutil.rmtree(temporary)
