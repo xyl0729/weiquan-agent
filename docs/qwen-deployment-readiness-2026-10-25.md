@@ -11,7 +11,8 @@
 Qwen 是否可选由经过空值规范化后的 `Settings.qwen_api_key` 是否存在决定。
 resolver/factory 与平台请求已支持 Qwen，不需要把目录的 `available` 硬改为 true。
 结合公开响应，优先排查运行中的后端进程是否收到 `QWEN_API_KEY`。
-本轮没有读取真实 `.env`、服务器配置或密钥，没有连接服务器、部署或真实模型调用。
+本项配置排查未读取真实 `.env` 或服务器配置；本机受保护凭据的复用另见
+`machine-library-and-qwen-handoff-2026-10-25.md`。没有连接服务器、部署或真实模型调用。
 
 ## 本地交付
 
