@@ -24,6 +24,7 @@ VOCABULARY = (
 STOP = {'什么','怎么','如何','可以','是否','问题','需要','没有','我们','他们','这个','那个','相关','规定','处理','请问','法律','怎么办','为什么','是什么','能不能','应该','知道'}
 ARTICLE = re.compile(r'第\s*([零〇一二三四五六七八九十百千万两\d]+)\s*条(?:之[零〇一二三四五六七八九十百\d]+)?')
 LAW_MENTION = re.compile(r'(?:^|[，。；：\s《])(?:我想问|我想了解|请问|请解释|想了解|根据|依据|关于|咨询|想问)?([\u4e00-\u9fff]{2,25}?(?:法|条例|司法解释))(?=中|的|第|》|[，。；？\s]|$)')
+JUDICIAL_TITLE = re.compile(r'最高人民法院(?:、最高人民检察院)?关于[^。；，！？]{1,100}?(?:解释|规定|批复)(?:[（(][一二三四五六七八九十\d]+[）)])?(?=第|[，。；？\s]|$)')
 INTENT_TERMS = (
     (('举证', '证据提交'), ('提供证据', '有责任', '指定期限', '举证')),
     (('免责', '提示说明'), ('提示', '明确说明', '不承担责任', '格式条款')),
@@ -34,11 +35,12 @@ INTENT_TERMS = (
 
 
 def focused_query(message):
-    segments = re.split(r'[，。；]', message)
-    message = '，'.join(part for part in segments if not re.search(r'(?:不是|不涉及|并非|不咨询|不要讨论|不问)', part))
-    for marker in ('我只问', '只想问', '我问的是', '而是想问', '而是咨询'):
+    for marker in ('我只问', '只想问', '我问的是', '而是'):
         if marker in message:
             message = message.rsplit(marker, 1)[-1]
+    segments = re.split(r'[，。；]', message)
+    excluded = re.compile(r'^\s*(?:我(?:们)?(?:说的|问的)?|本案|此事|这次|本次|这件事|当前|现在|这|此|并)?(?:不是|不涉及|并非|不咨询|不要讨论|不问)')
+    message = '，'.join(part for part in segments if not excluded.search(part))
     return message[-4000:]
 
 
@@ -62,6 +64,10 @@ def retrieve_expanded_statutes(path: Path, message: str, *, limit=4):
             if meta.get('placeholder_data') != 'false' or meta.get('schema_version') != '1' or meta.get('verification_mode') != 'machine_verified':
                 raise DataIntegrityError('consultation_library_unverified', '扩充法规库未通过核验门禁')
             names = c.execute('SELECT DISTINCT law_name,law_short FROM statutes').fetchall()
+            canonical = lambda text: re.sub(r'\s+', '', text).translate(str.maketrans({'(': '（', ')': '）'}))
+            known_titles = {canonical(row['law_name']) for row in names}
+            if any(canonical(match.group(0)) not in known_titles for match in JUDICIAL_TITLE.finditer(message)):
+                return []
             spans = sorted({(match.start(), match.end(), row['law_short']) for row in names
                 for alias in (row['law_name'], row['law_short']) for match in re.finditer(re.escape(alias), message)},
                 key=lambda item: (-(item[1]-item[0]), item[0]))
@@ -71,6 +77,10 @@ def retrieve_expanded_statutes(path: Path, message: str, *, limit=4):
                     positions.append(span)
             positions.sort()
             named = list(dict.fromkeys(span[2] for span in positions))
+            if any(re.match(r'(?:的)?(?:司法解释|实施条例|实施细则|实施办法)', message[end:]) for _, end, _ in positions):
+                # The parent law's name is not the requested uncollected
+                # implementing instrument or numbered judicial interpretation.
+                return []
             mentions = [m.group(1) for m in LAW_MENTION.finditer(message)]
             if not named and mentions:
                 return []

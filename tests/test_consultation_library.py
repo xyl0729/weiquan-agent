@@ -111,3 +111,18 @@ def test_specific_relevant_article_not_only_law_name(library, message, expected)
 def test_official_judicial_title_does_not_select_its_embedded_parent_law(library, message, expected):
     from app.retrieval.consultation import retrieve_expanded_statutes
     assert [r.ref for r in retrieve_expanded_statutes(library, message)] == [expected]
+
+
+def test_missing_outer_judicial_title_cannot_fall_back_to_embedded_insurance_law(library):
+    from app.retrieval.consultation import retrieve_expanded_statutes
+    assert retrieve_expanded_statutes(library, '最高人民法院关于适用《中华人民共和国保险法》若干问题的解释（五）第一条规定了什么？') == []
+    assert retrieve_expanded_statutes(library, '保险法司法解释（五）第一条规定了什么？') == []
+
+
+@pytest.mark.parametrize('message,expected', [
+    ('保险法第十七条是不是要求保险公司明确说明免责条款？', '保险法.第十七条'),
+    ('不是保险法第二条而是个人信息保护法第十三条规定了什么？', '个人信息保护法.第十三条'),
+])
+def test_yes_no_question_and_same_clause_correction_are_not_dropped(library, message, expected):
+    from app.retrieval.consultation import retrieve_expanded_statutes
+    assert [r.ref for r in retrieve_expanded_statutes(library, message)] == [expected]
