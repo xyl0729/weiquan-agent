@@ -1,0 +1,54 @@
+{
+ "target": {
+  "law_name": "中华人民共和国老年人权益保障法",
+  "law_short": "老年人权益保障法",
+  "document_type": "law",
+  "priority": "P2",
+  "expected_id": null
+ },
+ "result": {
+  "bbbs": "ff8080816f135f46016f20f4bf851746",
+  "title": "中华人民共和国老年人权益保障法",
+  "detail": {},
+  "detailFailed": "code 500",
+  "legacyDoc": false,
+  "files": {
+   "docx": {
+    "file": "中华人民共和国老年人权益保障法_ff8080816f135f46016f20f4bf851746.docx",
+    "sha256": "093a13be754e5e5696d0056e8feb63cefbc0628f05d5efafaf088588f29d7b7d",
+    "size": 26481,
+    "detected_format": "docx"
+   },
+   "pdf": {
+    "file": "中华人民共和国老年人权益保障法_ff8080816f135f46016f20f4bf851746.pdf",
+    "sha256": "d314d109d6f36b7c35f4853684ac55adf3438b27f987a3f23ac73df2e119a5dd",
+    "size": 860868,
+    "detected_format": "pdf"
+   }
+  },
+  "formats": {
+   "docx": "中华人民共和国老年人权益保障法_ff8080816f135f46016f20f4bf851746.docx",
+   "pdf": "中华人民共和国老年人权益保障法_ff8080816f135f46016f20f4bf851746.pdf"
+  },
+  "rowsSeen": {
+   "中华人民共和国老年人权益保障法": 60
+  },
+  "chosen": {
+   "bbbs": "ff8080816f135f46016f20f4bf851746",
+   "title": "中华人民共和国老年人权益保障法",
+   "gbrq": "2018-12-29",
+   "sxrq": "2018-12-29",
+   "sxx": 3,
+   "zdjgName": "全国人民代表大会常务委员会"
+  },
+  "other_versions_seen": [
+   {
+    "bbbs": "2c909fdd678bf17901678bf7a4d807c1",
+    "title": "中华人民共和国老年人权益保障法",
+    "gbrq": "2015-04-24",
+    "sxrq": "2015-04-24",
+    "sxx": 2
+   }
+  ]
+ }
+}

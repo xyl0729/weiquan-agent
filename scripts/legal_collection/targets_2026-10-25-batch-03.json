@@ -1,0 +1,29 @@
+{
+  "batch_id": "2026-10-25-batch-03",
+  "description": "第三批补充：旅游/道交/保险/药品/化妆品/医疗纠纷/不动产/中小企业款项/反家暴/妇女/未成年人/老年人 + 物权编解释/保全/执行变更追加/司法拍卖/人身安全保护令/保险法解释/食品药品纠纷/消费公益诉讼",
+  "targets": [
+    {"law_name": "中华人民共和国旅游法", "law_short": "旅游法", "document_type": "law", "priority": "P1", "expected_id": null},
+    {"law_name": "中华人民共和国道路交通安全法", "law_short": "道路交通安全法", "document_type": "law", "priority": "P1", "expected_id": null},
+    {"law_name": "机动车交通事故责任强制保险条例", "law_short": "交强险条例", "document_type": "administrative_regulation", "priority": "P1", "expected_id": null},
+    {"law_name": "中华人民共和国保险法", "law_short": "保险法", "document_type": "law", "priority": "P1", "expected_id": null},
+    {"law_name": "中华人民共和国药品管理法", "law_short": "药品管理法", "document_type": "law", "priority": "P1", "expected_id": null},
+    {"law_name": "中华人民共和国食品安全法实施条例", "law_short": "食品安全法实施条例", "document_type": "administrative_regulation", "priority": "P1", "expected_id": null},
+    {"law_name": "医疗纠纷预防和处理条例", "law_short": "医疗纠纷预防和处理条例", "document_type": "administrative_regulation", "priority": "P1", "expected_id": null},
+    {"law_name": "化妆品监督管理条例", "law_short": "化妆品监督管理条例", "document_type": "administrative_regulation", "priority": "P1", "expected_id": null},
+    {"law_name": "中华人民共和国城市房地产管理法", "law_short": "城市房地产管理法", "document_type": "law", "priority": "P1", "expected_id": null},
+    {"law_name": "不动产登记暂行条例", "law_short": "不动产登记暂行条例", "document_type": "administrative_regulation", "priority": "P1", "expected_id": null},
+    {"law_name": "保障中小企业款项支付条例", "law_short": "保障中小企业款项支付条例", "document_type": "administrative_regulation", "priority": "P1", "expected_id": null},
+    {"law_name": "中华人民共和国反家庭暴力法", "law_short": "反家庭暴力法", "document_type": "law", "priority": "P2", "expected_id": null},
+    {"law_name": "中华人民共和国妇女权益保障法", "law_short": "妇女权益保障法", "document_type": "law", "priority": "P2", "expected_id": null},
+    {"law_name": "中华人民共和国未成年人保护法", "law_short": "未成年人保护法", "document_type": "law", "priority": "P2", "expected_id": null},
+    {"law_name": "中华人民共和国老年人权益保障法", "law_short": "老年人权益保障法", "document_type": "law", "priority": "P2", "expected_id": null},
+    {"law_name": "最高人民法院关于适用《中华人民共和国民法典》物权编的解释（一）", "law_short": "物权编司法解释（一）", "document_type": "judicial_interpretation", "priority": "P1", "expected_id": null},
+    {"law_name": "最高人民法院关于人民法院办理财产保全案件若干问题的规定", "law_short": "财产保全司法解释", "document_type": "judicial_interpretation", "priority": "P1", "expected_id": null},
+    {"law_name": "最高人民法院关于民事执行中变更、追加当事人若干问题的规定", "law_short": "执行变更追加司法解释", "document_type": "judicial_interpretation", "priority": "P1", "expected_id": null},
+    {"law_name": "最高人民法院关于人民法院网络司法拍卖若干问题的规定", "law_short": "网络司法拍卖司法解释", "document_type": "judicial_interpretation", "priority": "P1", "expected_id": null},
+    {"law_name": "最高人民法院关于办理人身安全保护令案件适用法律若干问题的规定", "law_short": "人身安全保护令司法解释", "document_type": "judicial_interpretation", "priority": "P2", "expected_id": null},
+    {"law_name": "最高人民法院关于适用《中华人民共和国保险法》若干问题的解释（二）", "law_short": "保险法司法解释（二）", "document_type": "judicial_interpretation", "priority": "P1", "expected_id": null},
+    {"law_name": "最高人民法院关于审理食品药品纠纷案件适用法律若干问题的规定", "law_short": "食品药品纠纷司法解释", "document_type": "judicial_interpretation", "priority": "P1", "expected_id": null},
+    {"law_name": "最高人民法院关于审理消费民事公益诉讼案件适用法律若干问题的解释", "law_short": "消费公益诉讼司法解释", "document_type": "judicial_interpretation", "priority": "P2", "expected_id": null}
+  ]
+}

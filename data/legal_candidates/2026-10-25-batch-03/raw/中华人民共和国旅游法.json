@@ -1,0 +1,54 @@
+{
+ "target": {
+  "law_name": "中华人民共和国旅游法",
+  "law_short": "旅游法",
+  "document_type": "law",
+  "priority": "P1",
+  "expected_id": null
+ },
+ "result": {
+  "bbbs": "ff8080816f135f46016f1d08f6da12f6",
+  "title": "中华人民共和国旅游法",
+  "detail": {},
+  "detailFailed": "code 500",
+  "legacyDoc": false,
+  "files": {
+   "docx": {
+    "file": "中华人民共和国旅游法_ff8080816f135f46016f1d08f6da12f6.docx",
+    "sha256": "81ebb6c39a12f30df6c0baff40cb6a826bb14410982a42a4472905003ad95ad5",
+    "size": 31309,
+    "detected_format": "docx"
+   },
+   "pdf": {
+    "file": "中华人民共和国旅游法_ff8080816f135f46016f1d08f6da12f6.pdf",
+    "sha256": "5f501faf107699ce495131ee51638e404e13745d0cf10dcb41edce1758155403",
+    "size": 1009670,
+    "detected_format": "pdf"
+   }
+  },
+  "formats": {
+   "docx": "中华人民共和国旅游法_ff8080816f135f46016f1d08f6da12f6.docx",
+   "pdf": "中华人民共和国旅游法_ff8080816f135f46016f1d08f6da12f6.pdf"
+  },
+  "rowsSeen": {
+   "中华人民共和国旅游法": 60
+  },
+  "chosen": {
+   "bbbs": "ff8080816f135f46016f1d08f6da12f6",
+   "title": "中华人民共和国旅游法",
+   "gbrq": "2018-10-26",
+   "sxrq": "2018-10-26",
+   "sxx": 3,
+   "zdjgName": "全国人民代表大会常务委员会"
+  },
+  "other_versions_seen": [
+   {
+    "bbbs": "2c909fdd678bf17901678bf836f909a1",
+    "title": "中华人民共和国旅游法",
+    "gbrq": "2016-11-07",
+    "sxrq": "2016-11-07",
+    "sxx": 2
+   }
+  ]
+ }
+}

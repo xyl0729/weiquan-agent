@@ -1,0 +1,54 @@
+{
+ "target": {
+  "law_name": "中华人民共和国道路交通安全法",
+  "law_short": "道路交通安全法",
+  "document_type": "law",
+  "priority": "P1",
+  "expected_id": null
+ },
+ "result": {
+  "bbbs": "ff8081817ab231eb017abd617ef70519",
+  "title": "中华人民共和国道路交通安全法",
+  "detail": {},
+  "detailFailed": "code 500",
+  "legacyDoc": false,
+  "files": {
+   "docx": {
+    "file": "中华人民共和国道路交通安全法_ff8081817ab231eb017abd617ef70519.docx",
+    "sha256": "ce80e015275aebdd898871cfd349a078b1aff5416f67ce9a4f334ac59dcdcbcc",
+    "size": 41836,
+    "detected_format": "docx"
+   },
+   "pdf": {
+    "file": "中华人民共和国道路交通安全法_ff8081817ab231eb017abd617ef70519.pdf",
+    "sha256": "282b418e9741336ce33442f588068976f0a7cdf0229d61c0910a712fdbace914",
+    "size": 1062190,
+    "detected_format": "pdf"
+   }
+  },
+  "formats": {
+   "docx": "中华人民共和国道路交通安全法_ff8081817ab231eb017abd617ef70519.docx",
+   "pdf": "中华人民共和国道路交通安全法_ff8081817ab231eb017abd617ef70519.pdf"
+  },
+  "rowsSeen": {
+   "中华人民共和国道路交通安全法": 60
+  },
+  "chosen": {
+   "bbbs": "ff8081817ab231eb017abd617ef70519",
+   "title": "中华人民共和国道路交通安全法",
+   "gbrq": "2021-04-29",
+   "sxrq": "2021-04-29",
+   "sxx": 3,
+   "zdjgName": "全国人民代表大会常务委员会"
+  },
+  "other_versions_seen": [
+   {
+    "bbbs": "2c909fdd678bf17901678bf7201d05ff",
+    "title": "中华人民共和国道路交通安全法",
+    "gbrq": "2011-04-22",
+    "sxrq": "2011-05-01",
+    "sxx": 2
+   }
+  ]
+ }
+}

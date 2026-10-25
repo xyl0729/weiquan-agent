@@ -1,0 +1,61 @@
+{
+ "target": {
+  "law_name": "中华人民共和国妇女权益保障法",
+  "law_short": "妇女权益保障法",
+  "document_type": "law",
+  "priority": "P2",
+  "expected_id": null
+ },
+ "result": {
+  "bbbs": "ff808181841257210184281512de0eec",
+  "title": "中华人民共和国妇女权益保障法",
+  "detail": {},
+  "detailFailed": "code 500",
+  "legacyDoc": false,
+  "files": {
+   "docx": {
+    "file": "中华人民共和国妇女权益保障法_ff808181841257210184281512de0eec.docx",
+    "sha256": "cc6e2649ae6896618655f0a9bb4e117c2ee38714d118bf8dbb31ccfe36028674",
+    "size": 27646,
+    "detected_format": "docx"
+   },
+   "pdf": {
+    "file": "中华人民共和国妇女权益保障法_ff808181841257210184281512de0eec.pdf",
+    "sha256": "6e45ce9cb0c61b927874ad78b59c588c92bd98272b2a8663e8fd8bc6c7eeb508",
+    "size": 1143472,
+    "detected_format": "pdf"
+   }
+  },
+  "formats": {
+   "docx": "中华人民共和国妇女权益保障法_ff808181841257210184281512de0eec.docx",
+   "pdf": "中华人民共和国妇女权益保障法_ff808181841257210184281512de0eec.pdf"
+  },
+  "rowsSeen": {
+   "中华人民共和国妇女权益保障法": 60
+  },
+  "chosen": {
+   "bbbs": "ff808181841257210184281512de0eec",
+   "title": "中华人民共和国妇女权益保障法",
+   "gbrq": "2022-10-30",
+   "sxrq": "2023-01-01",
+   "sxx": 3,
+   "zdjgName": "全国人民代表大会"
+  },
+  "other_versions_seen": [
+   {
+    "bbbs": "ff8080816f135f46016f1d16e370133e",
+    "title": "中华人民共和国妇女权益保障法",
+    "gbrq": "2018-10-26",
+    "sxrq": "2018-10-26",
+    "sxx": 2
+   },
+   {
+    "bbbs": "2c909fdd678bf17901678bf632a90307",
+    "title": "中华人民共和国妇女权益保障法",
+    "gbrq": "2005-08-28",
+    "sxrq": "2005-12-01",
+    "sxx": 2
+   }
+  ]
+ }
+}

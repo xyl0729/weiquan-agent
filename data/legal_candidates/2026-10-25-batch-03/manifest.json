@@ -1,0 +1,116 @@
+{
+ "format_version": 1,
+ "batch_id": "2026-10-25-batch-03",
+ "collected_at": "2026-10-25T04:03:20Z",
+ "collector_version": "collect_local.mjs v1 (本机 Node fetch, 官方 docx 原文拆分)",
+ "source_endpoints": [
+  "https://flk.npc.gov.cn/law-search/search/list",
+  "https://flk.npc.gov.cn/law-search/search/flfgDetails",
+  "https://flk.npc.gov.cn/law-search/download/pc"
+ ],
+ "rate_limit": {
+  "concurrency": 1,
+  "interval_seconds": 1.5,
+  "retries": 4
+ },
+ "documents": 23,
+ "versions": 23,
+ "articles": 1493,
+ "source_files": 47,
+ "failures": [],
+ "targets_status": [
+  {
+   "law_name": "不动产登记暂行条例",
+   "status": "collected"
+  },
+  {
+   "law_name": "中华人民共和国保险法",
+   "status": "collected"
+  },
+  {
+   "law_name": "中华人民共和国反家庭暴力法",
+   "status": "collected"
+  },
+  {
+   "law_name": "中华人民共和国城市房地产管理法",
+   "status": "collected"
+  },
+  {
+   "law_name": "中华人民共和国妇女权益保障法",
+   "status": "collected"
+  },
+  {
+   "law_name": "中华人民共和国旅游法",
+   "status": "collected"
+  },
+  {
+   "law_name": "中华人民共和国未成年人保护法",
+   "status": "collected"
+  },
+  {
+   "law_name": "中华人民共和国老年人权益保障法",
+   "status": "collected"
+  },
+  {
+   "law_name": "中华人民共和国药品管理法",
+   "status": "collected"
+  },
+  {
+   "law_name": "中华人民共和国道路交通安全法",
+   "status": "collected"
+  },
+  {
+   "law_name": "中华人民共和国食品安全法实施条例",
+   "status": "collected"
+  },
+  {
+   "law_name": "保障中小企业款项支付条例",
+   "status": "collected"
+  },
+  {
+   "law_name": "化妆品监督管理条例",
+   "status": "collected"
+  },
+  {
+   "law_name": "医疗纠纷预防和处理条例",
+   "status": "collected"
+  },
+  {
+   "law_name": "最高人民法院关于人民法院办理财产保全案件若干问题的规定",
+   "status": "collected"
+  },
+  {
+   "law_name": "最高人民法院关于人民法院网络司法拍卖若干问题的规定",
+   "status": "collected"
+  },
+  {
+   "law_name": "最高人民法院关于办理人身安全保护令案件适用法律若干问题的规定",
+   "status": "collected"
+  },
+  {
+   "law_name": "最高人民法院关于审理食品药品纠纷案件适用法律若干问题的规定",
+   "status": "collected"
+  },
+  {
+   "law_name": "最高人民法院关于民事执行中变更、追加当事人若干问题的规定",
+   "status": "collected"
+  },
+  {
+   "law_name": "最高人民法院关于适用《中华人民共和国保险法》若干问题的解释（二）",
+   "status": "collected"
+  },
+  {
+   "law_name": "最高人民法院关于适用《中华人民共和国民法典》物权编的解释（一）",
+   "status": "collected"
+  },
+  {
+   "law_name": "机动车交通事故责任强制保险条例",
+   "status": "collected"
+  },
+  {
+   "law_name": "最高人民法院关于审理消费民事公益诉讼案件适用法律若干问题的解释",
+   "status": "collected"
+  }
+ ],
+ "notes": "构建脚本运行两次产生重复行，已按 version_id/article_id 去重（保留最后一次）"
+}

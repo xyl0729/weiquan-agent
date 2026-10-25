@@ -1,0 +1,54 @@
+{
+ "target": {
+  "law_name": "中华人民共和国药品管理法",
+  "law_short": "药品管理法",
+  "document_type": "law",
+  "priority": "P1",
+  "expected_id": null
+ },
+ "result": {
+  "bbbs": "ff8080816f3cbb3c016f46242d6127ed",
+  "title": "中华人民共和国药品管理法",
+  "detail": {},
+  "detailFailed": "code 500",
+  "legacyDoc": false,
+  "files": {
+   "docx": {
+    "file": "中华人民共和国药品管理法_ff8080816f3cbb3c016f46242d6127ed.docx",
+    "sha256": "07bd0fff3236ce589021ea0b8be5a1f22873a0b3543218ed47e8bc231b37496a",
+    "size": 37664,
+    "detected_format": "docx"
+   },
+   "pdf": {
+    "file": "中华人民共和国药品管理法_ff8080816f3cbb3c016f46242d6127ed.pdf",
+    "sha256": "1a40864873aceee2502ce68c820d8ce1bcc2566d9593af51644ab47ae1c76096",
+    "size": 890605,
+    "detected_format": "pdf"
+   }
+  },
+  "formats": {
+   "docx": "中华人民共和国药品管理法_ff8080816f3cbb3c016f46242d6127ed.docx",
+   "pdf": "中华人民共和国药品管理法_ff8080816f3cbb3c016f46242d6127ed.pdf"
+  },
+  "rowsSeen": {
+   "中华人民共和国药品管理法": 60
+  },
+  "chosen": {
+   "bbbs": "ff8080816f3cbb3c016f46242d6127ed",
+   "title": "中华人民共和国药品管理法",
+   "gbrq": "2019-08-26",
+   "sxrq": "2019-12-01",
+   "sxx": 3,
+   "zdjgName": "全国人民代表大会常务委员会"
+  },
+  "other_versions_seen": [
+   {
+    "bbbs": "2c909fdd678bf17901678bf7d26b0825",
+    "title": "中华人民共和国药品管理法",
+    "gbrq": "2015-04-24",
+    "sxrq": "2015-04-24",
+    "sxx": 2
+   }
+  ]
+ }
+}
