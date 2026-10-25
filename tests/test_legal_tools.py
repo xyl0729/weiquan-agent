@@ -155,7 +155,7 @@ def test_combined_attachment_length_limit(case):
 def test_law_library_missing_is_safe_and_query_limits_are_enforced(case, monkeypatch):
     from app.tools import laws
     client, _, _, _ = case
-    for params in ({'limit': 0}, {'limit': 21}, {'offset': -1}, {'offset': 10**30}, {'q': 'x'*121}, {'law': 'x'*121}):
+    for params in ({'limit': 0}, {'limit': 51}, {'offset': -1}, {'offset': 10**30}, {'q': 'x'*121}, {'law': 'x'*121}):
         assert client.get('/api/tools/laws', params=params).status_code == 422
     import sqlite3
     def unavailable(*args, **kwargs):

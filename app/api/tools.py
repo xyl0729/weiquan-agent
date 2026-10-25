@@ -18,7 +18,7 @@ router = APIRouter(prefix='/api/tools', tags=['tools'])
 
 @router.get('/laws')
 def laws(q: str = Query(default='', max_length=120), law: str | None = Query(default=None, max_length=120),
-         offset: int = Query(default=0, ge=0, le=2147483647), limit: int = Query(default=10, ge=1, le=20),
+         offset: int = Query(default=0, ge=0, le=2147483647), limit: int = Query(default=10, ge=1, le=50),
          settings: Settings = Depends(get_active_settings)):
     try:
         return browse_laws(settings.law_library_database_path, query=q.strip(), law=law.strip() if law else None,
