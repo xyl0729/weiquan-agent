@@ -183,3 +183,62 @@ def test_flk_metadata_requires_exact_detail_or_selected_search_proof(batch,proof
         seal(batch)
     result=audit.audit_batch(batch)
     assert any(i['code']=='metadata_evidence_missing' for i in result['issues']) is want_missing
+
+
+def test_invalid_unicode_rejected_before_catalog_creation(batch,tmp_path):
+    audit,store=api()
+    article=json.loads((batch/'articles.jsonl').read_text(encoding='utf-8'))
+    article['content']='first\ud800'
+    (batch/'articles.jsonl').write_text(json.dumps(article,ensure_ascii=True),encoding='utf-8')
+    seal(batch)
+    db=tmp_path/'invalid.db'
+    with pytest.raises(ValueError): audit.audit_batch(batch)
+    with pytest.raises(ValueError): store.import_batches([batch],db)
+    assert not db.exists()
+
+
+@pytest.mark.parametrize('relative',['.env','sources/credentials.json','sources/private.key','.ssh/id_rsa','.git/config'])
+def test_sensitive_files_rejected_before_any_bytes_read(batch,monkeypatch,relative):
+    audit,_=api(); target=batch/relative; target.parent.mkdir(parents=True,exist_ok=True); target.write_bytes(b'secret')
+    reads=[]; original=audit._bytes
+    def tracking(path):
+        reads.append(path); return original(path)
+    monkeypatch.setattr(audit,'_bytes',tracking)
+    with pytest.raises(ValueError): audit.audit_batch(batch)
+    assert reads==[]
+
+
+def test_total_size_and_count_bounds_checked_before_bytes_read(batch,monkeypatch):
+    audit,_=api(); reads=[]
+    monkeypatch.setattr(audit,'_bytes',lambda path: reads.append(path) or b'')
+    monkeypatch.setattr(audit,'_MAX_BATCH_BYTES',1,raising=False)
+    with pytest.raises(ValueError): audit.audit_batch(batch)
+    assert reads==[]
+    monkeypatch.setattr(audit,'_MAX_BATCH_BYTES',1024**3,raising=False)
+    monkeypatch.setattr(audit,'_MAX_FILES',1,raising=False)
+    with pytest.raises(ValueError): audit.audit_batch(batch)
+    assert reads==[]
+
+
+@pytest.mark.parametrize('existing',[False,True])
+def test_store_closes_failed_writer_before_removing_new_database(batch,tmp_path,monkeypatch,existing):
+    _,store=api(); actual_connect=sqlite3.connect; connections=[]
+    db=tmp_path/'failure.db'
+    if existing:
+        store.import_batches([batch],db)
+        original=db.read_bytes()
+        mutate(batch,'manifest.json',batch_id='second')
+    class FailureConnection(sqlite3.Connection):
+        closed=False
+        def executemany(self,*args,**kwargs): raise sqlite3.InterfaceError('simulated bind failure')
+        def close(self):
+            super().close(); self.closed=True
+    def connect(*args,**kwargs):
+        result=actual_connect(*args,**kwargs,factory=FailureConnection); connections.append(result); return result
+    monkeypatch.setattr(store.sqlite3,'connect',connect)
+    with pytest.raises(sqlite3.InterfaceError): store.import_batches([batch],db)
+    assert connections and all(c.closed for c in connections)
+    if existing:
+        assert db.read_bytes()==original
+    else:
+        assert not db.exists()

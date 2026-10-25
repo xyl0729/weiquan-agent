@@ -10,6 +10,36 @@ from pathlib import Path, PureWindowsPath
 _SHA = re.compile(r'[0-9a-fA-F]{64}\Z')
 _MAX_FILE = 128 * 1024 * 1024
 _MAX_ROWS = 100_000
+_MAX_FILES = 10_000
+_MAX_BATCH_BYTES = 1024 * 1024 * 1024
+
+
+def _check_unicode(value):
+    """JSON permits escaped surrogates which SQLite/UTF-8 cannot represent."""
+    if isinstance(value, str):
+        try:
+            value.encode('utf-8')
+        except UnicodeEncodeError as exc:
+            raise ValueError('JSON contains invalid Unicode') from exc
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            _check_unicode(key)
+            _check_unicode(item)
+    elif isinstance(value, list):
+        for item in value:
+            _check_unicode(item)
+
+
+def _sensitive_path(relative: str) -> bool:
+    for part in relative.split('/'):
+        lowered = part.lower()
+        if lowered.startswith('.') and relative != '.gitignore':
+            return True
+        if (any(word in lowered for word in ('credential', 'secret', 'private_key', 'access_token'))
+                or lowered.endswith(('.key', '.pem', '.p12', '.pfx'))
+                or lowered in ('id_rsa', 'id_ed25519', 'kubeconfig')):
+            return True
+    return False
 
 
 def _safe(root: Path, relative: str) -> Path:
@@ -39,8 +69,10 @@ def _json(data: bytes, path: str):
             result[key] = value
         return result
     try:
-        return json.loads(data.decode('utf-8-sig'), object_pairs_hook=unique,
+        result = json.loads(data.decode('utf-8-sig'), object_pairs_hook=unique,
                           parse_constant=lambda value: (_ for _ in ()).throw(ValueError(f'invalid JSON constant {value}')))
+        _check_unicode(result)
+        return result
     except (UnicodeError, json.JSONDecodeError) as exc:
         raise ValueError(f'invalid JSON in {path}') from exc
 
@@ -87,17 +119,29 @@ def audit_batch(batch_dir: Path) -> dict:
     root = Path(batch_dir).resolve()
     if not root.is_dir():
         raise ValueError('batch directory does not exist')
-    contents = {}
-    # Scan first so even unlisted symlink escapes cannot be imported unnoticed.
+    files = []
+    total_size = 0
+    # Preflight every path and size before reading any content. Unexpected
+    # credentials are rejected by path only; their content must never be read.
     for item in sorted(root.rglob('*')):
         rel = item.relative_to(root).as_posix()
+        _check_unicode(rel)
+        if _sensitive_path(rel):
+            raise ValueError(f'sensitive input path is not accepted: {rel}')
         safe = _safe(root, rel)
         if item.is_symlink():
             raise ValueError(f'symlinks are not accepted in batch: {rel}')
         if safe.is_file():
-            contents[rel] = _bytes(safe)
-    if len(contents) > 10_000 or sum(map(len, contents.values())) > 1024 * 1024 * 1024:
-        raise ValueError('batch exceeds size bounds')
+            size = safe.stat().st_size
+            if size > _MAX_FILE:
+                raise ValueError(f'file too large: {rel}')
+            total_size += size
+            files.append((rel, safe))
+            if len(files) > _MAX_FILES or total_size > _MAX_BATCH_BYTES:
+                raise ValueError('batch exceeds size bounds')
+        elif not safe.is_dir():
+            raise ValueError(f'non-regular input path: {rel}')
+    contents = {rel: _bytes(path) for rel, path in files}
     digest = hashlib.sha256()
     for rel, data in contents.items():
         digest.update(rel.encode('utf-8') + b'\0' + hashlib.sha256(data).digest())

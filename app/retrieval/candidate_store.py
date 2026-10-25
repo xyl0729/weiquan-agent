@@ -77,7 +77,8 @@ def import_batches(batch_dirs: list[Path], catalog_path: Path) -> dict:
         with closing(sqlite3.connect(path)) as connection, connection:
             connection.execute('PRAGMA foreign_keys=ON')
             # All input validation and immutable checks precede schema creation.
-            connection.executescript(_SCHEMA)
+            if new_file:
+                connection.executescript(_SCHEMA)
             connection.execute('BEGIN IMMEDIATE')
             for batch in unique.values():
                 batch_id = batch['batch_id']
