@@ -13,12 +13,16 @@ from app.agent.grounding import (
     GroundedAnswerComposition,
     GroundingPacket,
 )
+from app.providers.document_drafting import DocumentDraftPacket, DocumentComposition
 from app.attachments.models import AttachmentEvidenceContext
 
 
 class LLMProvider(Protocol):
     name: str
     model: str
+
+    async def generate_document(self, packet: "DocumentDraftPacket", *, timeout_seconds: float | None = None) -> "DocumentComposition":
+        ...
 
     async def extract_facts(
         self,

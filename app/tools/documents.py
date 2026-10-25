@@ -1,7 +1,7 @@
 """Personal template drafts generated only from explicitly entered elements."""
 from app.tools.schemas import DocumentPreviewRequest
 
-TITLES = {'refund_request': '退款申请', 'payment_notice': '催款通知', 'factual_statement': '情况说明'}
+TITLES = {'complaint_letter': '投诉申请', 'refund_request': '退款申请', 'payment_notice': '催款通知', 'factual_statement': '情况说明'}
 LABELS = {'sender': '提交人', 'recipient': '接收人', 'subject': '事项', 'facts': '事实经过',
           'request': '具体请求', 'amount': '金额', 'deadline': '期望处理时间', 'date': '落款日期'}
 

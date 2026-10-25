@@ -133,6 +133,31 @@ class DeepSeekProvider:
         self._executor = executor
         self._health_service = health_service
 
+    async def generate_document(self, packet, *, timeout_seconds=None):
+        from app.providers.document_drafting import (
+            SYSTEM_INSTRUCTION, DocumentComposition, validate_composition,
+        )
+        async def operation():
+            payload = {
+                "model": self.model,
+                "messages": [
+                    {"role": "system", "content": SYSTEM_INSTRUCTION},
+                    {"role": "user", "content": packet.model_dump_json()},
+                ],
+                "temperature": 0,
+                "max_tokens": 4096,
+                "response_format": {"type": "json_object"},
+            }
+            content, usage, _ = await self._request(payload)
+            try:
+                prose = validate_composition(content, packet)
+            except ProviderOutputError as exc:
+                # Preserve measured usage internally even when the draft is rejected.
+                exc.usage = usage
+                raise
+            return DocumentComposition(**prose.model_dump(), usage=usage)
+        return await self._run_provider_call(operation, timeout_seconds=timeout_seconds)
+
     async def extract_facts(
         self,
         message: str,

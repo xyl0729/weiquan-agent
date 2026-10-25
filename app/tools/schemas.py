@@ -34,7 +34,7 @@ class MaterialReviewRequest(BaseModel):
         return self
 
 
-DocumentKind = Literal['refund_request', 'payment_notice', 'factual_statement']
+DocumentKind = Literal['refund_request', 'payment_notice', 'factual_statement', 'complaint_letter']
 
 
 class DocumentPreviewRequest(BaseModel):

@@ -81,6 +81,10 @@ class FakeProvider:
         ] = []
         self.composition_packet_calls: list[GroundingPacket] = []
 
+    async def generate_document(self, packet, *, timeout_seconds=None):
+        from app.agent.errors import ProviderUnavailableError
+        raise ProviderUnavailableError("离线模式不支持AI文书生成，请使用免费模板")
+
     async def extract_facts(
         self,
         message: str,
