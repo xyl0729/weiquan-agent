@@ -21,11 +21,13 @@ CREATE TABLE IF NOT EXISTS case_workbench (
 );
 """
 
+DATA_FIELDS = ('evidence', 'reminders', 'versions', 'timeline', 'claims')
+
 
 def _public(row):
     return dict(WorkbenchData.model_validate_json(row['data_json']).model_dump(mode='json'),
                 revision=row['revision'], updated_at=row['updated_at']) if row else dict(
-                    evidence=[], reminders=[], versions=[], revision=0, updated_at=None)
+                    evidence=[], reminders=[], versions=[], timeline=[], claims=[], revision=0, updated_at=None)
 
 
 def _changed(row, latest, payload, now, *, version):
@@ -42,12 +44,21 @@ def _changed(row, latest, payload, now, *, version):
         payload = WorkbenchSave.model_validate(payload.model_dump())
         current.update(evidence=[x.model_dump(mode='json') for x in payload.evidence],
                        reminders=[x.model_dump(mode='json') for x in payload.reminders])
-    data = WorkbenchData.model_validate({key: current[key] for key in ('evidence', 'reminders', 'versions')})
+        for name in ('timeline', 'claims'):
+            if getattr(payload, name) is not None:
+                current[name] = [x.model_dump(mode='json') for x in getattr(payload, name)]
+    try:
+        data = WorkbenchData.model_validate({key: current[key] for key in DATA_FIELDS})
+    except ValueError:
+        # Legacy clients may remove evidence while omitting its newer references.
+        # Validate the merged state inside the transaction before any write.
+        raise HTTPException(422, detail={'code': 'workbench_reference_invalid',
+            'message': '事件或主张仍关联了已移除的证据，请刷新并核对引用后保存；原记录未改变'}) from None
     return dict(data.model_dump(mode='json'), revision=payload.expected_revision+1, updated_at=now)
 
 
 def _values(result):
-    encoded = json.dumps({key: result[key] for key in ('evidence', 'reminders', 'versions')}, ensure_ascii=False)
+    encoded = json.dumps({key: result[key] for key in DATA_FIELDS}, ensure_ascii=False)
     if len(encoded) > 400000:
         raise HTTPException(422, detail={'code': 'workbench_size_limit', 'message': '案件工作台文字总量已达到上限，请先下载保管已有版本并缩短本次内容；原记录未改变'})
     return dict(data_json=encoded,

@@ -82,6 +82,19 @@ class WorkbenchService:
         lines += ['', '## 用户自定办理提醒（不是法定期限）', '']
         for item in state['reminders']:
             lines.append(f"- {item['date']} · {literal(item['title'])}（{'已完成' if item['done'] else '待办'}）")
+        evidence_names = {item['id']: item['name'] for item in state['evidence']}
+        lines += ['', '## 用户记录的事件时间线（本人核对不代表司法认定；不是法定期限）', '']
+        for item in sorted(state['timeline'], key=lambda x: (x['happened_on'] is None, x['happened_on'] or '', x['id'])):
+            lines += [f"- {item['happened_on'] or '日期待补'} · {literal(item['title'])}（{'本人已核对' if item['confirmed'] else '待核对'}）",
+                      f"  经过备注：{literal(item['notes'])}"]
+            for evidence_id in item['evidence_ids']:
+                lines.append(f"  关联证据：{literal(evidence_names[evidence_id])}")
+        lines += ['', '## 用户整理的主张与证据（关联关系不代表证据效力或胜诉判断）', '']
+        relation_labels = {'supports': '支持', 'opposes': '反驳', 'related': '仅相关'}
+        for item in state['claims']:
+            lines += [f"### {literal(item['title'])}", f"待补缺口：{literal(item['gaps'])}"]
+            for link in item['links']:
+                lines.append(f"- {relation_labels[link['relation']]}：{literal(evidence_names[link['evidence_id']])} · 位置：{literal(link['locator'])}")
         lines += ['', '## 用户保存的文书版本（原始保存稿，须核对其是否符合当前案情）', '']
         for item in state['versions']:
             lines += [f"### {literal(item['title'])}", f"来源轮次：{item['source_turn_id']} · 保存时间：{item['created_at']}", literal(item['body']), '']
