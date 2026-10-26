@@ -51,3 +51,33 @@ def test_postgres_workbench_rechecks_case_revision_under_lock(pg_case):
         store.save_case_workbench(sid, owner_id=owner, payload=WorkbenchSave(expected_latest_turn_id=info['latest_turn_id'],
             expected_revision=0,evidence=[],reminders=[]))
     assert service.read(sid, owner)['revision'] == 0
+
+
+def test_postgres_overview_projection_owner_archive_and_expiry(pg_case):
+    from datetime import date, timedelta
+    from uuid import uuid4
+    from sqlalchemy import update
+    from app.cases.overview import CaseOverviewService
+    from app.db.tables import consultation_sessions
+    store, history, owner, other, sid = pg_case
+    service = WorkbenchService(history)
+    info = service.read(sid, owner)
+    service.save(sid, owner, WorkbenchSave(expected_latest_turn_id=info['latest_turn_id'], expected_revision=0,
+        reminders=[dict(id=str(uuid4()), title='回访', date='2026-10-25', done=False)], evidence=[]))
+    overview = CaseOverviewService(history)
+    assert overview.read(owner, today=date(2026, 10, 26))['summary']['overdue'] == 1
+    assert overview.read(other, today=date(2026, 10, 26))['items'] == []
+    assert store.list_workbench_overview(owner_id=other) == []
+    projected = store.list_workbench_overview(owner_id=owner)
+    assert len(projected) == 1 and set(projected[0]) == {'session_id', 'evidence', 'reminders'}
+    store.update_case_metadata(sid, owner_id=owner, expected_revision=0, changes={'archived':True})
+    assert overview.read(owner, today=date(2026, 10, 26))['total'] == 0
+    assert overview.read(owner, today=date(2026, 10, 26), scope='archived')['total'] == 1
+    with store.engine.begin() as c:
+        c.execute(update(consultation_sessions).where(consultation_sessions.c.id==sid).values(deleted_at=store._utc(None)))
+    assert store.list_workbench_overview(owner_id=owner) == []
+    with store.engine.begin() as c:
+        c.execute(update(consultation_sessions).where(consultation_sessions.c.id==sid).values(deleted_at=None))
+        c.execute(update(consultation_sessions).where(consultation_sessions.c.id==sid).values(expires_at=store._utc(None)-timedelta(seconds=1)))
+    assert store.list_workbench_overview(owner_id=owner) == []
+    assert overview.read(owner, today=date(2026, 10, 26), scope='all')['total'] == 0

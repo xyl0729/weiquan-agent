@@ -1,6 +1,8 @@
 """Authenticated case work records and explicit exports."""
 from uuid import UUID
-from fastapi import APIRouter, Depends, HTTPException
+from datetime import date
+from typing import Literal
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.agent.errors import SessionNotFoundError
 from app.attachments.service import AttachmentService
@@ -12,6 +14,25 @@ from app.deps import get_attachment_service, get_session_history_service
 from app.history.service import SessionHistoryService
 
 router = APIRouter(prefix='/api/sessions', tags=['case workbench'])
+
+
+@router.get('/workbench/overview')
+def case_overview(today: str = Query(pattern=r'^\d{4}-\d{2}-\d{2}$'),
+                  scope: Literal['active', 'archived', 'all'] = 'active',
+                  filter: Literal['all', 'overdue', 'today', 'upcoming', 'missing_evidence'] = 'all',
+                  q: str = Query(default='', max_length=100),
+                  offset: int = Query(default=0, ge=0), limit: int = Query(default=20, ge=1, le=50),
+                  principal: Principal = Depends(require_read_principal),
+                  history: SessionHistoryService = Depends(get_session_history_service)):
+    from app.cases.overview import CaseOverviewService
+    try:
+        day = date.fromisoformat(today)
+        if not 1900 <= day.year <= 9998:
+            raise ValueError('date range')
+    except ValueError:
+        raise HTTPException(422, detail={'code': 'invalid_date', 'message': '请填写有效的本地日期'}) from None
+    return CaseOverviewService(history).read(principal.user_id, today=day, scope=scope,
+        filter=filter, q=q, offset=offset, limit=limit)
 
 
 def _service(history=Depends(get_session_history_service), attachments=Depends(get_attachment_service)):

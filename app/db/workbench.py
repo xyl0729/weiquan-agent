@@ -3,12 +3,13 @@ import json
 from uuid import uuid4
 
 from fastapi import HTTPException
-from sqlalchemy import select, update
+from sqlalchemy import cast, select, update
+from sqlalchemy.dialects.postgresql import JSONB
 
 from app.agent.errors import ConsultationConflictError
 from app.cases.workbench_schemas import VersionSave, WorkbenchData, WorkbenchSave
 from app.db.case_progress import _id
-from app.db.tables import case_workbench, consultation_turns
+from app.db.tables import case_workbench, consultation_turns, consultation_sessions
 
 SQLITE_WORKBENCH_SCHEMA = """
 CREATE TABLE IF NOT EXISTS case_workbench (
@@ -54,6 +55,19 @@ def _values(result):
 
 
 class SQLiteWorkbenchMixin:
+    def list_workbench_overview(self, *, owner_id):
+        # Do not load the much larger document versions into an overview.
+        with self.transaction() as c:
+            rows = c.execute('''SELECT w.session_id,
+                json_extract(w.data_json, '$.reminders') AS reminders_json,
+                json_extract(w.data_json, '$.evidence') AS evidence_json
+                FROM case_workbench w JOIN sessions s
+                  ON s.owner_id=w.owner_id AND s.id=w.session_id
+                WHERE w.owner_id=? AND s.expires_at>?''',
+                (_id(owner_id), self._utc(None).isoformat())).fetchall()
+            return [dict(session_id=r['session_id'], reminders=json.loads(r['reminders_json']),
+                         evidence=json.loads(r['evidence_json'])) for r in rows]
+
     def get_case_workbench(self, session_id, *, owner_id):
         sid, owner = _id(session_id), _id(owner_id)
         with self.transaction() as c:
@@ -75,6 +89,19 @@ class SQLiteWorkbenchMixin:
 
 
 class PostgresWorkbenchMixin:
+    def list_workbench_overview(self, *, owner_id):
+        data = cast(case_workbench.c.data_json, JSONB)
+        statement = select(case_workbench.c.session_id,
+            data['reminders'].label('reminders'), data['evidence'].label('evidence')).select_from(
+                case_workbench.join(consultation_sessions,
+                    (case_workbench.c.owner_id == consultation_sessions.c.owner_id) &
+                    (case_workbench.c.session_id == consultation_sessions.c.id))).where(
+                        case_workbench.c.owner_id == _id(owner_id),
+                        consultation_sessions.c.expires_at > self._utc(None),
+                        consultation_sessions.c.deleted_at.is_(None))
+        with self.engine.connect() as c:
+            return [dict(r) for r in c.execute(statement).mappings()]
+
     def get_case_workbench(self, session_id, *, owner_id):
         sid, owner = _id(session_id), _id(owner_id)
         with self.engine.begin() as c:
