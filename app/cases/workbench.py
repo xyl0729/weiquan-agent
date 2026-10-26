@@ -69,6 +69,15 @@ class WorkbenchService:
         return dict(session_id=sid, latest_turn_id=facts['latest_turn_id'], facts='\n'.join(lines),
             notice='仅带入当前主题由你逐项确认的事实。请核对后补充，未确认的金额、身份和诉求不会自动填写。')
 
+    def table_archive(self, sid, owner, *, expected_latest_turn_id, expected_revision, redact=True):
+        from app.agent.errors import ConsultationConflictError
+        from app.cases.table_export import build_table_archive
+        state = self.read(sid, owner)
+        if state['latest_turn_id'] != str(expected_latest_turn_id) or state['revision'] != expected_revision:
+            raise ConsultationConflictError('案件或工作台已更新，请刷新核对后再导出；本次未生成表格')
+        return build_table_archive(state, session_id=sid, redacted=redact,
+                                   text_filter=redact_text if redact else str)
+
     def handoff(self, sid, owner, *, redact=True):
         exported = CaseExportService(self.history).read(sid, owner_id=owner)
         state = self.read(sid, owner)

@@ -3,6 +3,7 @@ from uuid import UUID
 from datetime import date
 from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import Response
 
 from app.agent.errors import SessionNotFoundError
 from app.attachments.service import AttachmentService
@@ -64,6 +65,16 @@ def save_version(sid: UUID, payload: VersionSave, principal: Principal=Depends(r
 @router.get('/{sid}/document-seed')
 def document_seed(sid: UUID, principal: Principal=Depends(require_read_principal), service=Depends(_service)):
     return _read(service, 'seed', sid, principal.user_id)
+
+
+@router.get('/{sid}/workbench/tables.zip')
+def workbench_tables(sid: UUID, expected_latest_turn_id: UUID,
+                     expected_revision: int = Query(ge=0), redact: bool = True,
+                     principal: Principal = Depends(require_read_principal), service=Depends(_service)):
+    content = _read(service, 'table_archive', sid, principal.user_id,
+                    expected_latest_turn_id=expected_latest_turn_id, expected_revision=expected_revision, redact=redact)
+    return Response(content, media_type='application/zip', headers={
+        'Content-Disposition': f'attachment; filename="weiquan-tables-{sid}.zip"', 'Cache-Control': 'no-store'})
 
 
 @router.get('/{sid}/handoff')
