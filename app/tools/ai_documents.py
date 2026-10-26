@@ -5,7 +5,7 @@ from pydantic import model_validator
 
 from app.api.schemas import CustomProviderRequest
 from app.providers.document_drafting import DocumentComposition, DocumentDraftPacket, validate_composition
-from app.tools.documents import preview_document
+from app.tools.documents import LABELS, TITLES
 from app.tools.schemas import DocumentPreviewRequest
 
 
@@ -28,9 +28,29 @@ def assemble_document(payload: DocumentGenerationRequest, composition: DocumentC
     # Validate again at the trust boundary, including third-party provider implementations.
     validate_composition(composition.model_dump_json(include={'facts', 'request'}), payload.packet())
     original = DocumentPreviewRequest.model_validate(payload.model_dump(include=set(DocumentPreviewRequest.model_fields)))
-    generated = original.model_copy(update={'facts': composition.facts, 'request': composition.request})
-    result = preview_document(generated)
-    result['missing_fields'] = preview_document(original)['missing_fields']
-    result['body'] += '\n\n原始填写事实（请逐项核对）：\n' + original.facts
-    result['notice'] = 'AI草稿，请核对后使用。模型可能遗漏或错误改写事实，输出检查不能保证全部语义准确。' + result['notice']
-    return result
+    required = ['recipient', 'sender', 'date']
+    if original.kind != 'factual_statement':
+        required.insert(1, 'request')
+    missing = [LABELS[key] for key in required if not getattr(original, key)]
+
+    def value(key: str) -> str:
+        return getattr(original, key) or f'【待填写：{LABELS[key]}】'
+
+    title = TITLES[original.kind]
+    sections = [title, f"致：{value('recipient')}"]
+    if original.subject:
+        sections.append(f'事项：{original.subject}')
+    sections.append(f'事实经过：\n{composition.facts}')
+    if original.request or original.kind != 'factual_statement':
+        sections.append(f"具体请求：\n{composition.request or value('request')}")
+    # An amount in the narrative may be a payment, not the amount being claimed.
+    # Never infer a refund balance or turn absent optional details into required blanks.
+    if original.amount:
+        sections.append(f'涉及金额（请核对其含义）：{original.amount}')
+    if original.deadline:
+        sections.append(f'期望处理时间：{original.deadline}')
+    sections.append(f"提交人：{value('sender')}\n日期：{value('date')}")
+    return dict(
+        kind=original.kind, title=title, body='\n\n'.join(sections), missing_fields=missing,
+        notice='AI草稿，请对照原始填写内容核对事实与请求，补齐必要信息后使用。模型可能遗漏或错误改写事实；本工具不会自动发送，请及时下载保存。',
+    )

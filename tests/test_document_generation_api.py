@@ -24,7 +24,7 @@ class DraftProvider(FakeProvider):
         return DocumentComposition(facts='已付款，尚未交付。', request='', usage=UsageInfo(input_tokens=5, output_tokens=7))
 
 
-def test_ai_api_does_not_create_sessions_and_keeps_original_facts(tmp_path):
+def test_ai_api_does_not_create_sessions_or_append_source_to_deliverable(tmp_path):
     pipeline, store = make_pipeline(tmp_path)
     pipeline.provider = DraftProvider()
     with TestClient(create_app(pipeline.settings, pipeline=pipeline)) as client:
@@ -33,7 +33,8 @@ def test_ai_api_does_not_create_sessions_and_keeps_original_facts(tmp_path):
         data = result.json()
         assert data['generation_mode'] == 'ai' and data['provider_id'] == 'qwen'
         assert data['title'] == '投诉申请' and data['usage']['total_tokens'] == 12
-        assert '原始填写事实' in data['body'] and '【待填写：具体请求】' in data['body']
+        assert '原始填写事实' not in data['body'] and '【待填写：具体请求】' in data['body']
+        assert data['body'].count('已付款，尚未交付。') == 1
         assert 'no-store' in result.headers['cache-control']
         assert client.get('/api/sessions').json()['sessions'] == []
 
