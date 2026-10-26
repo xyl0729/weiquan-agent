@@ -3,6 +3,8 @@
  * 字段名保持 snake_case，与 JSON 一致，不做转换。后端改字段时同步修改这里。
  */
 
+export * from './workbench-types';
+
 export type ConsultStatus = "need_more_facts" | "ready" | "escalate";
 
 export type TurnKind =

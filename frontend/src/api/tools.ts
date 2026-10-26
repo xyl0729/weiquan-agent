@@ -1,4 +1,4 @@
-import { safeFetch, responseError, ApiError } from './http.js';
+﻿import { safeFetch, responseError, ApiError } from './http.js';
 import type {
   CustomProviderRequest,
   PlatformProviderId,
@@ -678,7 +678,7 @@ export function formatDocumentAsText(title: string, body: string): string {
   lines.push(body);
   lines.push('');
   lines.push('--------------------------------------------------');
-  lines.push('声明：本文书草稿由要素式文书起草工具辅助生成，内容仅供参考，不具有律师函或司法裁判文书效力。请根据实际情况核对修改并妥善保存。本工具不保存文书数据至服务器或浏览器。');
+  lines.push('声明：本文书草稿由要素式文书起草工具辅助生成，内容仅供参考，不具有律师函或司法裁判文书效力。请根据实际情况核对修改并妥善保存。仅在点击保存版本至案件时存入该案件；下载/复制不会自动发送。');
   return lines.join('\n');
 }
 

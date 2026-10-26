@@ -847,6 +847,10 @@ async function responseError(response) {
       "行动记录已被修改或案情已更新，请刷新核对后再保存。",
     letter_conflict:
       "文书已被修改或案情已更新，请刷新核对后重试。",
+    workbench_conflict:
+      "工作台记录已被修改或案情已更新，请刷新核对后再保存。",
+    version_limit_exceeded:
+      "当前案件文书版本已达上限（最多20份），无法再创建新版本。",
     provider_rate_limited: "模型服务触发请求限流，请稍后重试。",
     provider_rejected: "模型服务认证或访问被拒绝，请核对密钥或端点权限。",
     provider_timeout: "模型服务请求超时，请稍后重试。",
@@ -2234,3 +2238,5 @@ export async function regenerateTurn(sessionId, turnId, payload) {
   if (result.session_id !== sessionId || result.turn_id !== turnId) throw invalidResponseError();
   return result;
 }
+
+export * from './workbench';

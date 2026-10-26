@@ -1,12 +1,19 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import {
   reviewMaterials,
   generateSafeDownloadFilename,
   downloadTextFile,
   formatEvidenceOutlineAsText,
+  copyTextToClipboard,
   type MaterialReviewResponse,
 } from '@/api/tools';
+import {
+  reviewContract,
+  formatContractReviewAsText,
+  type ContractReviewResponse,
+  type ContractReviewSource,
+} from '@/api/workbench';
 import { uploadAttachment, confirmAttachment, deleteAttachment, getAttachment } from '@/api/http.js';
 import type { AttachmentReview } from '@/api/account-types';
 import AttachmentReviewComponent from '@/live/AttachmentReview.vue';
@@ -24,6 +31,9 @@ import {
   FileQuestion,
   ChevronDown,
   ChevronUp,
+  FileSearch,
+  Copy,
+  Check,
 } from 'lucide-vue-next';
 
 const props = defineProps<{
@@ -44,15 +54,19 @@ const pastedText = ref('');
 const materialAttachments = ref<AttachmentReview[]>([]);
 const uploadBusy = ref(false);
 const reviewBusy = ref(false);
+const contractReviewBusy = ref(false);
 const error = ref('');
 const notice = ref('');
 const reviewResult = ref<MaterialReviewResponse | null>(null);
+const contractReviewResult = ref<ContractReviewResponse | null>(null);
 const fileInput = ref<HTMLInputElement>();
 const showParagraphs = ref<Record<string, boolean>>({});
 const clearModalOpen = ref(false);
+const copiedSuggestionIndex = ref<string | null>(null);
 
 let activeAbortController: AbortController | null = null;
 let reviewGen = 0;
+let contractGen = 0;
 let uploadGen = 0;
 let globalActionGen = 0;
 const attachmentActionGens = new Map<string, number>();
@@ -66,7 +80,8 @@ const isDirty = computed(() => {
   return (
     pastedText.value.trim().length > 0 ||
     materialAttachments.value.length > 0 ||
-    reviewResult.value !== null
+    reviewResult.value !== null ||
+    contractReviewResult.value !== null
   );
 });
 
@@ -77,7 +92,7 @@ const hasUnconfirmedUploads = computed(() => {
 });
 
 const canSubmit = computed(() => {
-  if (reviewBusy.value || uploadBusy.value) return false;
+  if (reviewBusy.value || contractReviewBusy.value || uploadBusy.value) return false;
   if (mode.value === 'paste') {
     const len = pastedText.value.trim().length;
     return len > 0 && len <= 12000;
@@ -105,11 +120,13 @@ function clearAllTimers() {
 function reset() {
   uploadGen++;
   reviewGen++;
+  contractGen++;
   globalActionGen++;
   attachmentActionGens.clear();
 
   uploadBusy.value = false;
   reviewBusy.value = false;
+  contractReviewBusy.value = false;
 
   clearAllTimers();
 
@@ -121,10 +138,12 @@ function reset() {
   pastedText.value = '';
   materialAttachments.value = [];
   reviewResult.value = null;
+  contractReviewResult.value = null;
   error.value = '';
   notice.value = '';
   showParagraphs.value = {};
   clearModalOpen.value = false;
+  copiedSuggestionIndex.value = null;
 }
 
 watch(
@@ -158,7 +177,7 @@ async function handleFileUpload(event: Event) {
 
   if (!files.length) return;
   if (materialAttachments.value.length + files.length > 3) {
-    error.value = '单次审阅最多上传 3 份材料文件。';
+    error.value = '单次审查最多上传 3 份材料文件。';
     return;
   }
 
@@ -419,6 +438,65 @@ async function startReview() {
   }
 }
 
+async function startContractReview() {
+  if (!canSubmit.value) return;
+
+  if (activeAbortController) {
+    activeAbortController.abort();
+    activeAbortController = null;
+  }
+
+  const thisGen = ++contractGen;
+  const compGen = props.generation;
+  const currentIdentity = props.identity;
+  const currentUserId = props.userId;
+
+  const controller = new AbortController();
+  activeAbortController = controller;
+
+  contractReviewBusy.value = true;
+  error.value = '';
+  notice.value = '';
+
+  try {
+    let payload;
+    if (mode.value === 'paste') {
+      payload = { text: pastedText.value.trim() };
+    } else {
+      payload = { attachment_ids: materialAttachments.value.map(a => a.id) };
+    }
+
+    const res = await reviewContract(payload, controller.signal);
+
+    if (
+      thisGen === contractGen &&
+      compGen === props.generation &&
+      props.identity === currentIdentity &&
+      props.userId === currentUserId
+    ) {
+      contractReviewResult.value = res;
+      notice.value = res.notice || '合同条款风险审查完成。';
+    }
+  } catch (err: any) {
+    if (err?.name === 'AbortError' || controller.signal.aborted) {
+      return;
+    }
+    if (
+      thisGen === contractGen &&
+      compGen === props.generation &&
+      props.identity === currentIdentity &&
+      props.userId === currentUserId
+    ) {
+      error.value = err?.userMessage || err?.message || '合同风险审查失败，请稍后重试。';
+    }
+  } finally {
+    if (thisGen === contractGen) {
+      contractReviewBusy.value = false;
+      activeAbortController = null;
+    }
+  }
+}
+
 function onDownloadOutline() {
   if (!reviewResult.value || !reviewResult.value.evidence_outline) return;
   const filename = generateSafeDownloadFilename('evidence-outline');
@@ -428,6 +506,26 @@ function onDownloadOutline() {
   );
   downloadTextFile(filename, content);
   notice.value = `证据目录已下载为 ${filename}。`;
+}
+
+function onDownloadContractReview() {
+  if (!contractReviewResult.value) return;
+  const filename = generateSafeDownloadFilename('contract-review');
+  const content = formatContractReviewAsText(contractReviewResult.value);
+  downloadTextFile(filename, content);
+  notice.value = `合同审查建议已下载为 ${filename}。`;
+}
+
+async function onCopySuggestion(suggestion: string, key: string) {
+  const ok = await copyTextToClipboard(suggestion);
+  if (ok) {
+    copiedSuggestionIndex.value = key;
+    setTimeout(() => {
+      if (copiedSuggestionIndex.value === key) {
+        copiedSuggestionIndex.value = null;
+      }
+    }, 2000);
+  }
 }
 
 defineExpose({
@@ -441,10 +539,10 @@ defineExpose({
     <header class="tool-intro-header">
       <div class="tool-title-row">
         <FileCheck :size="20" class="tool-title-icon" aria-hidden="true" />
-        <h2 class="tool-main-title">材料审阅</h2>
+        <h2 class="tool-main-title">材料审阅与合同审查</h2>
       </div>
       <p class="tool-main-desc">
-        快速梳理证据材料中的时间线、金额往来及约定条款，辅助整理规范证据目录。
+        梳理证据材料中的时间线、金额往来与关键约定，或对合同文本进行风险分析并提供修改建议。
       </p>
     </header>
 
@@ -452,8 +550,8 @@ defineExpose({
     <div class="material-disclaimer-banner" role="note">
       <AlertCircle :size="16" class="disclaimer-icon" aria-hidden="true" />
       <div class="disclaimer-body">
-        <strong>线索整理说明：</strong>
-        本工具仅提供客观文本线索梳理与证据目录整理，不产生法定效力，亦不构成对合同合法性或违约责任的判定。材料文本不与原始 PDF 页码绑定。
+        <strong>审阅与效力说明：</strong>
+        本工具仅提供客观文本线索梳理、证据目录整理及风险提示，未覆盖全部地方规章与特定行业规则，不构成法定司法裁判或完整法律意见书。材料文本不与原始 PDF 页码绑定。
       </div>
     </div>
 
@@ -482,7 +580,7 @@ defineExpose({
           class="mode-tab-btn"
           :class="{ 'is-active': mode === 'paste' }"
           :aria-selected="mode === 'paste'"
-          :disabled="reviewBusy"
+          :disabled="reviewBusy || contractReviewBusy"
           @click="mode = 'paste'"
         >
           <FileText :size="14" aria-hidden="true" />
@@ -494,7 +592,7 @@ defineExpose({
           class="mode-tab-btn"
           :class="{ 'is-active': mode === 'upload' }"
           :aria-selected="mode === 'upload'"
-          :disabled="reviewBusy"
+          :disabled="reviewBusy || contractReviewBusy"
           @click="mode = 'upload'"
         >
           <Upload :size="14" aria-hidden="true" />
@@ -518,7 +616,7 @@ defineExpose({
             class="base-textarea paste-textarea"
             maxlength="12000"
             placeholder="在此粘贴合同条款、转账凭证附言、聊天记录或通知函件全文（最多 12,000 字）…"
-            :disabled="reviewBusy"
+            :disabled="reviewBusy || contractReviewBusy"
           ></textarea>
         </div>
       </section>
@@ -533,14 +631,14 @@ defineExpose({
             class="hidden-file-input"
             accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg"
             multiple
-            :disabled="uploadBusy || reviewBusy || materialAttachments.length >= 3"
+            :disabled="uploadBusy || reviewBusy || contractReviewBusy || materialAttachments.length >= 3"
             aria-label="选择审阅材料文件"
             @change="handleFileUpload"
           />
           <button
             type="button"
             class="live-button upload-trigger-btn"
-            :disabled="uploadBusy || reviewBusy || materialAttachments.length >= 3"
+            :disabled="uploadBusy || reviewBusy || contractReviewBusy || materialAttachments.length >= 3"
             @click="fileInput?.click()"
           >
             <Upload :size="14" aria-hidden="true" />
@@ -553,14 +651,14 @@ defineExpose({
         <div v-if="materialAttachments.length > 0" class="material-attachments-list">
           <div v-if="hasUnconfirmedUploads" class="confirm-notice-pill">
             <AlertCircle :size="14" aria-hidden="true" />
-            <span>请逐份核对文字后点击「确认并使用这些文字」，方可进行审阅。</span>
+            <span>请逐份核对文字后点击「确认并使用这些文字」，方可进行审阅与审查。</span>
           </div>
 
           <AttachmentReviewComponent
             v-for="attachment in materialAttachments"
             :key="attachment.id"
             :attachment="attachment"
-            :busy="reviewBusy || uploadBusy"
+            :busy="reviewBusy || contractReviewBusy || uploadBusy"
             @confirm="onConfirmAttachment"
             @remove="onRemoveAttachment"
             @refresh="onRefreshAttachment"
@@ -573,18 +671,30 @@ defineExpose({
         <button
           type="button"
           class="live-button live-primary submit-review-btn"
-          :disabled="!canSubmit || reviewBusy"
+          :disabled="!canSubmit || reviewBusy || contractReviewBusy"
           @click="startReview"
         >
           <Loader2 v-if="reviewBusy" :size="14" class="btn-spinner" aria-hidden="true" />
+          <FileCheck v-else :size="14" aria-hidden="true" />
           <span>{{ reviewBusy ? '正在提炼线索…' : '开始材料审阅' }}</span>
+        </button>
+
+        <button
+          type="button"
+          class="live-button submit-contract-review-btn"
+          :disabled="!canSubmit || reviewBusy || contractReviewBusy"
+          @click="startContractReview"
+        >
+          <Loader2 v-if="contractReviewBusy" :size="14" class="btn-spinner" aria-hidden="true" />
+          <FileSearch v-else :size="14" aria-hidden="true" />
+          <span>{{ contractReviewBusy ? '正在审查合同…' : '合同风险审查' }}</span>
         </button>
 
         <button
           v-if="isDirty"
           type="button"
           class="live-button reset-btn"
-          :disabled="reviewBusy"
+          :disabled="reviewBusy || contractReviewBusy"
           @click="requestClear"
         >
           <RotateCcw :size="13" aria-hidden="true" />
@@ -603,11 +713,11 @@ defineExpose({
         <span>{{ notice }}</span>
       </div>
 
-      <!-- Review Results Display -->
+      <!-- Review Results Display 1: Evidence Outline -->
       <section v-if="reviewResult" class="review-results-section" role="region" aria-label="审阅结果与证据目录">
         <div class="results-header-bar">
           <h3 class="results-title">
-            审阅结果（共分析 {{ reviewResult.source_count }} 份材料）
+            材料审阅结果（共分析 {{ reviewResult.source_count }} 份材料）
           </h3>
           <button
             type="button"
@@ -722,16 +832,112 @@ defineExpose({
           </div>
         </div>
       </section>
+
+      <!-- Review Results Display 2: Contract Risk Review -->
+      <section v-if="contractReviewResult" class="contract-review-results-section" role="region" aria-label="合同风险审查结果">
+        <div class="results-header-bar">
+          <div class="contract-results-title-group">
+            <h3 class="results-title">
+              合同风险审查（共 {{ contractReviewResult.sources.reduce((acc: number, s: ContractReviewSource) => acc + (s.findings?.length || 0), 0) }} 处风险/疑问）
+            </h3>
+          </div>
+          <button
+            type="button"
+            class="live-button live-button-sm download-outline-btn"
+            @click="onDownloadContractReview"
+          >
+            <Download :size="13" aria-hidden="true" />
+            <span>下载审查意见 (TXT)</span>
+          </button>
+        </div>
+
+        <!-- Explicit local-rule coverage notice no claim complete legal judgment -->
+        <div class="contract-rule-disclaimer-banner" role="note">
+          <AlertCircle :size="16" class="disclaimer-icon" aria-hidden="true" />
+          <div class="disclaimer-body">
+            <strong>审查范围与限制：</strong>
+            {{ contractReviewResult.notice }}
+          </div>
+        </div>
+
+        <!-- Sources Findings List -->
+        <div class="contract-sources-list">
+          <div
+            v-for="src in contractReviewResult.sources"
+            :key="src.source_id"
+            class="contract-source-card"
+          >
+            <div class="source-card-header">
+              <div class="source-title-row">
+                <span class="source-origin-badge">审查对象</span>
+                <h4 class="source-name">{{ src.name }}</h4>
+                <span class="findings-count-pill">{{ src.findings.length }} 处关注项</span>
+              </div>
+            </div>
+
+            <div v-if="!src.findings || src.findings.length === 0" class="no-findings-hint">
+              未匹配本地规则；不代表合同没有风险，请结合实际履约情况综合评估。
+            </div>
+
+            <div v-else class="findings-cards-list">
+              <div
+                v-for="(f, fIdx) in src.findings"
+                :key="fIdx"
+                class="finding-item-card"
+              >
+                <div class="finding-header">
+                  <span class="finding-tag">关注点 {{ fIdx + 1 }}</span>
+                  <span v-if="f.paragraph" class="finding-para">对应段落：第 {{ f.paragraph }} 段</span>
+                </div>
+
+                <!-- Exact Quote -->
+                <div v-if="f.quote" class="finding-quote-box">
+                  <span class="quote-label">原文引述：</span>
+                  <blockquote class="quote-content">“{{ f.quote }}”</blockquote>
+                </div>
+
+                <!-- Issue / Risk Analysis -->
+                <div class="finding-issue-box">
+                  <span class="issue-label">风险分析：</span>
+                  <p class="issue-content">{{ f.issue }}</p>
+                </div>
+
+                <!-- Key Questions -->
+                <div v-if="f.question" class="finding-questions-box">
+                  <span class="questions-label">待核实事实与疑问：</span>
+                  <p class="issue-content">{{ f.question }}</p>
+                </div>
+
+                <!-- Concrete Suggestion -->
+                <div v-if="f.suggestion" class="finding-suggestion-box">
+                  <div class="suggestion-header">
+                    <span class="suggestion-label">修改或应对建议：</span>
+                    <button
+                      type="button"
+                      class="live-button live-button-xs copy-suggestion-btn"
+                      @click="onCopySuggestion(f.suggestion, `${src.source_id}-${fIdx}`)"
+                    >
+                      <component :is="copiedSuggestionIndex === `${src.source_id}-${fIdx}` ? Check : Copy" :size="12" aria-hidden="true" />
+                      <span>{{ copiedSuggestionIndex === `${src.source_id}-${fIdx}` ? '已复制' : '复制建议' }}</span>
+                    </button>
+                  </div>
+                  <p class="suggestion-content">{{ f.suggestion }}</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
     </template>
 
     <!-- Clear Materials Confirmation Modal -->
     <Modal
       v-if="clearModalOpen"
       title="清空材料内容？"
-      :busy="reviewBusy || uploadBusy"
+      :busy="reviewBusy || contractReviewBusy || uploadBusy"
       @close="clearModalOpen = false"
     >
-      <p>将清空当前已填写的材料内容及审阅结果，此操作不可撤销。</p>
+      <p>将清空当前已填写的材料内容及所有审阅与审查结果，此操作不可撤销。</p>
       <div class="live-dialog-actions">
         <button
           type="button"
@@ -791,100 +997,102 @@ defineExpose({
   margin: 0;
   font-size: var(--text-sm, 13px);
   color: var(--color-text-secondary);
-  line-height: var(--leading-normal, 1.6);
+  line-height: var(--leading-normal, 1.5);
 }
 
 .material-disclaimer-banner {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
-  padding: 10px 14px;
-  background-color: var(--color-surface-sunken, #f8fafc);
-  border: 1px solid var(--color-border, #e2e6ed);
-  border-radius: 6px;
+  gap: 8px;
+  padding: 10px 12px;
+  background-color: var(--amber-50, #fffbeb);
+  border: 1px solid var(--amber-200, #fde68a);
+  border-radius: var(--radius-sm, 6px);
   font-size: var(--text-xs, 12px);
-  color: var(--color-text-secondary);
-  line-height: 1.5;
+  color: var(--amber-900, #78350f);
+  line-height: var(--leading-normal, 1.5);
 }
 
 .disclaimer-icon {
-  color: var(--color-primary);
+  color: var(--amber-600, #d97706);
   flex-shrink: 0;
-  margin-top: 2px;
+  margin-top: 1px;
 }
 
 .disclaimer-body {
-  word-break: break-word;
+  flex: 1;
 }
 
 .auth-required-card {
-  text-align: center;
-  padding: 40px 20px;
-  background: var(--color-surface, #ffffff);
-  border: 1px dashed var(--color-border, #e2e6ed);
-  border-radius: 8px;
   display: flex;
   flex-direction: column;
   align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 36px 20px;
+  background-color: var(--color-surface, #ffffff);
+  border: 1px dashed var(--color-border, #e2e8f0);
+  border-radius: var(--radius-md, 8px);
   gap: 12px;
 }
 
 .auth-card-icon {
-  color: var(--color-primary);
+  color: var(--ink-400, #8fa3bf);
 }
 
 .auth-card-title {
   margin: 0;
-  font-size: var(--text-base, 14px);
+  font-size: var(--text-base, 15px);
   font-weight: 600;
   color: var(--color-text);
 }
 
 .auth-card-desc {
   margin: 0;
-  font-size: var(--text-xs, 12px);
+  font-size: var(--text-sm, 13px);
   color: var(--color-text-secondary);
-  max-width: 320px;
+  max-width: 420px;
 }
 
 .mode-tabs-bar {
   display: flex;
+  align-items: center;
   gap: 8px;
+  border-bottom: 1px solid var(--color-border, #e2e8f0);
+  padding-bottom: 8px;
 }
 
 .mode-tab-btn {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 8px 16px;
-  background-color: var(--color-surface, #ffffff);
-  border: 1px solid var(--color-border, #e2e6ed);
-  border-radius: 6px;
+  height: 32px;
+  padding: 0 12px;
   font-size: var(--text-sm, 13px);
-  font-weight: 500;
   color: var(--color-text-secondary);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm, 6px);
   cursor: pointer;
-  transition: all var(--duration-fast, 150ms) ease;
+  transition: all var(--duration-fast) var(--ease-standard);
 }
 
 .mode-tab-btn:hover:not(:disabled) {
-  background-color: var(--color-surface-hover, #f1f4f9);
+  background-color: var(--color-surface-hover, #f8fafc);
   color: var(--color-text);
 }
 
 .mode-tab-btn.is-active {
   background-color: var(--ink-50, #f2f6fa);
-  border-color: var(--ink-300, #93b3d5);
-  color: var(--ink-700, #1e3a5f);
-  font-weight: 600;
+  color: var(--ink-800, #132742);
+  border-color: var(--ink-200, #c5d5e6);
+  font-weight: 500;
 }
 
-.paste-section,
-.upload-section {
-  padding: 16px;
-  background: var(--color-surface, #ffffff);
-  border: 1px solid var(--color-border, #e2e6ed);
-  border-radius: 8px;
+.paste-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
 .form-field {
@@ -901,38 +1109,45 @@ defineExpose({
 
 .field-label {
   font-size: var(--text-xs, 12px);
-  font-weight: 500;
-  color: var(--color-text-secondary);
+  font-weight: 600;
+  color: var(--ink-700, #2c4460);
 }
 
 .char-count {
-  font-size: var(--text-xs, 11px);
-  color: var(--color-text-tertiary);
+  font-size: 11px;
+  color: var(--color-text-tertiary, #94a3b8);
 }
 
 .char-count.is-limit {
-  color: var(--color-status-escalate, #dc2626);
+  color: var(--amber-600, #d97706);
   font-weight: 600;
 }
 
 .base-textarea {
   width: 100%;
-  padding: 8px 12px;
-  border: 1px solid var(--color-border, #e2e6ed);
-  border-radius: 6px;
-  background: var(--color-surface, #ffffff);
-  color: var(--color-text);
-  font-size: var(--text-sm, 13px);
-  line-height: var(--leading-relaxed, 1.6);
-  font-family: inherit;
-  resize: vertical;
   box-sizing: border-box;
+  padding: 10px 12px;
+  font-size: var(--text-sm, 13px);
+  line-height: var(--leading-normal, 1.5);
+  color: var(--color-text);
+  background-color: var(--color-surface, #ffffff);
+  border: 1px solid var(--color-border, #cbd5e1);
+  border-radius: var(--radius-sm, 6px);
+  resize: vertical;
+  font-family: inherit;
+  transition: border-color var(--duration-fast) var(--ease-standard);
 }
 
 .base-textarea:focus {
-  border-color: var(--color-primary);
   outline: none;
-  box-shadow: 0 0 0 2px var(--color-primary-soft, rgba(30, 58, 95, 0.15));
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 1px var(--color-primary);
+}
+
+.upload-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 }
 
 .upload-controls-bar {
@@ -946,16 +1161,21 @@ defineExpose({
   display: none;
 }
 
+.upload-trigger-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .upload-tip {
   font-size: var(--text-xs, 12px);
-  color: var(--color-text-tertiary);
+  color: var(--color-text-tertiary, #94a3b8);
 }
 
 .material-attachments-list {
-  margin-top: 14px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
 }
 
 .confirm-notice-pill {
@@ -963,66 +1183,84 @@ defineExpose({
   align-items: center;
   gap: 6px;
   padding: 6px 10px;
-  background: var(--color-status-need-soft, #fef9c3);
-  border: 1px solid var(--color-status-need-border, #fde047);
-  border-radius: 4px;
-  font-size: var(--text-xs, 12px);
-  color: #854d0e;
+  background-color: var(--amber-50, #fffbeb);
+  border: 1px solid var(--amber-200, #fde68a);
+  border-radius: var(--radius-sm, 6px);
+  font-size: 11px;
+  color: var(--amber-800, #92400e);
 }
 
 .material-actions-bar {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-top: 4px;
 }
 
 .submit-review-btn {
-  min-width: 110px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 
-.btn-spinner {
-  animation: spin 0.8s linear infinite;
+.submit-contract-review-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background-color: var(--ink-50, #f2f6fa);
+  border-color: var(--ink-200, #c5d5e6);
+  color: var(--ink-800, #132742);
+  font-weight: 500;
 }
 
-@keyframes spin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
+.submit-contract-review-btn:hover:not(:disabled) {
+  background-color: var(--ink-100, #e2ecf5);
+  border-color: var(--ink-300, #93b3d5);
+}
+
+.reset-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
 }
 
 .feedback-banner {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 10px 14px;
-  border-radius: 6px;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm, 6px);
   font-size: var(--text-sm, 13px);
 }
 
 .error-banner {
-  background-color: var(--color-status-escalate-soft, #fef2f2);
-  border: 1px solid var(--color-status-escalate-border, #fca5a5);
-  color: var(--color-status-escalate, #dc2626);
+  background-color: var(--color-danger-bg, #fef2f2);
+  border: 1px solid var(--color-danger-border, #fecaca);
+  color: var(--color-danger, #b91c1c);
 }
 
 .notice-banner {
-  background-color: var(--ink-50, #f2f6fa);
-  border: 1px solid var(--ink-200, #c5d5e6);
-  color: var(--ink-700, #1e3a5f);
+  background-color: var(--color-success-bg, #f0fdf4);
+  border: 1px solid var(--color-success-border, #bbf7d0);
+  color: var(--color-success, #15803d);
 }
 
-.review-results-section {
+.review-results-section,
+.contract-review-results-section {
   display: flex;
   flex-direction: column;
-  gap: 16px;
-  margin-top: 8px;
+  gap: 14px;
+  padding-top: 8px;
+  border-top: 1px solid var(--color-border, #e2e8f0);
 }
 
 .results-header-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px;
+  gap: 12px;
 }
 
 .results-title {
@@ -1032,21 +1270,32 @@ defineExpose({
   color: var(--color-text);
 }
 
+.download-outline-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .evidence-outline-card {
-  padding: 14px 16px;
-  background: var(--color-surface, #ffffff);
-  border: 1px solid var(--color-border, #e2e6ed);
-  border-radius: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  background-color: var(--color-surface, #ffffff);
+  border: 1px solid var(--color-border, #e2e8f0);
+  border-radius: var(--radius-sm, 6px);
 }
 
 .outline-card-title {
-  margin: 0 0 10px 0;
-  font-size: var(--text-sm, 13px);
+  margin: 0;
+  font-size: var(--text-xs, 12px);
   font-weight: 600;
-  color: var(--color-text);
+  color: var(--ink-700, #2c4460);
+  text-transform: uppercase;
 }
 
 .outline-table-wrap {
+  width: 100%;
   overflow-x: auto;
 }
 
@@ -1054,57 +1303,61 @@ defineExpose({
   width: 100%;
   border-collapse: collapse;
   font-size: var(--text-xs, 12px);
-}
-
-.outline-table th,
-.outline-table td {
-  padding: 8px 10px;
   text-align: left;
-  border-bottom: 1px solid var(--color-border, #e2e6ed);
 }
 
 .outline-table th {
-  background: var(--color-surface-sunken, #f8fafc);
+  padding: 6px 8px;
+  background-color: var(--color-surface-hover, #f8fafc);
   color: var(--color-text-secondary);
   font-weight: 600;
+  border-bottom: 1px solid var(--color-border, #cbd5e1);
+}
+
+.outline-table td {
+  padding: 8px;
+  border-bottom: 1px solid var(--color-border-subtle, #f1f5f9);
+  vertical-align: top;
+  line-height: var(--leading-normal, 1.4);
 }
 
 .col-num {
-  color: var(--color-text-tertiary);
-  font-weight: 500;
-}
-
-.col-name {
   font-weight: 600;
-  color: var(--color-text);
-}
-
-.col-desc {
   color: var(--color-text-secondary);
 }
 
-.sources-details-list {
+.col-name {
+  font-weight: 500;
+  color: var(--ink-800, #132742);
+}
+
+.col-desc {
+  color: var(--color-text);
+}
+
+.sources-details-list,
+.contract-sources-list {
   display: flex;
   flex-direction: column;
   gap: 12px;
 }
 
-.source-detail-card {
-  padding: 14px 16px;
-  background: var(--color-surface, #ffffff);
-  border: 1px solid var(--color-border, #e2e6ed);
-  border-radius: 8px;
+.source-detail-card,
+.contract-source-card {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
+  padding: 12px;
+  background-color: var(--color-surface, #ffffff);
+  border: 1px solid var(--color-border, #e2e8f0);
+  border-radius: var(--radius-sm, 6px);
 }
 
 .source-card-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px;
+  gap: 10px;
 }
 
 .source-title-row {
@@ -1116,10 +1369,10 @@ defineExpose({
 .source-origin-badge {
   font-size: 11px;
   padding: 1px 6px;
-  border-radius: 4px;
-  background: var(--color-surface-sunken, #f8fafc);
-  border: 1px solid var(--color-border, #e2e6ed);
-  color: var(--color-text-tertiary);
+  background-color: var(--ink-50, #f2f6fa);
+  color: var(--ink-700, #2c4460);
+  border: 1px solid var(--ink-200, #c5d5e6);
+  border-radius: var(--radius-xs, 4px);
 }
 
 .source-name {
@@ -1129,18 +1382,35 @@ defineExpose({
   color: var(--color-text);
 }
 
-.hits-block,
-.checks-block {
+.findings-count-pill {
+  font-size: 11px;
+  padding: 1px 6px;
+  background-color: var(--amber-50, #fffbeb);
+  color: var(--amber-800, #92400e);
+  border: 1px solid var(--amber-200, #fde68a);
+  border-radius: var(--radius-xs, 4px);
+  font-weight: 500;
+}
+
+.toggle-paragraphs-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--text-xs, 12px);
+  color: var(--color-link);
+}
+
+.hits-block {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  font-size: var(--text-xs, 12px);
 }
 
 .hits-label,
 .checks-label {
-  font-size: var(--text-xs, 11px);
   font-weight: 600;
-  color: var(--color-text-tertiary);
+  color: var(--color-text-secondary);
 }
 
 .hits-tags-wrap {
@@ -1153,24 +1423,15 @@ defineExpose({
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 3px 8px;
-  border-radius: 4px;
-  font-size: var(--text-xs, 12px);
-  background: var(--color-surface-sunken, #f8fafc);
-  border: 1px solid var(--color-border, #e2e6ed);
-}
-
-.hit-date {
-  border-color: #cbd5e1;
-}
-
-.hit-amount {
-  border-color: #c7d2fe;
-  background: #f5f7ff;
+  padding: 3px 6px;
+  background-color: var(--color-surface-hover, #f8fafc);
+  border: 1px solid var(--color-border, #cbd5e1);
+  border-radius: var(--radius-xs, 4px);
+  line-height: var(--leading-normal, 1.4);
 }
 
 .hit-kind-label {
-  color: var(--color-primary);
+  color: var(--ink-700, #2c4460);
 }
 
 .hit-excerpt {
@@ -1178,17 +1439,16 @@ defineExpose({
 }
 
 .hit-para {
-  color: var(--color-text-tertiary);
-  font-size: 11px;
+  color: var(--color-text-tertiary, #94a3b8);
 }
 
 .checks-list {
-  list-style: none;
   margin: 0;
-  padding: 0;
+  padding-left: 0;
+  list-style: none;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
 }
 
 .check-item {
@@ -1196,49 +1456,206 @@ defineExpose({
   align-items: flex-start;
   gap: 6px;
   font-size: var(--text-xs, 12px);
-  color: var(--color-text);
+  line-height: var(--leading-normal, 1.4);
 }
 
 .check-icon {
-  color: #f59e0b;
+  color: var(--amber-600, #d97706);
   flex-shrink: 0;
   margin-top: 2px;
 }
 
+.check-body {
+  color: var(--color-text);
+}
+
 .check-para {
-  color: var(--color-text-tertiary);
-  margin-left: 4px;
+  color: var(--color-text-tertiary, #94a3b8);
+  font-size: 11px;
 }
 
 .paragraphs-drawer {
   margin-top: 6px;
-  padding: 10px 12px;
-  background: var(--color-surface-sunken, #f8fafc);
-  border: 1px solid var(--color-border, #e2e6ed);
-  border-radius: 6px;
+  padding: 8px 10px;
+  background-color: var(--color-surface-hover, #f8fafc);
+  border: 1px dashed var(--color-border, #cbd5e1);
+  border-radius: var(--radius-xs, 4px);
   display: flex;
   flex-direction: column;
   gap: 6px;
-  max-height: 300px;
+  max-height: 220px;
   overflow-y: auto;
 }
 
 .paragraph-row {
   display: flex;
+  align-items: flex-start;
   gap: 8px;
   font-size: var(--text-xs, 12px);
-  line-height: 1.5;
+  line-height: var(--leading-normal, 1.4);
 }
 
 .p-index {
-  color: var(--color-text-tertiary);
-  font-weight: 500;
+  color: var(--color-text-tertiary, #94a3b8);
   flex-shrink: 0;
-  width: 48px;
+  font-family: monospace;
 }
 
 .p-text {
   margin: 0;
   color: var(--color-text);
+}
+
+.contract-rule-disclaimer-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  background-color: var(--ink-50, #f2f6fa);
+  border: 1px solid var(--ink-200, #c5d5e6);
+  border-radius: var(--radius-sm, 6px);
+  font-size: var(--text-xs, 12px);
+  color: var(--ink-800, #132742);
+  line-height: var(--leading-normal, 1.5);
+}
+
+.no-findings-hint {
+  padding: 12px;
+  text-align: center;
+  font-size: var(--text-xs, 12px);
+  color: var(--color-text-secondary);
+  background-color: var(--color-surface-hover, #f8fafc);
+  border-radius: var(--radius-xs, 4px);
+}
+
+.findings-cards-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.finding-item-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  background-color: var(--color-surface-hover, #f8fafc);
+  border: 1px solid var(--color-border, #cbd5e1);
+  border-radius: var(--radius-xs, 4px);
+}
+
+.finding-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.finding-tag {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 6px;
+  background-color: var(--amber-100, #fef3c7);
+  color: var(--amber-900, #78350f);
+  border-radius: var(--radius-xs, 4px);
+}
+
+.finding-para {
+  font-size: 11px;
+  color: var(--color-text-tertiary, #94a3b8);
+}
+
+.finding-quote-box {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: var(--text-xs, 12px);
+}
+
+.quote-label,
+.issue-label,
+.questions-label,
+.suggestion-label {
+  font-weight: 600;
+  color: var(--color-text-secondary);
+  flex-shrink: 0;
+}
+
+.quote-content {
+  margin: 0;
+  color: var(--color-text);
+  font-style: italic;
+}
+
+.finding-issue-box {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: var(--text-xs, 12px);
+}
+
+.issue-content {
+  margin: 0;
+  color: var(--color-text);
+}
+
+.finding-questions-box {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--text-xs, 12px);
+}
+
+.questions-list {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--color-text);
+}
+
+.question-item {
+  line-height: var(--leading-normal, 1.4);
+}
+
+.finding-suggestion-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  background-color: var(--white, #ffffff);
+  border: 1px solid var(--ink-200, #c5d5e6);
+  border-radius: var(--radius-xs, 4px);
+}
+
+.suggestion-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.copy-suggestion-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+}
+
+.suggestion-content {
+  margin: 0;
+  font-size: var(--text-xs, 12px);
+  color: var(--ink-900, #0c1a2e);
+  line-height: var(--leading-normal, 1.4);
+}
+
+.btn-spinner {
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
 }
 </style>

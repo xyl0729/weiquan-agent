@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import type { ConsultResponse } from '@/api/types';
-import { Plus, PanelRightClose, FileText, ListTodo, Download, CheckSquare } from 'lucide-vue-next';
+import { Plus, PanelRightClose, FileText, ListTodo, Download, CheckSquare, Briefcase } from 'lucide-vue-next';
 import { resolveSemanticContext, type SemanticContext } from './semanticContext';
 
 interface FactItem {
@@ -25,6 +25,8 @@ const props = withDefaults(
     actionsDisabled?: boolean;
     canUseLetter?: boolean;
     letterDisabled?: boolean;
+    canUseWorkbench?: boolean;
+    workbenchDisabled?: boolean;
   }>(),
   {
     currentContext: null,
@@ -41,6 +43,8 @@ const props = withDefaults(
     actionsDisabled: false,
     canUseLetter: false,
     letterDisabled: false,
+    canUseWorkbench: false,
+    workbenchDisabled: false,
   }
 );
 
@@ -51,6 +55,7 @@ const emit = defineEmits<{
   'open-actions': [];
   'open-export': [];
   'open-letter': [];
+  'open-workbench': [];
   collapse: [];
 }>();
 
@@ -226,9 +231,20 @@ const materialCount = computed(() => {
       </div>
 
       <!-- Quick Tools: Centralized & Discoverable -->
-      <div v-if="canUseLetter || canUseActions" class="summary-section tools-section">
+      <div v-if="canUseLetter || canUseActions || canUseWorkbench" class="summary-section tools-section">
         <h4 class="section-title">维权工具</h4>
         <div class="case-tools-grid case-actions-bar">
+          <button
+            v-if="canUseWorkbench"
+            type="button"
+            class="live-button live-button-sm case-tool-btn case-action-link case-workbench-btn"
+            :disabled="workbenchDisabled"
+            title="打开当前案件的办理工作台（证据台账、办理提醒、文书版本、交接材料包）"
+            @click="emit('open-workbench')"
+          >
+            <Briefcase :size="13" aria-hidden="true" />
+            <span>办理工作台</span>
+          </button>
           <button
             v-if="canUseLetter"
             type="button"
@@ -262,7 +278,7 @@ const materialCount = computed(() => {
         </div>
       </div>
 
-      <div v-if="canUseLetter || canUseActions" class="panel-divider" aria-hidden="true" />
+      <div v-if="canUseLetter || canUseActions || canUseWorkbench" class="panel-divider" aria-hidden="true" />
 
       <!-- Section 1: Overview -->
       <div class="summary-section">
@@ -483,6 +499,18 @@ const materialCount = computed(() => {
   background-color: var(--color-surface-hover);
   border-color: var(--color-border-strong);
   color: var(--ink-900);
+}
+
+.case-workbench-btn {
+  background-color: var(--ink-50, #f2f6fa);
+  border-color: var(--ink-200, #c5d5e6);
+  color: var(--ink-800, #132742);
+  font-weight: 500;
+}
+
+.case-workbench-btn:hover:not(:disabled) {
+  background-color: var(--ink-100, #e2ecf5);
+  border-color: var(--ink-300, #93b3d5);
 }
 
 .section-title {

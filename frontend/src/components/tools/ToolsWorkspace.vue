@@ -19,10 +19,12 @@ const props = withDefaults(
     customModelSnapshot?: CustomProviderRequest | null;
     selectedProviderId?: string | null;
     activeProvider?: ProviderItem | null;
+    currentSessionId?: string | null;
   }>(),
   {
     activeTool: 'laws',
     userId: null,
+    currentSessionId: null,
     activeModelLabel: '平台默认 (DeepSeek)',
     isCustomModel: false,
     customModelSnapshot: null,
@@ -64,10 +66,15 @@ function resetAllTools(): void {
   documentToolRef.value?.reset();
 }
 
+function recoverDocumentVersion(version: { title: string; body: string; kind?: string }): void {
+  documentToolRef.value?.recoverVersion(version);
+}
+
 defineExpose({
   isDirty,
   resetActiveTool,
   resetAllTools,
+  recoverDocumentVersion,
 });
 </script>
 
@@ -161,6 +168,7 @@ defineExpose({
           :generation="generation"
           :identity="identity"
           :user-id="userId"
+          :session-id="currentSessionId"
           :active-model-label="activeModelLabel"
           :is-custom-model="isCustomModel"
           :custom-model-snapshot="customModelSnapshot"
@@ -203,28 +211,17 @@ defineExpose({
 .tools-navbar-left {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 14px;
 }
 
 .back-consult-btn {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 10px;
-  font-size: var(--text-xs, 12px);
-  background: var(--color-surface, #ffffff);
-  border: 1px solid var(--color-border, #e2e6ed);
-  color: var(--color-text);
-  border-radius: 6px;
-}
-
-.back-consult-btn:hover {
-  border-color: var(--color-primary);
-  color: var(--color-primary);
 }
 
 .tools-brand-tag {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 6px;
   font-size: var(--text-sm, 13px);
@@ -238,70 +235,77 @@ defineExpose({
 
 .tools-tabs-nav {
   display: flex;
-  align-items: center;
-  gap: 4px;
-  background-color: var(--color-surface-sunken, #f1f4f8);
+  background: var(--color-surface-sunken, #f8fafc);
   padding: 3px;
   border-radius: 8px;
   border: 1px solid var(--color-border, #e2e6ed);
+  gap: 2px;
 }
 
 .tool-tab-btn {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 5px 14px;
+  padding: 6px 14px;
+  border: none;
+  background: transparent;
+  border-radius: 6px;
   font-size: var(--text-xs, 12px);
   font-weight: 500;
   color: var(--color-text-secondary);
-  background: transparent;
-  border: none;
-  border-radius: 6px;
   cursor: pointer;
   transition: all var(--duration-fast, 150ms) ease;
 }
 
-.tool-tab-btn:hover:not(.is-active) {
+.tool-tab-btn:hover {
   color: var(--color-text);
-  background-color: rgba(255, 255, 255, 0.6);
+  background: rgba(0, 0, 0, 0.03);
 }
 
 .tool-tab-btn.is-active {
-  background-color: var(--color-surface, #ffffff);
-  color: var(--color-primary, #1e3a5f);
+  background: var(--color-surface, #ffffff);
+  color: var(--color-primary);
   font-weight: 600;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
 }
 
 .tools-content-area {
   flex: 1;
-  min-height: 0;
   overflow-y: auto;
-  padding: 20px;
+  min-height: 0;
+  padding: 24px 20px 32px 20px;
   box-sizing: border-box;
 }
 
 .tools-content-inner {
-  max-width: 900px;
+  max-width: 860px;
   margin: 0 auto;
-  width: 100%;
 }
 
 @media (max-width: 640px) {
   .tools-navbar {
     padding: 0 12px;
-    height: 48px;
+    height: auto;
     min-height: 48px;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding-top: 8px;
+    padding-bottom: 8px;
   }
-  .tools-brand-tag {
-    display: none;
+
+  .tools-tabs-nav {
+    width: 100%;
+    justify-content: space-around;
   }
-  .tools-content-area {
-    padding: 12px;
-  }
+
   .tool-tab-btn {
-    padding: 4px 8px;
-    font-size: 11px;
+    flex: 1;
+    justify-content: center;
+    padding: 6px 8px;
+  }
+
+  .tools-content-area {
+    padding: 16px 12px 24px 12px;
   }
 }
 </style>

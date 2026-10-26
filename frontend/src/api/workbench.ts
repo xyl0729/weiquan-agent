@@ -1,0 +1,476 @@
+﻿import { safeFetch, responseError, ApiError } from './http.js';
+import type {
+  WorkbenchResponse,
+  UpdateWorkbenchRequest,
+  CreateVersionRequest,
+  DocumentVersionItem,
+  DocumentSeedResponse,
+  HandoffResponse,
+  ReminderCalendarResponse,
+  ContractReviewResponse,
+  ContractReviewRequest,
+  EvidenceItem,
+  ReminderItem,
+} from './workbench-types';
+
+export type * from './workbench-types';
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+const SAFE_FILENAME_PATTERN = /^[a-zA-Z0-9_\-\.]{1,255}$/;
+
+function isObject(val: unknown): val is Record<string, unknown> {
+  return typeof val === 'object' && val !== null && !Array.isArray(val);
+}
+
+function invalidResponseError(message = '服务返回的数据未通过完整性检查，已停止展示。'): ApiError {
+  return new ApiError({
+    code: 'invalid_response',
+    status: 500,
+    message: message || 'Response shape is invalid',
+    userMessage: message,
+    retryable: true,
+  });
+}
+
+function invalidRequestError(message: string): ApiError {
+  return new ApiError({
+    code: 'invalid_request',
+    status: 0,
+    message: message || 'Request shape is invalid',
+    userMessage: message,
+    retryable: false,
+  });
+}
+
+function assertUuid(value: unknown, label = '标识符'): asserts value is string {
+  if (typeof value !== 'string' || !UUID_PATTERN.test(value)) {
+    throw invalidRequestError(`无效的${label}。`);
+  }
+}
+
+export function validateEvidenceItem(val: unknown): EvidenceItem {
+  if (!isObject(val)) throw invalidResponseError();
+  if (typeof val.id !== 'string' || !UUID_PATTERN.test(val.id)) throw invalidResponseError();
+  if (typeof val.name !== 'string' || !val.name.trim() || val.name.length > 160) throw invalidResponseError();
+  if (typeof val.purpose !== 'string' || val.purpose.length > 500) throw invalidResponseError();
+  if (val.status !== 'missing' && val.status !== 'collected') throw invalidResponseError();
+  if (val.attachment_id !== null && (typeof val.attachment_id !== 'string' || !UUID_PATTERN.test(val.attachment_id))) {
+    throw invalidResponseError();
+  }
+  if (typeof val.notes !== 'string' || val.notes.length > 1000) throw invalidResponseError();
+  return {
+    id: val.id,
+    name: val.name,
+    purpose: val.purpose,
+    status: val.status,
+    attachment_id: val.attachment_id,
+    notes: val.notes,
+  };
+}
+
+export function validateReminderItem(val: unknown): ReminderItem {
+  if (!isObject(val)) throw invalidResponseError();
+  if (typeof val.id !== 'string' || !UUID_PATTERN.test(val.id)) throw invalidResponseError();
+  if (typeof val.title !== 'string' || !val.title.trim() || val.title.length > 160) throw invalidResponseError();
+  if (typeof val.date !== 'string' || !DATE_PATTERN.test(val.date)) throw invalidResponseError();
+  if (typeof val.done !== 'boolean') throw invalidResponseError();
+  return {
+    id: val.id,
+    title: val.title,
+    date: val.date,
+    done: val.done,
+  };
+}
+
+export function validateDocumentVersionItem(val: unknown): DocumentVersionItem {
+  if (!isObject(val)) throw invalidResponseError();
+  if (typeof val.id !== 'string' || !UUID_PATTERN.test(val.id)) throw invalidResponseError();
+  if (typeof val.title !== 'string' || !val.title.trim() || val.title.length > 80) throw invalidResponseError();
+  if (typeof val.body !== 'string' || val.body.length > 12000) throw invalidResponseError();
+  if (val.source_turn_id !== null && (typeof val.source_turn_id !== 'string' || !UUID_PATTERN.test(val.source_turn_id))) {
+    throw invalidResponseError();
+  }
+  if (typeof val.created_at !== 'string' || !val.created_at.trim()) throw invalidResponseError();
+  return {
+    id: val.id,
+    title: val.title,
+    body: val.body,
+    source_turn_id: val.source_turn_id,
+    created_at: val.created_at,
+  };
+}
+
+export function validateWorkbenchResponse(val: unknown): WorkbenchResponse {
+  if (!isObject(val)) throw invalidResponseError();
+  if (typeof val.session_id !== 'string' || !UUID_PATTERN.test(val.session_id)) throw invalidResponseError();
+  if (typeof val.latest_turn_id !== 'string' || !UUID_PATTERN.test(val.latest_turn_id)) throw invalidResponseError();
+  if (typeof val.revision !== 'number' || !Number.isInteger(val.revision) || val.revision < 0) throw invalidResponseError();
+
+  if (!Array.isArray(val.evidence) || val.evidence.length > 50) throw invalidResponseError();
+  const evidence = val.evidence.map(validateEvidenceItem);
+
+  if (!Array.isArray(val.reminders) || val.reminders.length > 50) throw invalidResponseError();
+  const reminders = val.reminders.map(validateReminderItem);
+
+  if (!Array.isArray(val.versions) || val.versions.length > 20) throw invalidResponseError();
+  const versions = val.versions.map(validateDocumentVersionItem);
+
+  if (val.updated_at !== null && typeof val.updated_at !== 'string') throw invalidResponseError();
+
+  return {
+    session_id: val.session_id,
+    latest_turn_id: val.latest_turn_id,
+    revision: val.revision,
+    evidence,
+    reminders,
+    versions,
+    updated_at: val.updated_at,
+  };
+}
+
+export function validateDocumentSeedResponse(val: unknown): DocumentSeedResponse {
+  if (!isObject(val)) throw invalidResponseError();
+  if (typeof val.session_id !== 'string' || !UUID_PATTERN.test(val.session_id)) throw invalidResponseError();
+  if (typeof val.latest_turn_id !== 'string' || !UUID_PATTERN.test(val.latest_turn_id)) throw invalidResponseError();
+  if (typeof val.notice !== 'string') throw invalidResponseError();
+  if (typeof val.facts !== 'string') throw invalidResponseError();
+
+  return {
+    session_id: val.session_id,
+    latest_turn_id: val.latest_turn_id,
+    facts: val.facts,
+    notice: val.notice,
+  };
+}
+
+export function validateHandoffResponse(val: unknown): HandoffResponse {
+  if (!isObject(val)) throw invalidResponseError();
+  if (
+    typeof val.filename !== 'string' ||
+    !SAFE_FILENAME_PATTERN.test(val.filename) ||
+    val.filename.includes('/') ||
+    val.filename.includes('\\')
+  ) {
+    throw invalidResponseError();
+  }
+  if (typeof val.media_type !== 'string') throw invalidResponseError();
+  if (typeof val.content !== 'string') throw invalidResponseError();
+  if (typeof val.notice !== 'string') throw invalidResponseError();
+  return {
+    filename: val.filename,
+    media_type: val.media_type,
+    content: val.content,
+    notice: val.notice,
+  };
+}
+
+export function validateReminderCalendarResponse(val: unknown): ReminderCalendarResponse {
+  if (!isObject(val)) throw invalidResponseError();
+  if (
+    typeof val.filename !== 'string' ||
+    !SAFE_FILENAME_PATTERN.test(val.filename) ||
+    val.filename.includes('/') ||
+    val.filename.includes('\\')
+  ) {
+    throw invalidResponseError();
+  }
+  if (typeof val.media_type !== 'string') throw invalidResponseError();
+  if (typeof val.content !== 'string') throw invalidResponseError();
+  return {
+    filename: val.filename,
+    media_type: val.media_type,
+    content: val.content,
+  };
+}
+
+export function validateContractReviewResponse(val: unknown): ContractReviewResponse {
+  if (!isObject(val)) throw invalidResponseError();
+  if (typeof val.notice !== 'string') throw invalidResponseError();
+  if (!Array.isArray(val.sources)) throw invalidResponseError();
+
+  const sources = [];
+  for (const src of val.sources) {
+    if (!isObject(src)) throw invalidResponseError();
+    if (typeof src.source_id !== 'string' || !src.source_id.trim()) throw invalidResponseError();
+    if (typeof src.name !== 'string') throw invalidResponseError();
+    if (!Array.isArray(src.findings)) throw invalidResponseError();
+
+    const findings = [];
+    for (const f of src.findings) {
+      if (!isObject(f)) throw invalidResponseError();
+      if (f.paragraph !== null && (typeof f.paragraph !== 'number' || !Number.isInteger(f.paragraph) || f.paragraph < 1)) {
+        throw invalidResponseError();
+      }
+      if (typeof f.quote !== 'string') throw invalidResponseError();
+      if (typeof f.issue !== 'string') throw invalidResponseError();
+      if (typeof f.question !== 'string') throw invalidResponseError();
+      if (typeof f.suggestion !== 'string') throw invalidResponseError();
+      findings.push({
+        paragraph: f.paragraph,
+        quote: f.quote,
+        issue: f.issue,
+        question: f.question,
+        suggestion: f.suggestion,
+      });
+    }
+
+    sources.push({
+      source_id: src.source_id,
+      name: src.name,
+      findings,
+    });
+  }
+
+  return {
+    notice: val.notice,
+    sources,
+  };
+}
+
+async function requestWorkbenchJson<T>(
+  path: string,
+  options: RequestInit,
+  validator: (val: unknown) => T,
+  signal?: AbortSignal
+): Promise<T> {
+  const mergedOptions: RequestInit = {
+    ...options,
+    signal: signal || options.signal,
+  };
+  const response = await safeFetch(path, mergedOptions);
+  if (!response.ok) {
+    const err = await responseError(response);
+    if (response.status === 409) {
+      err.userMessage = err.userMessage || '工作台记录已被修改或案情已更新，请刷新核对后再保存。';
+    } else if (response.status === 422 && err.code === 'version_limit_exceeded') {
+      err.userMessage = '当前案件文书版本已达上限（最多20份），无法再创建新版本。';
+    } else if (response.status === 404) {
+      err.userMessage = '当前案件不存在或已失效。';
+    }
+    throw err;
+  }
+  let payload: unknown;
+  try {
+    payload = await response.json();
+  } catch {
+    throw invalidResponseError();
+  }
+  try {
+    return validator(payload);
+  } catch (cause) {
+    if (cause instanceof ApiError) {
+      throw cause;
+    }
+    throw invalidResponseError();
+  }
+}
+
+export async function getWorkbench(
+  sessionId: string,
+  signal?: AbortSignal
+): Promise<WorkbenchResponse> {
+  assertUuid(sessionId, '会话编号');
+  return requestWorkbenchJson(
+    `/api/sessions/${encodeURIComponent(sessionId)}/workbench`,
+    { method: 'GET' },
+    validateWorkbenchResponse,
+    signal
+  );
+}
+
+export async function updateWorkbench(
+  sessionId: string,
+  payload: UpdateWorkbenchRequest,
+  signal?: AbortSignal
+): Promise<WorkbenchResponse> {
+  assertUuid(sessionId, '会话编号');
+  if (!isObject(payload)) throw invalidRequestError('无效的工作台更新请求。');
+  assertUuid(payload.expected_latest_turn_id, '预期轮次编号');
+  if (typeof payload.expected_revision !== 'number' || !Number.isInteger(payload.expected_revision) || payload.expected_revision < 0) {
+    throw invalidRequestError('缺少或非法的 expected_revision 版本号。');
+  }
+  if (!Array.isArray(payload.evidence)) throw invalidRequestError('evidence 必须为列表。');
+  if (payload.evidence.length > 50) throw invalidRequestError('证据项最多50条。');
+  for (const e of payload.evidence) {
+    validateEvidenceItem(e);
+  }
+
+  if (!Array.isArray(payload.reminders)) throw invalidRequestError('reminders 必须为列表。');
+  if (payload.reminders.length > 50) throw invalidRequestError('提醒项最多50条。');
+  for (const r of payload.reminders) {
+    validateReminderItem(r);
+  }
+
+  return requestWorkbenchJson(
+    `/api/sessions/${encodeURIComponent(sessionId)}/workbench`,
+    {
+      method: 'PUT',
+      body: JSON.stringify({
+        expected_latest_turn_id: payload.expected_latest_turn_id,
+        expected_revision: payload.expected_revision,
+        evidence: payload.evidence,
+        reminders: payload.reminders,
+      }),
+    },
+    validateWorkbenchResponse,
+    signal
+  );
+}
+
+export async function createWorkbenchVersion(
+  sessionId: string,
+  payload: CreateVersionRequest,
+  signal?: AbortSignal
+): Promise<DocumentVersionItem> {
+  assertUuid(sessionId, '会话编号');
+  if (!isObject(payload)) throw invalidRequestError('无效的版本创建请求。');
+  assertUuid(payload.expected_latest_turn_id, '预期轮次编号');
+  if (typeof payload.expected_revision !== 'number' || !Number.isInteger(payload.expected_revision) || payload.expected_revision < 0) {
+    throw invalidRequestError('缺少或非法的 expected_revision 版本号。');
+  }
+  if (typeof payload.title !== 'string' || !payload.title.trim() || payload.title.length > 80) {
+    throw invalidRequestError('版本标题必须为1至80字。');
+  }
+  if (typeof payload.body !== 'string' || !payload.body.trim() || payload.body.length > 12000) {
+    throw invalidRequestError('版本正文必须为1至12000字。');
+  }
+
+  return requestWorkbenchJson(
+    `/api/sessions/${encodeURIComponent(sessionId)}/workbench/versions`,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        expected_latest_turn_id: payload.expected_latest_turn_id,
+        expected_revision: payload.expected_revision,
+        title: payload.title.trim(),
+        body: payload.body.replace(/\r\n/g, '\n').replace(/\r/g, '\n'),
+      }),
+    },
+    (res: unknown) => {
+      // Backend may return the version directly, or inside an object, or full workbench
+      if (isObject(res) && 'id' in res && 'title' in res && 'body' in res) {
+        return validateDocumentVersionItem(res);
+      }
+      if (isObject(res) && isObject(res.version)) {
+        return validateDocumentVersionItem(res.version);
+      }
+      if (isObject(res) && Array.isArray(res.versions) && res.versions.length > 0) {
+        return validateDocumentVersionItem(res.versions[res.versions.length - 1]);
+      }
+      throw invalidResponseError('创建文书版本返回格式不正确。');
+    },
+    signal
+  );
+}
+
+export async function getDocumentSeed(
+  sessionId: string,
+  signal?: AbortSignal
+): Promise<DocumentSeedResponse> {
+  assertUuid(sessionId, '会话编号');
+  return requestWorkbenchJson(
+    `/api/sessions/${encodeURIComponent(sessionId)}/document-seed`,
+    { method: 'GET' },
+    validateDocumentSeedResponse,
+    signal
+  );
+}
+
+export async function getHandoff(
+  sessionId: string,
+  redact = true,
+  signal?: AbortSignal
+): Promise<HandoffResponse> {
+  assertUuid(sessionId, '会话编号');
+  const query = redact ? '?redact=true' : '?redact=false';
+  return requestWorkbenchJson(
+    `/api/sessions/${encodeURIComponent(sessionId)}/handoff${query}`,
+    { method: 'GET' },
+    validateHandoffResponse,
+    signal
+  );
+}
+
+export async function getRemindersCalendar(
+  sessionId: string,
+  signal?: AbortSignal
+): Promise<ReminderCalendarResponse> {
+  assertUuid(sessionId, '会话编号');
+  return requestWorkbenchJson(
+    `/api/sessions/${encodeURIComponent(sessionId)}/reminders/calendar`,
+    { method: 'GET' },
+    validateReminderCalendarResponse,
+    signal
+  );
+}
+
+export async function reviewContract(
+  payload: ContractReviewRequest,
+  signal?: AbortSignal
+): Promise<ContractReviewResponse> {
+  const hasText = typeof payload.text === 'string' && payload.text.trim().length > 0;
+  const hasAttachments = Array.isArray(payload.attachment_ids) && payload.attachment_ids.length > 0;
+
+  if (hasText && hasAttachments) {
+    throw invalidRequestError('粘贴文本与上传附件只能二选一，不可同时提交。');
+  }
+  if (!hasText && !hasAttachments) {
+    throw invalidRequestError('请提供审查合同文本或选择已确认附件。');
+  }
+
+  const body: Record<string, unknown> = {};
+  if (hasText) {
+    if (payload.text!.length > 12000) {
+      throw invalidRequestError('合同文本超出12,000字上限，请精简或分段审查。');
+    }
+    body.text = payload.text;
+  } else if (hasAttachments) {
+    if (payload.attachment_ids!.length > 3) {
+      throw invalidRequestError('单次最多审查3份已确认附件。');
+    }
+    for (const id of payload.attachment_ids!) {
+      assertUuid(id, '附件标识符');
+    }
+    body.attachment_ids = payload.attachment_ids;
+  }
+
+  return requestWorkbenchJson(
+    '/api/tools/contracts/review',
+    {
+      method: 'POST',
+      body: JSON.stringify(body),
+    },
+    validateContractReviewResponse,
+    signal
+  );
+}
+
+export function formatContractReviewAsText(review: ContractReviewResponse): string {
+  const lines: string[] = [];
+  lines.push('【合同风险审查意见】');
+  lines.push(`导出时间：${new Date().toLocaleString('zh-CN')}`);
+  if (review.notice) {
+    lines.push(`提示：${review.notice}`);
+  }
+  lines.push('');
+  lines.push('--------------------------------------------------');
+  for (const src of review.sources) {
+    lines.push(`[审查对象] ${src.name}`);
+    if (!src.findings || src.findings.length === 0) {
+      lines.push('  未匹配本地规则；不代表合同没有风险。');
+    } else {
+      src.findings.forEach((f, idx) => {
+        lines.push(`  关注点 ${idx + 1}${f.paragraph ? `（第${f.paragraph}段）` : ''}`);
+        if (f.quote) lines.push(`    原文引述：“${f.quote}”`);
+        if (f.issue) lines.push(`    风险分析：${f.issue}`);
+        if (f.question) lines.push(`    待核实问题：${f.question}`);
+        if (f.suggestion) lines.push(`    修改与应对建议：${f.suggestion}`);
+      });
+    }
+    lines.push('--------------------------------------------------');
+  }
+  lines.push('');
+  lines.push('声明：本审查意见由维权工作台辅助分析生成，仅供参考，不构成法定司法裁判或完整法律意见书。');
+  return lines.join('\n');
+}

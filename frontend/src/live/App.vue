@@ -17,6 +17,7 @@ import ActionsRecordModal from './ActionsRecordModal.vue';
 import ExportSummaryModal from './ExportSummaryModal.vue';
 import { createLetterDraft } from '@/composables/useLetterDraft';
 import LetterDraftModal from './LetterDraftModal.vue';
+import CaseWorkbenchModal from './CaseWorkbenchModal.vue';
 import { resolveSemanticContext } from './semanticContext';
 import ScenarioGrid, { type ScenarioItem } from '@/components/business/ScenarioGrid.vue';
 import UserMessage from '@/components/business/UserMessage.vue';
@@ -32,7 +33,7 @@ import {
   shouldSubmitComposer,
 } from './composerKeyboard';
 import ToolsWorkspace, { type ToolType } from '@/components/tools/ToolsWorkspace.vue';
-import { ArrowLeft, FileText, PanelRightClose, PanelRightOpen, BookOpen, FileCheck, FileEdit, MessageSquare } from 'lucide-vue-next';
+import { ArrowLeft, FileText, PanelRightClose, PanelRightOpen, BookOpen, FileCheck, FileEdit, MessageSquare, Briefcase } from 'lucide-vue-next';
 import { createCustomModelManager } from '@/composables/useCustomModel';
 import { usePanelWidths } from '@/composables/usePanelWidths';
 import { createPlatformModelsManager } from '@/composables/usePlatformModels';
@@ -102,6 +103,7 @@ const actionsModalOpen = ref(false);
 const exportModalOpen = ref(false);
 const letterDraft = createLetterDraft(session);
 const letterModalOpen = ref(false);
+const workbenchModalOpen = ref(false);
 
 function onSelectPlatformModel(id: string) {
   if (locked.value) return;
@@ -606,6 +608,15 @@ function onDownloadLetterTxt() {
 
 function onCloseLetterModal() {
   letterModalOpen.value = false;
+}
+
+function onRecoverVersionFromWorkbench(version: { title: string; body: string; kind?: string }) {
+  workbenchModalOpen.value = false;
+  currentView.value = 'tools';
+  activeTool.value = 'documents';
+  nextTick(() => {
+    toolsWorkspaceRef.value?.recoverDocumentVersion(version);
+  });
 }
 
 async function onFactsSubmit(updates: Record<string, string | number | boolean | null>) {
@@ -1153,6 +1164,7 @@ async function regenerate() {
           :generation="toolsGeneration"
           :identity="identity"
           :user-id="account?.user?.id ?? null"
+          :current-session-id="sessionId"
           :active-model-label="customModel.isCustomActive.value ? customModel.shortLabel.value : platformModels.shortLabel.value"
           :is-custom-model="customModel.isCustomActive.value"
           :custom-model-snapshot="customModel.getSnapshot()"
@@ -1395,6 +1407,16 @@ async function regenerate() {
               <div class="case-header-right">
                 <button
                   type="button"
+                  class="live-button live-button-sm case-workbench-header-btn"
+                  aria-label="打开办理工作台"
+                  title="打开办理工作台（证据台账、办理提醒、文书版本、交接材料包）"
+                  @click="workbenchModalOpen = true"
+                >
+                  <Briefcase :size="14" aria-hidden="true" />
+                  <span>工作台</span>
+                </button>
+                <button
+                  type="button"
                   class="live-text-button desktop-details-toggle-btn desktop-only"
                   :aria-label="detailsCollapsed ? '展开案件资料' : '收起案件资料'"
                   :title="detailsCollapsed ? '展开案件资料' : '收起案件资料'"
@@ -1598,7 +1620,10 @@ async function regenerate() {
           :actions-disabled="locked"
           :can-use-letter="canUseHistory && Boolean(sessionId)"
           :letter-disabled="locked"
+          :can-use-workbench="canUseHistory && Boolean(sessionId)"
+          :workbench-disabled="locked"
           @jump="jumpToTurn"
+          @open-workbench="workbenchModalOpen = true"
           @upload-material="fileInput?.click()"
           @review-facts="openFactsReview"
           @open-actions="openActionsModal"
@@ -1682,12 +1707,15 @@ async function regenerate() {
         :actions-disabled="locked"
         :can-use-letter="canUseHistory && Boolean(sessionId)"
         :letter-disabled="locked"
+        :can-use-workbench="canUseHistory && Boolean(sessionId)"
+        :workbench-disabled="locked"
         @jump="jumpToTurn"
         @upload-material="drawer = null; fileInput?.click()"
         @review-facts="drawer = null; openFactsReview()"
         @open-actions="drawer = null; openActionsModal()"
         @open-export="drawer = null; openExportModal()"
         @open-letter="drawer = null; openLetterModal()"
+        @open-workbench="drawer = null; workbenchModalOpen = true"
       />
     </Modal>
 
@@ -1880,6 +1908,17 @@ async function regenerate() {
       @copy-body="onCopyLetterBody"
       @download-txt="onDownloadLetterTxt"
       @discard="letterDraft.discardEdits"
+    />
+
+    <!-- Case Workbench Modal -->
+    <CaseWorkbenchModal
+      v-if="workbenchModalOpen"
+      :session="session"
+      :can-use-workbench="canUseHistory && Boolean(sessionId)"
+      :workbench-disabled="locked"
+      @close="workbenchModalOpen = false"
+      @login-request="workbenchModalOpen = false; openAuth()"
+      @recover-version="onRecoverVersionFromWorkbench"
     />
   </div>
 </template>

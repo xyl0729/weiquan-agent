@@ -46,6 +46,8 @@ def switch_tool_account(page, email):
 
 
 def open_tool(page, name):
+    # Wait for the async app and identity bootstrap before counting responsive entries.
+    expect(page.get_by_role('button', name='新咨询', exact=True)).to_be_enabled()
     entry = page.get_by_role('button', name=re.compile(name)).filter(visible=True)
     if entry.count() == 0:
         page.get_by_role('button', name='打开独立法律工具', exact=True).click()
@@ -59,7 +61,14 @@ def open_tool(page, name):
 
 def geometry(page, region, name, width):
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
-    assert region.evaluate('(el)=>el.scrollWidth <= el.clientWidth')
+    assert region.evaluate('(el)=>el.scrollWidth <= el.clientWidth'), region.evaluate('''(el)=>{
+        const bound=el.getBoundingClientRect();
+        return [...el.querySelectorAll('*')].filter(child=>{
+            const rect=child.getBoundingClientRect();
+            return rect.width && (rect.right>bound.right+1 || rect.left<bound.left-1);
+        }).slice(0,12).map(child=>({tag:child.tagName,classes:child.className,
+            width:child.getBoundingClientRect().width,scroll:child.scrollWidth}));
+    }''')
     for selector in ('.live-brand > span', '.live-header nav button'):
         for item in page.locator(selector).filter(visible=True).all():
             assert item.evaluate('''(el)=>{
@@ -342,7 +351,7 @@ def test_document_return_to_elements_does_not_silently_discard_user_edits(local_
         confirmation.get_by_role('button', name='继续编辑', exact=True).click()
         expect(body).to_have_value('USER EDIT MUST SURVIVE CANCEL')
         region.get_by_role('button', name='返回修改要素', exact=True).click()
-        confirmation.get_by_role('button', name=re.compile('^放弃修改')).click()
+        confirmation.get_by_role('button', name='确定放弃', exact=True).click()
         expect(region.locator('#draft-facts')).to_have_value('已知事实需要保留。')
     finally:
         context.close()

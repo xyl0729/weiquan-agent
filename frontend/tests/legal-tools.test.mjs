@@ -373,7 +373,7 @@ test('tools API helpers: formatDocumentAsText formats title, body, and non-court
   assert.match(text, /【退款申请书】/);
   assert.match(text, /申请人张三请求退款。/);
   assert.match(text, /不具有律师函或司法裁判文书效力/);
-  assert.match(text, /本工具不保存文书数据至服务器或浏览器/);
+  assert.match(text, /保存版本至案件/);
 });
 
 test('ToolsWorkspace.vue SSR render: renders navigation tabs and back button', async () => {
@@ -443,7 +443,7 @@ test('DocumentDraftTool.vue SSR render: guest prompts login required, account re
   assert.match(accountHtml, /情况说明/);
   assert.match(accountHtml, /事实经过（必填/);
   assert.match(accountHtml, /免费模板起草/);
-  assert.match(accountHtml, /文书数据不保存在服务器或浏览器缓存/);
+  assert.match(accountHtml, /保存版本至案件/);
 });
 
 test('App.vue integration contract: wires leftmost icon rail, pending actions, and dirty confirmation', async () => {

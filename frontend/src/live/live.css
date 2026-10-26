@@ -1,11 +1,11 @@
-/*
- * 维权咨询助手 v2 生产样式表。
- * 遵循权威设计稿基线（.tmp/v2-rework-2-clean）：
- * 1. 桌面端三栏（历史侧栏 - 对话/方案独立滚动+常驻紧凑Dock - 案件资料侧栏）；
- * 2. 移动端紧凑双行 Header + 资料抽屉 Sheet + 底部安全区适配；
- * 3. 阅读优先的紧凑追问栏（默认低高度，聚焦/输入适度展开，超长内部滚动，工具/发送单行，弱化计数与提示）；
- * 4. 程序跳转后的答复卡片/轮次区分程序focus与键盘focus-visible，无突兀输入框式蓝框；
- * 5. 全面使用 tokens.css 中已定义的设计变量，严格不使用外部字体或硬编码颜色。
+﻿/*
+ * 缁存潈鍜ㄨ鍔╂墜 v2 鐢熶骇鏍峰紡琛ㄣ€?
+ * 閬靛惊鏉冨▉璁捐绋垮熀绾匡紙.tmp/v2-rework-2-clean锛夛細
+ * 1. 妗岄潰绔笁鏍忥紙鍘嗗彶渚ф爮 - 瀵硅瘽/鏂规鐙珛婊氬姩+甯搁┗绱у噾Dock - 妗堜欢璧勬枡渚ф爮锛夛紱
+ * 2. 绉诲姩绔揣鍑戝弻琛?Header + 璧勬枡鎶藉眽 Sheet + 搴曢儴瀹夊叏鍖洪€傞厤锛?
+ * 3. 闃呰浼樺厛鐨勭揣鍑戣拷闂爮锛堥粯璁や綆楂樺害锛岃仛鐒?杈撳叆閫傚害灞曞紑锛岃秴闀垮唴閮ㄦ粴鍔紝宸ュ叿/鍙戦€佸崟琛岋紝寮卞寲璁℃暟涓庢彁绀猴級锛?
+ * 4. 绋嬪簭璺宠浆鍚庣殑绛斿鍗＄墖/杞鍖哄垎绋嬪簭focus涓庨敭鐩榝ocus-visible锛屾棤绐佸厐杈撳叆妗嗗紡钃濇锛?
+ * 5. 鍏ㄩ潰浣跨敤 tokens.css 涓凡瀹氫箟鐨勮璁″彉閲忥紝涓ユ牸涓嶄娇鐢ㄥ閮ㄥ瓧浣撴垨纭紪鐮侀鑹层€?
  */
 
 /* App Container Layout */
@@ -2336,4 +2336,240 @@ summary:focus-visible {
   flex-direction: column;
   height: 100%;
   overflow: hidden;
+}
+
+
+/* ==========================================================================
+   Case Workbench Styles (Farui White / Ink-Blue Compact Design)
+   ========================================================================== */
+
+.case-workbench-header-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-700, #1e3a5f);
+  background-color: var(--ink-50, #f2f6fa);
+  border: 1px solid var(--ink-200, #c5d5e6);
+  border-radius: var(--radius-sm, 6px);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all var(--duration-fast, 150ms) ease;
+}
+
+.case-workbench-header-btn:hover {
+  background-color: var(--ink-100, #e2ecf5);
+  border-color: var(--ink-300, #93b3d5);
+  color: var(--ink-900, #0a1421);
+}
+
+.workbench-modal-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-width: 960px;
+  width: 100%;
+}
+
+.workbench-tabs-nav {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  background: var(--color-surface-sunken, #f8fafc);
+  border: 1px solid var(--color-border, #e2e6ed);
+  border-radius: 8px;
+  overflow-x: auto;
+}
+
+.workbench-tab-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  font-size: var(--text-xs, 12px);
+  font-weight: 500;
+  color: var(--color-text-secondary, #4a5568);
+  border: none;
+  background: transparent;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all var(--duration-fast, 150ms) ease;
+}
+
+.workbench-tab-btn:hover {
+  color: var(--color-text, #1a202c);
+  background: rgba(0, 0, 0, 0.03);
+}
+
+.workbench-tab-btn.is-active {
+  background: var(--color-surface, #ffffff);
+  color: var(--ink-700, #1e3a5f);
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+
+.workbench-badge-count {
+  display: inline-block;
+  padding: 0 6px;
+  font-size: 11px;
+  line-height: 16px;
+  border-radius: 8px;
+  background: var(--ink-100, #e2ecf5);
+  color: var(--ink-800, #132742);
+}
+
+.workbench-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--color-border, #e2e6ed);
+  border-radius: 8px;
+  background: var(--color-surface, #ffffff);
+}
+
+.workbench-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-xs, 12px);
+  text-align: left;
+}
+
+.workbench-table th,
+.workbench-table td {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--color-border, #e2e6ed);
+  vertical-align: top;
+}
+
+.workbench-table th {
+  background: var(--color-surface-sunken, #f8fafc);
+  font-weight: 600;
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+}
+
+.workbench-inline-input {
+  width: 100%;
+  padding: 4px 6px;
+  font-size: var(--text-xs, 12px);
+  border: 1px solid var(--color-border, #e2e6ed);
+  border-radius: 4px;
+  background: #ffffff;
+  color: var(--color-text);
+  box-sizing: border-box;
+}
+
+.workbench-inline-input:focus {
+  outline: none;
+  border-color: var(--color-primary);
+}
+
+/* Plain Text Side-by-Side and Line Diff (Safe Plain Text Only) */
+.diff-view-box {
+  border: 1px solid var(--color-border, #e2e6ed);
+  border-radius: 6px;
+  background: #ffffff;
+  overflow: hidden;
+  font-family: 'Consolas', 'Menlo', 'Monaco', monospace;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.diff-header-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 12px;
+  background: var(--color-surface-sunken, #f8fafc);
+  border-bottom: 1px solid var(--color-border, #e2e6ed);
+  font-size: 11px;
+  color: var(--color-text-secondary);
+}
+
+.diff-lines-container {
+  max-height: 360px;
+  overflow-y: auto;
+  padding: 6px 0;
+}
+
+.diff-line {
+  display: flex;
+  padding: 2px 10px;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.diff-line.diff-add {
+  background-color: #ecfdf5;
+  color: #065f46;
+}
+
+.diff-line.diff-del {
+  background-color: #fef2f2;
+  color: #991b1b;
+}
+
+.diff-line.diff-same {
+  color: var(--color-text-secondary);
+}
+
+.diff-marker {
+  width: 18px;
+  flex-shrink: 0;
+  user-select: none;
+  font-weight: 600;
+}
+
+.diff-text {
+  flex: 1;
+}
+
+/* Handoff Preview Box */
+.handoff-preview-box {
+  padding: 12px;
+  background: var(--color-surface-sunken, #f8fafc);
+  border: 1px solid var(--color-border, #e2e6ed);
+  border-radius: 6px;
+  font-family: 'Consolas', 'Menlo', 'Monaco', monospace;
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  max-height: 380px;
+  overflow-y: auto;
+}
+
+/* 390px / 324px mobile optimizations */
+@media (max-width: 420px) {
+  .case-workbench-header-btn {
+    padding: 0 6px;
+    font-size: 11px;
+  }
+  .case-workbench-header-btn span {
+    display: none;
+  }
+  .workbench-tabs-nav {
+    gap: 2px;
+  }
+  .workbench-tab-btn {
+    padding: 5px 8px;
+    font-size: 11px;
+  }
+}
+
+@media (max-width: 324px) {
+  .case-workbench-header-btn {
+    height: 24px;
+    padding: 0 4px;
+  }
+  .workbench-modal-wrap {
+    gap: 8px;
+  }
+  .workbench-tab-btn {
+    padding: 4px 6px;
+    font-size: 10px;
+  }
 }

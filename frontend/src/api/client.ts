@@ -1,5 +1,6 @@
 /** Same-origin API plus POST SSE. Never replay a consultation automatically. */
 export * from './http.js';
+export * from './workbench';
 export type * from './account-types';
 import { ApiError, safeFetch, responseError, validateConsultResponse } from './http.js';
 import { PROGRESS_STEPS } from './types';
@@ -88,7 +89,7 @@ export async function consultStream(payload: ConsultRequest, options: StreamOpti
   } catch (error) {
     if (options.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
     if (controller.signal.aborted) {
-      throw new ApiError({ code: 'consult_timeout', message: 'Consultation stream timed out', userMessage: '等待时间较长，服务端可能仍在处理。请先查看历史记录，不要重复发送。', retryable: false });
+      throw new ApiError({ code: 'consult_timeout', message: 'Consultation stream timed out', userMessage: '等待时间较长，服务端可能仍处理。请先查看历史记录，不要重复发送。', retryable: false });
     }
     if (error instanceof ApiError) throw error;
     throw protocolError();

@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 import { computed, reactive, ref, watch, onBeforeUnmount } from 'vue';
 import {
   previewDocument,
@@ -12,6 +12,12 @@ import {
   type DocumentPreviewResponse,
   type DocumentGenerateResponse,
 } from '@/api/tools';
+import {
+  getDocumentSeed,
+  getWorkbench,
+  createWorkbenchVersion,
+  type DocumentSeedResponse,
+} from '@/api/workbench';
 import type { CustomProviderRequest, ProviderItem, Quota } from '@/api/types';
 import Modal from '@/live/Modal.vue';
 import {
@@ -27,6 +33,8 @@ import {
   Info,
   Sparkles,
   FileText,
+  FileDown,
+  BookmarkPlus,
 } from 'lucide-vue-next';
 
 const props = withDefaults(
@@ -39,9 +47,11 @@ const props = withDefaults(
     customModelSnapshot?: CustomProviderRequest | null;
     selectedProviderId?: string | null;
     activeProvider?: ProviderItem | null;
+    sessionId?: string | null;
   }>(),
   {
     userId: null,
+    sessionId: null,
     activeModelLabel: '平台默认 (DeepSeek)',
     isCustomModel: false,
     customModelSnapshot: null,
@@ -85,8 +95,27 @@ const copySuccess = ref(false);
 const unsavedModalOpen = ref(false);
 const pendingDiscardAction = ref<(() => void) | null>(null);
 
+// Seed prefill state
+const seedModalOpen = ref(false);
+const seedLoading = ref(false);
+const seedData = ref<DocumentSeedResponse | null>(null);
+const seedError = ref('');
+
+// Version save state
+const saveVersionBusy = ref(false);
+
+// Version recover confirmation state
+const recoverModalOpen = ref(false);
+const pendingRecoverVersion = ref<{ title: string; body: string; kind?: string } | null>(null);
+
 let activeAbortController: AbortController | null = null;
 let draftGen = 0;
+
+let activeSeedController: AbortController | null = null;
+let seedEpoch = 0;
+
+let activeSaveVersionController: AbortController | null = null;
+let saveVersionEpoch = 0;
 
 const isAuthenticated = computed(() => {
   return props.identity === 'account' || props.identity === 'local';
@@ -121,28 +150,28 @@ const templateInfo = computed(() => {
         title: '退款申请',
         desc: '适用于消费者退款、租房押金退还、服务未履约要求退费等场景。',
         subjectPlaceholder: '关于要求退还商品货款/服务费用的申请函',
-        requestPlaceholder: '请求对方于指定期限内全额原路退还款项…',
+        requestPlaceholder: '例如：退还未消费部分；退款金额不确定时可注明按实际未消费部分核算…',
       };
     case 'payment_notice':
       return {
         title: '催款通知',
         desc: '适用于劳务报酬结算、借贷催缴、欠款逾期催告等场景。',
         subjectPlaceholder: '关于尽快结清劳务报酬/欠付款项的催促通知',
-        requestPlaceholder: '请对方核对确认并立即足额结清上述款项…',
+        requestPlaceholder: '例如：核对确认并协商结清上述劳务报酬/款项…',
       };
     case 'factual_statement':
       return {
         title: '情况说明',
         desc: '适用于向消协、监管部门、平台调解客观陈述事实与诉求。',
         subjectPlaceholder: '关于某消费/合同纠纷事件的客观情况说明',
-        requestPlaceholder: '请求相关机构介入调处或促请对方依法履行责任…',
+        requestPlaceholder: '例如：陈述客观事实经过，请求协助调解或明确争议事实…',
       };
     case 'complaint_letter':
       return {
         title: '投诉申请',
         desc: '适用于向行政主管部门、消协、行业监管平台提交正式投诉与查处申请。',
         subjectPlaceholder: '关于请求依法查处某某公司违规行为的投诉申请',
-        requestPlaceholder: '请求主管部门依法调查并责令对方退赔、纠正违规行为并通报处理…',
+        requestPlaceholder: '例如：请求相关部门依法调查核实，督促化解纠纷，依法规范经营行为…',
       };
   }
 });
@@ -324,6 +353,16 @@ async function generateAiDraft() {
     return;
   }
 
+  // Local validation before AI call: factual_statement can omit request, others require request
+  if (selectedKind.value !== 'factual_statement' && !form.request.trim()) {
+    error.value = '请先填写希望对方如何处理，例如退还未消费部分；退款金额不确定时可注明按实际未消费部分核算。';
+    const reqEl = document.getElementById('draft-request');
+    if (reqEl) {
+      reqEl.focus();
+    }
+    return;
+  }
+
   // Check offline / fake model
   if (!props.isCustomModel && (props.activeProvider?.id === 'fake' || props.activeProvider?.offline)) {
     error.value = '当前处于离线演示模式，暂不可使用AI起草；您仍可使用“免费模板起草”生成文书草稿。';
@@ -389,7 +428,6 @@ async function generateAiDraft() {
       editedBody.value = res.body;
       notice.value = res.notice || 'AI智能起草已完成，请核对。';
 
-      // 成功当前请求才更新，平台错误保持之前值，BYOK不误扣平台
       if (!isCustom && res.quota) {
         emit('quota-update', res.quota);
       }
@@ -439,13 +477,234 @@ function onDownload() {
   notice.value = `文书草稿已成功下载为 ${filename}。`;
 }
 
+// Prefill from case facts seed
+async function openSeedModal() {
+  if (!props.sessionId) {
+    error.value = '当前未选中正在办理的案件，无法引入案件事实。';
+    return;
+  }
+
+  if (activeSeedController) {
+    activeSeedController.abort();
+    activeSeedController = null;
+  }
+
+  const thisEpoch = ++seedEpoch;
+  const snapshotSid = props.sessionId;
+  const snapshotIdentity = props.identity;
+  const snapshotUserId = props.userId;
+  const snapshotGen = props.generation;
+
+  const controller = new AbortController();
+  activeSeedController = controller;
+
+  seedData.value = null;
+  seedError.value = '';
+  seedLoading.value = true;
+  seedModalOpen.value = true;
+
+  try {
+    const res = await getDocumentSeed(snapshotSid, controller.signal);
+    if (
+      thisEpoch !== seedEpoch ||
+      controller.signal.aborted ||
+      props.sessionId !== snapshotSid ||
+      props.identity !== snapshotIdentity ||
+      props.userId !== snapshotUserId ||
+      props.generation !== snapshotGen
+    ) {
+      return;
+    }
+    seedData.value = res;
+    if (!res.facts || !res.facts.trim()) {
+      seedError.value = res.notice || '当前案件尚未确认案件事实。';
+    }
+  } catch (err: any) {
+    if (err?.name === 'AbortError' || controller.signal.aborted) {
+      return;
+    }
+    if (
+      thisEpoch === seedEpoch &&
+      props.sessionId === snapshotSid &&
+      props.identity === snapshotIdentity &&
+      props.userId === snapshotUserId &&
+      props.generation === snapshotGen
+    ) {
+      seedError.value = err?.userMessage || err?.message || '获取案件事实失败。';
+    }
+  } finally {
+    if (thisEpoch === seedEpoch) {
+      seedLoading.value = false;
+      activeSeedController = null;
+    }
+  }
+}
+
+function applySeed() {
+  if (!seedData.value || !seedData.value.facts) return;
+  if (!props.sessionId || !props.identity) return;
+  form.facts = seedData.value.facts;
+  seedModalOpen.value = false;
+  notice.value = '已预填案件事实，请核对并按需修改后点击起草。';
+}
+
+// Save version to case workbench
+async function onSaveVersionToCase() {
+  if (!props.sessionId) {
+    error.value = '当前未处于具体案件中，无法保存至工作台。';
+    return;
+  }
+  const snapshotTitle = editedTitle.value.trim();
+  const snapshotBody = editedBody.value;
+  if (!snapshotTitle || !snapshotBody.trim()) {
+    error.value = '文书标题与正文不可为空。';
+    return;
+  }
+
+  if (activeSaveVersionController) {
+    activeSaveVersionController.abort();
+    activeSaveVersionController = null;
+  }
+
+  const thisEpoch = ++saveVersionEpoch;
+  const snapshotSid = props.sessionId;
+  const snapshotIdentity = props.identity;
+  const snapshotUserId = props.userId;
+  const snapshotGen = props.generation;
+
+  const controller = new AbortController();
+  activeSaveVersionController = controller;
+
+  saveVersionBusy.value = true;
+  error.value = '';
+  notice.value = '';
+
+  try {
+    const wb = await getWorkbench(snapshotSid, controller.signal);
+    if (
+      thisEpoch !== saveVersionEpoch ||
+      controller.signal.aborted ||
+      props.sessionId !== snapshotSid ||
+      props.identity !== snapshotIdentity ||
+      props.userId !== snapshotUserId ||
+      props.generation !== snapshotGen
+    ) {
+      return;
+    }
+
+    await createWorkbenchVersion(
+      snapshotSid,
+      {
+        expected_latest_turn_id: wb.latest_turn_id,
+        expected_revision: wb.revision,
+        title: snapshotTitle,
+        body: snapshotBody,
+      },
+      controller.signal
+    );
+
+    if (
+      thisEpoch !== saveVersionEpoch ||
+      controller.signal.aborted ||
+      props.sessionId !== snapshotSid ||
+      props.identity !== snapshotIdentity ||
+      props.userId !== snapshotUserId ||
+      props.generation !== snapshotGen
+    ) {
+      return;
+    }
+
+    notice.value = '文书版本已成功保存至当前案件工作台（最多保留20个不可变版本）。';
+  } catch (err: any) {
+    if (err?.name === 'AbortError' || controller.signal.aborted) {
+      return;
+    }
+    if (
+      thisEpoch === saveVersionEpoch &&
+      props.sessionId === snapshotSid &&
+      props.identity === snapshotIdentity &&
+      props.userId === snapshotUserId &&
+      props.generation === snapshotGen
+    ) {
+      if (err?.code === 'version_limit' || (err?.status === 422 && err?.code === 'version_limit')) {
+        error.value = '已达当前案件文书版本上限（最多 20 条），无法继续保存新版本。';
+      } else if (err?.code === 'workbench_size_limit') {
+        error.value = '超出案件工作台存储容量限制。';
+      } else if (err?.code === 'evidence_attachment_scope') {
+        error.value = '证据附件超出当前案件范围。';
+      } else if (err?.code === 'consultation_conflict' || err?.status === 409) {
+        error.value = '案件状态在别处已更新，版本保存冲突，请先在办理工作台中同步。';
+      } else {
+        error.value = err?.userMessage || err?.message || '保存文书版本失败。';
+      }
+    }
+  } finally {
+    if (thisEpoch === saveVersionEpoch) {
+      saveVersionBusy.value = false;
+      activeSaveVersionController = null;
+    }
+  }
+}
+
+// Recover historical version into editing
+function recoverVersion(version: { title: string; body: string; kind?: string }) {
+  if (isDirty.value) {
+    pendingRecoverVersion.value = version;
+    recoverModalOpen.value = true;
+  } else {
+    applyRecover(version);
+  }
+}
+
+function applyRecover(version: { title: string; body: string; kind?: string }) {
+  const recoveredKind: DocumentKind =
+    version.kind && ['refund_request', 'payment_notice', 'factual_statement', 'complaint_letter'].includes(version.kind)
+      ? (version.kind as DocumentKind)
+      : selectedKind.value;
+  selectedKind.value = recoveredKind;
+  previewResult.value = {
+    kind: recoveredKind,
+    title: version.title,
+    body: version.body,
+    missing_fields: [],
+    notice: `已载入历史文书版本「${version.title}」。`,
+  };
+  editedTitle.value = version.title;
+  editedBody.value = version.body;
+  generationMode.value = 'template';
+  notice.value = `已载入历史文书版本「${version.title}」。`;
+  recoverModalOpen.value = false;
+  pendingRecoverVersion.value = null;
+}
+
+function cancelRecover() {
+  recoverModalOpen.value = false;
+  pendingRecoverVersion.value = null;
+}
+
+function confirmRecover() {
+  if (pendingRecoverVersion.value) {
+    applyRecover(pendingRecoverVersion.value);
+  }
+}
+
 function reset() {
   draftGen++;
+  seedEpoch++;
+  saveVersionEpoch++;
   loading.value = false;
   loadingAction.value = null;
   if (activeAbortController) {
     activeAbortController.abort();
     activeAbortController = null;
+  }
+  if (activeSeedController) {
+    activeSeedController.abort();
+    activeSeedController = null;
+  }
+  if (activeSaveVersionController) {
+    activeSaveVersionController.abort();
+    activeSaveVersionController = null;
   }
   form.facts = '';
   form.sender = '';
@@ -465,6 +724,12 @@ function reset() {
   copySuccess.value = false;
   unsavedModalOpen.value = false;
   pendingDiscardAction.value = null;
+  seedModalOpen.value = false;
+  seedData.value = null;
+  seedError.value = '';
+  saveVersionBusy.value = false;
+  recoverModalOpen.value = false;
+  pendingRecoverVersion.value = null;
 }
 
 // Watch identity, userId, or generation: clears sensitive user data
@@ -473,13 +738,14 @@ watch(
     () => props.generation,
     () => props.identity,
     () => props.userId,
+    () => props.sessionId,
   ],
   () => {
     reset();
   }
 );
 
-// Compute stable model configuration tuple to track genuine model/profile changes without watching object identity
+// Compute stable model configuration tuple
 const effectiveModelKey = computed(() => {
   if (!props.isCustomModel) {
     return `platform:${props.selectedProviderId || 'default'}`;
@@ -491,7 +757,6 @@ const effectiveModelKey = computed(() => {
 
 watch(effectiveModelKey, (newVal, oldVal) => {
   if (newVal === oldVal) return;
-  // Cancel pending request and invalidate generation, but PRESERVE form and edits!
   if (activeAbortController) {
     activeAbortController.abort();
     activeAbortController = null;
@@ -508,6 +773,7 @@ onBeforeUnmount(() => {
 defineExpose({
   isDirty,
   reset,
+  recoverVersion,
 });
 </script>
 
@@ -526,11 +792,11 @@ defineExpose({
     <!-- Compact Notice Hint with Folded Details -->
     <div class="draft-short-hint" role="note">
       <Info :size="14" class="hint-icon" aria-hidden="true" />
-      <span class="hint-text">本工具不保存文书数据，生成后请及时下载保存。</span>
+      <span class="hint-text">本工具不擅自保存文书数据，生成后请及时下载保存或保存版本至案件。</span>
       <details class="draft-disclaimer-details">
         <summary class="disclaimer-summary">说明与声明</summary>
         <div class="disclaimer-body">
-          <p>文书数据不保存在服务器或浏览器缓存中，仅保存在当前页面内存。关闭或刷新将清空，请在生成后及时下载保存。本文书草稿仅供个人维权参考，不具有律师函或司法裁判文书效力。</p>
+          <p>文书数据不保存在无授权缓存中，仅保存在当前页面内存。刷新将重置，您可将成稿作为不可变快照存入办理工作台（上限20条）或下载至本地。本草稿不具有律师函或司法裁判文书效力。</p>
         </div>
       </details>
     </div>
@@ -613,9 +879,23 @@ defineExpose({
               <label for="draft-facts" class="field-label required-label">
                 事实经过（必填，客观陈述主要经过与关键争议）
               </label>
-              <span class="char-count" :class="{ 'is-limit': form.facts.length > 4000 }">
-                {{ form.facts.length }} / 4,000 字
-              </span>
+              <div class="field-header-actions">
+                <!-- Explicit Seed Button -->
+                <button
+                  v-if="sessionId"
+                  type="button"
+                  class="live-text-button seed-btn"
+                  :disabled="loading"
+                  title="查看并核对当前案件中已整理的事实，点击确认后填入表单（不会直接生成）"
+                  @click="openSeedModal"
+                >
+                  <FileDown :size="13" aria-hidden="true" />
+                  <span>从当前案件预填事实</span>
+                </button>
+                <span class="char-count" :class="{ 'is-limit': form.facts.length > 4000 }">
+                  {{ form.facts.length }} / 4,000 字
+                </span>
+              </div>
             </div>
             <textarea
               id="draft-facts"
@@ -624,6 +904,29 @@ defineExpose({
               class="base-textarea"
               maxlength="4000"
               placeholder="例如：本人于2026年3月1日与对方签订租房合同并交纳押金3000元。合同于9月30日正常到期，房屋已验收合格无损坏，但对方至今以各种借口拒绝退还押金…"
+              :disabled="loading"
+            ></textarea>
+          </div>
+
+          <!-- 2. Request Details (Visible: required for 3 non-statement kinds, optional for statement) -->
+          <div class="form-field full-field">
+            <div class="field-header-row">
+              <label
+                for="draft-request"
+                class="field-label"
+                :class="{ 'required-label': selectedKind !== 'factual_statement' }"
+              >
+                具体诉求或希望解决的方式{{ selectedKind !== 'factual_statement' ? '（必填）' : '（选填）' }}
+              </label>
+              <span class="char-count">{{ form.request.length }} / 2,000 字</span>
+            </div>
+            <textarea
+              id="draft-request"
+              v-model="form.request"
+              rows="2"
+              class="base-textarea"
+              maxlength="2000"
+              :placeholder="templateInfo.requestPlaceholder"
               :disabled="loading"
             ></textarea>
           </div>
@@ -677,7 +980,10 @@ defineExpose({
                 </div>
 
                 <div class="form-field">
-                  <label for="draft-amount" class="field-label">涉及金额（若适用）</label>
+                  <div class="field-label-row">
+                    <label for="draft-amount" class="field-label">明确主张的金额（选填）</label>
+                    <span class="field-sub-hint">已付金额不等于应退款额；不确定可留空</span>
+                  </div>
                   <input
                     id="draft-amount"
                     v-model="form.amount"
@@ -688,23 +994,6 @@ defineExpose({
                     :disabled="loading"
                   />
                 </div>
-              </div>
-
-              <!-- Request Details -->
-              <div class="form-field full-field">
-                <div class="field-header-row">
-                  <label for="draft-request" class="field-label">具体诉求或希望解决的方式</label>
-                  <span class="char-count">{{ form.request.length }} / 2,000 字</span>
-                </div>
-                <textarea
-                  id="draft-request"
-                  v-model="form.request"
-                  rows="2"
-                  class="base-textarea"
-                  maxlength="2000"
-                  :placeholder="templateInfo.requestPlaceholder"
-                  :disabled="loading"
-                ></textarea>
               </div>
 
               <!-- Deadline & Date -->
@@ -838,6 +1127,15 @@ defineExpose({
           <span class="ai-status-disclaimer">· AI起草内容仅供参考，请核对法律事实后再行使用</span>
         </div>
 
+        <!-- Collapsed Raw Facts Source Comparison (AI mode only, outside final body) -->
+        <details v-if="generationMode === 'ai' && form.facts.trim()" class="source-comparison-details">
+          <summary class="source-comparison-summary">核对原始事实陈述（点击展开）</summary>
+          <div class="source-comparison-body">
+            <div class="source-comparison-hint">提示：以下为输入的事实要点原稿，AI 仅对表达格式与结构进行规范起草，未替换原始事实。</div>
+            <div class="source-facts-content">{{ form.facts }}</div>
+          </div>
+        </details>
+
         <!-- Missing Fields Tag Alert -->
         <div
           v-if="previewResult.missing_fields.length > 0"
@@ -883,6 +1181,20 @@ defineExpose({
                 <span>返回修改要素</span>
               </button>
 
+              <!-- Save Version to Current Case -->
+              <button
+                v-if="sessionId"
+                type="button"
+                class="live-button live-button-sm save-version-btn"
+                :disabled="saveVersionBusy"
+                title="将当前文书作为不可变快照存入办理工作台（上限20条）"
+                @click="onSaveVersionToCase"
+              >
+                <Loader2 v-if="saveVersionBusy" :size="13" class="btn-spinner" aria-hidden="true" />
+                <BookmarkPlus v-else :size="13" aria-hidden="true" />
+                <span>保存版本至案件</span>
+              </button>
+
               <button
                 type="button"
                 class="live-button live-button-sm copy-btn"
@@ -915,7 +1227,7 @@ defineExpose({
           </div>
 
           <div class="editor-footer-hint">
-            <span>提示：文书内容仅存储在当前页面内存中，刷新将重置。请在核对无误后下载或复制保存。</span>
+            <span>提示：文书可下载或点击「保存版本至案件」存档至工作台。请在核对无误后使用。</span>
           </div>
         </div>
       </div>
@@ -932,6 +1244,96 @@ defineExpose({
       </div>
     </template>
 
+    <!-- Seed Prefill Modal -->
+    <Modal
+      v-if="seedModalOpen"
+      title="核对并引入案件事实"
+      role="dialog"
+      aria-label="案件事实预填核对"
+      :busy="seedLoading"
+      @close="seedModalOpen = false"
+    >
+      <div class="seed-modal-content">
+        <p class="seed-modal-desc">
+          系统从当前案件对话及已确认事实中整理出以下客观事实要点。预填仅填充到表单供您核对修改，<strong>不会自动生成或覆盖未确认的内容</strong>。
+        </p>
+
+        <div v-if="seedLoading" class="seed-loading-box">
+          <Loader2 :size="20" class="btn-spinner" aria-hidden="true" />
+          <span>正在读取案件事实…</span>
+        </div>
+
+        <div v-else-if="seedError" class="feedback-banner error-banner">
+          <AlertCircle :size="15" aria-hidden="true" />
+          <span>{{ seedError }}</span>
+        </div>
+
+        <div v-else-if="seedData" class="seed-preview-card">
+          <div v-if="seedData.notice" class="seed-card-notice">
+            <Info :size="14" aria-hidden="true" />
+            <span>{{ seedData.notice }}</span>
+          </div>
+
+          <div class="seed-field-group">
+            <label class="seed-field-label">提取的事实描述：</label>
+            <div class="seed-field-text">{{ seedData.facts }}</div>
+          </div>
+
+          <div v-if="form.facts.trim()" class="seed-dirty-warning">
+            <AlertCircle :size="14" aria-hidden="true" />
+            <span>注意：表单中已有您输入的事实内容，确认预填将替换现有事实描述。</span>
+          </div>
+        </div>
+
+        <div class="live-dialog-actions">
+          <button
+            type="button"
+            class="live-button"
+            @click="seedModalOpen = false"
+          >
+            取消
+          </button>
+          <button
+            type="button"
+            class="live-button live-primary"
+            :disabled="seedLoading || !seedData?.facts"
+            @click="applySeed"
+          >
+            确认预填到表单
+          </button>
+        </div>
+      </div>
+    </Modal>
+
+    <!-- Version Recover Confirmation Modal -->
+    <Modal
+      v-if="recoverModalOpen"
+      title="载入历史文书版本？"
+      role="dialog"
+      aria-label="载入版本确认"
+      @close="cancelRecover"
+    >
+      <div class="discard-modal-body">
+        <p>您当前起草中的文书存在未保存的修改。载入历史版本「{{ pendingRecoverVersion?.title }}」将覆盖当前编辑内容，确定继续吗？</p>
+        <div class="live-dialog-actions">
+          <button
+            type="button"
+            class="live-button"
+            @click="cancelRecover"
+          >
+            保留当前编辑
+          </button>
+          <button
+            type="button"
+            class="live-button live-primary"
+            @click="confirmRecover"
+          >
+            确定载入
+          </button>
+        </div>
+      </div>
+    </Modal>
+
     <!-- Discard Edits Confirmation Modal -->
     <Modal
       v-if="unsavedModalOpen"
@@ -942,7 +1344,7 @@ defineExpose({
     >
       <div class="discard-modal-body">
         <p>您对当前文书草稿进行了在线修改，返回或切换将丢失这些修改。确定放弃未保存的修改吗？</p>
-        <div class="modal-actions-row">
+        <div class="live-dialog-actions">
           <button
             type="button"
             class="live-button"
@@ -952,10 +1354,10 @@ defineExpose({
           </button>
           <button
             type="button"
-            class="live-button live-button-danger"
+            class="live-button live-primary"
             @click="confirmDiscard"
           >
-            放弃修改并继续
+            确定放弃
           </button>
         </div>
       </div>
@@ -974,7 +1376,7 @@ defineExpose({
 }
 
 .tool-intro-header {
-  margin-bottom: 4px;
+  margin-bottom: 2px;
 }
 
 .tool-title-row {
@@ -1024,83 +1426,71 @@ defineExpose({
 
 .hint-text {
   flex: 1;
-  min-width: 220px;
 }
 
 .draft-disclaimer-details {
-  font-size: 11px;
+  margin-left: auto;
 }
 
 .disclaimer-summary {
   cursor: pointer;
   color: var(--color-primary);
   font-weight: 500;
-}
-
-.disclaimer-summary:hover {
-  text-decoration: underline;
+  user-select: none;
 }
 
 .disclaimer-body {
   margin-top: 6px;
-  padding: 6px 8px;
-  background: var(--color-surface, #ffffff);
+  padding: 8px 10px;
+  background: #ffffff;
   border: 1px solid var(--color-border, #e2e6ed);
   border-radius: 4px;
-}
-
-.disclaimer-body p {
-  margin: 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--color-text-tertiary);
 }
 
 .auth-required-card {
+  text-align: center;
+  padding: 40px 20px;
+  background: var(--color-surface, #ffffff);
+  border: 1px dashed var(--color-border, #e2e6ed);
+  border-radius: 8px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
-  padding: 48px 24px;
-  background-color: var(--color-surface, #ffffff);
-  border: 1px solid var(--color-border, #e2e6ed);
-  border-radius: 8px;
-  text-align: center;
+  gap: 12px;
 }
 
 .auth-card-icon {
-  color: var(--color-text-tertiary);
-  margin-bottom: 14px;
+  color: var(--color-primary);
 }
 
 .auth-card-title {
-  margin: 0 0 8px 0;
+  margin: 0;
   font-size: var(--text-base, 14px);
   font-weight: 600;
   color: var(--color-text);
 }
 
 .auth-card-desc {
-  margin: 0 0 16px 0;
+  margin: 0;
   font-size: var(--text-xs, 12px);
   color: var(--color-text-secondary);
-  max-width: 360px;
-  line-height: 1.5;
+  max-width: 320px;
 }
 
-/* Template Selector Bar */
 .template-selector-bar {
   display: flex;
-  align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-  padding-bottom: 4px;
 }
 
 .template-pill-btn {
-  display: inline-flex;
-  align-items: center;
   padding: 6px 14px;
-  background-color: var(--color-surface, #ffffff);
+  background: var(--color-surface, #ffffff);
   border: 1px solid var(--color-border, #e2e6ed);
-  border-radius: 20px;
+  border-radius: 6px;
   font-size: var(--text-xs, 12px);
   font-weight: 500;
   color: var(--color-text-secondary);
@@ -1109,53 +1499,60 @@ defineExpose({
 }
 
 .template-pill-btn:hover:not(:disabled) {
-  border-color: var(--color-primary);
-  color: var(--color-primary);
+  background: var(--color-surface-hover, #f1f4f9);
+  color: var(--color-text);
 }
 
 .template-pill-btn.is-selected {
-  background-color: var(--color-primary, #1e3a5f);
-  border-color: var(--color-primary, #1e3a5f);
-  color: #ffffff;
-}
-
-.template-pill-btn:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
+  background: var(--ink-50, #f2f6fa);
+  border-color: var(--ink-300, #93b3d5);
+  color: var(--ink-700, #1e3a5f);
+  font-weight: 600;
 }
 
 .draft-elements-form {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
   padding: 16px;
-  background-color: var(--color-surface, #ffffff);
+  background: var(--color-surface, #ffffff);
   border: 1px solid var(--color-border, #e2e6ed);
   border-radius: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
 }
 
 .form-field {
   display: flex;
   flex-direction: column;
-  gap: 5px;
-}
-
-.form-row-2 {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
-}
-
-@media (max-width: 640px) {
-  .form-row-2 {
-    grid-template-columns: 1fr;
-  }
+  gap: 6px;
 }
 
 .field-header-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
+}
+
+.field-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.seed-btn {
+  font-size: 11px;
+  color: var(--color-primary);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--ink-50, #f2f6fa);
+  border: 1px solid var(--ink-200, #c5d5e6);
+}
+
+.seed-btn:hover {
+  background: var(--ink-100, #e2ecf5);
 }
 
 .field-label {
@@ -1164,39 +1561,35 @@ defineExpose({
   color: var(--color-text-secondary);
 }
 
+.field-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.field-sub-hint {
+  font-size: 11px;
+  color: var(--color-text-tertiary, #64748b);
+}
+
 .required-label::after {
   content: ' *';
-  color: var(--color-status-escalate, #dc2626);
+  color: #dc2626;
 }
 
 .char-count {
-  font-size: 11px;
+  font-size: var(--text-xs, 11px);
   color: var(--color-text-tertiary);
 }
 
 .char-count.is-limit {
-  color: var(--color-status-escalate, #dc2626);
+  color: #dc2626;
   font-weight: 600;
 }
 
-.base-input {
-  width: 100%;
-  height: 36px;
-  padding: 6px 12px;
-  border: 1px solid var(--color-border, #e2e6ed);
-  border-radius: 6px;
-  background: var(--color-surface, #ffffff);
-  color: var(--color-text);
-  font-size: var(--text-sm, 13px);
-  box-sizing: border-box;
-}
-
-.base-input:focus {
-  border-color: var(--color-primary);
-  outline: none;
-  box-shadow: 0 0 0 2px var(--color-primary-soft, rgba(30, 58, 95, 0.15));
-}
-
+.base-input,
 .base-textarea {
   width: 100%;
   padding: 8px 12px;
@@ -1205,12 +1598,16 @@ defineExpose({
   background: var(--color-surface, #ffffff);
   color: var(--color-text);
   font-size: var(--text-sm, 13px);
-  line-height: 1.5;
-  box-sizing: border-box;
   font-family: inherit;
+  box-sizing: border-box;
+}
+
+.base-textarea {
+  line-height: var(--leading-relaxed, 1.6);
   resize: vertical;
 }
 
+.base-input:focus,
 .base-textarea:focus {
   border-color: var(--color-primary);
   outline: none;
@@ -1221,66 +1618,55 @@ defineExpose({
   border: 1px solid var(--color-border, #e2e6ed);
   border-radius: 6px;
   padding: 8px 12px;
-  background-color: var(--color-surface-sunken, #f8fafc);
+  background: var(--color-surface-sunken, #f8fafc);
 }
 
 .extra-elements-summary {
-  cursor: pointer;
   font-size: var(--text-xs, 12px);
   font-weight: 500;
   color: var(--color-primary);
+  cursor: pointer;
   user-select: none;
 }
 
-.extra-elements-summary:hover {
-  text-decoration: underline;
-}
-
 .extra-elements-body {
+  margin-top: 12px;
   display: flex;
   flex-direction: column;
   gap: 12px;
-  margin-top: 12px;
-  padding-top: 10px;
-  border-top: 1px dashed var(--color-border, #e2e6ed);
 }
 
-/* Tone Selector Section */
+.form-row-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
 .tone-selector-section {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 0;
-  flex-wrap: wrap;
+  gap: 10px;
+  font-size: var(--text-xs, 12px);
 }
 
 .tone-label {
-  font-size: var(--text-xs, 12px);
-  font-weight: 500;
   color: var(--color-text-secondary);
+  font-weight: 500;
 }
 
 .tone-options-group {
   display: flex;
-  align-items: center;
   gap: 6px;
-  flex-wrap: wrap;
 }
 
 .tone-pill-btn {
   padding: 4px 10px;
-  font-size: 11px;
-  background: var(--color-surface-sunken, #f8fafc);
+  background: var(--color-surface, #ffffff);
   border: 1px solid var(--color-border, #e2e6ed);
   border-radius: 4px;
+  font-size: 11px;
   color: var(--color-text-secondary);
   cursor: pointer;
-  transition: all var(--duration-fast, 150ms) ease;
-}
-
-.tone-pill-btn:hover {
-  background: #ffffff;
-  color: var(--color-text);
 }
 
 .tone-pill-btn.is-selected {
@@ -1293,38 +1679,17 @@ defineExpose({
 .form-actions-bar {
   display: flex;
   align-items: center;
-  gap: 10px;
-  margin-top: 6px;
   flex-wrap: wrap;
+  gap: 10px;
+  padding-top: 6px;
 }
 
 .draft-template-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 36px;
-  padding: 0 14px;
-  font-size: 13px;
-  background: var(--color-surface, #ffffff);
-  border: 1px solid var(--color-border, #e2e6ed);
-  color: var(--color-text);
-}
-
-.draft-template-btn:hover:not(:disabled) {
-  border-color: var(--ink-300, #93b3d5);
-  background: var(--color-surface-hover, #f1f4f9);
+  min-width: 120px;
 }
 
 .draft-ai-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 36px;
-  padding: 0 16px;
-  font-size: 13px;
-  font-weight: 600;
-  background: var(--color-primary, #1e3a5f);
-  color: #ffffff;
+  min-width: 120px;
 }
 
 .active-model-indicator {
@@ -1336,7 +1701,7 @@ defineExpose({
   border: 1px solid var(--color-border, #e2e6ed);
   border-radius: 4px;
   font-size: 11px;
-  color: var(--color-text-tertiary);
+  color: var(--color-text-secondary);
 }
 
 .indicator-dot {
@@ -1350,6 +1715,10 @@ defineExpose({
   background: #6366f1;
 }
 
+.reset-btn {
+  margin-left: auto;
+}
+
 .btn-spinner {
   animation: spin 0.8s linear infinite;
 }
@@ -1359,23 +1728,7 @@ defineExpose({
   to { transform: rotate(360deg); }
 }
 
-.reset-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  margin-left: auto;
-}
-
-.feedback-banner {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 14px;
-  border-radius: 6px;
-  font-size: var(--text-sm, 13px);
-}
-
-/* Preview View Styling */
+/* Preview view styles */
 .draft-preview-view {
   display: flex;
   flex-direction: column;
@@ -1387,13 +1740,10 @@ defineExpose({
   align-items: center;
   justify-content: space-between;
   padding: 8px 12px;
-  background: var(--color-surface-sunken, #f8fafc);
-  border: 1px solid var(--color-border, #e2e6ed);
+  background: var(--ink-50, #f2f6fa);
+  border: 1px solid var(--ink-200, #c5d5e6);
   border-radius: 6px;
-  font-size: 12px;
-  color: var(--color-text-secondary);
-  flex-wrap: wrap;
-  gap: 6px;
+  font-size: var(--text-xs, 12px);
 }
 
 .ai-status-left {
@@ -1406,66 +1756,98 @@ defineExpose({
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 8px;
-  background: var(--ink-50, #f2f6fa);
-  border: 1px solid var(--ink-300, #93b3d5);
-  border-radius: 4px;
-  color: var(--ink-700, #1e3a5f);
   font-weight: 600;
-  font-size: 11px;
+  color: var(--color-primary);
 }
 
 .ai-status-model {
-  font-size: 11px;
-  color: var(--color-text-tertiary);
+  color: var(--color-text-secondary);
 }
 
 .ai-status-disclaimer {
-  font-size: 11px;
   color: var(--color-text-tertiary);
+  font-size: 11px;
+}
+
+.source-comparison-details {
+  border: 1px solid var(--color-border, #e2e6ed);
+  border-radius: 6px;
+  padding: 8px 12px;
+  background: var(--color-surface-sunken, #f8fafc);
+}
+
+.source-comparison-summary {
+  font-size: var(--text-xs, 12px);
+  font-weight: 500;
+  color: var(--color-primary, #1e3a5f);
+  cursor: pointer;
+  user-select: none;
+}
+
+.source-comparison-body {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.source-comparison-hint {
+  font-size: 11px;
+  color: var(--color-text-tertiary, #64748b);
+}
+
+.source-facts-content {
+  font-size: var(--text-xs, 12px);
+  color: var(--color-text, #1e293b);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  max-height: 180px;
+  overflow-y: auto;
+  padding: 8px 10px;
+  background: #ffffff;
+  border: 1px solid var(--color-border, #e2e6ed);
+  border-radius: 4px;
 }
 
 .missing-fields-banner {
-  padding: 10px 14px;
-  background-color: #fffbeb;
-  border: 1px solid #fef3c7;
-  border-left: 3px solid #f59e0b;
+  padding: 8px 12px;
+  background: #fefce8;
+  border: 1px solid #fef08a;
   border-radius: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
   font-size: var(--text-xs, 12px);
-  color: #92400e;
+  color: #854d0e;
 }
 
 .missing-banner-header {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-weight: 500;
-  margin-bottom: 6px;
 }
 
 .missing-tags-list {
   display: flex;
-  align-items: center;
-  gap: 6px;
   flex-wrap: wrap;
+  gap: 4px;
 }
 
 .missing-field-tag {
-  background-color: #ffffff;
-  border: 1px solid #fcd34d;
-  padding: 1px 6px;
-  border-radius: 4px;
-  font-size: 11px;
+  padding: 2px 6px;
+  background: #fef08a;
+  border-radius: 3px;
+  font-weight: 500;
 }
 
 .preview-editor-box {
-  background-color: var(--color-surface, #ffffff);
+  padding: 16px;
+  background: var(--color-surface, #ffffff);
   border: 1px solid var(--color-border, #e2e6ed);
   border-radius: 8px;
-  padding: 16px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
 }
 
 .editor-header-bar {
@@ -1478,88 +1860,156 @@ defineExpose({
 
 .editor-title-wrap {
   flex: 1;
-  min-width: 240px;
+  min-width: 200px;
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
 }
 
 .title-editor-input {
   font-weight: 600;
-  font-size: var(--text-base, 14px);
 }
 
 .editor-actions-wrap {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   flex-wrap: wrap;
 }
 
-.copy-btn.is-success {
-  color: #065f46;
-  border-color: #6ee7b7;
-  background-color: #ecfdf5;
+.save-version-btn {
+  background: var(--ink-50, #f2f6fa);
+  color: var(--ink-700, #1e3a5f);
+  border: 1px solid var(--ink-200, #c5d5e6);
 }
 
-.editor-body-wrap {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
+.save-version-btn:hover:not(:disabled) {
+  background: var(--ink-100, #e2ecf5);
 }
 
 .body-editor-textarea {
-  font-family: inherit;
-  line-height: var(--leading-relaxed, 1.65);
+  font-family: 'Consolas', 'Menlo', 'Monaco', monospace;
+  font-size: var(--text-xs, 12px);
+  line-height: 1.6;
 }
 
 .editor-footer-hint {
   font-size: 11px;
   color: var(--color-text-tertiary);
-  line-height: 1.5;
 }
 
-.discard-modal-body {
-  padding: 16px 20px;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.discard-modal-body p {
-  margin: 0;
-  font-size: var(--text-sm, 13px);
-  color: var(--color-text);
-  line-height: 1.5;
-}
-
-.modal-actions-row {
+.feedback-banner {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: 6px;
+  font-size: var(--text-sm, 13px);
+}
+
+.error-banner {
+  background-color: var(--color-status-escalate-soft, #fef2f2);
+  border: 1px solid var(--color-status-escalate-border, #fca5a5);
+  color: var(--color-status-escalate, #dc2626);
+}
+
+.notice-banner {
+  background-color: var(--ink-50, #f2f6fa);
+  border: 1px solid var(--ink-200, #c5d5e6);
+  color: var(--ink-700, #1e3a5f);
+}
+
+/* Seed modal */
+.seed-modal-content {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.seed-modal-desc {
+  margin: 0;
+  font-size: var(--text-xs, 12px);
+  color: var(--color-text-secondary);
+  line-height: 1.5;
+}
+
+.seed-loading-box {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 24px;
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs, 12px);
+}
+
+.seed-preview-card {
+  padding: 12px;
+  background: var(--color-surface-sunken, #f8fafc);
+  border: 1px solid var(--color-border, #e2e6ed);
+  border-radius: 6px;
+  display: flex;
+  flex-direction: column;
   gap: 10px;
 }
 
-@media (max-width: 480px) {
+.seed-card-notice {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--ink-600, #244673);
+}
+
+.seed-field-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.seed-field-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+}
+
+.seed-field-text {
+  font-size: var(--text-xs, 12px);
+  color: var(--color-text);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  max-height: 200px;
+  overflow-y: auto;
+  padding: 6px 8px;
+  background: #ffffff;
+  border: 1px solid var(--color-border, #e2e6ed);
+  border-radius: 4px;
+}
+
+.seed-dirty-warning {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: #b45309;
+}
+
+@media (max-width: 640px) {
+  .form-row-2 {
+    grid-template-columns: 1fr;
+  }
   .form-actions-bar {
     flex-direction: column;
     align-items: stretch;
   }
-  .draft-template-btn, .draft-ai-btn {
+  .draft-template-btn,
+  .draft-ai-btn,
+  .reset-btn {
     width: 100%;
     justify-content: center;
   }
   .reset-btn {
     margin-left: 0;
-    width: 100%;
-    justify-content: center;
-  }
-  .editor-header-bar {
-    flex-direction: column;
-    align-items: stretch;
-  }
-  .editor-actions-wrap {
-    justify-content: flex-start;
   }
 }
 </style>

@@ -145,13 +145,15 @@ def test_ai_draft_uses_selected_qwen_and_downloads_edited_output(
         expect(region).to_contain_text('Qwen3.8-27B')
         region.get_by_role('radio', name='投诉申请', exact=False).click()
         region.locator('#draft-facts').fill('已付款299元，尚未收到商品。')
+        region.locator('#draft-request').fill('请核对订单并退还已支付的299元。')
+        geometry(page, region, 'ai-draft-form', width)
         with page.expect_response(lambda r: r.url.endswith('/api/tools/documents/generate')) as response:
             region.get_by_role('button', name='AI 智能起草', exact=True).click()
         assert response.value.status == 200, response.value.text()
         assert response.value.json()['provider_id'] == 'qwen'
         assert len(calls) == 1 and calls[0].kind == 'complaint_letter'
         body = region.locator('#doc-edit-body')
-        expect(body).to_have_value(re.compile('原始填写事实'))
+        expect(body).not_to_have_value(re.compile('原始填写事实'))
         expect(body).to_have_value(re.compile('299元'))
         body.fill('人工核对后的投诉正文。')
         with page.expect_download() as pending:
@@ -177,6 +179,7 @@ def test_failed_ai_draft_preserves_facts_and_free_template_still_works(
         region = open_tool(page, '文书起草')
         facts = '已付款299元，尚未收到商品。'
         region.locator('#draft-facts').fill(facts)
+        region.locator('#draft-request').fill('请核对订单并协商退款。')
         region.get_by_role('button', name='AI 智能起草', exact=True).click()
         expect(region.get_by_role('alert')).to_be_visible()
         expect(region.locator('#draft-facts')).to_have_value(facts)
@@ -213,6 +216,7 @@ def test_switching_to_byok_preserves_form_and_uses_only_custom_snapshot(
         expect(region).to_contain_text('Qwen3.8-27B')
         facts = '已经付款，商品尚未收到。'
         region.locator('#draft-facts').fill(facts)
+        region.locator('#draft-request').fill('请核对订单并协商退款。')
         page.get_by_role('button', name='打开模型与咨询引擎设置', exact=True).click()
         dialog = page.get_by_role('dialog', name='模型与咨询引擎设置', exact=True)
         dialog.get_by_role('tab', name=re.compile('自有API')).click()
@@ -222,7 +226,8 @@ def test_switching_to_byok_preserves_form_and_uses_only_custom_snapshot(
         expect(dialog).to_have_count(0)
         expect(region.locator('#draft-facts')).to_have_value(facts)
         region.get_by_role('button', name='AI 智能起草', exact=True).click()
-        expect(region.locator('#doc-edit-body')).to_have_value(re.compile('原始填写事实'))
+        expect(region.locator('#doc-edit-body')).to_have_value(re.compile(facts))
+        expect(region.locator('#doc-edit-body')).not_to_have_value(re.compile('原始填写事实'))
         assert len(sent) == 1 and not calls
         assert sent[0]['custom_provider']['api_key'] == KEY
         assert sent[0]['custom_provider']['model'] == MODEL
@@ -245,6 +250,7 @@ def test_account_ai_success_updates_visible_quota_without_reloading(
         expect(page.locator('.live-quota')).to_contain_text('今日剩余 10 次')
         region = open_tool(page, '文书起草')
         region.locator('#draft-facts').fill('已经付款，商品尚未收到。')
+        region.locator('#draft-request').fill('请核对订单并协商退款。')
         with page.expect_response(lambda r: r.url.endswith('/api/tools/documents/generate')) as response:
             region.get_by_role('button', name='AI 智能起草', exact=True).click()
         assert response.value.status == 200, response.value.text()
@@ -277,6 +283,7 @@ def test_byok_profile_change_cancels_pending_draft_without_losing_facts(
         expect(dialog).to_have_count(0)
         facts = '已经付款，商品尚未收到。'
         region.locator('#draft-facts').fill(facts)
+        region.locator('#draft-request').fill('请核对订单并协商退款。')
         region.get_by_role('button', name='AI 智能起草', exact=True).click()
         expect(region.get_by_role('button', name='AI起草中…', exact=True)).to_be_visible()
         page.get_by_role('button', name='打开模型与咨询引擎设置', exact=True).click()
@@ -311,11 +318,37 @@ def test_offline_ai_is_explicitly_unavailable_and_template_stays_free(local_full
         expect(region).to_contain_text('离线演示')
         facts = '已经付款，商品尚未收到。'
         region.locator('#draft-facts').fill(facts)
+        region.locator('#draft-request').fill('请核对订单并协商退款。')
         region.get_by_role('button', name='AI 智能起草', exact=True).click()
         expect(region.get_by_role('alert')).to_contain_text('离线演示')
         expect(region.locator('#draft-facts')).to_have_value(facts)
         region.get_by_role('button', name=re.compile('免费模板起草')).click()
         expect(region.locator('#doc-edit-body')).to_have_value(re.compile(facts))
         assert not ai_calls
+    finally:
+        context.close()
+
+
+def test_ai_requires_explicit_request_but_statement_can_omit_it(drafting_qwen, local_full_test_server, browser):
+    calls, _ = drafting_qwen
+    context = browser.new_context()
+    page = context.new_page()
+    try:
+        page.goto(local.BASE_URL)
+        expect(page.locator('#live-message')).to_be_enabled()
+        region = open_tool(page, '文书起草')
+        facts = '支付2000元年卡费用，使用不到两个月健身房停业。'
+        region.locator('#draft-facts').fill(facts)
+        region.get_by_role('button', name='AI 智能起草', exact=True).click()
+        expect(region.get_by_role('alert')).to_contain_text('请先填写')
+        expect(region.locator('#draft-request')).to_be_focused()
+        assert not calls
+        expect(region.locator('#draft-facts')).to_have_value(facts)
+        region.get_by_role('radio', name='情况说明', exact=False).click()
+        region.get_by_role('button', name='AI 智能起草', exact=True).click()
+        body = region.locator('#doc-edit-body')
+        expect(body).to_have_value(re.compile('2000元'))
+        expect(body).not_to_have_value(re.compile('原始填写事实|待填写：金额|待填写：具体请求'))
+        assert len(calls) == 1 and calls[0].kind == 'factual_statement'
     finally:
         context.close()
