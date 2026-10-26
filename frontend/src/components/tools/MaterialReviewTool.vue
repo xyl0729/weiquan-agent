@@ -1,4 +1,4 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import {
   reviewMaterials,
@@ -18,6 +18,8 @@ import { uploadAttachment, confirmAttachment, deleteAttachment, getAttachment } 
 import type { AttachmentReview } from '@/api/account-types';
 import AttachmentReviewComponent from '@/live/AttachmentReview.vue';
 import Modal from '@/live/Modal.vue';
+import MaterialImportDialog from './MaterialImportDialog.vue';
+import { useMaterialWorkbenchImport } from '@/composables/materialWorkbenchImport';
 import { attachmentFileError } from '@/live/attachments';
 import {
   FileCheck,
@@ -34,12 +36,14 @@ import {
   FileSearch,
   Copy,
   Check,
+  FolderPlus,
 } from 'lucide-vue-next';
 
 const props = defineProps<{
   generation: number;
   identity: string;
   userId?: string | null;
+  sessionId?: string | null;
 }>();
 
 const emit = defineEmits<{
@@ -63,11 +67,27 @@ const fileInput = ref<HTMLInputElement>();
 const showParagraphs = ref<Record<string, boolean>>({});
 const clearModalOpen = ref(false);
 const copiedSuggestionIndex = ref<string | null>(null);
+const importHelper = useMaterialWorkbenchImport();
+const {
+  isOpen: isImportOpen,
+  busy: isImportBusy,
+  error: importError,
+  conflict: importConflict,
+  targetCaseTitle: importCaseTitle,
+  evidenceCandidates: importEvCandidates,
+  dateCandidates: importDateCandidates,
+  truncationNotices: importTruncNotices,
+  isImported: isReviewImported,
+  ownershipReady: isImportOwnershipReady,
+  reloadBaseline: reloadImportBaseline,
+  close: closeImportDialog,
+} = importHelper;
 
 let activeAbortController: AbortController | null = null;
 let reviewGen = 0;
 let contractGen = 0;
 let uploadGen = 0;
+let sourceGen = 0;
 let globalActionGen = 0;
 const attachmentActionGens = new Map<string, number>();
 const activeTimers = new Set<any>();
@@ -117,40 +137,64 @@ function clearAllTimers() {
   activeTimers.clear();
 }
 
-function reset() {
-  uploadGen++;
+function invalidateCurrentReview(resetImported = false) {
+  sourceGen++;
   reviewGen++;
   contractGen++;
-  globalActionGen++;
-  attachmentActionGens.clear();
-
-  uploadBusy.value = false;
-  reviewBusy.value = false;
-  contractReviewBusy.value = false;
-
-  clearAllTimers();
-
   if (activeAbortController) {
     activeAbortController.abort();
     activeAbortController = null;
   }
-
-  pastedText.value = '';
-  materialAttachments.value = [];
+  reviewBusy.value = false;
+  contractReviewBusy.value = false;
   reviewResult.value = null;
   contractReviewResult.value = null;
   error.value = '';
   notice.value = '';
   showParagraphs.value = {};
+  importHelper.resetState();
+  if (resetImported) {
+    importHelper.isImported.value = false;
+  }
+}
+
+function reset() {
+  uploadGen++;
+  globalActionGen++;
+  attachmentActionGens.clear();
+
+  uploadBusy.value = false;
+  clearAllTimers();
+
+  pastedText.value = '';
+  materialAttachments.value = [];
   clearModalOpen.value = false;
   copiedSuggestionIndex.value = null;
+  invalidateCurrentReview(false);
 }
 
 watch(
-  [() => props.generation, () => props.identity, () => props.userId],
+  [() => props.generation, () => props.identity, () => props.userId, () => props.sessionId],
   () => {
     reset();
-  }
+  },
+  { flush: 'sync' }
+);
+
+watch(
+  pastedText,
+  () => {
+    invalidateCurrentReview(false);
+  },
+  { flush: 'sync' }
+);
+
+watch(
+  mode,
+  () => {
+    invalidateCurrentReview(false);
+  },
+  { flush: 'sync' }
 );
 
 onBeforeUnmount(() => {
@@ -218,6 +262,7 @@ async function handleFileUpload(event: Event) {
       }
 
       materialAttachments.value.push(att);
+      invalidateCurrentReview(false);
       if (att.status === 'processing') {
         pollAttachment(att.id, thisUploadGen, thisCompGen, thisIdentity, thisUserId);
       }
@@ -270,6 +315,7 @@ async function pollAttachment(
       const index = materialAttachments.value.findIndex(a => a.id === id);
       if (index !== -1) {
         materialAttachments.value[index] = updated;
+        invalidateCurrentReview(false);
         if (updated.status === 'processing') {
           pollAttachment(id, boundUploadGen, boundCompGen, boundIdentity, boundUserId, attempts + 1);
         }
@@ -304,6 +350,7 @@ async function onConfirmAttachment(id: string, text: string) {
     const index = materialAttachments.value.findIndex(a => a.id === id);
     if (index !== -1) {
       materialAttachments.value[index] = updated;
+      invalidateCurrentReview(false);
     }
   } catch (cause: any) {
     if (
@@ -319,6 +366,7 @@ async function onConfirmAttachment(id: string, text: string) {
 }
 
 async function onRemoveAttachment(id: string) {
+  invalidateCurrentReview(false);
   const thisGlobalGen = globalActionGen;
   const thisActionGen = (attachmentActionGens.get(id) || 0) + 1;
   attachmentActionGens.set(id, thisActionGen);
@@ -365,6 +413,7 @@ async function onRefreshAttachment(id: string) {
     const index = materialAttachments.value.findIndex(a => a.id === id);
     if (index !== -1) {
       materialAttachments.value[index] = updated;
+      invalidateCurrentReview(false);
     }
   } catch (cause: any) {
     if (
@@ -382,15 +431,14 @@ async function onRefreshAttachment(id: string) {
 async function startReview() {
   if (!canSubmit.value) return;
 
-  if (activeAbortController) {
-    activeAbortController.abort();
-    activeAbortController = null;
-  }
+  invalidateCurrentReview(false);
 
   const thisGen = ++reviewGen;
+  const thisSourceGen = sourceGen;
   const compGen = props.generation;
   const currentIdentity = props.identity;
   const currentUserId = props.userId;
+  const currentSid = props.sessionId;
 
   const controller = new AbortController();
   activeAbortController = controller;
@@ -411,10 +459,13 @@ async function startReview() {
 
     if (
       thisGen === reviewGen &&
+      thisSourceGen === sourceGen &&
       compGen === props.generation &&
       props.identity === currentIdentity &&
-      props.userId === currentUserId
+      props.userId === currentUserId &&
+      props.sessionId === currentSid
     ) {
+      importHelper.isImported.value = false;
       reviewResult.value = res;
       notice.value = res.notice || '材料线索审阅完成。';
     }
@@ -424,9 +475,11 @@ async function startReview() {
     }
     if (
       thisGen === reviewGen &&
+      thisSourceGen === sourceGen &&
       compGen === props.generation &&
       props.identity === currentIdentity &&
-      props.userId === currentUserId
+      props.userId === currentUserId &&
+      props.sessionId === currentSid
     ) {
       error.value = err?.userMessage || err?.message || '材料审阅失败，请稍后重试。';
     }
@@ -441,15 +494,19 @@ async function startReview() {
 async function startContractReview() {
   if (!canSubmit.value) return;
 
+  importHelper.close();
+
   if (activeAbortController) {
     activeAbortController.abort();
     activeAbortController = null;
   }
 
   const thisGen = ++contractGen;
+  const thisSourceGen = sourceGen;
   const compGen = props.generation;
   const currentIdentity = props.identity;
   const currentUserId = props.userId;
+  const currentSid = props.sessionId;
 
   const controller = new AbortController();
   activeAbortController = controller;
@@ -470,9 +527,11 @@ async function startContractReview() {
 
     if (
       thisGen === contractGen &&
+      thisSourceGen === sourceGen &&
       compGen === props.generation &&
       props.identity === currentIdentity &&
-      props.userId === currentUserId
+      props.userId === currentUserId &&
+      props.sessionId === currentSid
     ) {
       contractReviewResult.value = res;
       notice.value = res.notice || '合同条款风险审查完成。';
@@ -483,9 +542,11 @@ async function startContractReview() {
     }
     if (
       thisGen === contractGen &&
+      thisSourceGen === sourceGen &&
       compGen === props.generation &&
       props.identity === currentIdentity &&
-      props.userId === currentUserId
+      props.userId === currentUserId &&
+      props.sessionId === currentSid
     ) {
       error.value = err?.userMessage || err?.message || '合同风险审查失败，请稍后重试。';
     }
@@ -525,6 +586,39 @@ async function onCopySuggestion(suggestion: string, key: string) {
         copiedSuggestionIndex.value = null;
       }
     }, 2000);
+  }
+}
+
+const hasActiveCase = computed(() => {
+  return Boolean(props.sessionId && props.sessionId.trim() && isAuthenticated.value);
+});
+
+function openImportModal() {
+  if (!reviewResult.value || !props.sessionId || isReviewImported.value) return;
+  importHelper.openImportDialog(props.sessionId, reviewResult.value, {
+    generation: props.generation,
+    identity: props.identity,
+    userId: props.userId,
+  });
+}
+
+async function onConfirmImport() {
+  const thisSourceGen = sourceGen;
+  const thisCompGen = props.generation;
+  const thisSid = props.sessionId;
+  const thisIdentity = props.identity;
+  const thisUserId = props.userId;
+
+  const success = await importHelper.confirmImport();
+  if (
+    success &&
+    thisSourceGen === sourceGen &&
+    thisCompGen === props.generation &&
+    thisSid === props.sessionId &&
+    thisIdentity === props.identity &&
+    thisUserId === props.userId
+  ) {
+    notice.value = '已成功将所选证据材料与时间线线索导入至当前案件工作台。';
   }
 }
 
@@ -719,14 +813,31 @@ defineExpose({
           <h3 class="results-title">
             材料审阅结果（共分析 {{ reviewResult.source_count }} 份材料）
           </h3>
-          <button
-            type="button"
-            class="live-button live-button-sm download-outline-btn"
-            @click="onDownloadOutline"
-          >
-            <Download :size="13" aria-hidden="true" />
-            <span>下载证据目录 (TXT)</span>
-          </button>
+          <div class="results-actions-group">
+            <span v-if="!hasActiveCase" class="no-case-guide-tip">
+              暂无当前案件，请先发起咨询
+            </span>
+            <button
+              type="button"
+              class="live-button live-button-sm import-to-case-btn"
+              :class="{ 'is-imported': isReviewImported }"
+              :disabled="!hasActiveCase || isReviewImported || isImportBusy"
+              :title="!hasActiveCase ? '请先进入或发起智能咨询案件后再导入' : ''"
+              @click="openImportModal"
+            >
+              <FolderPlus v-if="!isReviewImported" :size="13" aria-hidden="true" />
+              <Check v-else :size="13" aria-hidden="true" />
+              <span>{{ isReviewImported ? '已导入当前案件' : '加入当前案件' }}</span>
+            </button>
+            <button
+              type="button"
+              class="live-button live-button-sm download-outline-btn"
+              @click="onDownloadOutline"
+            >
+              <Download :size="13" aria-hidden="true" />
+              <span>下载证据目录 (TXT)</span>
+            </button>
+          </div>
         </div>
 
         <!-- Evidence Outline Summary Table -->
@@ -789,7 +900,7 @@ defineExpose({
                   :class="`hit-${hit.kind}`"
                 >
                   <strong class="hit-kind-label">[{{ hit.label }}]</strong>
-                  <span class="hit-excerpt">"{{ hit.excerpt }}"</span>
+                  <span class="hit-excerpt">“{{ hit.excerpt }}”</span>
                   <span class="hit-para">（第{{ hit.paragraph_index }}段）</span>
                 </span>
               </div>
@@ -956,6 +1067,23 @@ defineExpose({
         </button>
       </div>
     </Modal>
+
+    <!-- Import To Workbench Dialog -->
+    <MaterialImportDialog
+      v-model="isImportOpen"
+      :session-id="props.sessionId || null"
+      :target-case-title="importCaseTitle"
+      :evidence-candidates="importEvCandidates"
+      :date-candidates="importDateCandidates"
+      :truncation-notices="importTruncNotices"
+      :busy="isImportBusy"
+      :error-message="importError"
+      :conflict-message="importConflict ? importError : ''"
+      :ownership-ready="isImportOwnershipReady"
+      @confirm="onConfirmImport"
+      @reload-baseline="reloadImportBaseline"
+      @close="closeImportDialog"
+    />
   </div>
 </template>
 
@@ -1134,14 +1262,13 @@ defineExpose({
   border: 1px solid var(--color-border, #cbd5e1);
   border-radius: var(--radius-sm, 6px);
   resize: vertical;
-  font-family: inherit;
   transition: border-color var(--duration-fast) var(--ease-standard);
 }
 
 .base-textarea:focus {
   outline: none;
   border-color: var(--color-primary);
-  box-shadow: 0 0 0 1px var(--color-primary);
+  box-shadow: 0 0 0 2px var(--color-primary-light, rgba(37, 99, 235, 0.15));
 }
 
 .upload-section {
@@ -1169,7 +1296,7 @@ defineExpose({
 
 .upload-tip {
   font-size: var(--text-xs, 12px);
-  color: var(--color-text-tertiary, #94a3b8);
+  color: var(--color-text-secondary);
 }
 
 .material-attachments-list {
@@ -1182,12 +1309,12 @@ defineExpose({
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 10px;
+  padding: 8px 12px;
   background-color: var(--amber-50, #fffbeb);
   border: 1px solid var(--amber-200, #fde68a);
   border-radius: var(--radius-sm, 6px);
-  font-size: 11px;
-  color: var(--amber-800, #92400e);
+  font-size: var(--text-xs, 12px);
+  color: var(--amber-900, #78350f);
 }
 
 .material-actions-bar {
@@ -1198,53 +1325,53 @@ defineExpose({
   padding-top: 4px;
 }
 
-.submit-review-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
+.submit-review-btn,
 .submit-contract-review-btn {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  background-color: var(--ink-50, #f2f6fa);
-  border-color: var(--ink-200, #c5d5e6);
-  color: var(--ink-800, #132742);
-  font-weight: 500;
-}
-
-.submit-contract-review-btn:hover:not(:disabled) {
-  background-color: var(--ink-100, #e2ecf5);
-  border-color: var(--ink-300, #93b3d5);
 }
 
 .reset-btn {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  margin-left: auto;
+  gap: 5px;
+  color: var(--color-text-secondary);
+}
+
+.btn-spinner {
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .feedback-banner {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 12px;
+  padding: 10px 14px;
   border-radius: var(--radius-sm, 6px);
   font-size: var(--text-sm, 13px);
+  line-height: var(--leading-normal, 1.5);
 }
 
 .error-banner {
-  background-color: var(--color-danger-bg, #fef2f2);
-  border: 1px solid var(--color-danger-border, #fecaca);
-  color: var(--color-danger, #b91c1c);
+  background-color: var(--rose-50, #fff1f2);
+  border: 1px solid var(--rose-200, #fecdd3);
+  color: var(--rose-800, #9f1239);
 }
 
 .notice-banner {
-  background-color: var(--color-success-bg, #f0fdf4);
-  border: 1px solid var(--color-success-border, #bbf7d0);
-  color: var(--color-success, #15803d);
+  background-color: var(--emerald-50, #ecfdf5);
+  border: 1px solid var(--emerald-200, #a7f3d0);
+  color: var(--emerald-800, #065f46);
 }
 
 .review-results-section,
@@ -1252,8 +1379,7 @@ defineExpose({
   display: flex;
   flex-direction: column;
   gap: 14px;
-  padding-top: 8px;
-  border-top: 1px solid var(--color-border, #e2e8f0);
+  margin-top: 6px;
 }
 
 .results-header-bar {
@@ -1261,6 +1387,9 @@ defineExpose({
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  flex-wrap: wrap;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--color-border, #e2e8f0);
 }
 
 .results-title {
@@ -1270,28 +1399,56 @@ defineExpose({
   color: var(--color-text);
 }
 
+.results-actions-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.no-case-guide-tip {
+  font-size: var(--text-xs, 12px);
+  color: var(--color-text-tertiary, #94a3b8);
+}
+
+.import-to-case-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background-color: var(--emerald-50, #ecfdf5);
+  border-color: var(--emerald-300, #6ee7b7);
+  color: var(--emerald-800, #065f46);
+}
+
+.import-to-case-btn:hover:not(:disabled) {
+  background-color: var(--emerald-100, #d1fae5);
+}
+
+.import-to-case-btn.is-imported {
+  background-color: var(--slate-100, #f1f5f9);
+  border-color: var(--slate-300, #cbd5e1);
+  color: var(--slate-600, #475569);
+  cursor: default;
+}
+
 .download-outline-btn {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
 }
 
 .evidence-outline-card {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 12px;
   background-color: var(--color-surface, #ffffff);
   border: 1px solid var(--color-border, #e2e8f0);
-  border-radius: var(--radius-sm, 6px);
+  border-radius: var(--radius-md, 8px);
+  padding: 14px 16px;
 }
 
 .outline-card-title {
-  margin: 0;
-  font-size: var(--text-xs, 12px);
+  margin: 0 0 10px;
+  font-size: var(--text-sm, 14px);
   font-weight: 600;
-  color: var(--ink-700, #2c4460);
-  text-transform: uppercase;
+  color: var(--color-text);
 }
 
 .outline-table-wrap {
@@ -1303,36 +1460,34 @@ defineExpose({
   width: 100%;
   border-collapse: collapse;
   font-size: var(--text-xs, 12px);
+  line-height: var(--leading-normal, 1.5);
+}
+
+.outline-table th,
+.outline-table td {
+  padding: 8px 10px;
+  border: 1px solid var(--color-border, #e2e8f0);
   text-align: left;
 }
 
 .outline-table th {
-  padding: 6px 8px;
   background-color: var(--color-surface-hover, #f8fafc);
-  color: var(--color-text-secondary);
   font-weight: 600;
-  border-bottom: 1px solid var(--color-border, #cbd5e1);
-}
-
-.outline-table td {
-  padding: 8px;
-  border-bottom: 1px solid var(--color-border-subtle, #f1f5f9);
-  vertical-align: top;
-  line-height: var(--leading-normal, 1.4);
+  color: var(--color-text-secondary);
 }
 
 .col-num {
-  font-weight: 600;
-  color: var(--color-text-secondary);
+  text-align: center;
+  color: var(--color-text-tertiary, #94a3b8);
 }
 
 .col-name {
   font-weight: 500;
-  color: var(--ink-800, #132742);
+  color: var(--color-text);
 }
 
 .col-desc {
-  color: var(--color-text);
+  color: var(--color-text-secondary);
 }
 
 .sources-details-list,
@@ -1344,20 +1499,21 @@ defineExpose({
 
 .source-detail-card,
 .contract-source-card {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 12px;
   background-color: var(--color-surface, #ffffff);
   border: 1px solid var(--color-border, #e2e8f0);
-  border-radius: var(--radius-sm, 6px);
+  border-radius: var(--radius-md, 8px);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 }
 
 .source-card-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 .source-title-row {
@@ -1368,28 +1524,26 @@ defineExpose({
 
 .source-origin-badge {
   font-size: 11px;
-  padding: 1px 6px;
+  padding: 2px 6px;
   background-color: var(--ink-50, #f2f6fa);
   color: var(--ink-700, #2c4460);
-  border: 1px solid var(--ink-200, #c5d5e6);
-  border-radius: var(--radius-xs, 4px);
-}
-
-.source-name {
-  margin: 0;
-  font-size: var(--text-sm, 13px);
-  font-weight: 600;
-  color: var(--color-text);
+  border-radius: var(--radius-sm, 4px);
 }
 
 .findings-count-pill {
   font-size: 11px;
-  padding: 1px 6px;
-  background-color: var(--amber-50, #fffbeb);
-  color: var(--amber-800, #92400e);
-  border: 1px solid var(--amber-200, #fde68a);
-  border-radius: var(--radius-xs, 4px);
+  padding: 2px 6px;
+  background-color: var(--rose-50, #fff1f2);
+  color: var(--rose-700, #be123c);
+  border-radius: var(--radius-sm, 4px);
   font-weight: 500;
+}
+
+.source-name {
+  margin: 0;
+  font-size: var(--text-sm, 14px);
+  font-weight: 600;
+  color: var(--color-text);
 }
 
 .toggle-paragraphs-btn {
@@ -1397,18 +1551,23 @@ defineExpose({
   align-items: center;
   gap: 4px;
   font-size: var(--text-xs, 12px);
-  color: var(--color-link);
+  color: var(--color-primary);
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  padding: 0;
 }
 
-.hits-block {
+.hits-block,
+.checks-block {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  font-size: var(--text-xs, 12px);
 }
 
 .hits-label,
 .checks-label {
+  font-size: var(--text-xs, 12px);
   font-weight: 600;
   color: var(--color-text-secondary);
 }
@@ -1423,19 +1582,38 @@ defineExpose({
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 3px 6px;
+  font-size: 11px;
+  padding: 3px 8px;
+  border-radius: var(--radius-sm, 4px);
   background-color: var(--color-surface-hover, #f8fafc);
-  border: 1px solid var(--color-border, #cbd5e1);
-  border-radius: var(--radius-xs, 4px);
-  line-height: var(--leading-normal, 1.4);
+  border: 1px solid var(--color-border, #e2e8f0);
+  color: var(--color-text);
+}
+
+.hit-date {
+  background-color: var(--blue-50, #eff6ff);
+  border-color: var(--blue-200, #bfdbfe);
+  color: var(--blue-900, #1e3a8a);
+}
+
+.hit-amount {
+  background-color: var(--emerald-50, #ecfdf5);
+  border-color: var(--emerald-200, #a7f3d0);
+  color: var(--emerald-900, #064e3b);
+}
+
+.hit-clause {
+  background-color: var(--purple-50, #faf5ff);
+  border-color: var(--purple-200, #e9d5ff);
+  color: var(--purple-900, #581c87);
 }
 
 .hit-kind-label {
-  color: var(--ink-700, #2c4460);
+  font-weight: 600;
 }
 
 .hit-excerpt {
-  color: var(--color-text);
+  font-style: italic;
 }
 
 .hit-para {
@@ -1444,7 +1622,7 @@ defineExpose({
 
 .checks-list {
   margin: 0;
-  padding-left: 0;
+  padding: 0;
   list-style: none;
   display: flex;
   flex-direction: column;
@@ -1456,76 +1634,69 @@ defineExpose({
   align-items: flex-start;
   gap: 6px;
   font-size: var(--text-xs, 12px);
-  line-height: var(--leading-normal, 1.4);
+  color: var(--amber-900, #78350f);
+  background-color: var(--amber-50, #fffbeb);
+  padding: 6px 10px;
+  border-radius: var(--radius-sm, 4px);
+  border-left: 3px solid var(--amber-500, #f59e0b);
 }
 
 .check-icon {
   color: var(--amber-600, #d97706);
   flex-shrink: 0;
-  margin-top: 2px;
+  margin-top: 1px;
 }
 
 .check-body {
-  color: var(--color-text);
+  flex: 1;
 }
 
 .check-para {
   color: var(--color-text-tertiary, #94a3b8);
-  font-size: 11px;
 }
 
 .paragraphs-drawer {
-  margin-top: 6px;
-  padding: 8px 10px;
-  background-color: var(--color-surface-hover, #f8fafc);
+  background-color: var(--color-bg, #f8fafc);
   border: 1px dashed var(--color-border, #cbd5e1);
-  border-radius: var(--radius-xs, 4px);
+  border-radius: var(--radius-sm, 6px);
+  padding: 10px 12px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  max-height: 220px;
-  overflow-y: auto;
+  gap: 8px;
 }
 
 .paragraph-row {
   display: flex;
-  align-items: flex-start;
   gap: 8px;
+  align-items: flex-start;
   font-size: var(--text-xs, 12px);
-  line-height: var(--leading-normal, 1.4);
+  line-height: var(--leading-normal, 1.5);
 }
 
 .p-index {
-  color: var(--color-text-tertiary, #94a3b8);
+  color: var(--color-primary);
+  font-weight: 600;
   flex-shrink: 0;
-  font-family: monospace;
+  width: 52px;
 }
 
 .p-text {
   margin: 0;
   color: var(--color-text);
+  word-break: break-word;
 }
 
 .contract-rule-disclaimer-banner {
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  padding: 10px 12px;
-  background-color: var(--ink-50, #f2f6fa);
-  border: 1px solid var(--ink-200, #c5d5e6);
+  padding: 8px 12px;
+  background-color: var(--blue-50, #eff6ff);
+  border: 1px solid var(--blue-200, #bfdbfe);
   border-radius: var(--radius-sm, 6px);
   font-size: var(--text-xs, 12px);
-  color: var(--ink-800, #132742);
+  color: var(--blue-900, #1e3a8a);
   line-height: var(--leading-normal, 1.5);
-}
-
-.no-findings-hint {
-  padding: 12px;
-  text-align: center;
-  font-size: var(--text-xs, 12px);
-  color: var(--color-text-secondary);
-  background-color: var(--color-surface-hover, #f8fafc);
-  border-radius: var(--radius-xs, 4px);
 }
 
 .findings-cards-list {
@@ -1535,13 +1706,13 @@ defineExpose({
 }
 
 .finding-item-card {
+  border: 1px solid var(--color-border, #e2e8f0);
+  border-radius: var(--radius-sm, 6px);
+  padding: 10px 12px;
+  background-color: var(--color-surface, #ffffff);
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 10px;
-  background-color: var(--color-surface-hover, #f8fafc);
-  border: 1px solid var(--color-border, #cbd5e1);
-  border-radius: var(--radius-xs, 4px);
+  gap: 6px;
 }
 
 .finding-header {
@@ -1549,113 +1720,102 @@ defineExpose({
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  font-size: var(--text-xs, 12px);
 }
 
 .finding-tag {
-  font-size: 11px;
   font-weight: 600;
+  color: var(--rose-700, #be123c);
+  background-color: var(--rose-50, #fff1f2);
   padding: 1px 6px;
-  background-color: var(--amber-100, #fef3c7);
-  color: var(--amber-900, #78350f);
-  border-radius: var(--radius-xs, 4px);
+  border-radius: 4px;
 }
 
 .finding-para {
-  font-size: 11px;
   color: var(--color-text-tertiary, #94a3b8);
 }
 
 .finding-quote-box {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
+  background-color: var(--color-bg, #f8fafc);
+  padding: 6px 8px;
+  border-radius: 4px;
+  border-left: 2px solid var(--color-primary);
   font-size: var(--text-xs, 12px);
 }
 
-.quote-label,
-.issue-label,
-.questions-label,
-.suggestion-label {
+.quote-label {
   font-weight: 600;
   color: var(--color-text-secondary);
-  flex-shrink: 0;
 }
 
 .quote-content {
-  margin: 0;
-  color: var(--color-text);
+  margin: 2px 0 0;
   font-style: italic;
+  color: var(--color-text);
+  word-break: break-word;
 }
 
-.finding-issue-box {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
+.finding-issue-box,
+.finding-questions-box {
   font-size: var(--text-xs, 12px);
+}
+
+.issue-label,
+.questions-label {
+  font-weight: 600;
+  color: var(--color-text-secondary);
 }
 
 .issue-content {
-  margin: 0;
+  margin: 2px 0 0;
   color: var(--color-text);
-}
-
-.finding-questions-box {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-size: var(--text-xs, 12px);
-}
-
-.questions-list {
-  margin: 0;
-  padding-left: 18px;
-  color: var(--color-text);
-}
-
-.question-item {
-  line-height: var(--leading-normal, 1.4);
+  line-height: var(--leading-normal, 1.5);
 }
 
 .finding-suggestion-box {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 8px;
-  background-color: var(--white, #ffffff);
-  border: 1px solid var(--ink-200, #c5d5e6);
-  border-radius: var(--radius-xs, 4px);
+  background-color: var(--emerald-50, #ecfdf5);
+  border: 1px solid var(--emerald-200, #a7f3d0);
+  border-radius: 4px;
+  padding: 8px 10px;
+  font-size: var(--text-xs, 12px);
 }
 
 .suggestion-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.suggestion-label {
+  font-weight: 600;
+  color: var(--emerald-900, #064e3b);
 }
 
 .copy-suggestion-btn {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 11px;
 }
 
 .suggestion-content {
   margin: 0;
+  color: var(--emerald-950, #022c22);
+  line-height: var(--leading-normal, 1.5);
+  white-space: pre-wrap;
+}
+
+.no-findings-hint {
   font-size: var(--text-xs, 12px);
-  color: var(--ink-900, #0c1a2e);
-  line-height: var(--leading-normal, 1.4);
+  color: var(--color-text-tertiary, #94a3b8);
+  padding: 8px 0;
 }
 
-.btn-spinner {
-  animation: spin 1s linear infinite;
-}
-
-@keyframes spin {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
+.live-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
 }
 </style>

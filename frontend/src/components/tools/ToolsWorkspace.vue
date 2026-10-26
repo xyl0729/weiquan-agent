@@ -158,6 +158,7 @@ defineExpose({
           :generation="generation"
           :identity="identity"
           :user-id="userId"
+          :session-id="currentSessionId"
           @login-request="emit('login-request')"
         />
 

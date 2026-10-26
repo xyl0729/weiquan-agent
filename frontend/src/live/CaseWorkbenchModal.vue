@@ -2,6 +2,7 @@
 import { computed, ref, onMounted, onBeforeUnmount, watch } from 'vue';
 import type { ConsultationState } from '@/composables/useConsultation';
 import { createCaseWorkbench, type DiffLine } from '@/composables/useCaseWorkbench';
+import { createWorkbenchTableExport } from '@/composables/useWorkbenchTableExport';
 import type { DocumentVersionItem, ClaimRelation } from '@/api/workbench-types';
 import type { TurnAttachment } from '@/api/types';
 import Modal from './Modal.vue';
@@ -105,6 +106,20 @@ const {
   resetAll,
 } = workbench;
 
+const tableExport = createWorkbenchTableExport(props.session, {
+  workbenchData,
+  isDirty,
+  handoffRedact,
+});
+const {
+  exporting: tableExporting,
+  exportError: tableExportError,
+  exportNotice: tableExportNotice,
+  canExport: canExportTables,
+  exportTablesZip: handleExportTablesZip,
+  dispose: disposeTableExport,
+} = tableExport;
+
 const unsavedCloseConfirmOpen = ref(false);
 const recoverConfirmOpen = ref(false);
 const pendingRecoverVersion = ref<DocumentVersionItem | null>(null);
@@ -195,6 +210,7 @@ watch(
 
 onBeforeUnmount(() => {
   resetAll();
+  disposeTableExport();
   clearRecoverConfirm();
 });
 
@@ -202,6 +218,7 @@ function handleRequestClose() {
   if (isDirty.value) {
     unsavedCloseConfirmOpen.value = true;
   } else {
+    disposeTableExport();
     emit('close');
   }
 }
@@ -209,6 +226,7 @@ function handleRequestClose() {
 function confirmCloseWithoutSaving() {
   discardEdits();
   unsavedCloseConfirmOpen.value = false;
+  disposeTableExport();
   emit('close');
 }
 
@@ -1143,7 +1161,32 @@ async function confirmRecoverVersion(action?: 'save' | 'discard') {
                 <Download :size="13" aria-hidden="true" />
                 <span>下载交接材料包 (Markdown)</span>
               </button>
+
+              <button
+                type="button"
+                class="live-button live-button-sm download-tables-zip-btn"
+                :disabled="isDirty || tableExporting || !canExportTables"
+                :title="isDirty ? '工作台有未保存修改，请先去对应标签页保存后再下载表格 ZIP' : '下载已保存记录表格压缩包 (ZIP)'"
+                @click="handleExportTablesZip"
+              >
+                <Loader2 v-if="tableExporting" :size="13" class="btn-spinner" aria-hidden="true" />
+                <Download v-else :size="13" aria-hidden="true" />
+                <span>{{ tableExporting ? '正在导出表格…' : '下载表格 ZIP' }}</span>
+              </button>
             </div>
+            <p v-if="isDirty" class="pane-dirty-warning" role="status">
+              工作台有未保存修改，表格仅导出已保存记录，请先去对应标签页保存。
+            </p>
+          </div>
+
+          <div v-if="tableExportError" class="workbench-feedback error-banner" role="alert">
+            <AlertCircle :size="14" aria-hidden="true" />
+            <span>{{ tableExportError }}</span>
+          </div>
+
+          <div v-else-if="tableExportNotice" class="workbench-feedback notice-banner" role="status">
+            <CheckCircle2 :size="14" aria-hidden="true" />
+            <span>{{ tableExportNotice }}</span>
           </div>
 
           <div v-if="handoffLoading" class="empty-list-box">
@@ -2025,6 +2068,12 @@ async function confirmRecoverVersion(action?: 'save' | 'discard') {
   gap: 6px;
 }
 
+.pane-dirty-warning {
+  margin: 6px 0 0 0;
+  font-size: var(--text-xs, 12px);
+  color: #b45309;
+}
+
 .handoff-textarea {
   font-family: var(--font-mono, monospace);
   font-size: 12px;
@@ -2131,7 +2180,8 @@ async function confirmRecoverVersion(action?: 'save' | 'discard') {
     word-break: break-word;
     white-space: normal;
   }
-  .download-handoff-btn {
+  .download-handoff-btn,
+  .download-tables-zip-btn {
     width: 100%;
     justify-content: center;
     white-space: normal;
