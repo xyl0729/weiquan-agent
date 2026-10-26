@@ -34,9 +34,19 @@ export function createAuthFlow(session: Pick<ConsultationState, 'login' | 'initi
         notice.value = '申请已受理。如符合注册条件，请查看邮箱中的 6 位验证码。';
       } else if (mode.value === 'verify') {
         if (!/^\d{6}$/.test(code.value)) throw new UiError('请输入邮件中的 6 位验证码。');
-        await api.verifyEmail({ email: address, code: code.value }); code.value = '';
-        session.newCase?.(); if (session.sessions) session.sessions.value = []; await session.initialize();
-        password.value = ''; mode.value = 'login'; notice.value = '邮箱验证成功，请使用密码登录。';
+        await api.verifyEmail({ email: address, code: code.value });
+        code.value = '';
+        password.value = '';
+        mode.value = 'login';
+        authenticated.value = false;
+        notice.value = '邮箱验证成功，请使用密码登录。';
+        try { session.newCase?.(); } catch {}
+        try { if (session.sessions) session.sessions.value = []; } catch {}
+        try {
+          await session.initialize?.();
+        } catch {
+          notice.value = '邮箱验证成功，请使用密码登录。账户状态暂未刷新，请稍后登录重试。';
+        }
       } else if (mode.value === 'forgot') {
         await api.requestPasswordReset(address); notice.value = '请求已受理。如果邮箱对应已验证账户，你会收到密码重置邮件。';
       } else {
@@ -58,4 +68,3 @@ export function createAuthFlow(session: Pick<ConsultationState, 'login' | 'initi
   function dispose() { password.value = ''; code.value = ''; resetSecret = ''; }
   return { mode, email, password, code, pending, error, notice, authenticated, resendAt, setMode, setResetSecret, submit, resend, dispose };
 }
-

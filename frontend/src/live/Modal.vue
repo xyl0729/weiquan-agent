@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { nextTick, onMounted, onBeforeUnmount, ref, useId } from 'vue';
 import { modalStack } from './modalStack';
-const props = withDefaults(defineProps<{ title: string; busy?: boolean; drawer?: boolean }>(), { busy: false, drawer: false });
+const props = withDefaults(defineProps<{ title: string; busy?: boolean; drawer?: boolean; compact?: boolean }>(), { busy: false, drawer: false, compact: false });
 const emit = defineEmits<{ close: [] }>();
 const titleId = useId(); const panel = ref<HTMLElement>(); const mounted = ref(false);
 let previous: HTMLElement | null = null; let release: (() => void) | undefined; let active = true;
@@ -49,7 +49,7 @@ onBeforeUnmount(() => {
 <template>
   <Teleport to="body" :disabled="!mounted">
     <div class="live-modal-layer" data-live-modal @click.self="!busy && emit('close')">
-      <section ref="panel" class="live-modal" :class="{ 'live-drawer': drawer }" role="dialog" aria-modal="true" :aria-labelledby="titleId" tabindex="-1" @keydown="trap" @keydown.esc.stop.prevent="!busy && emit('close')">
+      <section ref="panel" class="live-modal" :class="{ 'live-drawer': drawer, 'live-modal-compact': compact }" role="dialog" aria-modal="true" :aria-labelledby="titleId" tabindex="-1" @keydown="trap" @keydown.esc.stop.prevent="!busy && emit('close')">
         <header class="live-modal-header"><h2 :id="titleId">{{ title }}</h2><button type="button" class="live-icon-button" :disabled="busy" aria-label="关闭对话框" @click="emit('close')">关闭</button></header>
         <slot />
       </section>
