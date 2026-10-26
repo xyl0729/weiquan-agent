@@ -159,7 +159,13 @@ defineExpose({
           :identity="identity"
           :user-id="userId"
           :session-id="currentSessionId"
+          :active-model-label="activeModelLabel"
+          :is-custom-model="isCustomModel"
+          :custom-model-snapshot="customModelSnapshot"
+          :selected-provider-id="selectedProviderId"
+          :active-provider="activeProvider"
           @login-request="emit('login-request')"
+          @quota-update="emit('quota-update', $event)"
         />
 
         <!-- Tool 3: Document Drafting -->

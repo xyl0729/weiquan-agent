@@ -10,7 +10,7 @@
 
 ## 接口与模块
 
-- 新POST `/api/tools/materials/analyze`、`/api/tools/contracts/analyze`。请求 `{text?:string,attachment_ids?:UUID[],focus?:string,provider_id?:'qwen'|'deepseek'|'fake',custom_provider?:CustomProviderRequest}`，来源二选一，模型来源互斥。沿用写权限、隐私同意、CSRF、每日尝试、额度预留/退款、实际用量与并发控制，AI与文书共享已有30次尝试预算但键统一为AI材料分析且两种任务共享。
+- 新POST `/api/tools/materials/analyze`、`/api/tools/contracts/analyze`。请求 `{text?:string,attachment_ids?:UUID[],focus?:string,provider_id?:'qwen'|'deepseek'|'fake',custom_provider?:CustomProviderRequest}`，来源二选一，模型来源互斥。沿用写权限、隐私同意、CSRF、每日尝试、额度预留/退款、实际用量与并发控制；复用已有每日次数限制配置（默认30），两种材料任务共用独立的material-analysis计数，不改变文书计数。
 - `app/providers/material_analysis.py`：严格packet、模型JSON与验证；DeepSeek增加analyze_materials，Qwen/Custom继承；fake明确不支持。模型输出 `{summary,sources:[{source_id,title,purpose,paragraphs:[int]}],findings:[{source_id,paragraph,kind,title,explanation,question,suggestion,statute_refs:[str]}],next_steps:[str]}`。sources与输入一一对应、定位真实、枚举与长度受限；文字校验凭据/控制字符/HTML/网址/保证性断言以及无输入依据的数字金额日期。
 - `app/tools/ai_materials.py`：输入转现有paragraph/hits、匹配已收录法规（最多6），建立packet，验证后服务端补原文quote及法规完整元信息。检索不足有明确提示，不添加模型编造网址/法条。模型只选择实际提供ref，法条适用仍待核对。
 - 材料响应保持原 `mode:'local_review',notice,source_count,sources,evidence_outline`，新增 `analysis_mode:'ai',summary,findings,next_steps,provider_id,model,usage,quota,law_notice`。AI证据title/purpose填入outline，原sources保留，供现导入复用。
@@ -25,7 +25,15 @@
 
 ## 分工和验收
 
-- [ ] 根代理TDD：provider验证、真实MockTransport请求与用量；API模型选择/额度/隐私/来源权限/无数据写入、注入与错误保留用量；混合租赁材料非关键词正向样本。
-- [ ] Antigravity仅前端：新客户端/结果组件、当前材料页接线、Node回归、保留规则入口和原字段兼容，324/390/1440宽度。
-- [ ] 根代理独立只读子代理审查；根代理全量Node/typecheck/build与真实隔离HTTP无头浏览器：两种AI调用、输入/模型变化迟到隔离、错误不降级、AI证据导入、文本导出、原工作台/文书/规则/账号回归。
+- [x] 根代理TDD：provider验证、真实MockTransport请求与用量；API模型选择/额度/隐私/来源权限/无数据写入、注入与错误保留用量；混合租赁材料非关键词正向样本。
+- [x] Antigravity仅前端：新客户端/结果组件、当前材料页接线、Node回归、保留规则入口和原字段兼容，324/390/1440宽度。
+- [x] 根代理独立只读子代理审查；根代理全量Node/typecheck/build与真实隔离HTTP无头浏览器：两种AI调用、输入/模型变化迟到隔离、错误不降级、AI证据导入、文本导出、原工作台/文书/规则/账号回归。
 - [ ] Git恢复点与本地数据/构建备份，快进主目录、重启、逐表哈希保留、打开本地预览，交接Zcode。不推送/部署。
+
+## 前后端固定响应契约
+
+AI材料额外字段：`analysis_mode:'ai', summary:string, findings:Finding[], next_steps:string[], law_notice:string, provider_id:string, model:string, usage:UsageInfo, quota:RegisteredQuotaStatus|null`。`Finding={source_id:string,paragraph:int,quote:string,kind:'fact'|'dispute'|'missing'|'clause',title:string,explanation:string,question:string,suggestion:string,statutes:Statute[]}`，`Statute={ref,law_name,article_no,content,source_url,effective_date}`均string。材料原sources/outline字段契约完全不变（outline.description为AI拟证明事项）。
+
+AI合同额外字段与上相同，但无顶层findings（用sources内findings）。每个合同finding仍有`paragraph,quote,issue,question,suggestion`，新增`kind,explanation,statutes`。`issue`对应材料finding的title。每个AI输出任务包含一个摘要和可为空的next_steps；不足以形成问题时findings可为空，不能显示“已安全/无风险”。
+
+两个请求共同新增focus可选字符串（默认空），provider_id与custom_provider互斥，custom结构复用文书API。不改原规则端点/类型；新客户端以交叉/扩展类型复用现有响应，保证导入helper继续用原MaterialReviewResponse。

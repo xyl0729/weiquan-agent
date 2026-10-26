@@ -181,6 +181,20 @@ function handleClose() {
                 />
               </div>
 
+              <!-- Editable Purpose -->
+              <div class="import-field-group">
+                <label :for="'ev-purpose-' + ev.id" class="field-sublabel">拟证明目的</label>
+                <textarea
+                  :id="'ev-purpose-' + ev.id"
+                  v-model="ev.purpose"
+                  class="base-input import-input import-textarea"
+                  rows="2"
+                  maxlength="500"
+                  placeholder="需与原件核对"
+                  :disabled="busy"
+                ></textarea>
+              </div>
+
               <!-- Editable Notes -->
               <div class="import-field-group">
                 <label :for="'ev-notes-' + ev.id" class="field-sublabel">证据备注（段落编号非PDF页码）</label>
@@ -610,6 +624,15 @@ function handleClose() {
   padding: 5px 8px;
   border: 1px solid #cbd5e1;
   border-radius: 4px;
+}
+
+.import-textarea {
+  resize: vertical;
+  min-height: 48px;
+  line-height: 1.4;
+  font-family: inherit;
+  box-sizing: border-box;
+  max-width: 100%;
 }
 
 .original-paragraphs-box {
