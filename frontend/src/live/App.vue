@@ -18,6 +18,7 @@ import ExportSummaryModal from './ExportSummaryModal.vue';
 import { createLetterDraft } from '@/composables/useLetterDraft';
 import LetterDraftModal from './LetterDraftModal.vue';
 import CaseWorkbenchModal from './CaseWorkbenchModal.vue';
+import CaseOverviewModal from './CaseOverviewModal.vue';
 import { resolveSemanticContext } from './semanticContext';
 import ScenarioGrid, { type ScenarioItem } from '@/components/business/ScenarioGrid.vue';
 import UserMessage from '@/components/business/UserMessage.vue';
@@ -104,6 +105,21 @@ const exportModalOpen = ref(false);
 const letterDraft = createLetterDraft(session);
 const letterModalOpen = ref(false);
 const workbenchModalOpen = ref(false);
+const overviewModalOpen = ref(false);
+
+function openOverviewModal() {
+  if (locked.value || !initialized.value) return;
+  if (!canUseHistory.value) {
+    openAuth();
+    return;
+  }
+  overviewModalOpen.value = true;
+}
+
+function onOpenSessionFromOverview(sessionId: string) {
+  overviewModalOpen.value = false;
+  void openSession(sessionId);
+}
 
 function onSelectPlatformModel(id: string) {
   if (locked.value) return;
@@ -721,6 +737,7 @@ async function openSession(id: string) {
   actionsModalOpen.value = false;
   exportModalOpen.value = false;
   caseActions.resetAll();
+  overviewModalOpen.value = false;
   drawer.value = null;
   if (!recoveryNeeded.value && (draft.value.trim() || attachments.value.length)) {
     error.value = '当前有未发送的内容或材料。请先发送，或点击「新咨询」确认清空后再切换记录。';
@@ -822,6 +839,8 @@ async function confirmAction() {
     actionsModalOpen.value = false;
     exportModalOpen.value = false;
     caseActions.resetAll();
+    workbenchModalOpen.value = false;
+    overviewModalOpen.value = false;
     ok = await perform(session.logout, '退出请求未确认；本页已清空，请刷新页面核实账户状态。');
     confirmation.value = null;
     drawer.value = null;
@@ -1090,6 +1109,7 @@ async function regenerate() {
           @rename="onRenameSession"
           @toggle-pin="onTogglePinSession"
           @toggle-archive="onToggleArchiveSession"
+          @open-overview="openOverviewModal"
         />
 
         <div class="live-account-panel">
@@ -1660,6 +1680,7 @@ async function regenerate() {
           @rename="onRenameSession"
           @toggle-pin="onTogglePinSession"
           @toggle-archive="onToggleArchiveSession"
+          @open-overview="drawer = null; openOverviewModal()"
         />
         <div class="live-mobile-history-footer">
           <button
@@ -1919,6 +1940,17 @@ async function regenerate() {
       @close="workbenchModalOpen = false"
       @login-request="workbenchModalOpen = false; openAuth()"
       @recover-version="onRecoverVersionFromWorkbench"
+    />
+
+    <!-- Case Overview Modal -->
+    <CaseOverviewModal
+      v-if="overviewModalOpen"
+      :session="session"
+      :can-use="canUseHistory"
+      :busy="locked || !initialized"
+      @close="overviewModalOpen = false"
+      @open-session="onOpenSessionFromOverview"
+      @login-request="overviewModalOpen = false; openAuth()"
     />
   </div>
 </template>

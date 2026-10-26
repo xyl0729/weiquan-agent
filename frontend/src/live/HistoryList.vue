@@ -14,6 +14,7 @@ import {
   Search,
   X,
   MoreHorizontal,
+  CalendarCheck2,
 } from 'lucide-vue-next';
 
 const props = withDefaults(
@@ -42,6 +43,7 @@ const emit = defineEmits<{
   rename: [session: SessionSummary, newTitle: string | null];
   'toggle-pin': [session: SessionSummary];
   'toggle-archive': [session: SessionSummary];
+  'open-overview': [];
 }>();
 
 const localSearchQuery = ref(props.searchQuery);
@@ -99,6 +101,13 @@ function onFilterChange(filter: 'active' | 'archived' | 'all') {
   emit('filter-change', filter);
 }
 
+function onOpenOverview() {
+  if (!props.enabled) {
+    emit('login');
+    return;
+  }
+  emit('open-overview');
+}
 
 // Inline action row toggle state
 const expandedSessionId = ref<string | null>(null);
@@ -157,17 +166,30 @@ function statusLabel(status?: string): string {
   <section class="live-history" aria-label="咨询记录">
     <div class="live-section-heading">
       <h2 class="live-sidebar-title">咨询记录</h2>
-      <button
-        v-if="enabled"
-        type="button"
-        class="live-refresh-btn"
-        :disabled="busy"
-        aria-label="刷新历史记录"
-        @click="emit('refresh')"
-      >
-        <RotateCw :size="13" class="refresh-icon" aria-hidden="true" />
-        <span>刷新</span>
-      </button>
+      <div class="live-history-heading-actions">
+        <button
+          type="button"
+          class="live-overview-entry-btn"
+          :disabled="busy"
+          aria-label="查看案件待办总览"
+          title="查看案件待办总览"
+          @click="onOpenOverview"
+        >
+          <CalendarCheck2 :size="13" class="overview-entry-icon" aria-hidden="true" />
+          <span>待办总览</span>
+        </button>
+        <button
+          v-if="enabled"
+          type="button"
+          class="live-refresh-btn"
+          :disabled="busy"
+          aria-label="刷新历史记录"
+          @click="emit('refresh')"
+        >
+          <RotateCw :size="13" class="refresh-icon" aria-hidden="true" />
+          <span>刷新</span>
+        </button>
+      </div>
     </div>
 
     <!-- Search & Filter Controls -->
@@ -408,6 +430,43 @@ function statusLabel(status?: string): string {
 </template>
 
 <style scoped>
+.live-history-heading-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.live-overview-entry-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-primary);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: var(--radius-sm);
+  transition: all var(--duration-fast) var(--ease-standard);
+  white-space: nowrap;
+}
+
+.live-overview-entry-btn:hover:not(:disabled) {
+  background: var(--color-primary-soft);
+  border-color: var(--color-primary-border);
+  color: var(--color-primary-hover);
+}
+
+.live-overview-entry-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.overview-entry-icon {
+  flex-shrink: 0;
+}
+
 .history-controls {
   display: flex;
   flex-direction: column;

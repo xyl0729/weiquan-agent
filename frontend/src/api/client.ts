@@ -1,6 +1,7 @@
 /** Same-origin API plus POST SSE. Never replay a consultation automatically. */
 export * from './http.js';
 export * from './workbench';
+export * from './case-overview';
 export type * from './account-types';
 import { ApiError, safeFetch, responseError, validateConsultResponse } from './http.js';
 import { PROGRESS_STEPS } from './types';
