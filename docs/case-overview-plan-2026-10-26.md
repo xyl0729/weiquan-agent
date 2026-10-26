@@ -19,8 +19,8 @@ GET `/api/sessions/workbench/overview?today=2026-10-26&scope=active&filter=all&q
 
 ## 任务
 
-- [ ] 先写失败测试：空态、筛选/统计/分页、归档搜索、账号隔离、过期删除、无副作用、请求边界。
-- [ ] 后端：SQLite/PostgreSQL仅投影数组的批量查询、独立汇总服务、认证只读API。
-- [ ] Antigravity：独立小组件/API客户端与现有入口接线，避免改写 App 和工作台大文件。
-- [ ] 根代理：真实 PostgreSQL、Node/typecheck/build、相关无头浏览器与桌面/移动验收，代码审查。
-- [ ] 保留用户记录后本地整合、启动预览，补Zcode交接，不操作服务器。
+- [x] 先写失败测试：空态、筛选/统计/分页、归档搜索、账号隔离、过期删除、无副作用、请求边界。
+- [x] 后端：SQLite/PostgreSQL仅投影数组的批量查询、独立汇总服务、认证只读API。
+- [x] Antigravity：独立小组件/API客户端与现有入口接线，避免改写 App 和工作台大文件。
+- [x] 根代理：真实 PostgreSQL、Node/typecheck/build、相关无头浏览器与桌面/移动验收，代码审查。
+- [x] 保留用户记录后本地整合、启动预览，补Zcode交接，不操作服务器。
