@@ -39,6 +39,74 @@ def task(kind='materials'):
     return prepare_material_analysis(source(), task=kind)
 
 
+def test_complete_multisection_material_may_reference_all_22_real_paragraphs():
+    text = '\n'.join(f'材料原文段落{i}：付款凭证或交接沟通，待核对原件。' for i in range(1,23))
+    packet, local = prepare_material_analysis(source(text), task='materials')
+    raw = prose(packet)
+    raw['sources'][0]['paragraphs'] = list(range(1,23))
+    result = validate_material_analysis(json.dumps(raw,ensure_ascii=False),packet)
+    assert result.sources[0].paragraphs == list(range(1,23))
+    response = build_analysis_response(local,MaterialAnalysisComposition(**raw),packet)
+    assert response['evidence_outline'][0]['description'] == raw['sources'][0]['purpose']
+
+
+def test_outline_numbering_and_positive_amount_separator_are_not_fabricated_facts():
+    packet,_=prepare_material_analysis(source('押金3200元，提出500元清洁费和1200元维修费。\n应核对原始凭证。'),task='materials')
+    raw=prose(packet)
+    raw['summary']='材料整理：1. 押金3200元；2. 对方提出500元清洁费+1200元维修费；3. 费用依据待核对。'
+    assert validate_material_analysis(json.dumps(raw,ensure_ascii=False),packet).summary==raw['summary']
+
+
+@pytest.mark.parametrize('text', ['应退1元。','实际损失为3.5元。','应于8月21日退款。','应退-1200元。'])
+def test_number_format_normalization_does_not_accept_new_values(text):
+    packet,_=prepare_material_analysis(source('2026年8月14日交接，约定7日内退款，争议费用1200元。\n原始凭证待核对。'),task='materials')
+    raw=prose(packet);raw['summary']=text
+    with pytest.raises(ProviderOutputError):validate_material_analysis(json.dumps(raw,ensure_ascii=False),packet)
+
+
+@pytest.mark.parametrize('indices', [list(range(1,24)), list(range(1,23))+[22]])
+def test_long_source_references_still_reject_unknown_or_duplicate_paragraphs(indices):
+    packet,_=prepare_material_analysis(source('\n'.join(['原始材料。']*22)),task='materials')
+    raw=prose(packet); raw['sources'][0]['paragraphs']=indices
+    with pytest.raises(ProviderOutputError):
+        validate_material_analysis(json.dumps(raw,ensure_ascii=False),packet)
+
+
+def test_date_computed_from_contract_duration_is_not_an_original_fact():
+    packet,_=prepare_material_analysis(source('2026年8月14日交接，约定7日内退款。\n截至2026年8月26日尚未退款。'),task='materials')
+    raw=prose(packet);raw['findings'][0]['explanation']='合同退款期限为8月21日。'
+    with pytest.raises(ProviderOutputError):
+        validate_material_analysis(json.dumps(raw,ensure_ascii=False),packet)
+
+
+def test_provider_omits_one_unverified_numeric_finding_with_visible_warning():
+    async def run():
+        packet,_=task();raw=prose(packet)
+        invalid=copy.deepcopy(raw['findings'][0])
+        invalid['explanation']='应于8月21日退款。'
+        raw['findings'].append(invalid)
+        async with httpx.AsyncClient(transport=httpx.MockTransport(lambda req:deepseek_response(json.dumps(raw,ensure_ascii=False)))) as client:
+            provider=QwenProvider(api_key='fixture',model='fixture',client=client)
+            result=await provider.analyze_materials(packet)
+        assert len(result.findings)==1
+        assert '已整项省略' in result.summary and '并非完整审查' in result.summary
+        assert '21' not in result.model_dump_json()
+        assert result.usage.total_tokens>0
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('bad', ['应退9999元。','保证胜诉，应退9999元。','根据虚构押金法，应退9999元。'])
+def test_provider_does_not_turn_entirely_unverified_output_into_success(bad):
+    async def run():
+        packet,_=task();raw=prose(packet);raw['findings'][0]['explanation']=bad
+        async with httpx.AsyncClient(transport=httpx.MockTransport(lambda req:deepseek_response(json.dumps(raw,ensure_ascii=False)))) as client:
+            provider=QwenProvider(api_key='fixture',model='fixture',client=client)
+            with pytest.raises(ProviderOutputError) as exc:
+                await provider.analyze_materials(packet)
+            assert exc.value.usage.total_tokens>0
+    asyncio.run(run())
+
+
 def test_assembly_has_useful_outline_and_exact_original_location():
     packet, local = task()
     composition = MaterialAnalysisComposition(**prose(packet), usage=UsageInfo(input_tokens=8, output_tokens=9))

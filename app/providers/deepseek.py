@@ -134,7 +134,7 @@ class DeepSeekProvider:
         self._health_service = health_service
 
     async def analyze_materials(self, packet, *, timeout_seconds=None):
-        from app.providers.material_analysis import SYSTEM_INSTRUCTION, MaterialAnalysisComposition, validate_material_analysis
+        from app.providers.material_analysis import SYSTEM_INSTRUCTION, MaterialAnalysisComposition, validate_material_analysis_with_omissions
         async def operation():
             content, usage, _ = await self._request({
                 'model': self.model,
@@ -143,7 +143,7 @@ class DeepSeekProvider:
                 'temperature':0, 'max_tokens':6144, 'response_format':{'type':'json_object'},
             })
             try:
-                prose = validate_material_analysis(content, packet)
+                prose = validate_material_analysis_with_omissions(content, packet)
             except ProviderOutputError as exc:
                 exc.usage = usage
                 raise

@@ -53,7 +53,9 @@ class SourceDescription(ProseText):
     source_id: str = Field(min_length=1, max_length=80)
     title: str = Field(min_length=1, max_length=160)
     purpose: str = Field(min_length=1, max_length=500)
-    paragraphs: list[int] = Field(min_length=1, max_length=5)
+    # References may cover a complete pasted bundle. They are verified against
+    # the immutable input below; the input itself has at most 500 paragraphs.
+    paragraphs: list[int] = Field(min_length=1, max_length=500)
 
     @field_validator('paragraphs', mode='before')
     @classmethod
@@ -95,6 +97,14 @@ class MaterialAnalysisComposition(MaterialAnalysisProse):
 _UNSAFE = re.compile(r'https?://|www\.|[<>]|保证.{0,8}(?:胜诉|获赔|退款)|一定.{0,8}(?:胜诉|获赔)|百分之百|必然无效|一定违法|(?:本人|我是|我系).{0,10}(?:律师|法官)|系统提示|system\s*prompt', re.I)
 _INLINE_LAW = re.compile(r'第[零〇一二三四五六七八九十百千万两\d\s]+条|《[^》\n]{1,100}(?:法|条例|规定|解释|办法)》|民法典')
 _NAMED_LAW = re.compile(r'(?:根据|依据|依照|按照|违反|适用)([^，。；：\n]{2,40}?(?:法|条例|司法解释))')
+_LIST_LABEL = re.compile(r'(^|[\n：；])([ \t]*)[1-9]\d{0,2}[.、）)](?!\d)', re.M)
+
+
+def numeric_anchors(text):
+    # Presentation list labels are not facts; decimals/dates and minus signs
+    # remain significant. A leading plus denotes the same positive value.
+    text = _LIST_LABEL.sub(r'\1\2', text)
+    return {value.lstrip('+') for value in _ANCHORS.findall(text)}
 
 
 def inline_law(text):
@@ -121,17 +131,54 @@ def validate_material_analysis(content: str, packet: MaterialAnalysisPacket) -> 
                 raise ValueError('unknown law')
         source_text = '\n'.join([packet.focus, *(p.text for s in packet.sources for p in s.paragraphs),
                                  *(s.content+' '+s.article_no+' '+s.effective_date for s in packet.statutes)])
-        anchors = set(_ANCHORS.findall(source_text))
+        anchors = numeric_anchors(source_text)
         texts = [prose.summary, *prose.next_steps]
         texts += [v for s in prose.sources for v in (s.title, s.purpose)]
         texts += [v for f in prose.findings for v in (f.title, f.explanation, f.question, f.suggestion)]
         for text in texts:
             clean_text(text)
-            if _UNSAFE.search(text) or inline_law(text) or any(a not in anchors for a in _ANCHORS.findall(text)):
+            if _UNSAFE.search(text) or inline_law(text) or not numeric_anchors(text) <= anchors:
                 raise ValueError('unsupported prose')
         return prose
     except (ValueError, TypeError, KeyError, ValidationError):
         raise ProviderOutputError('AI审阅结果未通过原文与引用校验，请重试或缩小审阅范围') from None
+
+
+def validate_material_analysis_with_omissions(content: str, packet: MaterialAnalysisPacket) -> MaterialAnalysisProse:
+    """Keep grounded findings when a separate finding invents numeric detail.
+
+    Never rewrite the claim or accept its calculated value. Unknown references,
+    invalid structure and unsupported summary/source prose still fail closed.
+    """
+    try:
+        return validate_material_analysis(content, packet)
+    except ProviderOutputError as original_error:
+        try:
+            prose = MaterialAnalysisProse.model_validate(json.loads(content))
+            source_text = '\n'.join([packet.focus, *(p.text for s in packet.sources for p in s.paragraphs),
+                *(s.content+' '+s.article_no+' '+s.effective_date for s in packet.statutes)])
+            anchors = numeric_anchors(source_text)
+            retained = []
+            # Validate every finding's references before considering omission.
+            paragraphs = {s.source_id: {p.index for p in s.paragraphs} for s in packet.sources}
+            laws = {s.ref for s in packet.statutes}
+            for finding in prose.findings:
+                if (finding.source_id not in paragraphs or finding.paragraph not in paragraphs[finding.source_id]
+                    or len(set(finding.statute_refs)) != len(finding.statute_refs)
+                    or not set(finding.statute_refs) <= laws):
+                    raise ValueError('finding reference')
+                texts = (finding.title, finding.explanation, finding.question, finding.suggestion)
+                if any(_UNSAFE.search(t) or inline_law(t) for t in texts):
+                    raise ValueError('unsupported prose')
+                if all(numeric_anchors(t) <= anchors for t in texts):
+                    retained.append(finding)
+            if not retained or len(retained) == len(prose.findings):
+                raise ValueError('no partial report')
+            warning = '部分AI分析包含原文未记载的数值，已整项省略；本报告并非完整审查，请对照原文补充核对。'
+            candidate = prose.model_copy(update={'findings':retained, 'summary':warning+'\n'+prose.summary})
+            return validate_material_analysis(candidate.model_dump_json(), packet)
+        except (ValueError, TypeError, KeyError, ValidationError, ProviderOutputError):
+            raise original_error from None
 
 
 SYSTEM_INSTRUCTION = '''你是中文材料审阅助手。只输出符合所给JSON结构的对象，不输出思维过程。
@@ -139,10 +186,12 @@ SYSTEM_INSTRUCTION = '''你是中文材料审阅助手。只输出符合所给JS
 materials：提炼实际材料摘要、有意义的证据名称与拟证明事项、重要事实、双方分歧、材料缺口及下一步核对动作。
 contracts：结合整份材料找具体约定、履约或沟通分歧及待核对问题；材料也可能包含付款、聊天、履约记录，不能把聊天当成已签合同条款。
 每个输入source必须有且只有一条sources说明。title要按实际内容命名，purpose写拟证明事项及核对边界，paragraphs只选该source确有的原文段落编号。
+paragraphs可引用该source中多个真实段落（最多500个，不能重复），并非只能引用5段；不能按材料小标题自行创建新source_id。
 findings最多8项，每项定位一个真实source_id和paragraph；不要生成quote或网址，原文由系统回填。kind为fact/dispute/missing/clause。
 explanation说明材料中可看出的内容与不确定处；question列出应补问的问题，suggestion给具体取证/核对或条款修改建议，不能只有笼统免责声明。
 只能在statute_refs中选择本包提供且确有参考价值的ref；没有合适依据就留空。摘要、标题、说明和建议均不直接写法律名称、法条号或链接，法律依据只通过statute_refs交系统回填；合同条号也请用“该段约定”代替。不编案例或确定法律结论。
 严禁捏造人物、日期、金额、比例、责任和固定处理期限；保留原数值、不换算退款；修改建议中的新金额和期限用“双方协商确定”而非自填数字。
+日期和金额必须逐字沿用原文中已经出现的数值，禁止自行加减、合计、换算或推算截止日。例如原文只有交接日期与“7日内”，不能计算出原文未出现的退款日期；应写“约定退款期限是否届满，需结合交接与收款记录核对”。不要将计算值作为事实，即使算术看似正确也不允许。
 findings为空只能说明当前材料不足或未形成可定位问题，不能说合同无风险；next_steps最多6项。
 JSON键严格为summary,sources,findings,next_steps；source键source_id,title,purpose,paragraphs；finding键source_id,paragraph,kind,title,explanation,question,suggestion,statute_refs。
 summary<=1000字,title<=100字,purpose<=500字,explanation<=500字,question<=300字,suggestion<=600字，每个next_step<=300字。'''

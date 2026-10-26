@@ -850,3 +850,156 @@ test('MaterialAnalysisResult.vue: strictly prohibits v-html and contains respons
   assert.ok(resultVueContent.includes('word-break: break-word'), 'Must contain word-break');
   assert.ok(resultVueContent.includes('outline-table-wrap'), 'Must contain responsive table wrapper');
 });
+
+test('Regression: MaterialReviewTool startReview maps provider_invalid_output to verification failure hint without auto-fallback or input loss', async () => {
+  const requestedUrls = [];
+  globalThis.fetch = async (url, opts) => {
+    requestedUrls.push(url);
+    if (url === '/api/tools/materials/analyze') {
+      return new Response(
+        JSON.stringify({
+          detail: {
+            code: 'provider_invalid_output',
+            message: 'Source paragraphs exceed internal limit and factual verification failed',
+          },
+        }),
+        {
+          status: 503,
+          headers: { 'Content-Type': 'application/json' },
+        }
+      );
+    }
+    return new Response(JSON.stringify({ detail: 'not found' }), { status: 404 });
+  };
+
+  const tool = createTool({
+    selectedProviderId: 'qwen',
+  });
+
+  const testText = '甲方向乙方出租房屋，租赁期自2025年1月1日至2026年1月1日，押金2000元。若无损坏应全额退还。';
+  const testFocus = '关注押金退还与违约金条款';
+  tool.pastedText.value = testText;
+  tool.focusText.value = testFocus;
+  assert.equal(tool.reviewMethod.value, 'ai');
+
+  await tool.startReview();
+
+  // 1. Error message accurately indicates verification failure instead of blaming API configuration
+  const expectedMsg =
+    'AI审阅结果未通过材料与引用校验，本次未生成报告。输入已保留，请重试；也可手动切换快速规则提取。';
+  assert.equal(tool.error.value, expectedMsg);
+  assert.ok(
+    !tool.error.value.includes('模型服务返回格式无法解析') &&
+      !tool.error.value.includes('检查配置') &&
+      !tool.error.value.includes('更换模型'),
+    'Must not accuse API configuration error'
+  );
+
+  // 2. No automatic rule fallback was triggered
+  assert.equal(tool.reviewMethod.value, 'ai', 'Must stay in ai review method without auto-fallback');
+  assert.deepEqual(
+    requestedUrls,
+    ['/api/tools/materials/analyze'],
+    'Only the AI endpoint must be requested; no rule extraction fallback endpoint called'
+  );
+
+  // 3. User inputs and state are preserved, no report generated
+  assert.equal(tool.pastedText.value, testText, 'Pasted text must be preserved');
+  assert.equal(tool.focusText.value, testFocus, 'Focus text must be preserved');
+  assert.equal(tool.reviewResult.value, null, 'No report must be generated');
+});
+
+test('Regression: MaterialReviewTool startContractReview maps provider_invalid_output to verification failure hint without auto-fallback or input loss', async () => {
+  const requestedUrls = [];
+  globalThis.fetch = async (url, opts) => {
+    requestedUrls.push(url);
+    if (url === '/api/tools/contracts/analyze') {
+      return new Response(
+        JSON.stringify({
+          detail: {
+            code: 'provider_invalid_output',
+            message: 'Model self-calculated dates triggered factual check failure',
+          },
+        }),
+        {
+          status: 503,
+          headers: { 'Content-Type': 'application/json' },
+        }
+      );
+    }
+    return new Response(JSON.stringify({ detail: 'not found' }), { status: 404 });
+  };
+
+  const tool = createTool({
+    selectedProviderId: 'qwen',
+  });
+
+  const contractText = '房屋租赁合同：甲方出租某某路房屋，押金两个月租金，合同终止日结算。';
+  const contractFocus = '押金返还及逾期违约责任';
+  tool.pastedText.value = contractText;
+  tool.focusText.value = contractFocus;
+  assert.equal(tool.reviewMethod.value, 'ai');
+
+  await tool.startContractReview();
+
+  // 1. Error message accurately indicates verification failure instead of blaming API configuration
+  const expectedMsg =
+    'AI审阅结果未通过材料与引用校验，本次未生成报告。输入已保留，请重试；也可手动切换快速规则提取。';
+  assert.equal(tool.error.value, expectedMsg);
+  assert.ok(
+    !tool.error.value.includes('模型服务返回格式无法解析') &&
+      !tool.error.value.includes('检查配置') &&
+      !tool.error.value.includes('更换模型'),
+    'Must not accuse API configuration error'
+  );
+
+  // 2. No automatic rule fallback was triggered
+  assert.equal(tool.reviewMethod.value, 'ai', 'Must stay in ai review method without auto-fallback');
+  assert.deepEqual(
+    requestedUrls,
+    ['/api/tools/contracts/analyze'],
+    'Only the AI contract endpoint must be requested; no rule review fallback endpoint called'
+  );
+
+  // 3. User inputs and state are preserved, no report generated
+  assert.equal(tool.pastedText.value, contractText, 'Contract text must be preserved');
+  assert.equal(tool.focusText.value, contractFocus, 'Focus text must be preserved');
+  assert.equal(tool.contractReviewResult.value, null, 'No contract report must be generated');
+});
+
+test('Regression: MaterialReviewTool preserves other error mappings unchanged', async () => {
+  globalThis.fetch = async (url) => {
+    return new Response(
+      JSON.stringify({
+        detail: {
+          code: 'provider_rate_limited',
+          message: 'Rate limit exceeded',
+        },
+      }),
+      {
+        status: 503,
+        headers: { 'Content-Type': 'application/json' },
+      }
+    );
+  };
+
+  const tool = createTool({
+    selectedProviderId: 'qwen',
+  });
+
+  tool.pastedText.value = '测试限流错误材料文本';
+  await tool.startReview();
+
+  assert.equal(
+    tool.error.value,
+    '模型服务触发请求限流，请稍后重试。',
+    'Other error codes must preserve their existing mapping'
+  );
+
+  await tool.startContractReview();
+  assert.equal(
+    tool.error.value,
+    '模型服务触发请求限流，请稍后重试。',
+    'Contract review must also preserve other error code mappings'
+  );
+});

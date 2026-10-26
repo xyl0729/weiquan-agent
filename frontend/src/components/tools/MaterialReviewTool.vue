@@ -85,6 +85,17 @@ const emit = defineEmits<{
   'quota-update': [quota: Quota];
 }>();
 
+const PROVIDER_INVALID_OUTPUT_MESSAGE =
+  'AI审阅结果未通过材料与引用校验，本次未生成报告。输入已保留，请重试；也可手动切换快速规则提取。';
+
+function isProviderInvalidOutput(err: any): boolean {
+  return (
+    err?.code === 'provider_invalid_output' ||
+    err?.error_code === 'provider_invalid_output' ||
+    err?.userMessage === '模型服务返回格式无法解析，请检查配置或更换模型。'
+  );
+}
+
 type InputMode = 'paste' | 'upload';
 const mode = ref<InputMode>('paste');
 
@@ -625,7 +636,11 @@ async function startReview() {
       props.selectedProviderId === currentProviderId &&
       props.isCustomModel === currentCustom
     ) {
-      error.value = err?.userMessage || err?.message || '材料审阅失败，请稍后重试。';
+      if (isProviderInvalidOutput(err)) {
+        error.value = PROVIDER_INVALID_OUTPUT_MESSAGE;
+      } else {
+        error.value = err?.userMessage || err?.message || '材料审阅失败，请稍后重试。';
+      }
     }
   } finally {
     if (thisGen === reviewGen) {
@@ -748,7 +763,11 @@ async function startContractReview() {
       props.selectedProviderId === currentProviderId &&
       props.isCustomModel === currentCustom
     ) {
-      error.value = err?.userMessage || err?.message || '合同风险审查失败，请稍后重试。';
+      if (isProviderInvalidOutput(err)) {
+        error.value = PROVIDER_INVALID_OUTPUT_MESSAGE;
+      } else {
+        error.value = err?.userMessage || err?.message || '合同风险审查失败，请稍后重试。';
+      }
     }
   } finally {
     if (thisGen === contractGen) {
@@ -858,6 +877,7 @@ defineExpose({
   canSubmit,
   startReview,
   startContractReview,
+  PROVIDER_INVALID_OUTPUT_MESSAGE,
 });
 </script>
 

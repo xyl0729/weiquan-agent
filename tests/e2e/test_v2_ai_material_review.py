@@ -107,7 +107,7 @@ def test_ai_error_keeps_input_without_rule_fallback(analysis_qwen, local_full_te
         expect(region.get_by_role('region', name='AI材料审阅分析报告')).to_be_visible(timeout=15000)
         state['fail'] = True
         region.get_by_role('button', name='开始材料审阅', exact=True).click()
-        expect(region.get_by_role('alert')).to_contain_text('无法解析', timeout=15000)
+        expect(region.get_by_role('alert')).to_contain_text('未通过材料与引用校验', timeout=15000)
         expect(field).to_have_value(TEXT)
         expect(region.get_by_role('region', name='AI材料审阅分析报告')).to_have_count(0)
         assert not any(url.endswith('/materials/review') for url in requests)
@@ -156,7 +156,7 @@ def test_contract_retry_failure_clears_old_report(analysis_qwen, local_full_test
         expect(report).to_be_visible(timeout=15000)
         state['fail'] = True
         region.get_by_role('button', name='合同风险审查', exact=True).click()
-        expect(region.get_by_role('alert')).to_contain_text('无法解析', timeout=15000)
+        expect(region.get_by_role('alert')).to_contain_text('未通过材料与引用校验', timeout=15000)
         expect(report).to_have_count(0)
         expect(region.get_by_role('button', name='下载审查意见 (TXT)', exact=True)).to_have_count(0)
         expect(region.get_by_label('材料全文内容', exact=True)).to_have_value(TEXT)
