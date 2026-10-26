@@ -1,8 +1,8 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 import { computed, ref, onMounted, onBeforeUnmount, watch } from 'vue';
 import type { ConsultationState } from '@/composables/useConsultation';
 import { createCaseWorkbench, type DiffLine } from '@/composables/useCaseWorkbench';
-import type { DocumentVersionItem } from '@/api/workbench-types';
+import type { DocumentVersionItem, ClaimRelation } from '@/api/workbench-types';
 import type { TurnAttachment } from '@/api/types';
 import Modal from './Modal.vue';
 import {
@@ -11,6 +11,8 @@ import {
   Calendar,
   History,
   FileText,
+  Clock,
+  Scale,
   Plus,
   Trash2,
   Download,
@@ -56,8 +58,13 @@ const {
   activeTab,
   localEvidence,
   localReminders,
+  localTimeline,
+  localClaims,
+  sortedTimeline,
   isEvidenceDirty,
   isRemindersDirty,
+  isTimelineDirty,
+  isClaimsDirty,
   isDirty,
   versions,
   selectedVersionAId,
@@ -80,6 +87,17 @@ const {
   updateReminder,
   removeReminder,
   toggleReminderDone,
+  addTimeline,
+  updateTimeline,
+  removeTimeline,
+  toggleTimelineConfirmed,
+  toggleTimelineEvidence,
+  addClaim,
+  updateClaim,
+  removeClaim,
+  addClaimLink,
+  updateClaimLink,
+  removeClaimLink,
   downloadCalendar,
   loadHandoff,
   downloadHandoff,
@@ -119,6 +137,30 @@ const isUserAuthenticated = computed(() => {
 function clearRecoverConfirm() {
   recoverConfirmOpen.value = false;
   pendingRecoverVersion.value = null;
+}
+
+function handleAddLinkToClaim(claimId: string) {
+  const claim = localClaims.value.find((c) => c.id === claimId);
+  if (!claim) return;
+  const usedIds = new Set(claim.links.map((l) => l.evidence_id));
+  const available = localEvidence.value.find((e) => !usedIds.has(e.id));
+  if (available) {
+    addClaimLink(claimId, {
+      evidence_id: available.id,
+      relation: 'supports',
+      locator: '',
+    });
+  }
+}
+
+function handleLinkEvidenceChange(claimId: string, oldEid: string, newEid: string) {
+  if (oldEid === newEid) return;
+  const claim = localClaims.value.find((c) => c.id === claimId);
+  if (!claim) return;
+  const link = claim.links.find((l) => l.evidence_id === oldEid);
+  if (!link) return;
+  if (claim.links.some((l) => l.evidence_id === newEid)) return;
+  link.evidence_id = newEid;
 }
 
 onMounted(async () => {
@@ -170,7 +212,7 @@ function confirmCloseWithoutSaving() {
   emit('close');
 }
 
-function handleTabChange(tab: 'evidence' | 'reminders' | 'versions' | 'handoff') {
+function handleTabChange(tab: 'evidence' | 'timeline' | 'claims' | 'reminders' | 'versions' | 'handoff') {
   activeTab.value = tab;
   if (tab === 'handoff' && !handoffData.value && isSessionReady.value) {
     void loadHandoff(handoffRedact.value);
@@ -213,7 +255,6 @@ async function confirmRecoverVersion(action?: 'save' | 'discard') {
     }
   }
 
-  // Revalidate before emit: verify session, auth and version belongs to current workbench versions
   const currentVersions = versions.value || [];
   const exists = currentVersions.some((item) => item.id === v.id);
   if (!isSessionReady.value || !isUserAuthenticated.value || !exists) {
@@ -244,7 +285,7 @@ async function confirmRecoverVersion(action?: 'save' | 'discard') {
         <p class="prerequisite-desc">
           {{
             !isUserAuthenticated
-              ? '案件工作台提供证据台账、办理提醒、不可变文书快照与交接包管理，需要登录后妥善保存。'
+              ? '案件工作台提供证据台账、事件时间线、主张与证据、办理提醒、不可变文书快照与交接包管理，需要登录后妥善保存。'
               : '当前尚未选择或开启具体案件咨询，请先在左侧选择咨询记录或开始新咨询。'
           }}
         </p>
@@ -283,6 +324,36 @@ async function confirmRecoverVersion(action?: 'save' | 'discard') {
               <span>证据台账</span>
               <span class="tab-count-pill" :class="{ 'is-dirty': isEvidenceDirty }">
                 {{ localEvidence.length }}/50
+              </span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              class="wb-tab-btn"
+              :class="{ 'is-active': activeTab === 'timeline' }"
+              :aria-selected="activeTab === 'timeline'"
+              @click="handleTabChange('timeline')"
+            >
+              <Clock :size="14" aria-hidden="true" />
+              <span>事件时间线</span>
+              <span class="tab-count-pill" :class="{ 'is-dirty': isTimelineDirty }">
+                {{ localTimeline.length }}/100
+              </span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              class="wb-tab-btn"
+              :class="{ 'is-active': activeTab === 'claims' }"
+              :aria-selected="activeTab === 'claims'"
+              @click="handleTabChange('claims')"
+            >
+              <Scale :size="14" aria-hidden="true" />
+              <span>主张与证据</span>
+              <span class="tab-count-pill" :class="{ 'is-dirty': isClaimsDirty }">
+                {{ localClaims.length }}/30
               </span>
             </button>
 
@@ -332,6 +403,11 @@ async function confirmRecoverVersion(action?: 'save' | 'discard') {
         <div v-if="error" class="workbench-feedback error-banner" role="alert">
           <AlertCircle :size="14" aria-hidden="true" />
           <span>{{ error }}</span>
+        </div>
+
+        <div v-if="notice" class="workbench-feedback notice-banner" role="status">
+          <CheckCircle2 :size="14" aria-hidden="true" />
+          <span>{{ notice }}</span>
         </div>
 
         <div v-if="saveError" class="workbench-feedback error-banner" role="alert">
@@ -497,7 +573,340 @@ async function confirmRecoverVersion(action?: 'save' | 'discard') {
           </footer>
         </section>
 
-        <!-- Tab 2: Reminders -->
+        <!-- Tab 2: Timeline -->
+        <section v-if="activeTab === 'timeline'" class="tab-pane timeline-pane" role="tabpanel" aria-label="事件时间线">
+          <div class="pane-intro-bar">
+            <p class="pane-notice-text">
+              手动梳理案件发生经过与证据对应，按日期自动排序（未知日期置后）。默认待核对，不计算法定期限。
+            </p>
+            <div class="pane-action-btns">
+              <button
+                type="button"
+                class="live-button live-button-sm add-item-btn"
+                :disabled="localTimeline.length >= 100"
+                @click="addTimeline()"
+              >
+                <Plus :size="13" aria-hidden="true" />
+                <span>添加事件项</span>
+              </button>
+            </div>
+          </div>
+
+          <div v-if="localTimeline.length === 0" class="empty-list-box">
+            <Clock :size="28" class="empty-icon" aria-hidden="true" />
+            <p>暂无时间线记录。点击上方“添加事件项”记录合同签订、付款、交房、违约通知等关键经过。</p>
+          </div>
+
+          <div v-else class="timeline-items-list">
+            <div
+              v-for="(item, idx) in sortedTimeline"
+              :key="item.id"
+              class="timeline-item-card"
+            >
+              <div class="item-card-header">
+                <div class="item-header-left">
+                  <span class="item-order-badge">#{{ idx + 1 }}</span>
+                  <button
+                    type="button"
+                    class="status-toggle-pill"
+                    :class="item.confirmed ? 'is-collected' : 'is-missing'"
+                    :aria-label="item.confirmed ? '本人已核对，点击设为待核对' : '待核对，点击设为本人已核对'"
+                    @click="toggleTimelineConfirmed(item.id)"
+                  >
+                    <span class="status-dot"></span>
+                    <span>{{ item.confirmed ? '本人已核对' : '待核对' }}</span>
+                  </button>
+                  <span v-if="!item.happened_on" class="date-unknown-tag">日期未知</span>
+                </div>
+                <button
+                  type="button"
+                  class="live-icon-button delete-item-btn"
+                  aria-label="删除此时间线事件"
+                  title="删除此时间线事件"
+                  @click="removeTimeline(item.id)"
+                >
+                  <Trash2 :size="14" aria-hidden="true" />
+                </button>
+              </div>
+
+              <div class="item-card-body">
+                <div class="form-row-2">
+                  <div class="form-field">
+                    <label :for="`tl-title-${item.id}`" class="field-label required">事件标题</label>
+                    <input
+                      :id="`tl-title-${item.id}`"
+                      v-model="item.title"
+                      type="text"
+                      maxlength="160"
+                      class="base-input"
+                      placeholder="如：双方签订租房合同、微信通知房东交接"
+                    />
+                  </div>
+
+                  <div class="form-field">
+                    <label :for="`tl-date-${item.id}`" class="field-label">发生日期（可留空）</label>
+                    <input
+                      :id="`tl-date-${item.id}`"
+                      type="date"
+                      class="base-input"
+                      :value="item.happened_on || ''"
+                      @input="(e) => updateTimeline(item.id, { happened_on: (e.target as HTMLInputElement).value || null })"
+                    />
+                  </div>
+                </div>
+
+                <div class="form-field">
+                  <label :for="`tl-notes-${item.id}`" class="field-label">经过与事实说明</label>
+                  <textarea
+                    :id="`tl-notes-${item.id}`"
+                    v-model="item.notes"
+                    rows="2"
+                    maxlength="1000"
+                    class="base-textarea"
+                    placeholder="说明事件细节、现场沟通情况、知情人或背景信息…"
+                  ></textarea>
+                </div>
+
+                <div class="form-field">
+                  <label class="field-label">关联台账证据（最多50项）</label>
+                  <div v-if="localEvidence.length === 0" class="no-evidence-hint">
+                    暂无可关联证据，请先在“证据台账”中添加。
+                  </div>
+                  <div v-else class="evidence-select-chips">
+                    <button
+                      v-for="ev in localEvidence"
+                      :key="ev.id"
+                      type="button"
+                      class="evidence-chip"
+                      :class="{ 'is-selected': item.evidence_ids.includes(ev.id) }"
+                      @click="toggleTimelineEvidence(item.id, ev.id)"
+                    >
+                      <CheckSquare v-if="item.evidence_ids.includes(ev.id)" :size="12" aria-hidden="true" />
+                      <Square v-else :size="12" aria-hidden="true" />
+                      <span>{{ ev.name || '未命名证据' }}</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <footer class="pane-footer-bar">
+            <span class="dirty-status-hint">
+              {{ isTimelineDirty ? '当前事件时间线有未保存修改' : '所有事件记录已与服务器保持一致' }}
+            </span>
+            <div class="footer-btn-group">
+              <button
+                v-if="isTimelineDirty"
+                type="button"
+                class="live-button live-button-sm discard-btn"
+                :disabled="saving"
+                @click="discardEdits"
+              >
+                <span>放弃修改</span>
+              </button>
+              <button
+                type="button"
+                class="live-button live-button-sm live-primary save-btn"
+                :disabled="saving || !isTimelineDirty"
+                @click="handleSave"
+              >
+                <Loader2 v-if="saving" :size="13" class="btn-spinner" aria-hidden="true" />
+                <Save v-else :size="13" aria-hidden="true" />
+                <span>{{ saving ? '正在保存…' : '保存事件时间线' }}</span>
+              </button>
+            </div>
+          </footer>
+        </section>
+
+        <!-- Tab 3: Claims and Evidence -->
+        <section v-if="activeTab === 'claims'" class="tab-pane claims-pane" role="tabpanel" aria-label="主张与证据">
+          <div class="pane-intro-bar">
+            <p class="pane-notice-text">
+              梳理维权或诉讼主张，标注待补缺口，关联台账证据并指明支持、反驳或相关关系及具体页码段落。
+            </p>
+            <div class="pane-action-btns">
+              <button
+                type="button"
+                class="live-button live-button-sm add-item-btn"
+                :disabled="localClaims.length >= 30"
+                @click="addClaim()"
+              >
+                <Plus :size="13" aria-hidden="true" />
+                <span>添加主张项</span>
+              </button>
+            </div>
+          </div>
+
+          <div v-if="localClaims.length === 0" class="empty-list-box">
+            <Scale :size="28" class="empty-icon" aria-hidden="true" />
+            <p>暂无主张记录。点击上方“添加主张项”整理核心诉求、待补缺口及关联证据关系。</p>
+          </div>
+
+          <div v-else class="claims-items-list">
+            <div
+              v-for="(claim, idx) in localClaims"
+              :key="claim.id"
+              class="claim-item-card"
+            >
+              <div class="item-card-header">
+                <div class="item-header-left">
+                  <span class="item-order-badge">#{{ idx + 1 }}</span>
+                  <span class="claim-links-summary">
+                    关联证据 {{ claim.links.length }}/50
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  class="live-icon-button delete-item-btn"
+                  aria-label="删除此主张项"
+                  title="删除此主张项"
+                  @click="removeClaim(claim.id)"
+                >
+                  <Trash2 :size="14" aria-hidden="true" />
+                </button>
+              </div>
+
+              <div class="item-card-body">
+                <div class="form-field">
+                  <label :for="`claim-title-${claim.id}`" class="field-label required">主张标题</label>
+                  <input
+                    :id="`claim-title-${claim.id}`"
+                    v-model="claim.title"
+                    type="text"
+                    maxlength="160"
+                    class="base-input"
+                    placeholder="如：房东应全额退还押金3000元并赔偿违约金"
+                  />
+                </div>
+
+                <div class="form-field">
+                  <label :for="`claim-gaps-${claim.id}`" class="field-label">待补缺口与薄弱点</label>
+                  <textarea
+                    :id="`claim-gaps-${claim.id}`"
+                    v-model="claim.gaps"
+                    rows="2"
+                    maxlength="1000"
+                    class="base-textarea"
+                    placeholder="记录当前主张尚缺的证明环节、事实争议或对方可能提出的抗辩…"
+                  ></textarea>
+                </div>
+
+                <!-- Evidence Links section -->
+                <div class="claim-links-section">
+                  <div class="links-section-header">
+                    <span class="field-label">证据关联及定位</span>
+                    <button
+                      type="button"
+                      class="live-text-button add-link-btn"
+                      :disabled="claim.links.length >= 50 || localEvidence.length === 0 || claim.links.length >= localEvidence.length"
+                      @click="handleAddLinkToClaim(claim.id)"
+                    >
+                      <Plus :size="12" aria-hidden="true" />
+                      <span>关联证据</span>
+                    </button>
+                  </div>
+
+                  <div v-if="localEvidence.length === 0" class="no-evidence-hint">
+                    暂无可关联证据，请先在“证据台账”中录入。
+                  </div>
+
+                  <div v-else-if="claim.links.length === 0" class="no-links-hint">
+                    暂无关联证据。点击“关联证据”绑定台账并标注支持/反驳关系与页码。
+                  </div>
+
+                  <div v-else class="claim-links-list">
+                    <div
+                      v-for="link in claim.links"
+                      :key="link.evidence_id"
+                      class="claim-link-row"
+                    >
+                      <div class="link-ev-col">
+                        <select
+                          :value="link.evidence_id"
+                          class="base-select link-ev-select"
+                          aria-label="选择关联台账证据"
+                          @change="(e) => handleLinkEvidenceChange(claim.id, link.evidence_id, (e.target as HTMLSelectElement).value)"
+                        >
+                          <option
+                            v-for="ev in localEvidence"
+                            :key="ev.id"
+                            :value="ev.id"
+                            :disabled="ev.id !== link.evidence_id && claim.links.some((l) => l.evidence_id === ev.id)"
+                          >
+                            {{ ev.name || '未命名证据' }}
+                          </option>
+                        </select>
+                      </div>
+
+                      <div class="link-relation-col">
+                        <select
+                          v-model="link.relation"
+                          class="base-select relation-select"
+                          aria-label="关联证明关系"
+                        >
+                          <option value="supports">支持</option>
+                          <option value="opposes">反驳</option>
+                          <option value="related">仅相关</option>
+                        </select>
+                      </div>
+
+                      <div class="link-locator-col">
+                        <input
+                          v-model="link.locator"
+                          type="text"
+                          maxlength="160"
+                          class="base-input link-locator-input"
+                          placeholder="页码或段落定位（如：第2页第3段）"
+                          aria-label="页码或段落定位"
+                        />
+                      </div>
+
+                      <button
+                        type="button"
+                        class="live-icon-button delete-link-btn"
+                        aria-label="移除此证据关联"
+                        title="移除此证据关联"
+                        @click="removeClaimLink(claim.id, link.evidence_id)"
+                      >
+                        <Trash2 :size="12" aria-hidden="true" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <footer class="pane-footer-bar">
+            <span class="dirty-status-hint">
+              {{ isClaimsDirty ? '当前主张与证据有未保存修改' : '所有主张记录已与服务器保持一致' }}
+            </span>
+            <div class="footer-btn-group">
+              <button
+                v-if="isClaimsDirty"
+                type="button"
+                class="live-button live-button-sm discard-btn"
+                :disabled="saving"
+                @click="discardEdits"
+              >
+                <span>放弃修改</span>
+              </button>
+              <button
+                type="button"
+                class="live-button live-button-sm live-primary save-btn"
+                :disabled="saving || !isClaimsDirty"
+                @click="handleSave"
+              >
+                <Loader2 v-if="saving" :size="13" class="btn-spinner" aria-hidden="true" />
+                <Save v-else :size="13" aria-hidden="true" />
+                <span>{{ saving ? '正在保存…' : '保存主张与证据' }}</span>
+              </button>
+            </div>
+          </footer>
+        </section>
+
+        <!-- Tab 4: Reminders -->
         <section v-if="activeTab === 'reminders'" class="tab-pane reminders-pane" role="tabpanel" aria-label="办理提醒">
           <div class="pane-intro-bar">
             <p class="pane-notice-text">
@@ -604,7 +1013,7 @@ async function confirmRecoverVersion(action?: 'save' | 'discard') {
           </footer>
         </section>
 
-        <!-- Tab 3: Document Versions -->
+        <!-- Tab 5: Document Versions -->
         <section v-if="activeTab === 'versions'" class="tab-pane versions-pane" role="tabpanel" aria-label="文书版本与对比">
           <div class="pane-intro-bar">
             <p class="pane-notice-text">
@@ -709,7 +1118,7 @@ async function confirmRecoverVersion(action?: 'save' | 'discard') {
           </div>
         </section>
 
-        <!-- Tab 4: Case Handoff Material Package -->
+        <!-- Tab 6: Case Handoff Material Package -->
         <section v-if="activeTab === 'handoff'" class="tab-pane handoff-pane" role="tabpanel" aria-label="交接材料包">
           <div class="pane-intro-bar">
             <p class="pane-notice-text">
@@ -722,7 +1131,7 @@ async function confirmRecoverVersion(action?: 'save' | 'discard') {
                   type="checkbox"
                   @change="loadHandoff(handoffRedact)"
                 />
-                <span>部分隐藏手机号、身份证号与邮箱（姓名、地址等仍须核对）</span>
+                <span>部分隐匿手机号、身份证号与邮箱（姓名、地址等仍须核对）</span>
               </label>
 
               <button
@@ -768,7 +1177,7 @@ async function confirmRecoverVersion(action?: 'save' | 'discard') {
       @close="unsavedCloseConfirmOpen = false"
     >
       <div class="confirm-modal-body">
-        <p>当前证据台账或办理提醒有尚未保存的内容，关闭工作台将丢失这些修改。确定放弃并退出吗？</p>
+        <p>当前工作台有尚未保存的内容，关闭工作台将丢失这些修改。确定放弃并退出吗？</p>
         <div class="live-dialog-actions">
           <button
             type="button"
@@ -801,7 +1210,7 @@ async function confirmRecoverVersion(action?: 'save' | 'discard') {
         </p>
         <div v-if="isDirty" class="recover-dirty-warning" role="alert">
           <p class="dirty-warn-text">
-            当前证据台账或办理提醒有未保存的修改。载入版本将关闭工作台，未保存的内容将会丢失。请选择在载入前保存修改、放弃修改或取消操作。
+            当前工作台有未保存的修改。载入版本将关闭工作台，未保存的内容将会丢失。请选择在载入前保存修改、放弃修改或取消操作。
           </p>
         </div>
         <div class="live-dialog-actions">
@@ -917,7 +1326,7 @@ async function confirmRecoverVersion(action?: 'save' | 'discard') {
   display: flex;
   align-items: center;
   gap: 6px;
-  overflow-x: auto;
+  flex-wrap: wrap;
 }
 
 .wb-tab-btn {
@@ -1041,7 +1450,9 @@ async function confirmRecoverVersion(action?: 'save' | 'discard') {
 }
 
 /* Evidence items */
-.evidence-items-list {
+.evidence-items-list,
+.timeline-items-list,
+.claims-items-list {
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -1049,7 +1460,9 @@ async function confirmRecoverVersion(action?: 'save' | 'discard') {
   overflow-y: auto;
 }
 
-.evidence-item-card {
+.evidence-item-card,
+.timeline-item-card,
+.claim-item-card {
   padding: 12px;
   background: var(--color-surface, #ffffff);
   border: 1px solid var(--color-border, #e2e6ed);
@@ -1106,6 +1519,19 @@ async function confirmRecoverVersion(action?: 'save' | 'discard') {
   height: 6px;
   border-radius: 50%;
   background-color: currentColor;
+}
+
+.date-unknown-tag {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background-color: var(--color-surface-sunken, #f1f5f9);
+  color: var(--color-text-tertiary);
+}
+
+.claim-links-summary {
+  font-size: 11px;
+  color: var(--color-text-secondary);
 }
 
 .delete-item-btn {
@@ -1185,6 +1611,159 @@ async function confirmRecoverVersion(action?: 'save' | 'discard') {
   font-family: inherit;
   resize: vertical;
   box-sizing: border-box;
+}
+
+/* Timeline Evidence Chips */
+.no-evidence-hint,
+.no-links-hint {
+  font-size: 11px;
+  color: var(--color-text-tertiary);
+  font-style: italic;
+  padding: 4px 0;
+}
+
+.evidence-select-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 120px;
+  overflow-y: auto;
+  padding: 4px 0;
+}
+
+.evidence-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border-radius: 14px;
+  font-size: 11px;
+  background-color: var(--color-surface-sunken, #f8fafc);
+  border: 1px solid var(--color-border, #e2e6ed);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  transition: all var(--duration-fast, 150ms) ease;
+}
+
+.evidence-chip:hover {
+  border-color: var(--ink-300, #93b3d5);
+  color: var(--color-text);
+}
+
+.evidence-chip.is-selected {
+  background-color: var(--ink-50, #f2f6fa);
+  border-color: var(--ink-400, #6091be);
+  color: var(--ink-700, #1e3a5f);
+  font-weight: 500;
+}
+
+/* Claims links */
+.claim-links-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 4px;
+  border-top: 1px dashed var(--color-border, #e2e6ed);
+}
+
+.links-section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.add-link-btn {
+  font-size: 11px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.claim-links-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.claim-link-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 100px 28px;
+  gap: 6px;
+  align-items: center;
+  background-color: var(--color-surface-sunken, #f8fafc);
+  border: 1px solid var(--color-border, #e2e6ed);
+  border-radius: 4px;
+  padding: 6px 8px;
+}
+
+.claim-link-row > * {
+  min-width: 0;
+}
+
+.link-ev-col {
+  grid-column: 1;
+  grid-row: 1;
+  min-width: 0;
+}
+
+.link-relation-col {
+  grid-column: 2;
+  grid-row: 1;
+  min-width: 0;
+}
+
+.link-locator-col {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  min-width: 0;
+}
+
+.link-ev-select {
+  width: 100%;
+  min-width: 0;
+}
+
+.relation-select {
+  width: 100%;
+  min-width: 0;
+}
+
+.link-locator-input {
+  width: 100%;
+  min-width: 0;
+}
+
+.claim-link-row .delete-link-btn {
+  grid-column: 3;
+  grid-row: 1;
+  color: var(--color-text-tertiary);
+  justify-self: center;
+  min-width: 28px;
+  min-height: 28px;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.claim-link-row .delete-link-btn:hover {
+  color: var(--color-status-escalate, #dc2626);
+}
+
+@media (max-width: 640px) {
+  .claim-link-row {
+    grid-template-columns: 1fr;
+  }
+
+  .link-ev-col,
+  .link-relation-col,
+  .link-locator-col,
+  .claim-link-row .delete-link-btn {
+    grid-column: auto;
+    grid-row: auto;
+  }
 }
 
 /* Reminders List */

@@ -1,4 +1,4 @@
-﻿import { safeFetch, responseError, ApiError } from './http.js';
+import { safeFetch, responseError, ApiError } from './http.js';
 import type {
   WorkbenchResponse,
   UpdateWorkbenchRequest,
@@ -11,6 +11,10 @@ import type {
   ContractReviewRequest,
   EvidenceItem,
   ReminderItem,
+  TimelineEvent,
+  ClaimItem,
+  ClaimLink,
+  ClaimRelation,
 } from './workbench-types';
 
 export type * from './workbench-types';
@@ -49,6 +53,20 @@ function assertUuid(value: unknown, label = '标识符'): asserts value is strin
   }
 }
 
+export function isValidHappenedOnDate(val: unknown): val is string | null {
+  if (val === null) return true;
+  if (typeof val !== 'string' || !DATE_PATTERN.test(val)) return false;
+  const parts = val.split('-');
+  const y = Number(parts[0]);
+  const m = Number(parts[1]);
+  const d = Number(parts[2]);
+  if (y < 1900 || y > 9998) return false;
+  if (m < 1 || m > 12) return false;
+  if (d < 1 || d > 31) return false;
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+
 export function validateEvidenceItem(val: unknown): EvidenceItem {
   if (!isObject(val)) throw invalidResponseError();
   if (typeof val.id !== 'string' || !UUID_PATTERN.test(val.id)) throw invalidResponseError();
@@ -83,6 +101,81 @@ export function validateReminderItem(val: unknown): ReminderItem {
   };
 }
 
+export function validateTimelineEvent(val: unknown, validEvidenceIds?: Set<string>): TimelineEvent {
+  if (!isObject(val)) throw invalidResponseError();
+  if (typeof val.id !== 'string' || !UUID_PATTERN.test(val.id)) throw invalidResponseError();
+  if (typeof val.title !== 'string' || !val.title.trim() || val.title.length > 160) throw invalidResponseError();
+  if (!isValidHappenedOnDate(val.happened_on)) throw invalidResponseError();
+  if (typeof val.notes !== 'string' || val.notes.length > 1000) throw invalidResponseError();
+  if (typeof val.confirmed !== 'boolean') throw invalidResponseError();
+
+  if (!Array.isArray(val.evidence_ids) || val.evidence_ids.length > 50) throw invalidResponseError();
+  const seenEvidenceIds = new Set<string>();
+  for (const eid of val.evidence_ids) {
+    if (typeof eid !== 'string' || !UUID_PATTERN.test(eid)) throw invalidResponseError();
+    if (seenEvidenceIds.has(eid)) throw invalidResponseError();
+    if (validEvidenceIds && !validEvidenceIds.has(eid)) throw invalidResponseError();
+    seenEvidenceIds.add(eid);
+  }
+
+  return {
+    id: val.id,
+    title: val.title,
+    happened_on: val.happened_on,
+    notes: val.notes,
+    evidence_ids: [...val.evidence_ids],
+    confirmed: val.confirmed,
+  };
+}
+
+export function validateClaimLink(val: unknown, validEvidenceIds?: Set<string>): ClaimLink {
+  if (!isObject(val)) throw invalidResponseError();
+  if (typeof val.evidence_id !== 'string' || !UUID_PATTERN.test(val.evidence_id)) throw invalidResponseError();
+  if (validEvidenceIds && !validEvidenceIds.has(val.evidence_id)) throw invalidResponseError();
+
+  const rel = val.relation;
+  if (rel !== 'supports' && rel !== 'opposes' && rel !== 'related') throw invalidResponseError();
+
+  if (
+    typeof val.locator !== 'string' ||
+    val.locator.length > 160 ||
+    val.locator.includes('\r') ||
+    val.locator.includes('\n')
+  ) {
+    throw invalidResponseError();
+  }
+
+  return {
+    evidence_id: val.evidence_id,
+    relation: rel as ClaimRelation,
+    locator: val.locator,
+  };
+}
+
+export function validateClaimItem(val: unknown, validEvidenceIds?: Set<string>): ClaimItem {
+  if (!isObject(val)) throw invalidResponseError();
+  if (typeof val.id !== 'string' || !UUID_PATTERN.test(val.id)) throw invalidResponseError();
+  if (typeof val.title !== 'string' || !val.title.trim() || val.title.length > 160) throw invalidResponseError();
+  if (typeof val.gaps !== 'string' || val.gaps.length > 1000) throw invalidResponseError();
+
+  if (!Array.isArray(val.links) || val.links.length > 50) throw invalidResponseError();
+  const seenEvidenceIds = new Set<string>();
+  const links: ClaimLink[] = [];
+  for (const l of val.links) {
+    const validatedLink = validateClaimLink(l, validEvidenceIds);
+    if (seenEvidenceIds.has(validatedLink.evidence_id)) throw invalidResponseError();
+    seenEvidenceIds.add(validatedLink.evidence_id);
+    links.push(validatedLink);
+  }
+
+  return {
+    id: val.id,
+    title: val.title,
+    gaps: val.gaps,
+    links,
+  };
+}
+
 export function validateDocumentVersionItem(val: unknown): DocumentVersionItem {
   if (!isObject(val)) throw invalidResponseError();
   if (typeof val.id !== 'string' || !UUID_PATTERN.test(val.id)) throw invalidResponseError();
@@ -109,12 +202,37 @@ export function validateWorkbenchResponse(val: unknown): WorkbenchResponse {
 
   if (!Array.isArray(val.evidence) || val.evidence.length > 50) throw invalidResponseError();
   const evidence = val.evidence.map(validateEvidenceItem);
+  const validEvidenceIds = new Set(evidence.map((e) => e.id));
 
   if (!Array.isArray(val.reminders) || val.reminders.length > 50) throw invalidResponseError();
   const reminders = val.reminders.map(validateReminderItem);
 
   if (!Array.isArray(val.versions) || val.versions.length > 20) throw invalidResponseError();
   const versions = val.versions.map(validateDocumentVersionItem);
+
+  let timeline: TimelineEvent[] = [];
+  if (val.timeline !== undefined) {
+    if (!Array.isArray(val.timeline) || val.timeline.length > 100) throw invalidResponseError();
+    const seenTimelineIds = new Set<string>();
+    timeline = val.timeline.map((item) => {
+      const event = validateTimelineEvent(item, validEvidenceIds);
+      if (seenTimelineIds.has(event.id)) throw invalidResponseError();
+      seenTimelineIds.add(event.id);
+      return event;
+    });
+  }
+
+  let claims: ClaimItem[] = [];
+  if (val.claims !== undefined) {
+    if (!Array.isArray(val.claims) || val.claims.length > 30) throw invalidResponseError();
+    const seenClaimIds = new Set<string>();
+    claims = val.claims.map((item) => {
+      const claim = validateClaimItem(item, validEvidenceIds);
+      if (seenClaimIds.has(claim.id)) throw invalidResponseError();
+      seenClaimIds.add(claim.id);
+      return claim;
+    });
+  }
 
   if (val.updated_at !== null && typeof val.updated_at !== 'string') throw invalidResponseError();
 
@@ -125,6 +243,8 @@ export function validateWorkbenchResponse(val: unknown): WorkbenchResponse {
     evidence,
     reminders,
     versions,
+    timeline,
+    claims,
     updated_at: val.updated_at,
   };
 }
@@ -290,16 +410,41 @@ export async function updateWorkbench(
   if (typeof payload.expected_revision !== 'number' || !Number.isInteger(payload.expected_revision) || payload.expected_revision < 0) {
     throw invalidRequestError('缺少或非法的 expected_revision 版本号。');
   }
+
   if (!Array.isArray(payload.evidence)) throw invalidRequestError('evidence 必须为列表。');
   if (payload.evidence.length > 50) throw invalidRequestError('证据项最多50条。');
+  const validEvidenceIds = new Set<string>();
   for (const e of payload.evidence) {
     validateEvidenceItem(e);
+    validEvidenceIds.add(e.id);
   }
 
   if (!Array.isArray(payload.reminders)) throw invalidRequestError('reminders 必须为列表。');
   if (payload.reminders.length > 50) throw invalidRequestError('提醒项最多50条。');
   for (const r of payload.reminders) {
     validateReminderItem(r);
+  }
+
+  if (!Array.isArray(payload.timeline)) throw invalidRequestError('timeline 必须为列表。');
+  if (payload.timeline.length > 100) throw invalidRequestError('时间线最多100条。');
+  const seenTimelineIds = new Set<string>();
+  for (const t of payload.timeline) {
+    validateTimelineEvent(t, validEvidenceIds);
+    if (seenTimelineIds.has(t.id)) {
+      throw invalidRequestError('时间线存在重复事件编号。');
+    }
+    seenTimelineIds.add(t.id);
+  }
+
+  if (!Array.isArray(payload.claims)) throw invalidRequestError('claims 必须为列表。');
+  if (payload.claims.length > 30) throw invalidRequestError('主张项最多30条。');
+  const seenClaimIds = new Set<string>();
+  for (const c of payload.claims) {
+    validateClaimItem(c, validEvidenceIds);
+    if (seenClaimIds.has(c.id)) {
+      throw invalidRequestError('主张项存在重复编号。');
+    }
+    seenClaimIds.add(c.id);
   }
 
   return requestWorkbenchJson(
@@ -311,6 +456,8 @@ export async function updateWorkbench(
         expected_revision: payload.expected_revision,
         evidence: payload.evidence,
         reminders: payload.reminders,
+        timeline: payload.timeline,
+        claims: payload.claims,
       }),
     },
     validateWorkbenchResponse,
@@ -348,7 +495,6 @@ export async function createWorkbenchVersion(
       }),
     },
     (res: unknown) => {
-      // Backend may return the version directly, or inside an object, or full workbench
       if (isObject(res) && 'id' in res && 'title' in res && 'body' in res) {
         return validateDocumentVersionItem(res);
       }

@@ -1,4 +1,4 @@
-﻿import type { AttachmentReview } from './account-types';
+import type { AttachmentReview } from './account-types';
 
 export type EvidenceStatus = 'missing' | 'collected';
 
@@ -18,6 +18,30 @@ export interface ReminderItem {
   done: boolean;
 }
 
+export type ClaimRelation = 'supports' | 'opposes' | 'related';
+
+export interface TimelineEvent {
+  id: string;
+  title: string;
+  happened_on: string | null;
+  notes: string;
+  evidence_ids: string[];
+  confirmed: boolean;
+}
+
+export interface ClaimLink {
+  evidence_id: string;
+  relation: ClaimRelation;
+  locator: string;
+}
+
+export interface ClaimItem {
+  id: string;
+  title: string;
+  gaps: string;
+  links: ClaimLink[];
+}
+
 export interface DocumentVersionItem {
   id: string;
   title: string;
@@ -33,6 +57,8 @@ export interface WorkbenchResponse {
   evidence: EvidenceItem[];
   reminders: ReminderItem[];
   versions: DocumentVersionItem[];
+  timeline: TimelineEvent[];
+  claims: ClaimItem[];
   updated_at: string | null;
 }
 
@@ -41,6 +67,8 @@ export interface UpdateWorkbenchRequest {
   expected_revision: number;
   evidence: EvidenceItem[];
   reminders: ReminderItem[];
+  timeline: TimelineEvent[];
+  claims: ClaimItem[];
 }
 
 export interface CreateVersionRequest {

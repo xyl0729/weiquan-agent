@@ -106,6 +106,7 @@ const saveVersionBusy = ref(false);
 
 // Version recover confirmation state
 const recoverModalOpen = ref(false);
+const exportWordBusy = ref(false);
 const pendingRecoverVersion = ref<{ title: string; body: string; kind?: string } | null>(null);
 
 let activeAbortController: AbortController | null = null;
@@ -116,6 +117,9 @@ let seedEpoch = 0;
 
 let activeSaveVersionController: AbortController | null = null;
 let saveVersionEpoch = 0;
+
+let isMounted = true;
+let wordExportEpoch = 0;
 
 const isAuthenticated = computed(() => {
   return props.identity === 'account' || props.identity === 'local';
@@ -187,6 +191,8 @@ function selectKind(kind: DocumentKind) {
     loadingAction.value = null;
   }
   if (kind === selectedKind.value) return;
+  wordExportEpoch++;
+  exportWordBusy.value = false;
   if (activeAbortController) {
     activeAbortController.abort();
     activeAbortController = null;
@@ -194,6 +200,8 @@ function selectKind(kind: DocumentKind) {
   draftGen++;
   if (previewResult.value && hasPreviewEdits.value) {
     pendingDiscardAction.value = () => {
+      wordExportEpoch++;
+      exportWordBusy.value = false;
       selectedKind.value = kind;
       previewResult.value = null;
       editedTitle.value = '';
@@ -215,8 +223,12 @@ function selectKind(kind: DocumentKind) {
 }
 
 function handleBackToForm() {
+  wordExportEpoch++;
+  exportWordBusy.value = false;
   if (previewResult.value && hasPreviewEdits.value) {
     pendingDiscardAction.value = () => {
+      wordExportEpoch++;
+      exportWordBusy.value = false;
       previewResult.value = null;
       editedTitle.value = '';
       editedBody.value = '';
@@ -477,6 +489,60 @@ function onDownload() {
   notice.value = `文书草稿已成功下载为 ${filename}。`;
 }
 
+async function onDownloadDocx() {
+  if (exportWordBusy.value) {
+    return;
+  }
+
+  const snapshotTitle = editedTitle.value;
+  const snapshotBody = editedBody.value;
+  const snapshotGen = props.generation;
+  const snapshotIdentity = props.identity;
+  const snapshotUserId = props.userId;
+  const snapshotSid = props.sessionId;
+  const snapshotDraftGen = draftGen;
+
+  if (!snapshotBody.trim()) {
+    error.value = '文书正文不可为空，请先填写或起草正文内容后再导出。';
+    return;
+  }
+
+  const thisEpoch = ++wordExportEpoch;
+  exportWordBusy.value = true;
+  error.value = '';
+
+  const isExportActive = () => {
+    return (
+      isMounted &&
+      thisEpoch === wordExportEpoch &&
+      draftGen === snapshotDraftGen &&
+      props.generation === snapshotGen &&
+      props.identity === snapshotIdentity &&
+      props.userId === snapshotUserId &&
+      props.sessionId === snapshotSid
+    );
+  };
+
+  try {
+    const { downloadDocumentDocx } = await import('@/utils/documentDocx');
+
+    if (!isExportActive()) {
+      return;
+    }
+
+    const filename = downloadDocumentDocx(snapshotTitle, snapshotBody);
+    notice.value = `文书草稿已成功下载为 ${filename}。`;
+  } catch (err: any) {
+    if (isExportActive()) {
+      error.value = err?.userMessage || err?.message || '导出 Word 文档失败，请稍后重试。';
+    }
+  } finally {
+    if (thisEpoch === wordExportEpoch) {
+      exportWordBusy.value = false;
+    }
+  }
+}
+
 // Prefill from case facts seed
 async function openSeedModal() {
   if (!props.sessionId) {
@@ -657,6 +723,8 @@ function recoverVersion(version: { title: string; body: string; kind?: string })
 }
 
 function applyRecover(version: { title: string; body: string; kind?: string }) {
+  wordExportEpoch++;
+  exportWordBusy.value = false;
   const recoveredKind: DocumentKind =
     version.kind && ['refund_request', 'payment_notice', 'factual_statement', 'complaint_letter'].includes(version.kind)
       ? (version.kind as DocumentKind)
@@ -689,6 +757,8 @@ function confirmRecover() {
 }
 
 function reset() {
+  wordExportEpoch++;
+  exportWordBusy.value = false;
   draftGen++;
   seedEpoch++;
   saveVersionEpoch++;
@@ -767,6 +837,8 @@ watch(effectiveModelKey, (newVal, oldVal) => {
 });
 
 onBeforeUnmount(() => {
+  isMounted = false;
+  wordExportEpoch++;
   reset();
 });
 
@@ -1212,6 +1284,18 @@ defineExpose({
               >
                 <Download :size="13" aria-hidden="true" />
                 <span>下载 TXT</span>
+              </button>
+
+              <button
+                type="button"
+                class="live-button live-button-sm download-btn"
+                :disabled="exportWordBusy"
+                title="导出为 Word (.docx) 格式文档"
+                @click="onDownloadDocx"
+              >
+                <Loader2 v-if="exportWordBusy" :size="13" class="btn-spinner" aria-hidden="true" />
+                <Download v-else :size="13" aria-hidden="true" />
+                <span>{{ exportWordBusy ? '导出中…' : '下载 Word' }}</span>
               </button>
             </div>
           </div>

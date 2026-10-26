@@ -8,10 +8,15 @@ import type {
   DocumentVersionItem,
   EvidenceItem,
   ReminderItem,
+  TimelineEvent,
+  ClaimItem,
+  ClaimLink,
+  ClaimRelation,
   HandoffResponse,
   ReminderCalendarResponse,
 } from '@/api/workbench-types';
 import { ApiError } from '@/api/http.js';
+import { isValidHappenedOnDate } from '@/api/workbench';
 
 export interface CaseWorkbenchClient {
   getWorkbench(sessionId: string, signal?: AbortSignal): Promise<WorkbenchResponse>;
@@ -162,11 +167,13 @@ export function createCaseWorkbench(
   const isConflict = ref(false);
 
   // Active sub-tool tab
-  const activeTab = ref<'evidence' | 'reminders' | 'versions' | 'handoff'>('evidence');
+  const activeTab = ref<'evidence' | 'timeline' | 'claims' | 'reminders' | 'versions' | 'handoff'>('evidence');
 
   // Local editing buffers
   const localEvidence = ref<EvidenceItem[]>([]);
   const localReminders = ref<ReminderItem[]>([]);
+  const localTimeline = ref<TimelineEvent[]>([]);
+  const localClaims = ref<ClaimItem[]>([]);
 
   // Version compare state
   const selectedVersionAId = ref<string | null>(null);
@@ -191,10 +198,24 @@ export function createCaseWorkbench(
   let activeHandoffController: AbortController | null = null;
   let activeCalendarController: AbortController | null = null;
 
+  // Sorted timeline computed: earlier dates first, null dates at the end
+  const sortedTimeline = computed<TimelineEvent[]>(() => {
+    return [...localTimeline.value].sort((a, b) => {
+      const da = a.happened_on;
+      const db = b.happened_on;
+      if (da && db) {
+        return da.localeCompare(db);
+      }
+      if (da && !db) return -1;
+      if (!da && db) return 1;
+      return 0;
+    });
+  });
+
   // Dirty detection: compares local editing buffers against remote baseline
   const isEvidenceDirty = computed(() => {
     if (!workbenchData.value) return localEvidence.value.length > 0;
-    const remote = workbenchData.value.evidence;
+    const remote = workbenchData.value.evidence || [];
     const local = localEvidence.value;
     if (remote.length !== local.length) return true;
     return local.some((item, idx) => {
@@ -213,7 +234,7 @@ export function createCaseWorkbench(
 
   const isRemindersDirty = computed(() => {
     if (!workbenchData.value) return localReminders.value.length > 0;
-    const remote = workbenchData.value.reminders;
+    const remote = workbenchData.value.reminders || [];
     const local = localReminders.value;
     if (remote.length !== local.length) return true;
     return local.some((item, idx) => {
@@ -228,7 +249,57 @@ export function createCaseWorkbench(
     });
   });
 
-  const isDirty = computed(() => isEvidenceDirty.value || isRemindersDirty.value);
+  const isTimelineDirty = computed(() => {
+    if (!workbenchData.value) return localTimeline.value.length > 0;
+    const remote = workbenchData.value.timeline || [];
+    const local = localTimeline.value;
+    if (remote.length !== local.length) return true;
+    return local.some((item, idx) => {
+      const r = remote[idx];
+      if (!r) return true;
+      if (
+        item.id !== r.id ||
+        item.title.trim() !== r.title.trim() ||
+        item.happened_on !== r.happened_on ||
+        item.notes.trim() !== r.notes.trim() ||
+        Boolean(item.confirmed) !== Boolean(r.confirmed)
+      ) {
+        return true;
+      }
+      if (item.evidence_ids.length !== r.evidence_ids.length) return true;
+      return item.evidence_ids.some((eid, eIdx) => eid !== r.evidence_ids[eIdx]);
+    });
+  });
+
+  const isClaimsDirty = computed(() => {
+    if (!workbenchData.value) return localClaims.value.length > 0;
+    const remote = workbenchData.value.claims || [];
+    const local = localClaims.value;
+    if (remote.length !== local.length) return true;
+    return local.some((item, idx) => {
+      const r = remote[idx];
+      if (!r) return true;
+      if (
+        item.id !== r.id ||
+        item.title.trim() !== r.title.trim() ||
+        item.gaps.trim() !== r.gaps.trim()
+      ) {
+        return true;
+      }
+      if (item.links.length !== r.links.length) return true;
+      return item.links.some((link, lIdx) => {
+        const rl = r.links[lIdx];
+        if (!rl) return true;
+        return (
+          link.evidence_id !== rl.evidence_id ||
+          link.relation !== rl.relation ||
+          link.locator.trim() !== rl.locator.trim()
+        );
+      });
+    });
+  });
+
+  const isDirty = computed(() => isEvidenceDirty.value || isRemindersDirty.value || isTimelineDirty.value || isClaimsDirty.value);
 
   // Versions list
   const versions = computed<DocumentVersionItem[]>(() => {
@@ -291,17 +362,29 @@ export function createCaseWorkbench(
         return null;
       }
 
-      workbenchData.value = res;
-      localEvidence.value = res.evidence.map((e) => ({ ...e }));
-      localReminders.value = res.reminders.map((r) => ({ ...r }));
+      workbenchData.value = {
+        ...res,
+        timeline: res.timeline || [],
+        claims: res.claims || [],
+      };
+      localEvidence.value = (res.evidence || []).map((e) => ({ ...e }));
+      localReminders.value = (res.reminders || []).map((r) => ({ ...r }));
+      localTimeline.value = (res.timeline || []).map((t) => ({
+        ...t,
+        evidence_ids: [...t.evidence_ids],
+      }));
+      localClaims.value = (res.claims || []).map((c) => ({
+        ...c,
+        links: c.links.map((l) => ({ ...l })),
+      }));
       isConflict.value = false;
 
-      const v0 = res.versions[0];
-      const v1 = res.versions[1];
-      if (res.versions.length >= 2 && v0 && v1) {
+      const v0 = res.versions?.[0];
+      const v1 = res.versions?.[1];
+      if (res.versions && res.versions.length >= 2 && v0 && v1) {
         selectedVersionAId.value = v1.id;
         selectedVersionBId.value = v0.id;
-      } else if (res.versions.length === 1 && v0) {
+      } else if (res.versions && res.versions.length === 1 && v0) {
         selectedVersionAId.value = v0.id;
         selectedVersionBId.value = v0.id;
       }
@@ -360,7 +443,11 @@ export function createCaseWorkbench(
       ) {
         return false;
       }
-      workbenchData.value = res;
+      workbenchData.value = {
+        ...res,
+        timeline: res.timeline || [],
+        claims: res.claims || [],
+      };
       isConflict.value = false;
       saveError.value = '';
       return true;
@@ -373,7 +460,7 @@ export function createCaseWorkbench(
     }
   }
 
-  // Save evidence and reminders
+  // Save evidence, reminders, timeline and claims
   async function saveWorkbench(): Promise<WorkbenchResponse | null> {
     const targetSid = session.sessionId.value;
     if (!targetSid) {
@@ -396,6 +483,7 @@ export function createCaseWorkbench(
       saveError.value = '证据台账最多支持50项。';
       return null;
     }
+    const validEvidenceIds = new Set<string>();
     for (const [idx, item] of localEvidence.value.entries()) {
       if (!item.name.trim()) {
         saveError.value = `第 ${idx + 1} 项证据名称不能为空。`;
@@ -413,6 +501,7 @@ export function createCaseWorkbench(
         saveError.value = `第 ${idx + 1} 项备注说明超过1000字上限。`;
         return null;
       }
+      validEvidenceIds.add(item.id);
     }
 
     if (localReminders.value.length > 50) {
@@ -432,6 +521,100 @@ export function createCaseWorkbench(
         saveError.value = `第 ${idx + 1} 项提醒日期格式不正确（必须为 YYYY-MM-DD）。`;
         return null;
       }
+    }
+
+    if (localTimeline.value.length > 100) {
+      saveError.value = '时间线事件最多支持100项。';
+      return null;
+    }
+    const seenTimelineIds = new Set<string>();
+    for (const [idx, item] of localTimeline.value.entries()) {
+      if (!item.title.trim()) {
+        saveError.value = `第 ${idx + 1} 项时间线事件标题不能为空。`;
+        return null;
+      }
+      if (item.title.trim().length > 160) {
+        saveError.value = `第 ${idx + 1} 项时间线事件标题超过160字上限。`;
+        return null;
+      }
+      if (!isValidHappenedOnDate(item.happened_on)) {
+        saveError.value = `第 ${idx + 1} 项时间线事件日期格式不正确（必须为1900至9998年间的有效日期或留空）。`;
+        return null;
+      }
+      if (item.notes.length > 1000) {
+        saveError.value = `第 ${idx + 1} 项时间线事件备注超过1000字上限。`;
+        return null;
+      }
+      if (item.evidence_ids.length > 50) {
+        saveError.value = `第 ${idx + 1} 项时间线事件关联证据最多支持50项。`;
+        return null;
+      }
+      const seenEids = new Set<string>();
+      for (const eid of item.evidence_ids) {
+        if (seenEids.has(eid)) {
+          saveError.value = `第 ${idx + 1} 项时间线事件存在重复关联证据。`;
+          return null;
+        }
+        seenEids.add(eid);
+        if (!validEvidenceIds.has(eid)) {
+          saveError.value = `第 ${idx + 1} 项时间线事件引用了不存在的证据项。`;
+          return null;
+        }
+      }
+      if (seenTimelineIds.has(item.id)) {
+        saveError.value = `时间线事件编号冲突。`;
+        return null;
+      }
+      seenTimelineIds.add(item.id);
+    }
+
+    if (localClaims.value.length > 30) {
+      saveError.value = '主张项最多支持30项。';
+      return null;
+    }
+    const seenClaimIds = new Set<string>();
+    for (const [idx, item] of localClaims.value.entries()) {
+      if (!item.title.trim()) {
+        saveError.value = `第 ${idx + 1} 项主张标题不能为空。`;
+        return null;
+      }
+      if (item.title.trim().length > 160) {
+        saveError.value = `第 ${idx + 1} 项主张标题超过160字上限。`;
+        return null;
+      }
+      if (item.gaps.length > 1000) {
+        saveError.value = `第 ${idx + 1} 项主张缺口说明超过1000字上限。`;
+        return null;
+      }
+      if (item.links.length > 50) {
+        saveError.value = `第 ${idx + 1} 项主张关联证据最多支持50项。`;
+        return null;
+      }
+      const seenEids = new Set<string>();
+      for (const link of item.links) {
+        if (seenEids.has(link.evidence_id)) {
+          saveError.value = `第 ${idx + 1} 项主张中不得重复关联同一证据。`;
+          return null;
+        }
+        seenEids.add(link.evidence_id);
+        if (!validEvidenceIds.has(link.evidence_id)) {
+          saveError.value = `第 ${idx + 1} 项主张引用了不存在的证据项。`;
+          return null;
+        }
+        if (link.locator.length > 160 || link.locator.includes('\n') || link.locator.includes('\r')) {
+          saveError.value = `第 ${idx + 1} 项主张证据定位必须为单行且不超过160字。`;
+          return null;
+        }
+        if (link.relation !== 'supports' && link.relation !== 'opposes' && link.relation !== 'related') {
+          saveError.value = `第 ${idx + 1} 项主张证据关系类型不正确。`;
+          return null;
+        }
+      }
+      if (seenClaimIds.has(item.id)) {
+        saveError.value = `主张项编号冲突。`;
+        return null;
+      }
+      seenClaimIds.add(item.id);
     }
 
     if (activeSaveController) {
@@ -456,6 +639,10 @@ export function createCaseWorkbench(
     const submittedEvidenceIds = new Set(submittedEvidence.map((e) => e.id));
     const submittedReminders = localReminders.value.map((r) => ({ ...r }));
     const submittedReminderIds = new Set(submittedReminders.map((r) => r.id));
+    const submittedTimeline = localTimeline.value.map((t) => ({ ...t, evidence_ids: [...t.evidence_ids] }));
+    const submittedTimelineIds = new Set(submittedTimeline.map((t) => t.id));
+    const submittedClaims = localClaims.value.map((c) => ({ ...c, links: c.links.map((l) => ({ ...l })) }));
+    const submittedClaimIds = new Set(submittedClaims.map((c) => c.id));
 
     const payload: UpdateWorkbenchRequest = {
       expected_latest_turn_id: latestTurnId,
@@ -474,6 +661,24 @@ export function createCaseWorkbench(
         date: r.date.trim(),
         done: Boolean(r.done),
       })),
+      timeline: localTimeline.value.map((t) => ({
+        id: t.id,
+        title: t.title.trim(),
+        happened_on: t.happened_on,
+        notes: t.notes.trim(),
+        evidence_ids: [...t.evidence_ids],
+        confirmed: Boolean(t.confirmed),
+      })),
+      claims: localClaims.value.map((c) => ({
+        id: c.id,
+        title: c.title.trim(),
+        gaps: c.gaps.trim(),
+        links: c.links.map((l) => ({
+          evidence_id: l.evidence_id,
+          relation: l.relation,
+          locator: l.locator.trim(),
+        })),
+      })),
     };
 
     try {
@@ -490,8 +695,20 @@ export function createCaseWorkbench(
         return null;
       }
 
-      workbenchData.value = res;
+      const resEvidence = res.evidence || [];
+      const resReminders = res.reminders || [];
+      const resTimeline = res.timeline || [];
+      const resClaims = res.claims || [];
 
+      workbenchData.value = {
+        ...res,
+        evidence: resEvidence,
+        reminders: resReminders,
+        timeline: resTimeline,
+        claims: resClaims,
+      };
+
+      // Merge evidence
       const newLocalEvidence: EvidenceItem[] = [];
       const keptEvidenceIds = new Set<string>();
 
@@ -505,7 +722,7 @@ export function createCaseWorkbench(
           submittedItem.attachment_id === localItem.attachment_id &&
           submittedItem.notes === localItem.notes
         ) {
-          const serverItem = res.evidence.find((e) => e.id === localItem.id);
+          const serverItem = resEvidence.find((e) => e.id === localItem.id);
           newLocalEvidence.push(serverItem ? { ...serverItem } : { ...localItem });
         } else {
           newLocalEvidence.push({ ...localItem });
@@ -513,13 +730,14 @@ export function createCaseWorkbench(
         keptEvidenceIds.add(localItem.id);
       }
 
-      for (const serverItem of res.evidence) {
+      for (const serverItem of resEvidence) {
         if (!submittedEvidenceIds.has(serverItem.id) && !keptEvidenceIds.has(serverItem.id)) {
           newLocalEvidence.push({ ...serverItem });
         }
       }
       localEvidence.value = newLocalEvidence;
 
+      // Merge reminders
       const newLocalReminders: ReminderItem[] = [];
       const keptReminderIds = new Set<string>();
 
@@ -531,7 +749,7 @@ export function createCaseWorkbench(
           submittedItem.date === localItem.date &&
           Boolean(submittedItem.done) === Boolean(localItem.done)
         ) {
-          const serverItem = res.reminders.find((r) => r.id === localItem.id);
+          const serverItem = resReminders.find((r) => r.id === localItem.id);
           newLocalReminders.push(serverItem ? { ...serverItem } : { ...localItem });
         } else {
           newLocalReminders.push({ ...localItem });
@@ -539,12 +757,88 @@ export function createCaseWorkbench(
         keptReminderIds.add(localItem.id);
       }
 
-      for (const serverItem of res.reminders) {
+      for (const serverItem of resReminders) {
         if (!submittedReminderIds.has(serverItem.id) && !keptReminderIds.has(serverItem.id)) {
           newLocalReminders.push({ ...serverItem });
         }
       }
       localReminders.value = newLocalReminders;
+
+      // Merge timeline
+      const newLocalTimeline: TimelineEvent[] = [];
+      const keptTimelineIds = new Set<string>();
+
+      for (const localItem of localTimeline.value) {
+        const submittedItem = submittedTimeline.find((t) => t.id === localItem.id);
+        const isUnchangedDuringSave =
+          submittedItem &&
+          submittedItem.title === localItem.title &&
+          submittedItem.happened_on === localItem.happened_on &&
+          submittedItem.notes === localItem.notes &&
+          submittedItem.confirmed === localItem.confirmed &&
+          submittedItem.evidence_ids.length === localItem.evidence_ids.length &&
+          submittedItem.evidence_ids.every((id, idx) => id === localItem.evidence_ids[idx]);
+
+        if (isUnchangedDuringSave) {
+          const serverItem = resTimeline.find((t) => t.id === localItem.id);
+          newLocalTimeline.push(
+            serverItem
+              ? { ...serverItem, evidence_ids: [...serverItem.evidence_ids] }
+              : { ...localItem, evidence_ids: [...localItem.evidence_ids] }
+          );
+        } else {
+          newLocalTimeline.push({ ...localItem, evidence_ids: [...localItem.evidence_ids] });
+        }
+        keptTimelineIds.add(localItem.id);
+      }
+
+      for (const serverItem of resTimeline) {
+        if (!submittedTimelineIds.has(serverItem.id) && !keptTimelineIds.has(serverItem.id)) {
+          newLocalTimeline.push({ ...serverItem, evidence_ids: [...serverItem.evidence_ids] });
+        }
+      }
+      localTimeline.value = newLocalTimeline;
+
+      // Merge claims
+      const newLocalClaims: ClaimItem[] = [];
+      const keptClaimIds = new Set<string>();
+
+      for (const localItem of localClaims.value) {
+        const submittedItem = submittedClaims.find((c) => c.id === localItem.id);
+        const isUnchangedDuringSave =
+          submittedItem &&
+          submittedItem.title === localItem.title &&
+          submittedItem.gaps === localItem.gaps &&
+          submittedItem.links.length === localItem.links.length &&
+          submittedItem.links.every((l, idx) => {
+            const current = localItem.links[idx];
+            return (
+              current !== undefined &&
+              l.evidence_id === current.evidence_id &&
+              l.relation === current.relation &&
+              l.locator === current.locator
+            );
+          });
+
+        if (isUnchangedDuringSave) {
+          const serverItem = resClaims.find((c) => c.id === localItem.id);
+          newLocalClaims.push(
+            serverItem
+              ? { ...serverItem, links: serverItem.links.map((l) => ({ ...l })) }
+              : { ...localItem, links: localItem.links.map((l) => ({ ...l })) }
+          );
+        } else {
+          newLocalClaims.push({ ...localItem, links: localItem.links.map((l) => ({ ...l })) });
+        }
+        keptClaimIds.add(localItem.id);
+      }
+
+      for (const serverItem of resClaims) {
+        if (!submittedClaimIds.has(serverItem.id) && !keptClaimIds.has(serverItem.id)) {
+          newLocalClaims.push({ ...serverItem, links: serverItem.links.map((l) => ({ ...l })) });
+        }
+      }
+      localClaims.value = newLocalClaims;
 
       // On save success clear cached handoff AND abort/advance active handoff request
       handoffData.value = null;
@@ -631,6 +925,27 @@ export function createCaseWorkbench(
 
   function removeEvidence(id: string): void {
     localEvidence.value = localEvidence.value.filter((e) => e.id !== id);
+
+    let cleanedTimeline = 0;
+    for (const t of localTimeline.value) {
+      if (t.evidence_ids.includes(id)) {
+        t.evidence_ids = t.evidence_ids.filter((eid) => eid !== id);
+        cleanedTimeline++;
+      }
+    }
+
+    let cleanedClaims = 0;
+    for (const c of localClaims.value) {
+      const origCount = c.links.length;
+      c.links = c.links.filter((l) => l.evidence_id !== id);
+      if (c.links.length < origCount) {
+        cleanedClaims++;
+      }
+    }
+
+    if (cleanedTimeline > 0 || cleanedClaims > 0) {
+      notice.value = '已移除证据项，并同步清除了时间线与主张中的对应关联引用。';
+    }
   }
 
   function toggleEvidenceStatus(id: string): void {
@@ -686,6 +1001,133 @@ export function createCaseWorkbench(
     }
   }
 
+  // Timeline mutations
+  function addTimeline(item?: Partial<TimelineEvent>): boolean {
+    if (localTimeline.value.length >= 100) {
+      saveError.value = '时间线事件最多支持100项。';
+      return false;
+    }
+    const newItem: TimelineEvent = {
+      id: generateUuid(uuidGen),
+      title: item?.title || '',
+      happened_on: item?.happened_on !== undefined ? item.happened_on : null,
+      notes: item?.notes || '',
+      evidence_ids: item?.evidence_ids ? [...item.evidence_ids] : [],
+      confirmed: Boolean(item?.confirmed),
+    };
+    localTimeline.value.push(newItem);
+    return true;
+  }
+
+  function updateTimeline(id: string, updates: Partial<TimelineEvent>): void {
+    const index = localTimeline.value.findIndex((t) => t.id === id);
+    const existing = localTimeline.value[index];
+    if (index !== -1 && existing) {
+      localTimeline.value[index] = {
+        id: existing.id,
+        title: updates.title !== undefined ? updates.title : existing.title,
+        happened_on: updates.happened_on !== undefined ? updates.happened_on : existing.happened_on,
+        notes: updates.notes !== undefined ? updates.notes : existing.notes,
+        evidence_ids: updates.evidence_ids !== undefined ? [...updates.evidence_ids] : [...existing.evidence_ids],
+        confirmed: updates.confirmed !== undefined ? Boolean(updates.confirmed) : existing.confirmed,
+      };
+    }
+  }
+
+  function removeTimeline(id: string): void {
+    localTimeline.value = localTimeline.value.filter((t) => t.id !== id);
+  }
+
+  function toggleTimelineConfirmed(id: string): void {
+    const item = localTimeline.value.find((t) => t.id === id);
+    if (item) {
+      item.confirmed = !item.confirmed;
+    }
+  }
+
+  function toggleTimelineEvidence(timelineId: string, evidenceId: string): void {
+    const item = localTimeline.value.find((t) => t.id === timelineId);
+    if (item) {
+      if (item.evidence_ids.includes(evidenceId)) {
+        item.evidence_ids = item.evidence_ids.filter((eid) => eid !== evidenceId);
+      } else {
+        if (item.evidence_ids.length >= 50) {
+          saveError.value = '时间线单项事件关联证据已达上限（最多50项）。';
+          return;
+        }
+        item.evidence_ids.push(evidenceId);
+      }
+    }
+  }
+
+  // Claim mutations
+  function addClaim(item?: Partial<ClaimItem>): boolean {
+    if (localClaims.value.length >= 30) {
+      saveError.value = '主张项最多支持30项。';
+      return false;
+    }
+    const newItem: ClaimItem = {
+      id: generateUuid(uuidGen),
+      title: item?.title || '',
+      gaps: item?.gaps || '',
+      links: item?.links ? item.links.map((l) => ({ ...l })) : [],
+    };
+    localClaims.value.push(newItem);
+    return true;
+  }
+
+  function updateClaim(id: string, updates: Partial<ClaimItem>): void {
+    const index = localClaims.value.findIndex((c) => c.id === id);
+    const existing = localClaims.value[index];
+    if (index !== -1 && existing) {
+      localClaims.value[index] = {
+        id: existing.id,
+        title: updates.title !== undefined ? updates.title : existing.title,
+        gaps: updates.gaps !== undefined ? updates.gaps : existing.gaps,
+        links: updates.links !== undefined ? updates.links.map((l) => ({ ...l })) : existing.links.map((l) => ({ ...l })),
+      };
+    }
+  }
+
+  function removeClaim(id: string): void {
+    localClaims.value = localClaims.value.filter((c) => c.id !== id);
+  }
+
+  function addClaimLink(claimId: string, link: { evidence_id: string; relation?: ClaimRelation; locator?: string }): boolean {
+    const claim = localClaims.value.find((c) => c.id === claimId);
+    if (!claim) return false;
+    if (claim.links.length >= 50) {
+      saveError.value = '单项主张关联证据最多支持50项。';
+      return false;
+    }
+    if (claim.links.some((l) => l.evidence_id === link.evidence_id)) {
+      saveError.value = '该主张中已关联过该证据项。';
+      return false;
+    }
+    claim.links.push({
+      evidence_id: link.evidence_id,
+      relation: link.relation || 'supports',
+      locator: link.locator || '',
+    });
+    return true;
+  }
+
+  function updateClaimLink(claimId: string, evidenceId: string, updates: Partial<ClaimLink>): void {
+    const claim = localClaims.value.find((c) => c.id === claimId);
+    if (!claim) return;
+    const link = claim.links.find((l) => l.evidence_id === evidenceId);
+    if (link) {
+      if (updates.relation !== undefined) link.relation = updates.relation;
+      if (updates.locator !== undefined) link.locator = updates.locator;
+    }
+  }
+
+  function removeClaimLink(claimId: string, evidenceId: string): void {
+    const claim = localClaims.value.find((c) => c.id === claimId);
+    if (!claim) return;
+    claim.links = claim.links.filter((l) => l.evidence_id !== evidenceId);
+  }
+
   // Download reminder calendar (.ics)
   async function downloadCalendar(): Promise<boolean> {
     if (!session.sessionId.value) return false;
@@ -701,7 +1143,6 @@ export function createCaseWorkbench(
     const originalUserId = session.account.value?.user?.id;
     const originalLatestTurnId = getLatestTurnId();
     const originalGeneration = getGeneration();
-    const originalRevision = workbenchData.value?.revision ?? null;
 
     const controller = new AbortController();
     activeCalendarController = controller;
@@ -768,7 +1209,7 @@ export function createCaseWorkbench(
     handoffLoading.value = true;
     handoffError.value = '';
     handoffRedact.value = redact;
-    handoffData.value = null; // Clear previous handoff immediately so failed reload doesn't leave stale unredacted
+    handoffData.value = null;
 
     try {
       const res = await client.getHandoff(originalSessionId, redact, controller.signal);
@@ -821,8 +1262,16 @@ export function createCaseWorkbench(
   // Reset buffers
   function discardEdits(): void {
     if (workbenchData.value) {
-      localEvidence.value = workbenchData.value.evidence.map((e) => ({ ...e }));
-      localReminders.value = workbenchData.value.reminders.map((r) => ({ ...r }));
+      localEvidence.value = (workbenchData.value.evidence || []).map((e) => ({ ...e }));
+      localReminders.value = (workbenchData.value.reminders || []).map((r) => ({ ...r }));
+      localTimeline.value = (workbenchData.value.timeline || []).map((t) => ({
+        ...t,
+        evidence_ids: [...t.evidence_ids],
+      }));
+      localClaims.value = (workbenchData.value.claims || []).map((c) => ({
+        ...c,
+        links: c.links.map((l) => ({ ...l })),
+      }));
       saveError.value = '';
       isConflict.value = false;
     }
@@ -864,6 +1313,8 @@ export function createCaseWorkbench(
     isConflict.value = false;
     localEvidence.value = [];
     localReminders.value = [];
+    localTimeline.value = [];
+    localClaims.value = [];
     handoffData.value = null;
     handoffLoading.value = false;
     handoffError.value = '';
@@ -931,8 +1382,13 @@ export function createCaseWorkbench(
     activeTab,
     localEvidence,
     localReminders,
+    localTimeline,
+    localClaims,
+    sortedTimeline,
     isEvidenceDirty,
     isRemindersDirty,
+    isTimelineDirty,
+    isClaimsDirty,
     isDirty,
     versions,
     selectedVersionAId,
@@ -955,6 +1411,17 @@ export function createCaseWorkbench(
     updateReminder,
     removeReminder,
     toggleReminderDone,
+    addTimeline,
+    updateTimeline,
+    removeTimeline,
+    toggleTimelineConfirmed,
+    toggleTimelineEvidence,
+    addClaim,
+    updateClaim,
+    removeClaim,
+    addClaimLink,
+    updateClaimLink,
+    removeClaimLink,
     downloadCalendar,
     loadHandoff,
     downloadHandoff,
