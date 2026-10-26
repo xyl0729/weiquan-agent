@@ -19,6 +19,7 @@ from app.api.admin import router as admin_router
 from app.api.attachments import router as attachments_router
 from app.api.auth import router as auth_router
 from app.api.document_generation import router as document_generation_router
+from app.api.material_analysis import router as material_analysis_router
 from app.api.consult import router as consult_router
 from app.api.regeneration import router as regeneration_router
 from app.api.errors import safe_error_detail, safe_error_status
@@ -207,6 +208,7 @@ def create_app(
     application.include_router(admin_router)
     application.include_router(tools_router)
     application.include_router(document_generation_router)
+    application.include_router(material_analysis_router)
     application.mount(
         "/static",
         StaticFiles(directory=selected_web_root),

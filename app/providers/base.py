@@ -14,12 +14,16 @@ from app.agent.grounding import (
     GroundingPacket,
 )
 from app.providers.document_drafting import DocumentDraftPacket, DocumentComposition
+from app.providers.material_analysis import MaterialAnalysisPacket, MaterialAnalysisComposition
 from app.attachments.models import AttachmentEvidenceContext
 
 
 class LLMProvider(Protocol):
     name: str
     model: str
+
+    async def analyze_materials(self, packet: MaterialAnalysisPacket, *, timeout_seconds: float | None = None) -> MaterialAnalysisComposition:
+        ...
 
     async def generate_document(self, packet: "DocumentDraftPacket", *, timeout_seconds: float | None = None) -> "DocumentComposition":
         ...

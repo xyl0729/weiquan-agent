@@ -133,6 +133,23 @@ class DeepSeekProvider:
         self._executor = executor
         self._health_service = health_service
 
+    async def analyze_materials(self, packet, *, timeout_seconds=None):
+        from app.providers.material_analysis import SYSTEM_INSTRUCTION, MaterialAnalysisComposition, validate_material_analysis
+        async def operation():
+            content, usage, _ = await self._request({
+                'model': self.model,
+                'messages': [{'role':'system','content':SYSTEM_INSTRUCTION},
+                             {'role':'user','content':packet.model_dump_json()}],
+                'temperature':0, 'max_tokens':6144, 'response_format':{'type':'json_object'},
+            })
+            try:
+                prose = validate_material_analysis(content, packet)
+            except ProviderOutputError as exc:
+                exc.usage = usage
+                raise
+            return MaterialAnalysisComposition(**prose.model_dump(), usage=usage)
+        return await self._run_provider_call(operation, timeout_seconds=timeout_seconds)
+
     async def generate_document(self, packet, *, timeout_seconds=None):
         from app.providers.document_drafting import (
             SYSTEM_INSTRUCTION, DocumentComposition, validate_composition,
