@@ -1,4 +1,4 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 import { computed, reactive, ref, watch, onBeforeUnmount } from 'vue';
 import {
   previewDocument,
@@ -154,28 +154,28 @@ const templateInfo = computed(() => {
         title: '退款申请',
         desc: '适用于消费者退款、租房押金退还、服务未履约要求退费等场景。',
         subjectPlaceholder: '关于要求退还商品货款/服务费用的申请函',
-        requestPlaceholder: '例如：退还未消费部分；退款金额不确定时可注明按实际未消费部分核算…',
+        requestPlaceholder: '选填。例如：退还未消费部分；若已在事情经过中写明诉求可留空，未明确的由结果提示补充…',
       };
     case 'payment_notice':
       return {
         title: '催款通知',
         desc: '适用于劳务报酬结算、借贷催缴、欠款逾期催告等场景。',
         subjectPlaceholder: '关于尽快结清劳务报酬/欠付款项的催促通知',
-        requestPlaceholder: '例如：核对确认并协商结清上述劳务报酬/款项…',
+        requestPlaceholder: '选填。例如：核对确认并协商结清上述劳务报酬/款项；若已在事情经过中写明诉求可留空…',
       };
     case 'factual_statement':
       return {
         title: '情况说明',
         desc: '适用于向消协、监管部门、平台调解客观陈述事实与诉求。',
         subjectPlaceholder: '关于某消费/合同纠纷事件的客观情况说明',
-        requestPlaceholder: '例如：陈述客观事实经过，请求协助调解或明确争议事实…',
+        requestPlaceholder: '选填。例如：陈述客观事实经过，请求协助调解或明确争议事实…',
       };
     case 'complaint_letter':
       return {
         title: '投诉申请',
         desc: '适用于向行政主管部门、消协、行业监管平台提交正式投诉与查处申请。',
         subjectPlaceholder: '关于请求依法查处某某公司违规行为的投诉申请',
-        requestPlaceholder: '例如：请求相关部门依法调查核实，督促化解纠纷，依法规范经营行为…',
+        requestPlaceholder: '选填。例如：请求相关部门依法调查核实，督促化解纠纷；若已在事情经过中写明诉求可留空…',
       };
   }
 });
@@ -365,13 +365,8 @@ async function generateAiDraft() {
     return;
   }
 
-  // Local validation before AI call: factual_statement can omit request, others require request
-  if (selectedKind.value !== 'factual_statement' && !form.request.trim()) {
-    error.value = '请先填写希望对方如何处理，例如退还未消费部分；退款金额不确定时可注明按实际未消费部分核算。';
-    const reqEl = document.getElementById('draft-request');
-    if (reqEl) {
-      reqEl.focus();
-    }
+  if (form.request.trim().length > 2000) {
+    error.value = '具体诉求最多 2,000 字，请适当精简。';
     return;
   }
 
@@ -975,21 +970,23 @@ defineExpose({
               rows="5"
               class="base-textarea"
               maxlength="4000"
-              placeholder="例如：本人于2026年3月1日与对方签订租房合同并交纳押金3000元。合同于9月30日正常到期，房屋已验收合格无损坏，但对方至今以各种借口拒绝退还押金…"
+              placeholder="例如：本人于2026年3月1日与对方签订租房合同并交纳押金3000元。合同于9月30日正常到期，房屋已验收合格无损坏，但对方至今以各种借口拒绝退还押金，现要求全额退款…（可在事情经过中直接写明诉求，未明确的由生成结果提示补充）"
               :disabled="loading"
             ></textarea>
           </div>
 
-          <!-- 2. Request Details (Visible: required for 3 non-statement kinds, optional for statement) -->
+          <!-- 2. Request Details (Visible: optional for all kinds, can write directly in facts) -->
           <div class="form-field full-field">
             <div class="field-header-row">
-              <label
-                for="draft-request"
-                class="field-label"
-                :class="{ 'required-label': selectedKind !== 'factual_statement' }"
-              >
-                具体诉求或希望解决的方式{{ selectedKind !== 'factual_statement' ? '（必填）' : '（选填）' }}
-              </label>
+              <div class="field-label-row">
+                <label
+                  for="draft-request"
+                  class="field-label"
+                >
+                  具体诉求或希望解决的方式（选填）
+                </label>
+                <span class="field-sub-hint">可在事情经过中直接写明诉求，未明确的由起草结果提示补充</span>
+              </div>
               <span class="char-count">{{ form.request.length }} / 2,000 字</span>
             </div>
             <textarea

@@ -329,7 +329,7 @@ def test_offline_ai_is_explicitly_unavailable_and_template_stays_free(local_full
         context.close()
 
 
-def test_ai_requires_explicit_request_but_statement_can_omit_it(drafting_qwen, local_full_test_server, browser):
+def test_ai_reports_unstated_request_in_result_but_statement_can_omit_it(drafting_qwen, local_full_test_server, browser):
     calls, _ = drafting_qwen
     context = browser.new_context()
     page = context.new_page()
@@ -340,15 +340,16 @@ def test_ai_requires_explicit_request_but_statement_can_omit_it(drafting_qwen, l
         facts = '支付2000元年卡费用，使用不到两个月健身房停业。'
         region.locator('#draft-facts').fill(facts)
         region.get_by_role('button', name='AI 智能起草', exact=True).click()
-        expect(region.get_by_role('alert')).to_contain_text('请先填写')
-        expect(region.locator('#draft-request')).to_be_focused()
-        assert not calls
+        body = region.locator('#doc-edit-body')
+        expect(body).to_have_value(re.compile('待填写：具体请求'))
+        assert len(calls) == 1 and calls[0].kind == 'refund_request' and not calls[0].request
+        region.get_by_role('button', name='返回修改要素', exact=True).click()
         expect(region.locator('#draft-facts')).to_have_value(facts)
         region.get_by_role('radio', name='情况说明', exact=False).click()
         region.get_by_role('button', name='AI 智能起草', exact=True).click()
         body = region.locator('#doc-edit-body')
         expect(body).to_have_value(re.compile('2000元'))
         expect(body).not_to_have_value(re.compile('原始填写事实|待填写：金额|待填写：具体请求'))
-        assert len(calls) == 1 and calls[0].kind == 'factual_statement'
+        assert len(calls) == 2 and calls[1].kind == 'factual_statement'
     finally:
         context.close()

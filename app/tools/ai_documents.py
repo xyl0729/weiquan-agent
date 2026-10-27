@@ -29,9 +29,10 @@ def assemble_document(payload: DocumentGenerationRequest, composition: DocumentC
     validate_composition(composition.model_dump_json(include={'facts', 'request'}), payload.packet())
     original = DocumentPreviewRequest.model_validate(payload.model_dump(include=set(DocumentPreviewRequest.model_fields)))
     required = ['recipient', 'sender', 'date']
+    effective_request = composition.request.strip() or original.request.strip()
     if original.kind != 'factual_statement':
         required.insert(1, 'request')
-    missing = [LABELS[key] for key in required if not getattr(original, key)]
+    missing = [LABELS[key] for key in required if not (effective_request if key == 'request' else getattr(original, key))]
 
     def value(key: str) -> str:
         return getattr(original, key) or f'【待填写：{LABELS[key]}】'
@@ -41,8 +42,8 @@ def assemble_document(payload: DocumentGenerationRequest, composition: DocumentC
     if original.subject:
         sections.append(f'事项：{original.subject}')
     sections.append(f'事实经过：\n{composition.facts}')
-    if original.request or original.kind != 'factual_statement':
-        sections.append(f"具体请求：\n{composition.request or value('request')}")
+    if effective_request or original.kind != 'factual_statement':
+        sections.append(f"具体请求：\n{effective_request or value('request')}")
     # An amount in the narrative may be a payment, not the amount being claimed.
     # Never infer a refund balance or turn absent optional details into required blanks.
     if original.amount:

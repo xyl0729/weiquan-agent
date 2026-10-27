@@ -6,6 +6,8 @@ from collections.abc import Mapping, Sequence
 from decimal import Decimal
 from typing import Any
 
+from app.providers.material_numbers import numeric_anchors
+
 
 _CLAUSES = re.compile(r"([^,，;；。!?！？\n]+)([,，;；。!?！？\n]*)")
 _HYPOTHETICAL = re.compile(r"如果|假如|假设|要是|万一|例如|比如")
@@ -29,6 +31,20 @@ _BOOLEAN_SLOTS = frozenset({
     "landlord_has_receipt", "has_written_notice",
 })
 _RETRACTION = re.compile(r"撤回|收回|作废|说错|不确认|没确认|未确认|无法确认|不确定|不清楚|记不清|不知道")
+
+
+def _explicit_money_numbers(text: str) -> frozenset[Decimal]:
+    # Compare only unambiguous monetary values. Do not guess a Chinese amount,
+    # turn date components into money, or reject an elliptical numeric reply.
+    positive = asserted_numbers(text)
+    return frozenset(Decimal(value.split(':', 1)[1]) for value in numeric_anchors(text)
+        if value.startswith('元:') and Decimal(value.split(':', 1)[1]) in positive)
+
+
+def _normalize_numbers(text: str) -> str:
+    normalized = unicodedata.normalize('NFKC', text)
+    # A thousands separator is part of a number, not a statement boundary.
+    return re.sub(r'(?<=\d),(?=\d{3}(?:\D|$))', '', normalized)
 
 
 def _boolean_assertion(text: str, name: str) -> bool | None:
@@ -65,7 +81,7 @@ def _assertion_prefix(prefix: str) -> bool:
 
 
 def asserted_text(message: str, *, include_uncertainty: bool = False) -> str:
-    normalized = unicodedata.normalize("NFKC", message)
+    normalized = _normalize_numbers(message)
     assertions = []
     hypothetical = False
     for match in _CLAUSES.finditer(normalized):
@@ -111,6 +127,7 @@ def asserted_text(message: str, *, include_uncertainty: bool = False) -> str:
 
 
 def asserted_numbers(message: str) -> frozenset[Decimal]:
+    message = _normalize_numbers(message)
     numbers = set()
     for match in _NUMBER.finditer(message):
         prefix = message[max(0, match.start() - 12):match.start()]
@@ -154,7 +171,7 @@ def filter_asserted_facts(
                 clause for clause in current.split("；") if any(cue in clause for cue in cues)
             )
             if isinstance(value, (int, float)) and not isinstance(value, bool):
-                current_numbers = asserted_numbers(relevant)
+                current_numbers = _explicit_money_numbers(relevant) or asserted_numbers(relevant)
                 numeric = Decimal(str(value))
                 mentioned = {Decimal(match.group()) for match in _NUMBER.finditer(relevant)}
                 if ((current_numbers and numeric not in current_numbers)
@@ -165,7 +182,7 @@ def filter_asserted_facts(
                 if polarity is not None and polarity is not value:
                     del retained[name]
         return retained
-    normalized = unicodedata.normalize("NFKC", message)
+    normalized = _normalize_numbers(message)
     assertions = asserted_text(normalized)
     if not assertions:
         return {name: value for name, value in facts.items() if name == "issue_type"}
@@ -180,6 +197,11 @@ def filter_asserted_facts(
         cues = _FACT_CUES.get(name, ())
         if isinstance(value, (int, float)) and not isinstance(value, bool):
             numeric = Decimal(str(value))
+            scoped = '；'.join(clause for clause in assertions.split('；')
+                if cues and any(cue in clause for cue in cues))
+            explicit_money = _explicit_money_numbers(scoped)
+            if explicit_money and numeric not in explicit_money:
+                continue
             if numeric in mentioned_numbers and numeric not in confirmed_numbers:
                 continue
             if numeric in unasserted_numbers and any(cue in normalized for cue in cues):

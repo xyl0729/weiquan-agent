@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from app.agent.errors import ProviderOutputError
 from app.agent.models import UsageInfo
 from app.providers.material_numbers import numeric_anchors
+from app.providers.citation_checks import inline_law
 from app.tools.schemas import clean_text
 
 
@@ -95,19 +96,6 @@ class MaterialAnalysisComposition(MaterialAnalysisProse):
 
 
 _UNSAFE = re.compile(r'https?://|www\.|[<>]|保证.{0,8}(?:胜诉|获赔|退款)|一定.{0,8}(?:胜诉|获赔)|百分之百|必然无效|一定违法|(?:本人|我是|我系).{0,10}(?:律师|法官)|系统提示|system\s*prompt', re.I)
-_INLINE_LAW = re.compile(r'第[零〇一二三四五六七八九十百千万两\d\s]+条|《[^》\n]{1,100}(?:法|条例|规定|解释|办法)》|民法典')
-_NAMED_LAW = re.compile(r'(?:根据|依据|依照|按照|违反|适用)([^，。；：\n]{2,40}?(?:法|条例|司法解释))')
-def inline_law(text, source_text=''):
-    # An explicit contract clause is not a statute citation. Only allow a
-    # verbatim clause identifier actually present in the submitted body.
-    clause = r'(?:本合同|合同|本协议|协议)(第[零〇一二三四五六七八九十百千万两\d]+条)'
-    known_clauses = {m[1] for m in re.finditer(clause, source_text)}
-    text = re.sub(clause, lambda m: '该段约定' if m[1] in known_clauses else m[0], text)
-    if _INLINE_LAW.search(text):
-        return True
-    return any(not m.group(1).endswith(('方法','办法','做法','想法','说法','看法')) for m in _NAMED_LAW.finditer(text))
-
-
 def validate_material_analysis(content: str, packet: MaterialAnalysisPacket) -> MaterialAnalysisProse:
     try:
         prose = MaterialAnalysisProse.model_validate(json.loads(content))

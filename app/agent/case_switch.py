@@ -10,3 +10,8 @@ _EXPLICIT_NEW_QUESTION = re.compile(
 
 def explicit_new_question(message: str) -> bool:
     return bool(_EXPLICIT_NEW_QUESTION.search(message))
+
+
+def explicit_separate_case(message: str) -> bool:
+    """A different incident is a boundary even when its legal topic matches."""
+    return bool(re.search(r'(?:^|[。！？\n，,；;])\s*(?:另(?:外)?(?:一件事|一起纠纷|一个案子))', message))

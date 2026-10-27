@@ -3,7 +3,7 @@ import re
 import unicodedata
 from decimal import Decimal
 
-from app.providers.document_drafting import _ANCHORS
+_ANCHORS = re.compile(r'[+\-−]?\d+(?:[.,:/-]\d+)*|[零〇一二三四五六七八九十百千万亿两壹贰叁肆伍陆柒捌玖拾佰仟萬億]+(?:元|年|月|日|天|倍|%)')
 
 _LABEL = re.compile(r'(^|[\n:;：；])\s*(?:\([1-9]\d{0,2}\)|[1-9]\d{0,2}[、)]|[1-9]\d{0,2}\.(?!\d))(?!\s*(?:元|天|日|月|年|%|倍))', re.M)
 _DATE = re.compile(r'(?<!\d)(\d{4})(?:年|[-/.])(\d{1,2})(?:月|[-/.])(\d{1,2})(?:日|号)?(?!\d)')

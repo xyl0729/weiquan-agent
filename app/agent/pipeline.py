@@ -703,7 +703,19 @@ class ConsultationPipeline:
                         ),
                     }
 
-            from app.agent.case_switch import explicit_new_question
+            from app.agent.case_switch import explicit_new_question, explicit_separate_case
+            if turns and explicit_separate_case(normalized_message):
+                topic = self.topics.infer_from_text(normalized_message)
+                old_topic_id = run.playbook.id if run.playbook else previous_topic_id
+                # Existing different-topic routing already isolates its facts.
+                # The missing boundary is another incident within the same
+                # topic, or one whose topic cannot yet be identified.
+                if topic is None or topic.id == old_topic_id:
+                    return self._new_case_result(run=run, message=normalized_message,
+                        turn_id=turn_id, audit_id=audit_id,
+                        continuation=CaseContinuationResult(route='new_case',
+                            scenario_id=(topic.playbook_id if topic else None) or 'unsupported', confidence=1.0,
+                            provider='local', model='case-boundary-v1'))
             if (run.playbook is not None and turns and unverified_override is None
                 and explicit_new_question(normalized_message)
                 and self.topics.infer_from_text(normalized_message) is None):
@@ -1596,6 +1608,25 @@ class ConsultationPipeline:
         run.finish()
 
         if facts_changed:
+            missing = self.registry.validate_facts(run.playbook.id, facts, apply_defaults=False).missing_required
+            if missing:
+                # A user's explicit withdrawal invalidates the locked plan.
+                # Reuse the fact-review marker so later replies cannot restore
+                # the historical plan before the missing facts are confirmed.
+                questions = tuple(str(run.playbook.slots.by_name[name].ask)
+                    for name in missing if run.playbook.slots.by_name[name].ask)[:1]
+                text = '已撤回尚未确认的事实，原方案需重新核对。' + (questions[0] if questions else '请补充核对缺失信息。')
+                result = PipelineResult(session_id=run.session.id, turn_id=turn_id, audit_id=audit_id,
+                    followup_round=run.session.followup_round, can_ask_more=True,
+                    status='need_more_facts', turn_kind='fact_collection', questions=questions,
+                    limitations=('原方案依赖的关键事实已撤回，待核对后重新分析。',),
+                    provider_name=continuation.provider, provider_model=continuation.model,
+                    provider_request_id=continuation.request_id, usage=continuation.usage,
+                    scenario_id=run.playbook.id, playbook_version=run.playbook.version,
+                    coverage=coverage, reply=PipelineReply(text=text))
+                return self._persist_success(run, result, message=message, facts=facts,
+                    rule_matches=[{'kind': 'user_fact_review', 'cleared_slots': list(continuation.cleared_slots)}],
+                    jurisdiction=active_jurisdiction)
             artifacts = self._build_plan(
                 run=run,
                 playbook=run.playbook,
@@ -2084,9 +2115,13 @@ class ConsultationPipeline:
         audit_id: str,
         continuation: CaseContinuationResult,
     ) -> PipelineResult:
-        if run.session is None or run.playbook is None:
-            raise RuntimeError("分案提示缺少当前会话或场景")
+        if run.session is None:
+            raise RuntimeError("分案提示缺少当前会话")
         new_case = self._resolve_new_case(run.playbook, continuation)
+        coverage = (self._formal_coverage(run.playbook) if run.playbook is not None else
+            CoverageResult.model_validate(latest_coverage(run.turns) or {
+                'mode': 'unverified_guidance', 'topic_id': 'unknown', 'topic_label': '待确认的问题',
+                'confidence': None, 'playbook_id': None, 'notice': '请为新的纠纷单独建立咨询。'}))
         run.finish()
         run.begin("followup")
         result = PipelineResult(
@@ -2103,9 +2138,9 @@ class ConsultationPipeline:
             provider_model=continuation.model,
             provider_request_id=continuation.request_id,
             usage=continuation.usage,
-            scenario_id=run.playbook.id,
-            playbook_version=run.playbook.version,
-            coverage=self._formal_coverage(run.playbook),
+            scenario_id=run.playbook.id if run.playbook is not None else None,
+            playbook_version=run.playbook.version if run.playbook is not None else None,
+            coverage=coverage,
             reply=PipelineReply(
                 text=(
                     "这看起来是另一项纠纷，建议单独建立咨询，"
@@ -2127,7 +2162,7 @@ class ConsultationPipeline:
 
     def _resolve_new_case(
         self,
-        current: Playbook,
+        current: Playbook | None,
         continuation: CaseContinuationResult,
     ) -> dict[str, str | None]:
         if continuation.scenario_id == "unsupported":
@@ -2141,8 +2176,6 @@ class ConsultationPipeline:
             target = self.registry.get(continuation.scenario_id)
         except LookupError as exc:
             raise ProviderOutputError("续问结果包含未注册的新场景") from exc
-        if target.id == current.id:
-            raise ProviderOutputError("新纠纷不能与当前案件使用同一场景")
         return {"scenario_id": target.id, "label": target.name}
 
     def _apply_continuation_facts(
@@ -2179,8 +2212,6 @@ class ConsultationPipeline:
             )
         except ValueError as exc:
             raise ProviderOutputError("续问后的案件事实无效") from exc
-        if validated.missing_required:
-            raise ProviderOutputError("续问不能撤回形成方案所需的必填事实")
         return validated.facts, validated.facts != normalized_existing
 
     def _build_followup_reply(
@@ -2282,7 +2313,7 @@ class ConsultationPipeline:
         extraction = extraction.model_copy(update={
             "facts": filter_asserted_facts(
                 message, extraction.facts,
-                evidence_texts=[item.confirmed_text for item in evidence],
+                evidence_texts=[item.confirmed_text for item in (*previous, *evidence)],
             ),
         })
         if extraction.turn_intent in {"question", "stated_goal"} and (
@@ -2339,7 +2370,7 @@ class ConsultationPipeline:
         continuation = continuation.model_copy(update={
             "facts": filter_asserted_facts(
                 message, continuation.facts,
-                evidence_texts=[item.confirmed_text for item in evidence],
+                evidence_texts=[item.confirmed_text for item in (*previous, *evidence)],
             ),
             "cleared_slots": filter_asserted_cleared_slots(message, continuation.cleared_slots),
         })
