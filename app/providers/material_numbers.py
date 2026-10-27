@@ -1,0 +1,63 @@
+"""Conservative, typed numeric anchors for material prose (never edits quotes)."""
+import re
+import unicodedata
+from decimal import Decimal
+
+from app.providers.document_drafting import _ANCHORS
+
+_LABEL = re.compile(r'(^|[\n:;：；])\s*(?:\([1-9]\d{0,2}\)|[1-9]\d{0,2}[、)]|[1-9]\d{0,2}\.(?!\d))(?!\s*(?:元|天|日|月|年|%|倍))', re.M)
+_DATE = re.compile(r'(?<!\d)(\d{4})(?:年|[-/.])(\d{1,2})(?:月|[-/.])(\d{1,2})(?:日|号)?(?!\d)')
+_MONTH_DAY = re.compile(r'(?<!\d)(\d{1,2})月(\d{1,2})(?:日|号)')
+_NUMBER = r'[+\-−]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?'
+_QUANTITY = re.compile(r'(' + _NUMBER + r')\s*(个月|工作日|人民币|美元|欧元|港元|日元|英镑|澳元|加元|新加坡元|USD|EUR|HKD|JPY|CNY|RMB|元|块钱|块|天|日|月|年|小时|分钟|倍|%|万元|千元|亿元|万|千|亿)')
+_END = r'(?!\d|[.,]\d|[/年月日天%倍万千亿])'
+_MONEY_PREFIX = re.compile(r'([¥￥$€£]|人民币|USD|EUR|HKD|JPY|CNY|RMB)\s*(' + _NUMBER + r')' + _END)
+_MONEY_CONTEXT = re.compile(r'(?:付了|支付了?|转账|押金|房租|工资|退款|金额)\s*(' + _NUMBER + r')' + _END)
+_UNITS = {'块钱': '元', '块': '元', '人民币': '元', '日': '天', '个月': '月',
+          'USD': '美元', 'EUR': '欧元', 'HKD': '港元', 'JPY': '日元', 'CNY': '元', 'RMB': '元',
+          '¥': '元', '￥': '元', '$': '美元符号', '€': '欧元', '£': '英镑'}
+
+
+def numeric_anchors(text: str) -> set[str]:
+    text = _LABEL.sub(r'\1', unicodedata.normalize('NFKC', text))
+    anchors = set()
+
+    def date(match):
+        # Keep the entire date together; never authorize recombined components.
+        anchors.add('date:' + '-'.join(str(int(v)) for v in match.groups()))
+        if len(match.groups()) == 3:
+            anchors.add('date:' + '-'.join(str(int(v)) for v in match.groups()[1:]))
+        return ' ' * len(match.group())
+
+    text = _DATE.sub(date, text)
+    text = _MONTH_DAY.sub(date, text)
+
+    def quantity(match):
+        value = Decimal(match[1].replace(',', '').replace('−', '-'))
+        unit = _UNITS.get(match[2], match[2])
+        # No scaling or arithmetic: 万元 stays distinct from 元.
+        anchors.add(f'{unit}:{value.normalize():f}')
+        if unit == '元':
+            anchors.add(f'literal:{value.normalize():f}')
+        return ' ' * len(match.group())
+
+    text = _QUANTITY.sub(quantity, text)
+
+    def money(match):
+        value = Decimal(match[1].replace(',', '').replace('−', '-'))
+        anchors.update((f'元:{value.normalize():f}', f'literal:{value.normalize():f}'))
+        return ' ' * len(match.group())
+
+    def prefixed_money(match):
+        value = Decimal(match[2].replace(',', '').replace('−', '-'))
+        unit = _UNITS[match[1]]
+        anchors.add(f'{unit}:{value.normalize():f}')
+        if unit == '元':
+            anchors.add(f'literal:{value.normalize():f}')
+        return ' ' * len(match.group())
+
+    text = _MONEY_PREFIX.sub(prefixed_money, text)
+    text = _MONEY_CONTEXT.sub(money, text)
+    # Unrecognized/Chinese expressions stay literal, rather than guessing values.
+    anchors.update('literal:' + v.lstrip('+') for v in _ANCHORS.findall(text))
+    return anchors
