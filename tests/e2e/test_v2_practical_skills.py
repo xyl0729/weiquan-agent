@@ -22,13 +22,16 @@ START = dict(zip(SKILLS, ['开始整理时间线', '开始提炼争议焦点', '
 
 @pytest.fixture
 def practical_qwen(analysis_qwen, monkeypatch):
-    calls, state = [], {'fail': False}
+    calls, state = [], {'fail': False, 'partial': False}
 
     async def analyze(self, packet, **kwargs):
         calls.append(packet)
         if state['fail']:
             raise ProviderOutputError()
         output = prose(packet.skill_id)
+        if state['partial'] and packet.skill_id == 'reply-analysis':
+            from tests.test_practical_skills import mixed_reply
+            output = mixed_reply()
         mapping = dict(zip(['text-1', 'text-2'], [s.source_id for s in packet.sources]))
         for item in output['items']:
             for ref in item['references']:
@@ -313,5 +316,26 @@ def test_copy_item_does_not_leave_report_success_stuck(practical_qwen, local_ful
         expect(copy).to_contain_text('已复制')
         report.get_by_role('button', name='复制该事件', exact=True).click()
         expect(copy).not_to_contain_text('已复制', timeout=3500)
+    finally:
+        context.close()
+
+
+def test_partial_reply_notice_is_visible_and_downloaded(practical_qwen, local_full_test_server, browser):
+    _, state = practical_qwen
+    state['partial'] = True
+    context = browser.new_context(); page = context.new_page()
+    try:
+        tool = open_skill(page, 'reply-analysis')
+        tool.locator('.material-card').nth(1).get_by_role('button', name=re.compile('设为对方(?:答复|回复)'), exact=True).click()
+        tool.get_by_role('button', name=START['reply-analysis'], exact=True).click()
+        report = tool.get_by_role('region', name=NAMES['reply-analysis'] + '分析结果', exact=True)
+        expect(report).to_be_visible(timeout=15000)
+        note = report.get_by_role('note')
+        expect(note).to_contain_text('已排除1项')
+        expect(note).to_contain_text('部分分析')
+        expect(report).not_to_contain_text('用户提到押金3200元。')
+        with page.expect_download() as downloaded:
+            report.get_by_role('button', name='下载TXT报告', exact=True).click()
+        assert '已排除1项' in downloaded.value.path().read_text(encoding='utf-8-sig')
     finally:
         context.close()

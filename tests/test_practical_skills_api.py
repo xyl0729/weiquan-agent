@@ -40,6 +40,23 @@ class PracticalProvider(FakeProvider):
             update={'usage': UsageInfo(input_tokens=12, output_tokens=8)})
 
 
+def test_partial_reply_preserves_measured_usage_and_explains_exclusions(tmp_path):
+    from tests.test_practical_skills import mixed_reply
+
+    class MixedProvider(PracticalProvider):
+        async def analyze_skill(self, packet, **kwargs):
+            return validate_skill(json.dumps(mixed_reply(), ensure_ascii=False), packet).model_copy(
+                update={'usage': UsageInfo(input_tokens=12, output_tokens=8)})
+
+    pipeline, _ = make_pipeline(tmp_path, provider=MixedProvider())
+    with TestClient(create_app(pipeline.settings, pipeline=pipeline)) as client:
+        response = client.post('/api/skills/analyze', json=body('reply-analysis'))
+        assert response.status_code == 200
+        result = response.json()
+        assert len(result['items']) == 1 and '排除1项' in result['notice']
+        assert result['usage']['total_tokens'] == 20
+
+
 @pytest.mark.parametrize('skill', SKILLS)
 def test_four_real_endpoints_have_distinct_results_and_leave_cases_untouched(tmp_path, skill):
     provider = PracticalProvider(); provider.calls = []

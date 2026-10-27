@@ -153,3 +153,67 @@ def test_negated_refund_request_does_not_authorize_later_expansion(source_note):
     raw['summary'] = '用户未明确主张全额退款，但应当全额退还押金。'
     with pytest.raises(ProviderOutputError):
         validate_skill(json.dumps(raw, ensure_ascii=False), prepare_skill('issues', sources))
+
+
+@pytest.mark.parametrize('suggestion', ['尝试找回或补拍入住时的相关照片作为比对依据。',
+    '可以补拍事发时的照片。', '请重新录制当时的现场视频。', '入住时的照片现在可以补拍作为证据。',
+    '为避免争议建议补拍入住时的照片作为证明。', '不要遗漏材料并补拍入住时的照片。',
+    '入住时的照片缺失可补拍当前墙面冒充入住时的证据。'])
+def test_never_suggest_recreating_historical_evidence(suggestion):
+    raw = prose('timeline'); raw['next_steps'] = [suggestion]
+    with pytest.raises(ProviderOutputError):
+        validate_skill(json.dumps(raw, ensure_ascii=False), prepare_skill('timeline', SOURCES))
+
+
+@pytest.mark.parametrize('suggestion', ['不要补拍入住时的照片冒充原件，应查找当时的原始照片。',
+    '可以拍摄当前墙面状况，注明真实拍摄时间。', '请尝试找回入住时的原始照片。',
+    '不能补拍事发时的现场视频，应保留现有原件。', '入住时的照片不能补拍，只能查找当时的原件。',
+    '入住时的照片缺失可补拍当前墙面状况，注明真实拍摄时间。',
+    '由于历史照片缺失，不能通过补拍当前墙面来证明过去的状态。'])
+def test_current_photos_and_explicit_cautions_are_allowed(suggestion):
+    raw = prose('timeline'); raw['next_steps'] = [suggestion]
+    assert validate_skill(json.dumps(raw, ensure_ascii=False), prepare_skill('timeline', SOURCES))
+
+
+def mixed_reply():
+    raw = prose('reply-analysis')
+    own = copy.deepcopy(raw['items'][0])
+    own.update(statement='用户提到押金3200元。', references=[dict(source_id='text-1', paragraph=1)])
+    raw['items'].append(own)
+    return raw
+
+
+def test_unrelated_user_background_is_omitted_with_explicit_partial_notice():
+    packet = prepare_skill('reply-analysis', SOURCES, opponent_source_id='text-2')
+    composition = validate_skill(json.dumps(mixed_reply(), ensure_ascii=False), packet)
+    assert len(composition.analysis.items) == 1
+    result = assemble_skill(composition, packet)
+    assert len(result['items']) == 1 and '排除1项' in result['notice'] and '部分' in result['notice']
+    assert result['items'][0]['references'][0]['source_id'] == 'text-2'
+
+
+@pytest.mark.parametrize('bad', ['unknown-source', 'unknown-paragraph', 'invented-amount'])
+def test_partial_reply_never_hides_invalid_references_or_fabricated_numbers(bad):
+    raw = mixed_reply()
+    if bad == 'unknown-source': raw['items'][1]['references'][0]['source_id'] = 'not-owned'
+    if bad == 'unknown-paragraph': raw['items'][1]['references'][0]['paragraph'] = 33
+    if bad == 'invented-amount': raw['items'][0]['statement'] = '房东提出维修费999元。'
+    with pytest.raises(ProviderOutputError):
+        validate_skill(json.dumps(raw, ensure_ascii=False), prepare_skill('reply-analysis', SOURCES, opponent_source_id='text-2'))
+
+
+def test_inline_internal_locator_is_normalized_only_when_it_matches_item_reference():
+    raw = prose('issues')
+    raw['items'][0]['recorded_positions'] = ['房东提出维修费500元。(source_id: text-2, paragraph: 1)']
+    packet = prepare_skill('issues', SOURCES)
+    result = assemble_skill(validate_skill(json.dumps(raw, ensure_ascii=False), packet), packet)
+    assert result['items'][0]['recorded_positions'] == ['房东提出维修费500元。']
+    assert result['items'][0]['references'][1]['quote'] == SOURCES[1]['text']
+
+
+@pytest.mark.parametrize('position', ['应退999元。(source_id: text-2, paragraph: 1)',
+    '主张待核对。(source_id: text-1, paragraph: 22)', '主张待核对。(source_id: unknown, paragraph: 1)'])
+def test_locator_normalization_never_authorizes_fake_numbers_or_unknown_sources(position):
+    raw = prose('issues'); raw['items'][0]['recorded_positions'] = [position]
+    with pytest.raises(ProviderOutputError):
+        validate_skill(json.dumps(raw, ensure_ascii=False), prepare_skill('issues', SOURCES))
