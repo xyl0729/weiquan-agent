@@ -22,6 +22,7 @@ import {
   FileQuestion,
   MessageSquareReply,
   GitCompare,
+  Handshake,
 } from 'lucide-vue-next';
 
 export type ToolType =
@@ -34,7 +35,8 @@ export type ToolType =
   | 'timeline'
   | 'issues'
   | 'evidence-gaps'
-  | 'reply-analysis';
+  | 'reply-analysis'
+  | 'negotiation';
 
 const props = withDefaults(
   defineProps<{
@@ -79,7 +81,8 @@ function isPracticalSkill(tool?: string): tool is PracticalSkillId {
     tool === 'timeline' ||
     tool === 'issues' ||
     tool === 'evidence-gaps' ||
-    tool === 'reply-analysis'
+    tool === 'reply-analysis' ||
+    tool === 'negotiation'
   );
 }
 
@@ -93,6 +96,8 @@ function getPracticalSkillTabLabel(tool: PracticalSkillId): string {
       return '证据缺口';
     case 'reply-analysis':
       return '答复分析';
+    case 'negotiation':
+      return '协商准备';
   }
 }
 
@@ -106,6 +111,8 @@ function getPracticalSkillTabIcon(tool: PracticalSkillId) {
       return FileQuestion;
     case 'reply-analysis':
       return MessageSquareReply;
+    case 'negotiation':
+      return Handshake;
   }
 }
 
@@ -183,6 +190,9 @@ function onSelectSkill(action: SkillAction): void {
       break;
     case 'reply-analysis':
       emit('select-tool', 'reply-analysis');
+      break;
+    case 'negotiation':
+      emit('select-tool', 'negotiation');
       break;
     default:
       emit('select-tool', 'skills');

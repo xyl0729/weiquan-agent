@@ -17,4 +17,5 @@ def skills():
         dict(id='evidence-gaps', title='证据缺口检查', description='对照诉求查看已有线索、缺少的材料及拟证明目的。', category='争议处理', action='evidence-gaps', requires_ai=True),
         dict(id='reply-analysis', title='对方答复分析', description='逐项拆解对方的回复，整理核对问题、回应方向与所需证据。', category='文书沟通', action='reply-analysis', requires_ai=True),
         dict(id='document-comparison', title='文书版本对比', description='逐行查看合同、协议或草稿前后新增、删除和修改的原文。', category='材料分析', action='comparison', requires_ai=False),
+        dict(id='negotiation', title='协商沟通准备', description='根据实际材料准备沟通议题、核对问题和可编辑消息，逐项查看原文依据。', category='文书沟通', action='negotiation', requires_ai=True),
     ]}

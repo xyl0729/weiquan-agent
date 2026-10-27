@@ -9,12 +9,14 @@ import {
   type IssueItem,
   type EvidenceGapItem,
   type ReplyAnalysisItem,
+  type NegotiationItem,
 } from '@/api/practical-skills';
 import {
   generateSafeDownloadFilename,
   downloadTextFile,
   copyTextToClipboard,
 } from '@/api/tools';
+import NegotiationItemCard from './NegotiationItemCard.vue';
 import {
   Sparkles,
   Download,
@@ -47,6 +49,8 @@ const copyErrorNotice = ref('');
 const copiedItemKey = ref<string | null>(null);
 const itemCopyErrorKey = ref<string | null>(null);
 
+const editedDrafts = ref<Record<number, string>>({});
+
 let copyTimer: ReturnType<typeof setTimeout> | null = null;
 let itemCopyTimer: ReturnType<typeof setTimeout> | null = null;
 let copySeq = 0;
@@ -72,6 +76,7 @@ watch(
   [() => props.result, () => props.skillId],
   () => {
     clearTimers();
+    editedDrafts.value = {};
   },
   { flush: 'sync' }
 );
@@ -79,11 +84,20 @@ watch(
 onBeforeUnmount(() => {
   isUnmounted = true;
   clearTimers();
+  editedDrafts.value = {};
 });
+
+function onUpdateDraft(idx: number, text: string) {
+  clearTimers();
+  editedDrafts.value = {
+    ...editedDrafts.value,
+    [idx]: text,
+  };
+}
 
 function onDownloadReport() {
   const filename = generateSafeDownloadFilename(`skill-${props.skillId}`);
-  const content = formatSkillAsText(props.result);
+  const content = formatSkillAsText(props.result, editedDrafts.value);
   downloadTextFile(filename, content);
 }
 
@@ -91,7 +105,7 @@ async function onCopyReport() {
   clearTimers();
   const currentSeq = copySeq;
   const initialResult = props.result;
-  const content = formatSkillAsText(props.result);
+  const content = formatSkillAsText(props.result, editedDrafts.value);
 
   let ok = false;
   try {
@@ -152,6 +166,24 @@ async function onCopyItemText(text: string, key: string) {
   }
 }
 
+function onCopyNegotiationItem(item: NegotiationItem, idx: number) {
+  const draft =
+    editedDrafts.value[idx] !== undefined
+      ? editedDrafts.value[idx]
+      : item.message_draft;
+  const isEdited =
+    editedDrafts.value[idx] !== undefined &&
+    editedDrafts.value[idx] !== item.message_draft;
+  const content = [
+    `沟通议题: ${item.topic}`,
+    `材料记载: ${item.recorded_facts}`,
+    `待确认问题: ${item.to_confirm.join('；')}`,
+    `可编辑沟通消息草稿${isEdited ? '（已人工修改，未由AI重新核验）' : ''}: ${draft}`,
+    `后续动作: ${item.next_step}`,
+  ].join('\n');
+  onCopyItemText(content, `neg-${idx}`);
+}
+
 function getCertaintyClass(certainty: string): string {
   switch (certainty) {
     case '材料记载':
@@ -173,6 +205,8 @@ defineExpose({
   copyErrorNotice,
   copiedItemKey,
   itemCopyErrorKey,
+  editedDrafts,
+  onUpdateDraft,
 });
 </script>
 
@@ -562,6 +596,22 @@ defineExpose({
           </div>
         </article>
       </div>
+
+      <!-- Negotiation Items -->
+      <div v-else-if="skillId === 'negotiation'" class="negotiation-list">
+        <NegotiationItemCard
+          v-for="(item, idx) in (result.items as NegotiationItem[])"
+          :key="`neg-${idx}`"
+          :item="item"
+          :index="idx"
+          :draft="editedDrafts[idx] !== undefined ? editedDrafts[idx] : item.message_draft"
+          :copied-key="copiedItemKey"
+          :failed-key="itemCopyErrorKey"
+          @update:draft="onUpdateDraft(idx, $event)"
+          @copy-draft="onCopyItemText($event, `draft-${idx}`)"
+          @copy-item="onCopyNegotiationItem(item, idx)"
+        />
+      </div>
     </section>
 
     <!-- Next Steps Section -->
@@ -768,7 +818,8 @@ defineExpose({
 .timeline-list,
 .issues-list,
 .gaps-list,
-.replies-list {
+.replies-list,
+.negotiation-list {
   display: flex;
   flex-direction: column;
   gap: 12px;

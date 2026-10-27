@@ -28,6 +28,7 @@ import {
   Target,
   FileQuestion,
   MessageSquareReply,
+  Handshake,
 } from 'lucide-vue-next';
 
 interface CardInput {
@@ -81,6 +82,15 @@ const PRACTICAL_SKILL_META: Record<
     actionLabel: '开始分析对方答复',
     placeholderFocus:
       '例如：重点关注对方提出的“未按期通知”和“客户自愿放弃”抗辩理由…（可选，最多500字）',
+  },
+  negotiation: {
+    title: '协商沟通准备',
+    description:
+      '结合材料提炼待确认问题与下一步动作，生成可就地编辑的沟通消息草稿。只有单方材料也可整理核对疑点。',
+    badge: '协商准备',
+    actionLabel: '开始准备协商',
+    placeholderFocus:
+      '例如：梳理与对方的沟通议题，重点核对转账与承诺履行情况…（可选，最多500字）',
   },
 };
 
@@ -169,6 +179,8 @@ function getSkillIcon(id: PracticalSkillId) {
       return FileQuestion;
     case 'reply-analysis':
       return MessageSquareReply;
+    case 'negotiation':
+      return Handshake;
     default:
       return Sparkles;
   }
@@ -976,6 +988,7 @@ defineExpose({
             请先指定哪份材料是对方回复
           </span>
           <span v-else-if="!canSubmit" class="warning-hint">请完整填写材料名称与正文（1–3份，12000字内）</span>
+          <span v-else-if="skillId === 'negotiation'" class="info-hint">提示：单方材料亦可整理核对问题，不要求固定模板</span>
         </div>
 
         <button

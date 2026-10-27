@@ -42,12 +42,12 @@ beforeEach(() => {
 
 // --- Test Suite 1: Skills API & Mock Fallback ---
 
-test('Skills API: getSkills returns 10 real skills and falls back on network failure', async () => {
+test('Skills API: getSkills returns 11 real skills and falls back on network failure', async () => {
   // Test mock fallback on error
   globalThis.fetch = async () => new Response('Internal Server Error', { status: 500 });
   const fallbackRes = await skillsApi.getSkills();
   assert.equal(fallbackRes.version, 1);
-  assert.equal(fallbackRes.skills.length, 10);
+  assert.equal(fallbackRes.skills.length, 11);
 
   const actions = fallbackRes.skills.map((s) => s.action);
   assert.deepEqual(actions, [
@@ -61,6 +61,7 @@ test('Skills API: getSkills returns 10 real skills and falls back on network fai
     'evidence-gaps',
     'reply-analysis',
     'comparison',
+    'negotiation',
   ]);
 
   // Test successful API response
@@ -85,7 +86,7 @@ test('Skills API: getSkills returns 10 real skills and falls back on network fai
 
 test('Skills API: filterSkills filters by query and category', () => {
   const all = skillsApi.DEFAULT_SKILLS;
-  assert.equal(skillsApi.filterSkills(all, '', '全部').length, 10);
+  assert.equal(skillsApi.filterSkills(all, '', '全部').length, 11);
 
   const materialsOnly = skillsApi.filterSkills(all, '', '材料分析');
   assert.equal(materialsOnly.length, 5);
@@ -94,6 +95,10 @@ test('Skills API: filterSkills filters by query and category', () => {
   const disputesOnly = skillsApi.filterSkills(all, '', '争议处理');
   assert.equal(disputesOnly.length, 2);
   assert.ok(disputesOnly.every((s) => s.category === '争议处理'));
+
+  const commOnly = skillsApi.filterSkills(all, '', '文书沟通');
+  assert.equal(commOnly.length, 3);
+  assert.ok(commOnly.every((s) => s.category === '文书沟通'));
 
   const queryMatch = skillsApi.filterSkills(all, '起草', '全部');
   assert.equal(queryMatch.length, 1);

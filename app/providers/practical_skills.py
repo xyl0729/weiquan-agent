@@ -12,7 +12,36 @@ from app.providers.material_numbers import numeric_anchors
 from app.tools.materials import review_sources
 from app.tools.schemas import clean_text
 
-SkillId = Literal['timeline', 'issues', 'evidence-gaps', 'reply-analysis']
+SkillId = Literal['timeline', 'issues', 'evidence-gaps', 'reply-analysis', 'negotiation']
+_DRAFT_DECISION = re.compile(
+    r'(?:我|本人|我们)(?:(?:现在|现|已经|已|自愿|明确|将会|将|会)\s*){0,6}(?P<action>同意|接受|承诺|保证|放弃|认可|承认)'
+    r'|(?:我|本人|我们)(?:(?:现在|现|已经|已|明确)\s*){0,6}确认[^，。；！？\n]{0,24}(?:结清|和解|收妥|无异议|责任|违约)'
+    r'|(?:我|本人|我们|双方)(?:现已|已经|已|明确){1,6}(?:全部|最终|完全)?(?:结清|达成和解|解决争议)'
+    r'|(?:我|本人|我们)(?:(?:现在|现|已经|已|明确)\s*){0,6}(?:愿意|自愿)[^，。；！？\n]{0,12}(?:承担|支付|赔偿|放弃|撤诉|撤回|扣款|扣除)'
+    r'|(?P<no_objection>(?:我|本人|我们)(?:对[^，。；！？\n]{1,16})?(?:没有|已无|无)(?:任何|其他)?异议)')
+
+
+def draft_makes_decision(text):
+    for match in _DRAFT_DECISION.finditer(text):
+        if re.search(r'(?:如果|假如|是否|并非|不是|不代表|不表示)\s*$', text[max(0, match.start()-8):match.start()]):
+            continue
+        if match.group('no_objection'):
+            if (re.search(r'(?:并非|不是|不代表|不表示)(?:没有|已无|无)(?:任何|其他)?异议$', match[0])
+                    or re.match(r'(?:的说法)?(?:不属实|不成立|并不正确)', text[match.end():])):
+                continue
+        if match.group('action') == '同意':
+            tail = re.split(r'[，,。；！？\n]', text[match.end():], maxsplit=1)[0].strip()
+            if re.fullmatch(r'(?:先)?(?:核对|查看|补充|交换)(?:现有|相关)?(?:材料|凭证|事实|记录|资料)', tail):
+                continue
+        if '确认' in match[0]:
+            if re.search(r'(?:已|已经)(?:全部|完全|最终)?(?:结清|达成和解|收妥)', match[0]):
+                return True
+            if re.search(r'(?:尚未|并未|没有|未曾|并不|不代表|不表示|未)(?:双方|全部|完全|最终)?(?:达成)?(?:和解|结清|收妥|无异议|责任|违约)$', match[0]):
+                continue
+        return True
+    return False
+
+
 _EXPANDED_RELIEF = re.compile(r'(?:全额|全部|足额)(?:退|返|赔|支)|(?:退还|返还|退回|支付|赔偿)(?:全部|全额|足额)')
 _RELIEF_ASSERTION = re.compile(r'(?:(?:应当|应该|必须|有权|可以|坚持|请求|要求|争取|主张|建议|希望|诉求[是为：:]|约定|应|可)'
     r'[^，。；！？\n]{0,10}?|(?:^|[。；\n])\s*)(?:' + _EXPANDED_RELIEF.pattern + r')')
@@ -142,7 +171,21 @@ class ReplyProse(SkillProse):
     items: list[ReplyItem] = Field(max_length=8)
 
 
-SkillAnalysis = TimelineProse | IssueProse | EvidenceGapProse | ReplyProse
+class NegotiationItem(ReferencedItem):
+    topic: str = Field(min_length=1, max_length=300)
+    recorded_facts: str = Field(min_length=1, max_length=600)
+    to_confirm: list[str] = Field(min_length=1, max_length=4)
+    message_draft: str = Field(min_length=1, max_length=1200)
+    next_step: str = Field(min_length=1, max_length=600)
+    _questions = field_validator('to_confirm')(safe_texts)
+
+
+class NegotiationProse(SkillProse):
+    skill_id: Literal['negotiation']
+    items: list[NegotiationItem] = Field(max_length=6)
+
+
+SkillAnalysis = TimelineProse | IssueProse | EvidenceGapProse | ReplyProse | NegotiationProse
 _ADAPTER = TypeAdapter(SkillAnalysis)
 
 
@@ -210,6 +253,8 @@ def validate_skill(content, packet):
             originals = '\n'.join(paragraphs[s][p] for s, p in refs)
             for text in _strings(item.model_dump(exclude={'references'})):
                 verify(text, originals)
+            if packet.skill_id == 'negotiation' and draft_makes_decision(item.message_draft):
+                raise ValueError('draft cannot make a decision for the user')
             if packet.skill_id == 'reply-analysis':
                 if packet.opponent_source_id not in {s for s, _ in refs}:
                     omitted += 1
@@ -241,6 +286,7 @@ def assemble_skill(composition, packet):
 
 
 TASK_INSTRUCTIONS = {
+    'negotiation': '准备协商沟通，最多6项。每项topic(<=300字)、recorded_facts(<=600字，材料所记情况不冒充已证实事实)、to_confirm(1–4个待确认问题各<=500字)、message_draft(<=1200字，可修改的拟发消息)、next_step(<=600字)、references。消息冷静具体，先提出有依据的问题或表达材料中已有的诉求；缺少诉求时先询问，缺少另一方答复时明确未知，不强行编造对方立场。本技能不判定责任，不能因为缺少合同、金额、日期或对方答复就省略沟通稿；已有具体事项和询问信息的目标时，至少给一项有引用的核对消息，例如未交货且想问进度时可先生成询问交付安排的消息，不判断违约、不编造日期。只有无法识别具体事项与沟通目标时items才可为空，并说明需补充什么。不能擅自替用户同意、接受条件、承认责任、承诺付款、放弃权利、撤诉或确认和解/结清；即便材料有对方要求的条件，也不能转换成用户已同意。未知数额、期限、让步底线不能填入草稿，不建议未经用户确定的付款或让步方案；只准备沟通，不发送、不判定已经达成协议。记录中的支付金额不自动成为要求对方退赔的金额。',
     'timeline': '整理事件表，不推算日期。每项 date_text(<=100字，缺失写时间不明)、event(<=600字)、certainty(只能材料记载/单方陈述/待核对)、references。最多12项，按可确认时间整理；不确定先后明确说明，不能补造时间。',
     'issues': '提炼争议焦点。每项 question(<=300字)、recorded_positions(1–3条材料里的立场各<=500字)、to_verify(<=500字)、suggestion(<=600字)、references。最多8项。没有另一方说法时说明未知，不编造双方立场或责任结论。',
     'evidence-gaps': '对照用户诉求梳理证据缺口。每项 claim(<=300字)、known_clues(<=500字)、needed_materials(1–4条各<=500字)、purpose(<=500字)、collection_tip(<=600字)、references。最多8项。没有明确诉求先提示核对，不臆造请求或法律举证责任，不声称证据必被采信。',

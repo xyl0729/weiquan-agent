@@ -1,4 +1,4 @@
-﻿import { safeFetch, ApiError, responseError } from './http.js';
+import { safeFetch, ApiError, responseError } from './http.js';
 import { validateQuota } from './tools.js';
 
 export function countParagraphs(text: string): number {
@@ -7,13 +7,19 @@ export function countParagraphs(text: string): number {
 }
 import type { CustomProviderRequest, PlatformProviderId, Quota } from './types';
 
-export type PracticalSkillId = 'timeline' | 'issues' | 'evidence-gaps' | 'reply-analysis';
+export type PracticalSkillId =
+  | 'timeline'
+  | 'issues'
+  | 'evidence-gaps'
+  | 'reply-analysis'
+  | 'negotiation';
 
 export const PRACTICAL_SKILL_IDS: PracticalSkillId[] = [
   'timeline',
   'issues',
   'evidence-gaps',
   'reply-analysis',
+  'negotiation',
 ];
 
 export const PRACTICAL_SKILL_NAMES: Record<PracticalSkillId, string> = {
@@ -21,6 +27,7 @@ export const PRACTICAL_SKILL_NAMES: Record<PracticalSkillId, string> = {
   issues: '争议焦点提炼',
   'evidence-gaps': '证据缺口检查',
   'reply-analysis': '对方答复分析',
+  negotiation: '协商沟通准备',
 };
 
 export type TimelineCertainty = '材料记载' | '单方陈述' | '待核对';
@@ -64,11 +71,21 @@ export interface ReplyAnalysisItem {
   references: PracticalSkillReference[];
 }
 
+export interface NegotiationItem {
+  topic: string;
+  recorded_facts: string;
+  to_confirm: string[];
+  message_draft: string;
+  next_step: string;
+  references: PracticalSkillReference[];
+}
+
 export type PracticalSkillItem =
   | TimelineItem
   | IssueItem
   | EvidenceGapItem
-  | ReplyAnalysisItem;
+  | ReplyAnalysisItem
+  | NegotiationItem;
 
 export interface PracticalSkillUsage {
   input_tokens: number;
@@ -927,6 +944,129 @@ export function validatePracticalSkillResponse<T = PracticalSkillItem>(
         references,
       });
     }
+  } else if (skill_id === 'negotiation') {
+    if (raw.items.length > 6) {
+      throw new ApiError({
+        code: 'provider_invalid_output',
+        message: 'negotiation items exceed 6 items limit',
+        userMessage: '协商沟通准备条目超出上限（最多6条）。',
+      });
+    }
+
+    for (let i = 0; i < raw.items.length; i++) {
+      const it = raw.items[i];
+      if (!it || typeof it !== 'object') {
+        throw new ApiError({
+          code: 'provider_invalid_output',
+          message: `Invalid negotiation item at ${i}`,
+          userMessage: '协商沟通准备条目数据格式损坏。',
+        });
+      }
+      const rawItem = it as Record<string, unknown>;
+
+      if (typeof rawItem.topic !== 'string' || !rawItem.topic.trim()) {
+        throw new ApiError({
+          code: 'provider_invalid_output',
+          message: `Negotiation item ${i} missing topic`,
+          userMessage: '协商沟通准备条目缺少沟通议题。',
+        });
+      }
+      const topic = rawItem.topic.trim();
+      if (topic.length > 300) {
+        throw new ApiError({
+          code: 'provider_invalid_output',
+          message: `Negotiation item ${i} topic exceeds 300 characters`,
+          userMessage: '协商沟通准备议题超出字数限制。',
+        });
+      }
+
+      if (
+        typeof rawItem.recorded_facts !== 'string' ||
+        !rawItem.recorded_facts.trim()
+      ) {
+        throw new ApiError({
+          code: 'provider_invalid_output',
+          message: `Negotiation item ${i} missing recorded_facts`,
+          userMessage: '协商沟通准备条目缺少材料记载情况。',
+        });
+      }
+      const recorded_facts = rawItem.recorded_facts.trim();
+      if (recorded_facts.length > 600) {
+        throw new ApiError({
+          code: 'provider_invalid_output',
+          message: `Negotiation item ${i} recorded_facts exceeds 600 characters`,
+          userMessage: '协商沟通准备材料记载超出字数限制。',
+        });
+      }
+
+      if (
+        !Array.isArray(rawItem.to_confirm) ||
+        rawItem.to_confirm.length < 1 ||
+        rawItem.to_confirm.length > 4
+      ) {
+        throw new ApiError({
+          code: 'provider_invalid_output',
+          message: `Negotiation item ${i} to_confirm must be 1..4 items`,
+          userMessage: '待确认问题需为1–4项。',
+        });
+      }
+      const to_confirm: string[] = [];
+      for (const q of rawItem.to_confirm) {
+        if (typeof q !== 'string' || !q.trim() || q.trim().length > 500) {
+          throw new ApiError({
+            code: 'provider_invalid_output',
+            message: `Negotiation item ${i} to_confirm item invalid or exceeds 500 characters`,
+            userMessage: '待确认问题项内容无效或超出字数限制。',
+          });
+        }
+        to_confirm.push(q.trim());
+      }
+
+      if (
+        typeof rawItem.message_draft !== 'string' ||
+        !rawItem.message_draft.trim()
+      ) {
+        throw new ApiError({
+          code: 'provider_invalid_output',
+          message: `Negotiation item ${i} missing message_draft`,
+          userMessage: '协商沟通准备条目缺少沟通消息草稿。',
+        });
+      }
+      const message_draft = rawItem.message_draft.trim();
+      if (message_draft.length > 1200) {
+        throw new ApiError({
+          code: 'provider_invalid_output',
+          message: `Negotiation item ${i} message_draft exceeds 1200 characters`,
+          userMessage: '协商沟通消息草稿超出1200字限制。',
+        });
+      }
+
+      if (typeof rawItem.next_step !== 'string' || !rawItem.next_step.trim()) {
+        throw new ApiError({
+          code: 'provider_invalid_output',
+          message: `Negotiation item ${i} missing next_step`,
+          userMessage: '协商沟通准备条目缺少后续动作。',
+        });
+      }
+      const next_step = rawItem.next_step.trim();
+      if (next_step.length > 600) {
+        throw new ApiError({
+          code: 'provider_invalid_output',
+          message: `Negotiation item ${i} next_step exceeds 600 characters`,
+          userMessage: '协商沟通准备后续动作超出字数限制。',
+        });
+      }
+
+      const references = validateReferences(rawItem.references, i);
+      items.push({
+        topic,
+        recorded_facts,
+        to_confirm,
+        message_draft,
+        next_step,
+        references,
+      });
+    }
   }
 
   if (!Array.isArray(raw.next_steps) || raw.next_steps.length > 6) {
@@ -1059,7 +1199,10 @@ export async function analyzePracticalSkill(
   });
 }
 
-export function formatSkillAsText(response: PracticalSkillResponse): string {
+export function formatSkillAsText(
+  response: PracticalSkillResponse,
+  editedDrafts?: Record<number, string>
+): string {
   const title = PRACTICAL_SKILL_NAMES[response.skill_id] || '实务技能报告';
   const lines: string[] = [];
 
@@ -1104,6 +1247,26 @@ export function formatSkillAsText(response: PracticalSkillResponse): string {
         lines.push(`  主张解读：${r.interpretation}`);
         lines.push(`  核对疑点：${r.check_question}`);
         lines.push(`  回应方向：${r.response_direction}`);
+      } else if (response.skill_id === 'negotiation') {
+        const n = item as unknown as NegotiationItem;
+        const draft =
+          editedDrafts && typeof editedDrafts[idx] === 'string'
+            ? editedDrafts[idx]
+            : n.message_draft;
+        const isEdited =
+          editedDrafts &&
+          typeof editedDrafts[idx] === 'string' &&
+          editedDrafts[idx] !== n.message_draft;
+
+        lines.push(`  沟通议题：${n.topic}`);
+        lines.push(`  材料记载：${n.recorded_facts}`);
+        lines.push('  待确认问题：');
+        n.to_confirm.forEach((q) => lines.push(`    * ${q}`));
+        lines.push(
+          `  可编辑沟通消息${isEdited ? '（已人工修改，未由AI重新核验）' : ''}：`
+        );
+        lines.push(`    ${draft}`);
+        lines.push(`  后续动作：${n.next_step}`);
       }
 
       const refs = (item as any).references as PracticalSkillReference[];

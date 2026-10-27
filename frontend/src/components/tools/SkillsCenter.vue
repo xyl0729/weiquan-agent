@@ -22,6 +22,7 @@ import {
   FileQuestion,
   MessageSquareReply,
   GitCompare,
+  Handshake,
 } from 'lucide-vue-next';
 
 const emit = defineEmits<{
@@ -67,6 +68,8 @@ function getActionIcon(action: SkillAction) {
       return MessageSquareReply;
     case 'comparison':
       return GitCompare;
+    case 'negotiation':
+      return Handshake;
     default:
       return Sparkles;
   }

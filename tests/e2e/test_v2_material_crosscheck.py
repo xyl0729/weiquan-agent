@@ -61,7 +61,7 @@ def test_skills_search_opens_real_tool_without_model_call(crosscheck_qwen, local
         expect(page.get_by_role('button', name='新咨询', exact=True)).to_be_enabled()
         page.get_by_role('button', name='技能中心', exact=True).click()
         skills = page.get_by_role('region', name='技能中心', exact=True)
-        expect(skills.locator('.skill-card')).to_have_count(10)
+        expect(skills.locator('.skill-card')).to_have_count(11)
         output = Path('.tmp/skills-crosscheck-browser')
         output.mkdir(parents=True, exist_ok=True)
         page.screenshot(path=str(output / 'skills-center-desktop.png'))

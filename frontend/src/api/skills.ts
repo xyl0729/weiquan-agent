@@ -10,7 +10,8 @@ export type SkillAction =
   | 'issues'
   | 'evidence-gaps'
   | 'reply-analysis'
-  | 'comparison';
+  | 'comparison'
+  | 'negotiation';
 
 export interface SkillItem {
   id: string;
@@ -102,10 +103,18 @@ export const DEFAULT_SKILLS: SkillItem[] = [
   {
     id: 'document-comparison',
     title: '文书版本对比',
-    description: '逐行比对前后文书内容，清晰展示新增、删除与修改，提供行号与变更跳转。',
+    description: '逐行对比前后文书内容，清晰展示新增、删除与修改，提供行号与变更跳转。',
     category: '材料分析',
     action: 'comparison',
     requires_ai: false,
+  },
+  {
+    id: 'negotiation',
+    title: '协商沟通准备',
+    description: '结合材料提炼待核对问题与下一步动作，生成可编辑的沟通消息草稿。',
+    category: '文书沟通',
+    action: 'negotiation',
+    requires_ai: true,
   },
 ];
 
@@ -120,6 +129,7 @@ const VALID_ACTIONS: SkillAction[] = [
   'evidence-gaps',
   'reply-analysis',
   'comparison',
+  'negotiation',
 ];
 
 export function validateSkillsResponse(data: unknown): SkillsResponse {
