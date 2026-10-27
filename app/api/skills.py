@@ -1,0 +1,15 @@
+"""A public catalog of executable workflows, not a simulated marketplace."""
+from fastapi import APIRouter
+
+router = APIRouter(prefix='/api/skills', tags=['skills'])
+
+
+@router.get('')
+def skills():
+    return {'version': 1, 'skills': [
+        dict(id='material-crosscheck', title='多材料交叉核对', description='对照合同、转账与聊天中的差异和证据缺口，逐项查看原文出处。', category='材料分析', action='crosscheck', requires_ai=True),
+        dict(id='material-review', title='材料审阅', description='梳理材料事实、证据用途和待核对问题。', category='材料分析', action='materials', requires_ai=False),
+        dict(id='contract-review', title='合同约定审查', description='查看具体约定和履约分歧，整理核对问题与修改建议。', category='材料分析', action='contracts', requires_ai=False),
+        dict(id='document-drafting', title='文书起草', description='根据实际经过和诉求起草退款、催款、投诉申请或情况说明。', category='文书沟通', action='documents', requires_ai=False),
+        dict(id='law-search', title='法规查询', description='检索本地已收录的法规与条文，并核对官方出处。', category='法律查询', action='laws', requires_ai=False),
+    ]}

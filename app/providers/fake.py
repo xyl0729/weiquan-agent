@@ -81,6 +81,10 @@ class FakeProvider:
         ] = []
         self.composition_packet_calls: list[GroundingPacket] = []
 
+    async def crosscheck_materials(self, packet, *, timeout_seconds=None):
+        from app.agent.errors import ProviderUnavailableError
+        raise ProviderUnavailableError('离线模式不支持AI交叉核对，请选择在线模型')
+
     async def analyze_materials(self, packet, *, timeout_seconds=None):
         from app.agent.errors import ProviderUnavailableError
         raise ProviderUnavailableError('离线模式不支持AI材料审阅，请选择在线模型或使用快速规则提取')

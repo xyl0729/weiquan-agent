@@ -34,7 +34,7 @@ import {
   shouldSubmitComposer,
 } from './composerKeyboard';
 import ToolsWorkspace, { type ToolType } from '@/components/tools/ToolsWorkspace.vue';
-import { ArrowLeft, FileText, PanelRightClose, PanelRightOpen, BookOpen, FileCheck, FileEdit, MessageSquare, Briefcase } from 'lucide-vue-next';
+import { ArrowLeft, FileText, PanelRightClose, PanelRightOpen, BookOpen, FileCheck, FileEdit, MessageSquare, Briefcase, Sparkles } from 'lucide-vue-next';
 import { createCustomModelManager } from '@/composables/useCustomModel';
 import { usePanelWidths } from '@/composables/usePanelWidths';
 import { createPlatformModelsManager } from '@/composables/usePlatformModels';
@@ -1045,6 +1045,17 @@ async function regenerate() {
         >
           <MessageSquare :size="18" aria-hidden="true" />
           <span class="rail-item-name">咨询</span>
+        </button>
+        <button
+          type="button"
+          class="rail-item"
+          :class="{ 'is-active': currentView === 'tools' && (activeTool === 'skills' || activeTool === 'crosscheck') }"
+          aria-label="技能中心"
+          title="技能中心"
+          @click="switchTool('skills')"
+        >
+          <Sparkles :size="18" aria-hidden="true" />
+          <span class="rail-item-name">技能</span>
         </button>
         <button
           type="button"

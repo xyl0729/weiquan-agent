@@ -1,12 +1,15 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { ref } from 'vue';
 import LawSearchTool from './LawSearchTool.vue';
 import MaterialReviewTool from './MaterialReviewTool.vue';
 import DocumentDraftTool from './DocumentDraftTool.vue';
+import SkillsCenter from './SkillsCenter.vue';
+import MaterialCrosscheckTool from './MaterialCrosscheckTool.vue';
+import type { SkillAction } from '@/api/skills';
 import type { CustomProviderRequest, ProviderItem, Quota } from '@/api/types';
-import { BookOpen, FileCheck, FileEdit, ArrowLeft, Wrench } from 'lucide-vue-next';
+import { BookOpen, FileCheck, FileEdit, ArrowLeft, Wrench, Sparkles } from 'lucide-vue-next';
 
-export type ToolType = 'laws' | 'materials' | 'documents';
+export type ToolType = 'laws' | 'materials' | 'documents' | 'skills' | 'crosscheck';
 
 const props = withDefaults(
   defineProps<{
@@ -22,7 +25,7 @@ const props = withDefaults(
     currentSessionId?: string | null;
   }>(),
   {
-    activeTool: 'laws',
+    activeTool: 'skills',
     userId: null,
     currentSessionId: null,
     activeModelLabel: '平台默认 (DeepSeek)',
@@ -42,6 +45,7 @@ const emit = defineEmits<{
 
 const materialToolRef = ref<InstanceType<typeof MaterialReviewTool> | null>(null);
 const documentToolRef = ref<InstanceType<typeof DocumentDraftTool> | null>(null);
+const crosscheckToolRef = ref<InstanceType<typeof MaterialCrosscheckTool> | null>(null);
 
 function isDirty(): boolean {
   if (props.activeTool === 'materials') {
@@ -49,6 +53,9 @@ function isDirty(): boolean {
   }
   if (props.activeTool === 'documents') {
     return documentToolRef.value?.isDirty ?? false;
+  }
+  if (props.activeTool === 'crosscheck') {
+    return crosscheckToolRef.value?.isDirty() ?? false;
   }
   return false;
 }
@@ -58,16 +65,40 @@ function resetActiveTool(): void {
     materialToolRef.value?.reset();
   } else if (props.activeTool === 'documents') {
     documentToolRef.value?.reset();
+  } else if (props.activeTool === 'crosscheck') {
+    crosscheckToolRef.value?.reset();
   }
 }
 
 function resetAllTools(): void {
   materialToolRef.value?.reset();
   documentToolRef.value?.reset();
+  crosscheckToolRef.value?.reset();
 }
 
 function recoverDocumentVersion(version: { title: string; body: string; kind?: string }): void {
   documentToolRef.value?.recoverVersion(version);
+}
+
+function onSelectSkill(action: SkillAction): void {
+  switch (action) {
+    case 'crosscheck':
+      emit('select-tool', 'crosscheck');
+      break;
+    case 'materials':
+    case 'contracts':
+      emit('select-tool', 'materials');
+      break;
+    case 'documents':
+      emit('select-tool', 'documents');
+      break;
+    case 'laws':
+      emit('select-tool', 'laws');
+      break;
+    default:
+      emit('select-tool', 'skills');
+      break;
+  }
 }
 
 defineExpose({
@@ -101,6 +132,32 @@ defineExpose({
 
       <!-- Segmented Tool Switcher Tabs -->
       <nav class="tools-tabs-nav" role="tablist" aria-label="工具选择">
+        <button
+          type="button"
+          role="tab"
+          class="tool-tab-btn"
+          :class="{ 'is-active': activeTool === 'skills' }"
+          :aria-selected="activeTool === 'skills'"
+          aria-label="切换到技能中心"
+          @click="emit('select-tool', 'skills')"
+        >
+          <Sparkles :size="15" aria-hidden="true" />
+          <span>技能中心</span>
+        </button>
+
+        <button
+          v-if="activeTool === 'crosscheck'"
+          type="button"
+          role="tab"
+          class="tool-tab-btn is-active"
+          :aria-selected="true"
+          aria-label="多材料交叉核对"
+          @click="emit('select-tool', 'crosscheck')"
+        >
+          <Sparkles :size="15" aria-hidden="true" />
+          <span>交叉核对</span>
+        </button>
+
         <button
           type="button"
           role="tab"
@@ -145,9 +202,33 @@ defineExpose({
     <!-- Center Independent Workspace Area -->
     <main class="tools-content-area" tabindex="-1">
       <div class="tools-content-inner">
+        <!-- Tool 0: Skills Center -->
+        <SkillsCenter
+          v-if="activeTool === 'skills'"
+          @select-skill="onSelectSkill"
+        />
+
+        <!-- Tool 0.5: Crosscheck -->
+        <MaterialCrosscheckTool
+          v-else-if="activeTool === 'crosscheck'"
+          ref="crosscheckToolRef"
+          :generation="generation"
+          :identity="identity"
+          :user-id="userId"
+          :session-id="currentSessionId"
+          :active-model-label="activeModelLabel"
+          :is-custom-model="isCustomModel"
+          :custom-model-snapshot="customModelSnapshot"
+          :selected-provider-id="selectedProviderId"
+          :active-provider="activeProvider"
+          @back-to-skills="emit('select-tool', 'skills')"
+          @login-request="emit('login-request')"
+          @quota-update="emit('quota-update', $event)"
+        />
+
         <!-- Tool 1: Law Search -->
         <LawSearchTool
-          v-if="activeTool === 'laws'"
+          v-else-if="activeTool === 'laws'"
           :generation="generation"
         />
 
@@ -291,24 +372,33 @@ defineExpose({
 
 @media (max-width: 640px) {
   .tools-navbar {
-    padding: 0 12px;
+    padding: 6px 12px;
     height: auto;
-    min-height: 48px;
+    min-height: 44px;
     flex-wrap: wrap;
-    gap: 8px;
-    padding-top: 8px;
-    padding-bottom: 8px;
+    gap: 6px;
   }
 
   .tools-tabs-nav {
     width: 100%;
-    justify-content: space-around;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    justify-content: flex-start;
+    flex-wrap: nowrap;
+  }
+
+  .tools-tabs-nav::-webkit-scrollbar {
+    display: none;
   }
 
   .tool-tab-btn {
-    flex: 1;
+    flex: 0 0 auto;
+    white-space: nowrap;
     justify-content: center;
-    padding: 6px 8px;
+    padding: 5px 10px;
+    font-size: 11px;
+    gap: 4px;
   }
 
   .tools-content-area {

@@ -133,6 +133,23 @@ class DeepSeekProvider:
         self._executor = executor
         self._health_service = health_service
 
+    async def crosscheck_materials(self, packet, *, timeout_seconds=None):
+        from app.providers.material_crosscheck import SYSTEM_INSTRUCTION, validate_crosscheck
+        async def operation():
+            content, usage, _ = await self._request({
+                'model': self.model,
+                'messages': [{'role': 'system', 'content': SYSTEM_INSTRUCTION},
+                    {'role': 'user', 'content': packet.model_dump_json()}],
+                'temperature': 0, 'max_tokens': 6144, 'response_format': {'type': 'json_object'},
+            })
+            try:
+                prose = validate_crosscheck(content, packet, allow_omissions=True)
+            except ProviderOutputError as exc:
+                exc.usage = usage
+                raise
+            return prose.model_copy(update={'usage': usage})
+        return await self._run_provider_call(operation, timeout_seconds=timeout_seconds)
+
     async def analyze_materials(self, packet, *, timeout_seconds=None):
         from app.providers.material_analysis import SYSTEM_INSTRUCTION, MaterialAnalysisComposition, validate_material_analysis_with_omissions
         async def operation():
@@ -977,9 +994,10 @@ class DeepSeekProvider:
             )
             raise error from None
         except ProviderError as exc:
-            await self._record_health(
+            await self._record_completed_health(
                 outcome=classify_provider_outcome(exc.category),
                 duration_ms=_duration_ms(started),
+                usage=getattr(exc, 'usage', None),
             )
             raise
         except BaseException:
@@ -990,12 +1008,23 @@ class DeepSeekProvider:
             raise
 
         usage = getattr(result, "usage", None)
-        await self._record_health(
+        await self._record_completed_health(
             outcome="success",
             duration_ms=_duration_ms(started),
             usage=usage if isinstance(usage, UsageInfo) else None,
         )
         return result
+
+    async def _record_completed_health(self, *, outcome, duration_ms, usage=None):
+        try:
+            await self._record_health(outcome=outcome, duration_ms=duration_ms,
+                usage=usage if isinstance(usage, UsageInfo) else None)
+        except asyncio.CancelledError as exc:
+            # The upstream call has already completed. Cancellation during
+            # telemetry must not erase its measured usage from API accounting.
+            if isinstance(usage, UsageInfo):
+                exc.usage = usage
+            raise
 
     async def _record_health(
         self,
