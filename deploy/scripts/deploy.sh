@@ -49,6 +49,14 @@ compose() {
     esac
 ) || fail "image_prepare_failed"
 
+# Both public choices are a release requirement. Check before touching the
+# database; a configured default alone does not make the second choice usable.
+(
+    cd -- "$PROJECT_DIR"
+    compose run --rm --no-deps app python scripts/check_platform_providers.py \
+        --require deepseek --require qwen
+) || fail "platform_providers_unconfigured"
+
 (
     cd -- "$PROJECT_DIR"
     compose run --rm --no-deps app python scripts/verify_refs.py
@@ -113,10 +121,14 @@ fi
 
 (
     cd -- "$PROJECT_DIR"
-    compose up -d --no-deps app
+    compose up -d --no-deps --force-recreate app
 ) || fail "application_start_failed"
 
-if ! /usr/bin/bash "$SCRIPT_DIR/smoke.sh"; then
+if ! /usr/bin/bash "$SCRIPT_DIR/smoke.sh" || ! (
+    cd -- "$PROJECT_DIR"
+    compose exec -T app python scripts/check_platform_providers.py \
+        --require deepseek --require qwen
+); then
     if [[ -s "$PREVIOUS_IMAGE_FILE" ]]; then
         /usr/bin/bash "$SCRIPT_DIR/rollback.sh" || true
     fi

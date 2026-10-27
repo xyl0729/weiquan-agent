@@ -116,13 +116,13 @@ unset ALLOW_INITIAL_DEPLOY
 Nginx 配置和 `127.0.0.1:8001` 边界。`deploy.sh` 的固定顺序是：
 
 1. 运行预检，并按 `IMAGE_SOURCE` 拉取或构建固定镜像。
-2. 在镜像内运行法条引用和召回门禁，确认只读法条库已经生成。
+2. 在数据库操作前检查 DeepSeek 和千问均已配置，再在镜像内运行法条引用和召回门禁，确认只读法条库已经生成。双模型配置及验收见 `docs/dual-model-release-handoff-2026-10-27.md`。
 3. 以 `--no-recreate` 启动或复用 PostgreSQL，禁止应用发布替换已有数据库容器，
    并在 120 秒内等待真实查询成功；超时会停止发布。
 4. 已有数据库先运行加密的 `backup-postgres.sh`；任何失败都会停止发布。
 5. 运行 `alembic upgrade head`。
-6. 只更新应用容器，不重建 PostgreSQL。
-7. 运行只读 `smoke.sh`，检查 `/live`、`/ready` 和 `/internal/metrics`。
+6. 以 `--no-deps --force-recreate` 只更新应用容器，重新加载服务端模型环境配置，不重建 PostgreSQL。
+7. 运行只读 `smoke.sh`，检查 `/live`、`/ready` 和 `/internal/metrics`，再在运行中的 app 容器复查 DeepSeek 和千问配置。失败沿原路径回滚；回滚本身不强制旧版本具备新双模型配置。
 8. 冒烟成功后才写入 `current-image` 和 `previous-image` 状态。
 
 PostgreSQL 配置变更不属于普通应用发布。需要变更数据库容器配置时，必须另开维护
