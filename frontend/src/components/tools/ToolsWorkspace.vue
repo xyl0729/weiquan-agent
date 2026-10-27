@@ -5,11 +5,33 @@ import MaterialReviewTool from './MaterialReviewTool.vue';
 import DocumentDraftTool from './DocumentDraftTool.vue';
 import SkillsCenter from './SkillsCenter.vue';
 import MaterialCrosscheckTool from './MaterialCrosscheckTool.vue';
+import PracticalSkillTool from './PracticalSkillTool.vue';
 import type { SkillAction } from '@/api/skills';
+import type { PracticalSkillId } from '@/api/practical-skills';
 import type { CustomProviderRequest, ProviderItem, Quota } from '@/api/types';
-import { BookOpen, FileCheck, FileEdit, ArrowLeft, Wrench, Sparkles } from 'lucide-vue-next';
+import {
+  BookOpen,
+  FileCheck,
+  FileEdit,
+  ArrowLeft,
+  Wrench,
+  Sparkles,
+  CalendarClock,
+  Target,
+  FileQuestion,
+  MessageSquareReply,
+} from 'lucide-vue-next';
 
-export type ToolType = 'laws' | 'materials' | 'documents' | 'skills' | 'crosscheck';
+export type ToolType =
+  | 'laws'
+  | 'materials'
+  | 'documents'
+  | 'skills'
+  | 'crosscheck'
+  | 'timeline'
+  | 'issues'
+  | 'evidence-gaps'
+  | 'reply-analysis';
 
 const props = withDefaults(
   defineProps<{
@@ -46,6 +68,42 @@ const emit = defineEmits<{
 const materialToolRef = ref<InstanceType<typeof MaterialReviewTool> | null>(null);
 const documentToolRef = ref<InstanceType<typeof DocumentDraftTool> | null>(null);
 const crosscheckToolRef = ref<InstanceType<typeof MaterialCrosscheckTool> | null>(null);
+const practicalSkillToolRef = ref<InstanceType<typeof PracticalSkillTool> | null>(null);
+
+function isPracticalSkill(tool?: string): tool is PracticalSkillId {
+  return (
+    tool === 'timeline' ||
+    tool === 'issues' ||
+    tool === 'evidence-gaps' ||
+    tool === 'reply-analysis'
+  );
+}
+
+function getPracticalSkillTabLabel(tool: PracticalSkillId): string {
+  switch (tool) {
+    case 'timeline':
+      return '时间线';
+    case 'issues':
+      return '争议焦点';
+    case 'evidence-gaps':
+      return '证据缺口';
+    case 'reply-analysis':
+      return '答复分析';
+  }
+}
+
+function getPracticalSkillTabIcon(tool: PracticalSkillId) {
+  switch (tool) {
+    case 'timeline':
+      return CalendarClock;
+    case 'issues':
+      return Target;
+    case 'evidence-gaps':
+      return FileQuestion;
+    case 'reply-analysis':
+      return MessageSquareReply;
+  }
+}
 
 function isDirty(): boolean {
   if (props.activeTool === 'materials') {
@@ -57,6 +115,9 @@ function isDirty(): boolean {
   if (props.activeTool === 'crosscheck') {
     return crosscheckToolRef.value?.isDirty() ?? false;
   }
+  if (isPracticalSkill(props.activeTool)) {
+    return practicalSkillToolRef.value?.isDirty() ?? false;
+  }
   return false;
 }
 
@@ -67,6 +128,8 @@ function resetActiveTool(): void {
     documentToolRef.value?.reset();
   } else if (props.activeTool === 'crosscheck') {
     crosscheckToolRef.value?.reset();
+  } else if (isPracticalSkill(props.activeTool)) {
+    practicalSkillToolRef.value?.reset();
   }
 }
 
@@ -74,6 +137,7 @@ function resetAllTools(): void {
   materialToolRef.value?.reset();
   documentToolRef.value?.reset();
   crosscheckToolRef.value?.reset();
+  practicalSkillToolRef.value?.reset();
 }
 
 function recoverDocumentVersion(version: { title: string; body: string; kind?: string }): void {
@@ -94,6 +158,18 @@ function onSelectSkill(action: SkillAction): void {
       break;
     case 'laws':
       emit('select-tool', 'laws');
+      break;
+    case 'timeline':
+      emit('select-tool', 'timeline');
+      break;
+    case 'issues':
+      emit('select-tool', 'issues');
+      break;
+    case 'evidence-gaps':
+      emit('select-tool', 'evidence-gaps');
+      break;
+    case 'reply-analysis':
+      emit('select-tool', 'reply-analysis');
       break;
     default:
       emit('select-tool', 'skills');
@@ -159,6 +235,19 @@ defineExpose({
         </button>
 
         <button
+          v-if="isPracticalSkill(activeTool)"
+          type="button"
+          role="tab"
+          class="tool-tab-btn is-active"
+          :aria-selected="true"
+          :aria-label="getPracticalSkillTabLabel(activeTool)"
+          @click="emit('select-tool', activeTool)"
+        >
+          <component :is="getPracticalSkillTabIcon(activeTool)" :size="15" aria-hidden="true" />
+          <span>{{ getPracticalSkillTabLabel(activeTool) }}</span>
+        </button>
+
+        <button
           type="button"
           role="tab"
           class="tool-tab-btn"
@@ -212,6 +301,25 @@ defineExpose({
         <MaterialCrosscheckTool
           v-else-if="activeTool === 'crosscheck'"
           ref="crosscheckToolRef"
+          :generation="generation"
+          :identity="identity"
+          :user-id="userId"
+          :session-id="currentSessionId"
+          :active-model-label="activeModelLabel"
+          :is-custom-model="isCustomModel"
+          :custom-model-snapshot="customModelSnapshot"
+          :selected-provider-id="selectedProviderId"
+          :active-provider="activeProvider"
+          @back-to-skills="emit('select-tool', 'skills')"
+          @login-request="emit('login-request')"
+          @quota-update="emit('quota-update', $event)"
+        />
+
+        <!-- Tool 0.6: Practical Skills -->
+        <PracticalSkillTool
+          v-else-if="isPracticalSkill(activeTool)"
+          ref="practicalSkillToolRef"
+          :skill-id="activeTool"
           :generation="generation"
           :identity="identity"
           :user-id="userId"

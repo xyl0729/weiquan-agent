@@ -1,6 +1,15 @@
 import { safeFetch, ApiError, responseError } from './http.js';
 
-export type SkillAction = 'crosscheck' | 'materials' | 'contracts' | 'documents' | 'laws';
+export type SkillAction =
+  | 'crosscheck'
+  | 'materials'
+  | 'contracts'
+  | 'documents'
+  | 'laws'
+  | 'timeline'
+  | 'issues'
+  | 'evidence-gaps'
+  | 'reply-analysis';
 
 export interface SkillItem {
   id: string;
@@ -42,7 +51,7 @@ export const DEFAULT_SKILLS: SkillItem[] = [
     requires_ai: false,
   },
   {
-    id: 'document-draft',
+    id: 'document-drafting',
     title: '文书起草',
     description: '根据实际经过和诉求起草退款、催款、投诉申请或情况说明。',
     category: '文书沟通',
@@ -57,9 +66,51 @@ export const DEFAULT_SKILLS: SkillItem[] = [
     action: 'laws',
     requires_ai: false,
   },
+  {
+    id: 'timeline',
+    title: '事件时间线',
+    description: '把零散经过整理成有原文出处的事件表，标出不明时间和待核对事项。',
+    category: '材料分析',
+    action: 'timeline',
+    requires_ai: true,
+  },
+  {
+    id: 'issues',
+    title: '争议焦点提炼',
+    description: '梳理各方说法、真正需要解决的问题和待核实事实。',
+    category: '争议处理',
+    action: 'issues',
+    requires_ai: true,
+  },
+  {
+    id: 'evidence-gaps',
+    title: '证据缺口检查',
+    description: '对照诉求查看已有线索、缺少的材料及拟证明目的。',
+    category: '争议处理',
+    action: 'evidence-gaps',
+    requires_ai: true,
+  },
+  {
+    id: 'reply-analysis',
+    title: '对方答复分析',
+    description: '逐项拆解对方的回复，整理核对问题、回应方向与所需证据。',
+    category: '文书沟通',
+    action: 'reply-analysis',
+    requires_ai: true,
+  },
 ];
 
-const VALID_ACTIONS: SkillAction[] = ['crosscheck', 'materials', 'contracts', 'documents', 'laws'];
+const VALID_ACTIONS: SkillAction[] = [
+  'crosscheck',
+  'materials',
+  'contracts',
+  'documents',
+  'laws',
+  'timeline',
+  'issues',
+  'evidence-gaps',
+  'reply-analysis',
+];
 
 export function validateSkillsResponse(data: unknown): SkillsResponse {
   if (!data || typeof data !== 'object') {

@@ -1,0 +1,1106 @@
+<script setup lang="ts">
+import { ref, watch, onBeforeUnmount } from 'vue';
+import {
+  formatSkillAsText,
+  PRACTICAL_SKILL_NAMES,
+  type PracticalSkillId,
+  type PracticalSkillResponse,
+  type TimelineItem,
+  type IssueItem,
+  type EvidenceGapItem,
+  type ReplyAnalysisItem,
+} from '@/api/practical-skills';
+import {
+  generateSafeDownloadFilename,
+  downloadTextFile,
+  copyTextToClipboard,
+} from '@/api/tools';
+import {
+  Sparkles,
+  Download,
+  Copy,
+  RotateCcw,
+  Check,
+  CheckCircle2,
+  Calendar,
+  AlertCircle,
+  HelpCircle,
+  FileQuestion,
+  MessageSquare,
+  ShieldCheck,
+  Info,
+  ArrowLeft,
+} from 'lucide-vue-next';
+
+const props = defineProps<{
+  skillId: PracticalSkillId;
+  result: PracticalSkillResponse;
+}>();
+
+const emit = defineEmits<{
+  'request-reset': [];
+  'back-to-edit': [];
+}>();
+
+const copySuccessNotice = ref(false);
+const copyErrorNotice = ref('');
+const copiedItemKey = ref<string | null>(null);
+const itemCopyErrorKey = ref<string | null>(null);
+
+let copyTimer: ReturnType<typeof setTimeout> | null = null;
+let itemCopyTimer: ReturnType<typeof setTimeout> | null = null;
+let copySeq = 0;
+let isUnmounted = false;
+
+function clearTimers() {
+  copySeq++;
+  if (copyTimer) {
+    clearTimeout(copyTimer);
+    copyTimer = null;
+  }
+  if (itemCopyTimer) {
+    clearTimeout(itemCopyTimer);
+    itemCopyTimer = null;
+  }
+  copySuccessNotice.value = false;
+  copyErrorNotice.value = '';
+  copiedItemKey.value = null;
+  itemCopyErrorKey.value = null;
+}
+
+watch(
+  [() => props.result, () => props.skillId],
+  () => {
+    clearTimers();
+  },
+  { flush: 'sync' }
+);
+
+onBeforeUnmount(() => {
+  isUnmounted = true;
+  clearTimers();
+});
+
+function onDownloadReport() {
+  const filename = generateSafeDownloadFilename(`skill-${props.skillId}`);
+  const content = formatSkillAsText(props.result);
+  downloadTextFile(filename, content);
+}
+
+async function onCopyReport() {
+  clearTimers();
+  const currentSeq = copySeq;
+  const initialResult = props.result;
+  const content = formatSkillAsText(props.result);
+
+  let ok = false;
+  try {
+    ok = await copyTextToClipboard(content);
+  } catch {
+    ok = false;
+  }
+
+  if (isUnmounted || currentSeq !== copySeq || props.result !== initialResult) {
+    return;
+  }
+
+  if (ok) {
+    copySuccessNotice.value = true;
+    copyErrorNotice.value = '';
+    copyTimer = setTimeout(() => {
+      if (isUnmounted || currentSeq !== copySeq) return;
+      copySuccessNotice.value = false;
+      copyTimer = null;
+    }, 2000);
+  } else {
+    copySuccessNotice.value = false;
+    copyErrorNotice.value = '复制报告失败，请手动选中文本进行复制。';
+  }
+}
+
+async function onCopyItemText(text: string, key: string) {
+  clearTimers();
+  const currentSeq = copySeq;
+  const initialResult = props.result;
+
+  let ok = false;
+  try {
+    ok = await copyTextToClipboard(text);
+  } catch {
+    ok = false;
+  }
+
+  if (isUnmounted || currentSeq !== copySeq || props.result !== initialResult) {
+    return;
+  }
+
+  if (ok) {
+    copiedItemKey.value = key;
+    itemCopyErrorKey.value = null;
+    copyErrorNotice.value = '';
+    itemCopyTimer = setTimeout(() => {
+      if (isUnmounted || currentSeq !== copySeq) return;
+      if (copiedItemKey.value === key) {
+        copiedItemKey.value = null;
+      }
+      itemCopyTimer = null;
+    }, 2000);
+  } else {
+    copiedItemKey.value = null;
+    itemCopyErrorKey.value = key;
+    copyErrorNotice.value = '复制条目内容失败，请手动选中文本进行复制。';
+  }
+}
+
+function getCertaintyClass(certainty: string): string {
+  switch (certainty) {
+    case '材料记载':
+      return 'badge-recorded';
+    case '单方陈述':
+      return 'badge-statement';
+    case '待核对':
+      return 'badge-verify';
+    default:
+      return 'badge-default';
+  }
+}
+
+defineExpose({
+  clearTimers,
+  onCopyReport,
+  onCopyItemText,
+  copySuccessNotice,
+  copyErrorNotice,
+  copiedItemKey,
+  itemCopyErrorKey,
+});
+</script>
+
+<template>
+  <div class="skill-results-container" role="region" :aria-label="`${PRACTICAL_SKILL_NAMES[skillId]}分析结果`">
+    <!-- Header with Summary & Actions -->
+    <header class="results-header">
+      <div class="results-header-left">
+        <div class="results-badge">
+          <Sparkles :size="15" class="badge-icon" aria-hidden="true" />
+          <span>{{ PRACTICAL_SKILL_NAMES[skillId] }}报告</span>
+        </div>
+        <h3 class="results-title">{{ PRACTICAL_SKILL_NAMES[skillId] }}结果</h3>
+        <div class="results-model-info">
+          <span>分析模型：{{ result.model }} ({{ result.provider_id }})</span>
+          <span class="dot-separator">•</span>
+          <span>材料：{{ result.source_count }} 份</span>
+          <span class="dot-separator">•</span>
+          <span>总计 {{ result.usage.total_tokens }} tokens</span>
+        </div>
+      </div>
+
+      <div class="results-actions">
+        <button
+          type="button"
+          class="live-button live-button-sm back-edit-btn"
+          aria-label="返回修改材料"
+          @click="emit('back-to-edit')"
+        >
+          <ArrowLeft :size="14" aria-hidden="true" />
+          <span>返回修改材料</span>
+        </button>
+
+        <button
+          type="button"
+          class="live-button live-button-sm copy-btn"
+          :class="{ 'is-copied': copySuccessNotice }"
+          aria-label="复制分析报告"
+          @click="onCopyReport"
+        >
+          <Check v-if="copySuccessNotice" :size="14" aria-hidden="true" />
+          <Copy v-else :size="14" aria-hidden="true" />
+          <span>{{ copySuccessNotice ? '已复制报告' : '复制报告' }}</span>
+        </button>
+
+        <button
+          type="button"
+          class="live-button live-button-sm download-btn"
+          aria-label="下载TXT报告"
+          @click="onDownloadReport"
+        >
+          <Download :size="14" aria-hidden="true" />
+          <span>下载TXT</span>
+        </button>
+
+        <button
+          type="button"
+          class="live-button live-button-sm reset-btn"
+          aria-label="清空并重新开始"
+          @click="emit('request-reset')"
+        >
+          <RotateCcw :size="14" aria-hidden="true" />
+          <span>重新整理</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Copy Error Notice -->
+    <div
+      v-if="copyErrorNotice"
+      class="copy-error-alert"
+      role="alert"
+      aria-live="assertive"
+    >
+      <AlertCircle :size="15" class="copy-alert-icon" aria-hidden="true" />
+      <span>{{ copyErrorNotice }}</span>
+    </div>
+
+    <!-- Summary Box -->
+    <section class="summary-card" aria-label="综合概述">
+      <div class="summary-card-title">
+        <Info :size="15" class="summary-icon" aria-hidden="true" />
+        <h4>综合概述</h4>
+      </div>
+      <p class="summary-text">{{ result.summary }}</p>
+    </section>
+
+    <!-- Items Section -->
+    <section class="items-section" aria-label="详细条目">
+      <div class="items-section-header">
+        <h4 class="items-section-title">
+          <span>详细条目</span>
+          <span class="items-count-badge">{{ result.items.length }} 项</span>
+        </h4>
+      </div>
+
+      <!-- Empty items state -->
+      <div v-if="result.items.length === 0" class="items-empty-box" role="status">
+        <HelpCircle :size="24" class="empty-icon" aria-hidden="true" />
+        <p class="empty-text">根据当前材料，未提炼出明确的条目。建议参考综合概述与后续建议。</p>
+      </div>
+
+      <!-- Timeline Items -->
+      <div v-else-if="skillId === 'timeline'" class="timeline-list">
+        <article
+          v-for="(item, idx) in (result.items as TimelineItem[])"
+          :key="`timeline-${idx}`"
+          class="item-card timeline-card"
+        >
+          <div class="item-card-header">
+            <div class="timeline-date-wrap">
+              <Calendar :size="15" class="item-icon" aria-hidden="true" />
+              <span class="timeline-date">{{ item.date_text }}</span>
+              <span class="certainty-badge" :class="getCertaintyClass(item.certainty)">
+                {{ item.certainty }}
+              </span>
+            </div>
+            <button
+              type="button"
+              class="item-copy-btn"
+              :class="{
+                'is-copied': copiedItemKey === `t-${idx}`,
+                'is-failed': itemCopyErrorKey === `t-${idx}`
+              }"
+              :aria-label="
+                copiedItemKey === `t-${idx}`
+                  ? '已复制该事件'
+                  : itemCopyErrorKey === `t-${idx}`
+                  ? '复制该事件失败'
+                  : '复制该事件'
+              "
+              :title="
+                copiedItemKey === `t-${idx}`
+                  ? '已复制'
+                  : itemCopyErrorKey === `t-${idx}`
+                  ? '复制失败'
+                  : '复制该事件'
+              "
+              @click="onCopyItemText(`${item.date_text} [${item.certainty}]: ${item.event}`, `t-${idx}`)"
+            >
+              <Check v-if="copiedItemKey === `t-${idx}`" :size="13" aria-hidden="true" />
+              <AlertCircle v-else-if="itemCopyErrorKey === `t-${idx}`" :size="13" aria-hidden="true" />
+              <Copy v-else :size="13" aria-hidden="true" />
+            </button>
+          </div>
+
+          <div class="item-body">
+            <p class="item-main-text">{{ item.event }}</p>
+          </div>
+
+          <!-- References Quote Box -->
+          <div v-if="item.references && item.references.length > 0" class="item-references-box">
+            <div class="references-title">原文依据：</div>
+            <ul class="references-list">
+              <li v-for="(refItem, rIdx) in item.references" :key="`t-ref-${rIdx}`" class="ref-item">
+                <span class="ref-source-tag">[{{ refItem.name }}] 第{{ refItem.paragraph }}段</span>
+                <span class="ref-quote">“{{ refItem.quote }}”</span>
+              </li>
+            </ul>
+          </div>
+        </article>
+      </div>
+
+      <!-- Issues Items -->
+      <div v-else-if="skillId === 'issues'" class="issues-list">
+        <article
+          v-for="(item, idx) in (result.items as IssueItem[])"
+          :key="`issue-${idx}`"
+          class="item-card issue-card"
+        >
+          <div class="item-card-header">
+            <div class="issue-title-wrap">
+              <span class="item-index-badge">焦点 {{ idx + 1 }}</span>
+              <h5 class="issue-question">{{ item.question }}</h5>
+            </div>
+            <button
+              type="button"
+              class="item-copy-btn"
+              :class="{
+                'is-copied': copiedItemKey === `iss-${idx}`,
+                'is-failed': itemCopyErrorKey === `iss-${idx}`
+              }"
+              :aria-label="
+                copiedItemKey === `iss-${idx}`
+                  ? '已复制该焦点'
+                  : itemCopyErrorKey === `iss-${idx}`
+                  ? '复制该焦点失败'
+                  : '复制该焦点'
+              "
+              :title="
+                copiedItemKey === `iss-${idx}`
+                  ? '已复制'
+                  : itemCopyErrorKey === `iss-${idx}`
+                  ? '复制失败'
+                  : '复制该焦点'
+              "
+              @click="onCopyItemText(`焦点: ${item.question}\n待核实: ${item.to_verify}\n建议: ${item.suggestion}`, `iss-${idx}`)"
+            >
+              <Check v-if="copiedItemKey === `iss-${idx}`" :size="13" aria-hidden="true" />
+              <AlertCircle v-else-if="itemCopyErrorKey === `iss-${idx}`" :size="13" aria-hidden="true" />
+              <Copy v-else :size="13" aria-hidden="true" />
+            </button>
+          </div>
+
+          <div class="item-body">
+            <div class="item-field">
+              <span class="field-label">材料记载各方立场：</span>
+              <ul class="positions-pill-list">
+                <li v-for="(pos, pIdx) in item.recorded_positions" :key="`pos-${pIdx}`" class="position-item">
+                  {{ pos }}
+                </li>
+              </ul>
+            </div>
+
+            <div class="item-field">
+              <span class="field-label">待核实事实：</span>
+              <p class="field-value highlight-verify">{{ item.to_verify }}</p>
+            </div>
+
+            <div class="item-field">
+              <span class="field-label">核对与处理建议：</span>
+              <p class="field-value">{{ item.suggestion }}</p>
+            </div>
+          </div>
+
+          <!-- References Quote Box -->
+          <div v-if="item.references && item.references.length > 0" class="item-references-box">
+            <div class="references-title">原文依据：</div>
+            <ul class="references-list">
+              <li v-for="(refItem, rIdx) in item.references" :key="`iss-ref-${rIdx}`" class="ref-item">
+                <span class="ref-source-tag">[{{ refItem.name }}] 第{{ refItem.paragraph }}段</span>
+                <span class="ref-quote">“{{ refItem.quote }}”</span>
+              </li>
+            </ul>
+          </div>
+        </article>
+      </div>
+
+      <!-- Evidence Gaps Items -->
+      <div v-else-if="skillId === 'evidence-gaps'" class="gaps-list">
+        <article
+          v-for="(item, idx) in (result.items as EvidenceGapItem[])"
+          :key="`gap-${idx}`"
+          class="item-card gap-card"
+        >
+          <div class="item-card-header">
+            <div class="gap-title-wrap">
+              <span class="item-index-badge">诉求 {{ idx + 1 }}</span>
+              <h5 class="gap-claim">{{ item.claim }}</h5>
+            </div>
+            <button
+              type="button"
+              class="item-copy-btn"
+              :class="{
+                'is-copied': copiedItemKey === `gap-${idx}`,
+                'is-failed': itemCopyErrorKey === `gap-${idx}`
+              }"
+              :aria-label="
+                copiedItemKey === `gap-${idx}`
+                  ? '已复制该缺口'
+                  : itemCopyErrorKey === `gap-${idx}`
+                  ? '复制该缺口失败'
+                  : '复制该缺口'
+              "
+              :title="
+                copiedItemKey === `gap-${idx}`
+                  ? '已复制'
+                  : itemCopyErrorKey === `gap-${idx}`
+                  ? '复制失败'
+                  : '复制该缺口'
+              "
+              @click="onCopyItemText(`诉求: ${item.claim}\n缺少材料: ${item.needed_materials.join('、')}\n证明目的: ${item.purpose}`, `gap-${idx}`)"
+            >
+              <Check v-if="copiedItemKey === `gap-${idx}`" :size="13" aria-hidden="true" />
+              <AlertCircle v-else-if="itemCopyErrorKey === `gap-${idx}`" :size="13" aria-hidden="true" />
+              <Copy v-else :size="13" aria-hidden="true" />
+            </button>
+          </div>
+
+          <div class="item-body">
+            <div class="item-field">
+              <span class="field-label">已有线索：</span>
+              <p class="field-value">{{ item.known_clues }}</p>
+            </div>
+
+            <div class="item-field">
+              <span class="field-label">缺少的关键材料：</span>
+              <ul class="needed-materials-list">
+                <li v-for="(mat, mIdx) in item.needed_materials" :key="`mat-${mIdx}`" class="needed-mat-item">
+                  <FileQuestion :size="13" class="mat-icon" aria-hidden="true" />
+                  <span>{{ mat }}</span>
+                </li>
+              </ul>
+            </div>
+
+            <div class="item-field">
+              <span class="field-label">拟证明目的：</span>
+              <p class="field-value">{{ item.purpose }}</p>
+            </div>
+
+            <div class="item-field">
+              <span class="field-label">取证与获取建议：</span>
+              <p class="field-value highlight-tip">{{ item.collection_tip }}</p>
+            </div>
+          </div>
+
+          <!-- References Quote Box -->
+          <div v-if="item.references && item.references.length > 0" class="item-references-box">
+            <div class="references-title">原文依据：</div>
+            <ul class="references-list">
+              <li v-for="(refItem, rIdx) in item.references" :key="`gap-ref-${rIdx}`" class="ref-item">
+                <span class="ref-source-tag">[{{ refItem.name }}] 第{{ refItem.paragraph }}段</span>
+                <span class="ref-quote">“{{ refItem.quote }}”</span>
+              </li>
+            </ul>
+          </div>
+        </article>
+      </div>
+
+      <!-- Reply Analysis Items -->
+      <div v-else-if="skillId === 'reply-analysis'" class="replies-list">
+        <article
+          v-for="(item, idx) in (result.items as ReplyAnalysisItem[])"
+          :key="`reply-${idx}`"
+          class="item-card reply-card"
+        >
+          <div class="item-card-header">
+            <div class="reply-title-wrap">
+              <span class="item-index-badge reply-badge">答复点 {{ idx + 1 }}</span>
+              <h5 class="reply-statement">“{{ item.statement }}”</h5>
+            </div>
+            <button
+              type="button"
+              class="item-copy-btn"
+              :class="{
+                'is-copied': copiedItemKey === `rep-${idx}`,
+                'is-failed': itemCopyErrorKey === `rep-${idx}`
+              }"
+              :aria-label="
+                copiedItemKey === `rep-${idx}`
+                  ? '已复制该答复分析'
+                  : itemCopyErrorKey === `rep-${idx}`
+                  ? '复制该答复分析失败'
+                  : '复制该答复分析'
+              "
+              :title="
+                copiedItemKey === `rep-${idx}`
+                  ? '已复制'
+                  : itemCopyErrorKey === `rep-${idx}`
+                  ? '复制失败'
+                  : '复制该答复分析'
+              "
+              @click="onCopyItemText(`对方陈述: ${item.statement}\n解读: ${item.interpretation}\n回应方向: ${item.response_direction}`, `rep-${idx}`)"
+            >
+              <Check v-if="copiedItemKey === `rep-${idx}`" :size="13" aria-hidden="true" />
+              <AlertCircle v-else-if="itemCopyErrorKey === `rep-${idx}`" :size="13" aria-hidden="true" />
+              <Copy v-else :size="13" aria-hidden="true" />
+            </button>
+          </div>
+
+          <div class="item-body">
+            <div class="item-field">
+              <span class="field-label">主张倾向解读（单方陈述）：</span>
+              <p class="field-value interpretation-box">{{ item.interpretation }}</p>
+            </div>
+
+            <div class="item-field">
+              <span class="field-label">待核对疑点 / 破绽：</span>
+              <p class="field-value highlight-verify">{{ item.check_question }}</p>
+            </div>
+
+            <div class="item-field">
+              <span class="field-label">我方回应方向与待补证据：</span>
+              <p class="field-value">{{ item.response_direction }}</p>
+            </div>
+          </div>
+
+          <!-- References Quote Box -->
+          <div v-if="item.references && item.references.length > 0" class="item-references-box">
+            <div class="references-title">原文依据：</div>
+            <ul class="references-list">
+              <li v-for="(refItem, rIdx) in item.references" :key="`rep-ref-${rIdx}`" class="ref-item">
+                <span class="ref-source-tag">[{{ refItem.name }}] 第{{ refItem.paragraph }}段</span>
+                <span class="ref-quote">“{{ refItem.quote }}”</span>
+              </li>
+            </ul>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <!-- Next Steps Section -->
+    <section v-if="result.next_steps && result.next_steps.length > 0" class="next-steps-card" aria-label="后续建议步骤">
+      <h4 class="next-steps-title">
+        <CheckCircle2 :size="16" class="steps-icon" aria-hidden="true" />
+        <span>后续建议步骤</span>
+      </h4>
+      <ol class="next-steps-list">
+        <li v-for="(step, sIdx) in result.next_steps" :key="`step-${sIdx}`" class="next-step-item">
+          {{ step }}
+        </li>
+      </ol>
+    </section>
+
+    <!-- Boundary Disclaimer -->
+    <footer class="results-disclaimer" role="note">
+      <ShieldCheck :size="15" class="disclaimer-icon" aria-hidden="true" />
+      <span>{{ result.notice || '本结果是材料整理与待核对建议，不认定证据真伪、胜负或应赔数额；段号不是PDF页码，不会自动修改案件记录。' }}</span>
+    </footer>
+  </div>
+</template>
+
+<style scoped>
+.skill-results-container {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.results-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--color-border, #e2e8f0);
+}
+
+.results-header-left {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.results-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  border-radius: 9999px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--color-primary, #2563eb);
+  width: fit-content;
+}
+
+.badge-icon {
+  color: var(--color-primary, #2563eb);
+}
+
+.results-title {
+  margin: 4px 0 0 0;
+  font-size: var(--text-lg, 18px);
+  font-weight: 600;
+  color: var(--color-text, #0f172a);
+}
+
+.results-model-info {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-xs, 12px);
+  color: var(--color-text-secondary, #64748b);
+  flex-wrap: wrap;
+}
+
+.dot-separator {
+  color: #cbd5e1;
+}
+
+.results-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.back-edit-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.copy-error-alert {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  border-radius: 6px;
+  color: #b91c1c;
+  font-size: var(--text-xs, 12px);
+  line-height: 1.4;
+}
+
+.copy-alert-icon {
+  color: #dc2626;
+  flex-shrink: 0;
+}
+
+.summary-card {
+  background: var(--color-surface, #ffffff);
+  border: 1px solid var(--color-border, #e2e8f0);
+  border-left: 4px solid var(--color-primary, #2563eb);
+  border-radius: 8px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.summary-card-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--color-primary, #2563eb);
+}
+
+.summary-card-title h4 {
+  margin: 0;
+  font-size: var(--text-sm, 13px);
+  font-weight: 600;
+}
+
+.summary-text {
+  margin: 0;
+  font-size: var(--text-sm, 13px);
+  color: var(--color-text, #1e293b);
+  line-height: 1.6;
+}
+
+.items-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.items-section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.items-section-title {
+  margin: 0;
+  font-size: var(--text-md, 15px);
+  font-weight: 600;
+  color: var(--color-text, #0f172a);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.items-count-badge {
+  font-size: 11px;
+  font-weight: 500;
+  padding: 1px 7px;
+  background: var(--color-surface-sunken, #f1f5f9);
+  color: var(--color-text-secondary, #64748b);
+  border-radius: 9999px;
+  border: 1px solid var(--color-border, #e2e8f0);
+}
+
+.items-empty-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 16px;
+  background: var(--color-surface-sunken, #f8fafc);
+  border: 1px dashed var(--color-border, #cbd5e1);
+  border-radius: 8px;
+  color: var(--color-text-secondary, #64748b);
+  gap: 8px;
+  text-align: center;
+}
+
+.empty-icon {
+  color: #94a3b8;
+}
+
+.empty-text {
+  margin: 0;
+  font-size: var(--text-xs, 12px);
+}
+
+.timeline-list,
+.issues-list,
+.gaps-list,
+.replies-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.item-card {
+  background: var(--color-surface, #ffffff);
+  border: 1px solid var(--color-border, #e2e8f0);
+  border-radius: 8px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.item-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.timeline-date-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.item-icon {
+  color: var(--color-primary, #2563eb);
+}
+
+.timeline-date {
+  font-size: var(--text-sm, 13px);
+  font-weight: 600;
+  color: var(--color-text, #0f172a);
+}
+
+.certainty-badge {
+  font-size: 11px;
+  font-weight: 500;
+  padding: 1px 6px;
+  border-radius: 4px;
+}
+
+.badge-recorded {
+  background: #ecfdf5;
+  color: #047857;
+  border: 1px solid #a7f3d0;
+}
+
+.badge-statement {
+  background: #fffbeb;
+  color: #b45309;
+  border: 1px solid #fde68a;
+}
+
+.badge-verify {
+  background: #fef2f2;
+  color: #b91c1c;
+  border: 1px solid #fecaca;
+}
+
+.badge-default {
+  background: #f1f5f9;
+  color: #475569;
+}
+
+.item-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  color: var(--color-text-secondary, #64748b);
+  cursor: pointer;
+  transition: all 0.15s ease;
+  flex-shrink: 0;
+}
+
+.item-copy-btn:hover {
+  background: var(--color-surface-sunken, #f1f5f9);
+  color: var(--color-text, #0f172a);
+}
+
+.item-copy-btn.is-failed {
+  color: #dc2626;
+  background: #fee2e2;
+}
+
+.item-main-text {
+  margin: 0;
+  font-size: var(--text-sm, 13px);
+  color: var(--color-text, #1e293b);
+  line-height: 1.6;
+}
+
+.issue-title-wrap,
+.gap-title-wrap,
+.reply-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.item-index-badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 7px;
+  background: var(--color-surface-sunken, #f1f5f9);
+  color: var(--color-primary, #2563eb);
+  border-radius: 4px;
+  flex-shrink: 0;
+}
+
+.reply-badge {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.issue-question,
+.gap-claim {
+  margin: 0;
+  font-size: var(--text-sm, 13px);
+  font-weight: 600;
+  color: var(--color-text, #0f172a);
+}
+
+.reply-statement {
+  margin: 0;
+  font-size: var(--text-sm, 13px);
+  font-weight: 600;
+  color: #92400e;
+}
+
+.item-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.item-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.field-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-text-secondary, #64748b);
+}
+
+.field-value {
+  margin: 0;
+  font-size: var(--text-xs, 12px);
+  color: var(--color-text, #1e293b);
+  line-height: 1.5;
+}
+
+.highlight-verify {
+  color: #b91c1c;
+  background: #fff1f2;
+  padding: 4px 8px;
+  border-radius: 4px;
+  border-left: 2px solid #e11d48;
+}
+
+.highlight-tip {
+  color: #065f46;
+  background: #f0fdf4;
+  padding: 4px 8px;
+  border-radius: 4px;
+  border-left: 2px solid #059669;
+}
+
+.interpretation-box {
+  background: #f8fafc;
+  padding: 6px 10px;
+  border-radius: 4px;
+  border: 1px solid #e2e8f0;
+}
+
+.positions-pill-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.position-item {
+  font-size: var(--text-xs, 12px);
+  color: var(--color-text, #334155);
+  background: var(--color-surface-sunken, #f8fafc);
+  padding: 3px 8px;
+  border-radius: 4px;
+  border: 1px solid #e2e8f0;
+}
+
+.needed-materials-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.needed-mat-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-xs, 12px);
+  color: #854d0e;
+  background: #fefce8;
+  padding: 4px 8px;
+  border-radius: 4px;
+  border: 1px solid #fef08a;
+}
+
+.mat-icon {
+  color: #ca8a04;
+  flex-shrink: 0;
+}
+
+.item-references-box {
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px dashed #e2e8f0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.references-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-text-secondary, #64748b);
+}
+
+.references-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ref-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  background: var(--color-surface-sunken, #f8fafc);
+  padding: 6px 8px;
+  border-radius: 4px;
+  border-left: 3px solid #94a3b8;
+}
+
+.ref-source-tag {
+  font-size: 11px;
+  font-weight: 600;
+  color: #475569;
+}
+
+.ref-quote {
+  font-size: 11px;
+  color: #334155;
+  font-style: italic;
+  line-height: 1.4;
+}
+
+.next-steps-card {
+  background: var(--color-surface, #ffffff);
+  border: 1px solid var(--color-border, #e2e8f0);
+  border-radius: 8px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.next-steps-title {
+  margin: 0;
+  font-size: var(--text-sm, 13px);
+  font-weight: 600;
+  color: var(--color-text, #0f172a);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.steps-icon {
+  color: #10b981;
+}
+
+.next-steps-list {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.next-step-item {
+  font-size: var(--text-xs, 12px);
+  color: var(--color-text, #1e293b);
+  line-height: 1.5;
+}
+
+.results-disclaimer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--color-text-secondary, #64748b);
+  line-height: 1.5;
+  padding: 8px 12px;
+  background: var(--color-surface-sunken, #f8fafc);
+  border-radius: 6px;
+  border: 1px solid var(--color-border, #e2e8f0);
+}
+
+.disclaimer-icon {
+  color: var(--color-primary, #2563eb);
+  flex-shrink: 0;
+}
+</style>

@@ -22,6 +22,7 @@ from app.api.document_generation import router as document_generation_router
 from app.api.material_analysis import router as material_analysis_router
 from app.api.material_crosscheck import router as material_crosscheck_router
 from app.api.skills import router as skills_router
+from app.api.practical_skills import router as practical_skills_router
 from app.api.consult import router as consult_router
 from app.api.regeneration import router as regeneration_router
 from app.api.errors import safe_error_detail, safe_error_status
@@ -213,6 +214,7 @@ def create_app(
     application.include_router(material_analysis_router)
     application.include_router(material_crosscheck_router)
     application.include_router(skills_router)
+    application.include_router(practical_skills_router)
     application.mount(
         "/static",
         StaticFiles(directory=selected_web_root),

@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import {
   getSkills,
@@ -17,6 +17,10 @@ import {
   ArrowRight,
   ShieldCheck,
   Zap,
+  CalendarClock,
+  Target,
+  FileQuestion,
+  MessageSquareReply,
 } from 'lucide-vue-next';
 
 const emit = defineEmits<{
@@ -52,6 +56,14 @@ function getActionIcon(action: SkillAction) {
       return FileEdit;
     case 'laws':
       return BookOpen;
+    case 'timeline':
+      return CalendarClock;
+    case 'issues':
+      return Target;
+    case 'evidence-gaps':
+      return FileQuestion;
+    case 'reply-analysis':
+      return MessageSquareReply;
     default:
       return Sparkles;
   }
@@ -435,36 +447,41 @@ onMounted(async () => {
 }
 
 .skills-empty-state {
-  text-align: center;
-  padding: 40px 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 40px 20px;
   background: var(--color-surface, #ffffff);
-  border: 1px dashed var(--color-border, #e2e8f0);
+  border: 1px dashed var(--color-border, #cbd5e1);
   border-radius: 8px;
+  text-align: center;
 }
 
 .empty-title {
-  font-size: var(--text-sm, 14px);
+  margin: 0 0 4px 0;
+  font-size: var(--text-md, 15px);
   font-weight: 600;
   color: var(--color-text, #0f172a);
-  margin-bottom: 4px;
 }
 
 .empty-hint {
+  margin: 0 0 16px 0;
   font-size: var(--text-xs, 12px);
   color: var(--color-text-secondary, #64748b);
-  margin-bottom: 12px;
 }
 
 .skills-footer-note {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 11px;
+  font-size: var(--text-xs, 12px);
   color: var(--color-text-secondary, #64748b);
-  padding: 10px 14px;
-  background: #f8fafc;
-  border: 1px solid var(--color-border, #e2e8f0);
+  line-height: 1.5;
+  padding: 8px 12px;
+  background: var(--color-surface-sunken, #f8fafc);
   border-radius: 6px;
+  border: 1px solid var(--color-border, #e2e8f0);
 }
 
 .note-icon {

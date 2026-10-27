@@ -1,4 +1,4 @@
-import assert from 'node:assert/strict';
+﻿import assert from 'node:assert/strict';
 import { after, before, beforeEach, test } from 'node:test';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -42,15 +42,25 @@ beforeEach(() => {
 
 // --- Test Suite 1: Skills API & Mock Fallback ---
 
-test('Skills API: getSkills returns 5 real skills and falls back on network failure', async () => {
+test('Skills API: getSkills returns 9 real skills and falls back on network failure', async () => {
   // Test mock fallback on error
   globalThis.fetch = async () => new Response('Internal Server Error', { status: 500 });
   const fallbackRes = await skillsApi.getSkills();
   assert.equal(fallbackRes.version, 1);
-  assert.equal(fallbackRes.skills.length, 5);
+  assert.equal(fallbackRes.skills.length, 9);
 
   const actions = fallbackRes.skills.map((s) => s.action);
-  assert.deepEqual(actions, ['crosscheck', 'materials', 'contracts', 'documents', 'laws']);
+  assert.deepEqual(actions, [
+    'crosscheck',
+    'materials',
+    'contracts',
+    'documents',
+    'laws',
+    'timeline',
+    'issues',
+    'evidence-gaps',
+    'reply-analysis',
+  ]);
 
   // Test successful API response
   const customPayload = {
@@ -74,11 +84,15 @@ test('Skills API: getSkills returns 5 real skills and falls back on network fail
 
 test('Skills API: filterSkills filters by query and category', () => {
   const all = skillsApi.DEFAULT_SKILLS;
-  assert.equal(skillsApi.filterSkills(all, '', '全部').length, 5);
+  assert.equal(skillsApi.filterSkills(all, '', '全部').length, 9);
 
   const materialsOnly = skillsApi.filterSkills(all, '', '材料分析');
-  assert.equal(materialsOnly.length, 3);
+  assert.equal(materialsOnly.length, 4);
   assert.ok(materialsOnly.every((s) => s.category === '材料分析'));
+
+  const disputesOnly = skillsApi.filterSkills(all, '', '争议处理');
+  assert.equal(disputesOnly.length, 2);
+  assert.ok(disputesOnly.every((s) => s.category === '争议处理'));
 
   const queryMatch = skillsApi.filterSkills(all, '起草', '全部');
   assert.equal(queryMatch.length, 1);

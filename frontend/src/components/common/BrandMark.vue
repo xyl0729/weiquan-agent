@@ -46,11 +46,11 @@ withDefaults(defineProps<Props>(), {
 }
 
 .brand-bg {
-  fill: var(--ink-700);
+  fill: #45413D;
 }
 
 .brand-seal-bg {
-  fill: var(--color-accent);
+  fill: #C4633F;
 }
 
 .size-xs .brand-svg {

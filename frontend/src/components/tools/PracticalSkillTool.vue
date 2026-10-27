@@ -1,0 +1,1586 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import {
+  analyzePracticalSkill,
+  PRACTICAL_SKILL_NAMES,
+  type PracticalSkillId,
+  type PracticalSkillResponse,
+  type PracticalSkillRequest,
+} from '@/api/practical-skills';
+import { countParagraphs } from '@/api/practical-skills';
+import { getSession } from '@/api/http.js';
+import type { AttachmentReview } from '@/api/account-types';
+import type { CustomProviderRequest, ProviderItem, Quota } from '@/api/types';
+import Modal from '@/live/Modal.vue';
+import PracticalSkillResults from './PracticalSkillResults.vue';
+import {
+  Sparkles,
+  AlertCircle,
+  RotateCcw,
+  Loader2,
+  Plus,
+  Trash2,
+  FileCheck,
+  FileText,
+  ArrowLeft,
+  Info,
+  CalendarClock,
+  Target,
+  FileQuestion,
+  MessageSquareReply,
+} from 'lucide-vue-next';
+
+interface CardInput {
+  id: string;
+  name: string;
+  text: string;
+}
+
+const PRACTICAL_SKILL_META: Record<
+  PracticalSkillId,
+  {
+    title: string;
+    description: string;
+    badge: string;
+    actionLabel: string;
+    placeholderFocus: string;
+  }
+> = {
+  timeline: {
+    title: '事件时间线',
+    description:
+      '把零散材料中的事件经过、聊天记录与合同履约梳理成有原文出处的时间线，标出单方陈述与待核对事项。',
+    badge: '时间线梳理',
+    actionLabel: '开始整理时间线',
+    placeholderFocus:
+      '例如：重点整理双方何时初次沟通、何时转账、何时发生争议…（可选，最多500字）',
+  },
+  issues: {
+    title: '争议焦点提炼',
+    description:
+      '梳理各方说法差异、合同履行分歧与核心争议问题，提供待核实事实与核对建议。',
+    badge: '焦点提炼',
+    actionLabel: '开始提炼争议焦点',
+    placeholderFocus:
+      '例如：重点审查双方在质保期、扣款理由与退款金额上的争议…（可选，最多500字）',
+  },
+  'evidence-gaps': {
+    title: '证据缺口检查',
+    description:
+      '对照维权诉求检查已有线索、缺少的关键证据材料、拟证明目的与取证建议。',
+    badge: '证据缺口',
+    actionLabel: '开始检查证据缺口',
+    placeholderFocus:
+      '例如：针对退还押金和违约赔偿两项诉求，检查还缺少哪些书面凭据…（可选，最多500字）',
+  },
+  'reply-analysis': {
+    title: '对方答复分析',
+    description:
+      '逐项拆解对方提出的答复理由与抗辩主张，理清事实与单方陈述，梳理核对疑点与回应方向。',
+    badge: '答复拆解',
+    actionLabel: '开始分析对方答复',
+    placeholderFocus:
+      '例如：重点关注对方提出的“未按期通知”和“客户自愿放弃”抗辩理由…（可选，最多500字）',
+  },
+};
+
+const props = withDefaults(
+  defineProps<{
+    skillId: PracticalSkillId;
+    generation: number;
+    identity: string;
+    userId?: string | null;
+    sessionId?: string | null;
+    activeModelLabel?: string;
+    isCustomModel?: boolean;
+    customModelSnapshot?: CustomProviderRequest | null;
+    selectedProviderId?: string | null;
+    activeProvider?: ProviderItem | null;
+    initialCards?: Array<{ id: string; name: string; text: string }>;
+  }>(),
+  {
+    userId: null,
+    sessionId: null,
+    activeModelLabel: '平台默认 (DeepSeek)',
+    isCustomModel: false,
+    customModelSnapshot: null,
+    selectedProviderId: null,
+    activeProvider: null,
+    initialCards: undefined,
+  }
+);
+
+const emit = defineEmits<{
+  'dirty-change': [isDirty: boolean];
+  'login-request': [];
+  'quota-update': [quota: Quota];
+  'back-to-skills': [];
+}>();
+
+type InputMode = 'cards' | 'attachments';
+const mode = ref<InputMode>('cards');
+
+const cards = ref<CardInput[]>(
+  props.initialCards && props.initialCards.length > 0
+    ? props.initialCards.map((c) => ({ ...c }))
+    : [{ id: 'card-1', name: '材料1', text: '' }]
+);
+
+const opponentCardId = ref<string | null>(null);
+const opponentAttachmentId = ref<string | null>(null);
+
+const focusText = ref('');
+const busy = ref(false);
+const error = ref('');
+const notice = ref('');
+const result = ref<PracticalSkillResponse | null>(null);
+const clearModalOpen = ref(false);
+
+// Session attachment state
+const sessionAttachments = ref<AttachmentReview[]>([]);
+const loadingAttachments = ref(false);
+const selectedAttachmentIds = ref<string[]>([]);
+
+let activeAbortController: AbortController | null = null;
+let skillGen = 0;
+let sourceGen = 0;
+let attachmentLoadGen = 0;
+let isUnmounted = false;
+
+const meta = computed(() => {
+  return (
+    PRACTICAL_SKILL_META[props.skillId] || {
+      title: '实务技能',
+      description: '独立法律任务分析。',
+      badge: '实务任务',
+      actionLabel: '开始分析',
+      placeholderFocus: '请输入关注点（可选，最多500字）',
+    }
+  );
+});
+
+function getSkillIcon(id: PracticalSkillId) {
+  switch (id) {
+    case 'timeline':
+      return CalendarClock;
+    case 'issues':
+      return Target;
+    case 'evidence-gaps':
+      return FileQuestion;
+    case 'reply-analysis':
+      return MessageSquareReply;
+    default:
+      return Sparkles;
+  }
+}
+
+const isAuthenticated = computed(() => {
+  return props.identity === 'account' || props.identity === 'local';
+});
+
+const isFakeModel = computed(() => {
+  return props.selectedProviderId === 'fake';
+});
+
+const displayModelLabel = computed(() => {
+  if (props.isCustomModel && props.customModelSnapshot) {
+    return `自有API (${props.customModelSnapshot.model})`;
+  }
+  if (isFakeModel.value) {
+    return '离线测试 (fake - 不支持AI实务技能)';
+  }
+  if (props.selectedProviderId === 'qwen') {
+    return '通义千问 (Qwen)';
+  }
+  if (props.selectedProviderId === 'deepseek') {
+    return 'DeepSeek';
+  }
+  return props.activeModelLabel || '在线模型';
+});
+
+const confirmedCaseAttachments = computed(() => {
+  return sessionAttachments.value.filter(
+    (a) => a.status === 'confirmed' || a.status === 'bound'
+  );
+});
+
+const totalChars = computed(() => {
+  return cards.value.reduce((acc, c) => acc + c.text.length, 0);
+});
+
+const totalParas = computed(() => {
+  return cards.value.reduce((acc, c) => acc + countParagraphs(c.text), 0);
+});
+
+const isDirty = computed(() => {
+  const hasText = cards.value.some((c) => c.text.trim().length > 0);
+  const hasCustomName = cards.value.some(
+    (c, idx) => c.name.trim() !== `材料${idx + 1}` && c.name.trim().length > 0
+  );
+  const hasAttachments = selectedAttachmentIds.value.length > 0;
+  const hasFocus = focusText.value.trim().length > 0;
+  const hasResult = result.value !== null;
+  const hasOpponent =
+    opponentCardId.value !== null || opponentAttachmentId.value !== null;
+
+  return (
+    hasText ||
+    hasCustomName ||
+    hasAttachments ||
+    hasFocus ||
+    hasResult ||
+    hasOpponent
+  );
+});
+
+watch(
+  isDirty,
+  (val) => {
+    emit('dirty-change', val);
+  },
+  { flush: 'sync' }
+);
+
+const canSubmit = computed(() => {
+  if (busy.value) return false;
+  if (isFakeModel.value) return false;
+  if (focusText.value.trim().length > 500) return false;
+
+  if (mode.value === 'cards') {
+    if (cards.value.length < 1 || cards.value.length > 3) return false;
+    for (const c of cards.value) {
+      if (!c.name.trim() || c.name.trim().length > 120) return false;
+      if (!c.text.trim()) return false;
+    }
+    if (
+      totalChars.value <= 0 ||
+      totalChars.value > 12000 ||
+      totalParas.value > 500
+    ) {
+      return false;
+    }
+    if (props.skillId === 'reply-analysis') {
+      if (
+        !opponentCardId.value ||
+        !cards.value.some((c) => c.id === opponentCardId.value)
+      ) {
+        return false;
+      }
+    }
+    return true;
+  } else {
+    if (
+      selectedAttachmentIds.value.length < 1 ||
+      selectedAttachmentIds.value.length > 3
+    ) {
+      return false;
+    }
+    if (props.skillId === 'reply-analysis') {
+      if (
+        !opponentAttachmentId.value ||
+        !selectedAttachmentIds.value.includes(opponentAttachmentId.value)
+      ) {
+        return false;
+      }
+    }
+    return true;
+  }
+});
+
+function addCard() {
+  if (cards.value.length >= 3) return;
+  const nextNum = cards.value.length + 1;
+  cards.value.push({
+    id: `card-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    name: `材料${nextNum}`,
+    text: '',
+  });
+  // Adding cards invalidates opponent source selection
+  opponentCardId.value = null;
+  invalidateCurrentResult();
+}
+
+function removeCard(index: number) {
+  if (cards.value.length <= 1) return;
+  cards.value.splice(index, 1);
+  // Removing cards invalidates opponent source selection
+  opponentCardId.value = null;
+  invalidateCurrentResult();
+}
+
+function selectOpponentCard(cardId: string) {
+  opponentCardId.value = cardId;
+  invalidateCurrentResult();
+}
+
+function toggleAttachmentSelection(id: string) {
+  const idx = selectedAttachmentIds.value.indexOf(id);
+  if (idx !== -1) {
+    selectedAttachmentIds.value.splice(idx, 1);
+  } else {
+    if (selectedAttachmentIds.value.length < 3) {
+      selectedAttachmentIds.value.push(id);
+    }
+  }
+  // Any change in attachment selection invalidates opponent selection
+  opponentAttachmentId.value = null;
+  invalidateCurrentResult();
+}
+
+function selectOpponentAttachment(id: string) {
+  opponentAttachmentId.value = id;
+  invalidateCurrentResult();
+}
+
+async function loadSessionAttachments() {
+  const thisGen = ++attachmentLoadGen;
+  const targetSid = props.sessionId;
+  const targetIdentity = props.identity;
+  const targetUserId = props.userId;
+  const targetCompGen = props.generation;
+
+  if (!targetSid || !isAuthenticated.value) {
+    sessionAttachments.value = [];
+    selectedAttachmentIds.value = [];
+    opponentAttachmentId.value = null;
+    loadingAttachments.value = false;
+    return;
+  }
+
+  loadingAttachments.value = true;
+  try {
+    const detail = await getSession(targetSid);
+    if (
+      isUnmounted ||
+      thisGen !== attachmentLoadGen ||
+      props.sessionId !== targetSid ||
+      props.identity !== targetIdentity ||
+      props.userId !== targetUserId ||
+      props.generation !== targetCompGen
+    ) {
+      return;
+    }
+    const atts: AttachmentReview[] = [];
+    if (Array.isArray(detail?.turns)) {
+      for (const t of detail.turns) {
+        if (Array.isArray(t.response?.attachments)) {
+          for (const a of t.response.attachments) {
+            if (!atts.some((existing) => existing.id === a.id)) {
+              atts.push({
+                id: a.id,
+                status: (a.status as any) || 'bound',
+                original_name: a.original_name,
+                media_type: a.media_type,
+                size_bytes: a.size_bytes,
+                page_count: a.page_count,
+                extraction_method: a.extraction_method,
+                blocks: [],
+                warnings: a.warnings || [],
+                confirmed_text: a.confirmed_text,
+                error_code: null,
+              });
+            }
+          }
+        }
+      }
+    }
+    sessionAttachments.value = atts;
+  } catch {
+    if (
+      !isUnmounted &&
+      thisGen === attachmentLoadGen &&
+      props.sessionId === targetSid &&
+      props.identity === targetIdentity &&
+      props.userId === targetUserId &&
+      props.generation === targetCompGen
+    ) {
+      sessionAttachments.value = [];
+    }
+  } finally {
+    if (!isUnmounted && thisGen === attachmentLoadGen) {
+      loadingAttachments.value = false;
+    }
+  }
+}
+
+function invalidateCurrentResult() {
+  sourceGen++;
+  skillGen++;
+  if (activeAbortController) {
+    activeAbortController.abort();
+    activeAbortController = null;
+  }
+  busy.value = false;
+  result.value = null;
+  error.value = '';
+  notice.value = '';
+}
+
+function backToEdit() {
+  skillGen++;
+  sourceGen++;
+  if (activeAbortController) {
+    activeAbortController.abort();
+    activeAbortController = null;
+  }
+  busy.value = false;
+  result.value = null;
+  error.value = '';
+  notice.value = '';
+}
+
+function reset() {
+  invalidateCurrentResult();
+  cards.value = [{ id: `card-${Date.now()}`, name: '材料1', text: '' }];
+  selectedAttachmentIds.value = [];
+  opponentCardId.value = null;
+  opponentAttachmentId.value = null;
+  focusText.value = '';
+  clearModalOpen.value = false;
+}
+
+function requestClear() {
+  if (isDirty.value) {
+    clearModalOpen.value = true;
+  } else {
+    reset();
+  }
+}
+
+function confirmClear() {
+  clearModalOpen.value = false;
+  reset();
+}
+
+async function startAnalysis() {
+  if (!canSubmit.value) return;
+
+  if (isFakeModel.value) {
+    error.value =
+      '当前模型不支持AI实务技能，请在设置中选择在线模型（如通义千问、DeepSeek或自有API）。';
+    return;
+  }
+
+  error.value = '';
+  notice.value = '';
+  busy.value = true;
+
+  const controller = new AbortController();
+  activeAbortController = controller;
+
+  const thisGen = ++skillGen;
+  const thisSourceGen = sourceGen;
+  const captureMode = mode.value;
+  const compGen = props.generation;
+  const currentSkillId = props.skillId;
+  const currentIdentity = props.identity;
+  const currentUserId = props.userId;
+  const currentSid = props.sessionId;
+  const currentProviderId = props.selectedProviderId;
+  const currentCustom = props.isCustomModel;
+  const currentReasoning = props.customModelSnapshot?.reasoning_enabled;
+  const currentCustomSnapshot: CustomProviderRequest | null = props.customModelSnapshot
+    ? {
+        base_url: props.customModelSnapshot.base_url,
+        model: props.customModelSnapshot.model,
+        api_key: props.customModelSnapshot.api_key,
+        data_processing_accepted: props.customModelSnapshot.data_processing_accepted,
+        reasoning_enabled: props.customModelSnapshot.reasoning_enabled,
+      }
+    : null;
+
+  const payload: PracticalSkillRequest = {
+    skill_id: props.skillId,
+  };
+
+  let expectedOpponentSourceId: string | undefined;
+
+  if (mode.value === 'cards') {
+    payload.sources = cards.value.map((c) => ({
+      name: c.name.trim(),
+      text: c.text.trim(),
+    }));
+    if (props.skillId === 'reply-analysis') {
+      const oppIdx = cards.value.findIndex((c) => c.id === opponentCardId.value);
+      if (oppIdx === -1) {
+        error.value = '请指定哪份材料是对方回复。';
+        busy.value = false;
+        return;
+      }
+      payload.opponent_source_index = oppIdx + 1;
+      expectedOpponentSourceId = `text-${oppIdx + 1}`;
+    }
+  } else {
+    payload.attachment_ids = [...selectedAttachmentIds.value];
+    if (props.skillId === 'reply-analysis') {
+      if (
+        !opponentAttachmentId.value ||
+        !selectedAttachmentIds.value.includes(opponentAttachmentId.value)
+      ) {
+        error.value = '请在所选附件中指定对方回复。';
+        busy.value = false;
+        return;
+      }
+      payload.opponent_attachment_id = opponentAttachmentId.value;
+      expectedOpponentSourceId = opponentAttachmentId.value;
+    }
+  }
+
+  if (focusText.value.trim()) {
+    payload.focus = focusText.value.trim();
+  }
+
+  if (props.isCustomModel && currentCustomSnapshot) {
+    payload.custom_provider = { ...currentCustomSnapshot };
+  } else if (props.selectedProviderId) {
+    payload.provider_id = props.selectedProviderId;
+  }
+
+  try {
+    const res = await analyzePracticalSkill(
+      payload,
+      controller.signal,
+      expectedOpponentSourceId
+    );
+
+    if (
+      !isUnmounted &&
+      thisGen === skillGen &&
+      thisSourceGen === sourceGen &&
+      captureMode === mode.value &&
+      compGen === props.generation &&
+      props.skillId === currentSkillId &&
+      props.identity === currentIdentity &&
+      props.userId === currentUserId &&
+      props.sessionId === currentSid &&
+      props.selectedProviderId === currentProviderId &&
+      props.isCustomModel === currentCustom &&
+      props.customModelSnapshot?.base_url === currentCustomSnapshot?.base_url &&
+      props.customModelSnapshot?.model === currentCustomSnapshot?.model &&
+      props.customModelSnapshot?.api_key === currentCustomSnapshot?.api_key &&
+      props.customModelSnapshot?.data_processing_accepted ===
+        currentCustomSnapshot?.data_processing_accepted &&
+      props.customModelSnapshot?.reasoning_enabled === currentReasoning
+    ) {
+      result.value = res;
+      notice.value = res.notice || `${meta.value.title}分析完成。`;
+      if (res.quota) {
+        emit('quota-update', res.quota);
+      }
+    }
+  } catch (err: any) {
+    if (err?.name === 'AbortError' || controller.signal.aborted) {
+      return;
+    }
+    if (
+      !isUnmounted &&
+      thisGen === skillGen &&
+      thisSourceGen === sourceGen &&
+      captureMode === mode.value &&
+      compGen === props.generation &&
+      props.skillId === currentSkillId &&
+      props.identity === currentIdentity &&
+      props.userId === currentUserId &&
+      props.sessionId === currentSid &&
+      props.selectedProviderId === currentProviderId &&
+      props.isCustomModel === currentCustom &&
+      props.customModelSnapshot?.base_url === currentCustomSnapshot?.base_url &&
+      props.customModelSnapshot?.model === currentCustomSnapshot?.model &&
+      props.customModelSnapshot?.api_key === currentCustomSnapshot?.api_key &&
+      props.customModelSnapshot?.data_processing_accepted ===
+        currentCustomSnapshot?.data_processing_accepted &&
+      props.customModelSnapshot?.reasoning_enabled === currentReasoning
+    ) {
+      result.value = null;
+      error.value =
+        err?.userMessage || err?.message || '技能分析执行失败，请稍后重试。';
+    }
+  } finally {
+    if (!isUnmounted && thisGen === skillGen) {
+      busy.value = false;
+      activeAbortController = null;
+    }
+  }
+}
+
+// Watchers for identity/generation/session/skill switches
+watch(
+  [
+    () => props.generation,
+    () => props.identity,
+    () => props.userId,
+    () => props.sessionId,
+    () => props.skillId,
+  ],
+  () => {
+    reset();
+    if (mode.value === 'attachments') {
+      loadSessionAttachments();
+    }
+  },
+  { flush: 'sync' }
+);
+
+// Watchers for model changes: retain inputs, clear report
+watch(
+  [
+    () => props.selectedProviderId,
+    () => props.isCustomModel,
+    () => props.customModelSnapshot?.base_url,
+    () => props.customModelSnapshot?.model,
+    () => props.customModelSnapshot?.api_key,
+    () => props.customModelSnapshot?.data_processing_accepted,
+    () => props.customModelSnapshot?.reasoning_enabled,
+    () => props.activeModelLabel,
+  ],
+  () => {
+    invalidateCurrentResult();
+  },
+  { flush: 'sync' }
+);
+
+watch(
+  mode,
+  (newMode) => {
+    invalidateCurrentResult();
+    if (newMode === 'attachments') {
+      loadSessionAttachments();
+    }
+  },
+  { flush: 'sync' }
+);
+
+onMounted(() => {
+  if (mode.value === 'attachments') {
+    loadSessionAttachments();
+  }
+});
+
+onBeforeUnmount(() => {
+  isUnmounted = true;
+  if (activeAbortController) {
+    activeAbortController.abort();
+    activeAbortController = null;
+  }
+});
+
+defineExpose({
+  isDirty: () => isDirty.value,
+  reset,
+  backToEdit,
+  startAnalysis,
+  mode,
+  cards,
+  selectedAttachmentIds,
+  opponentCardId,
+  opponentAttachmentId,
+  focusText,
+  busy,
+  error,
+  notice,
+  result,
+  canSubmit,
+  addCard,
+  removeCard,
+  selectOpponentCard,
+  toggleAttachmentSelection,
+  selectOpponentAttachment,
+});
+</script>
+
+<template>
+  <div class="practical-skill-tool" role="region" :aria-label="meta.title">
+    <!-- Header / Subtitle -->
+    <header class="tool-header">
+      <div class="tool-header-left">
+        <button
+          type="button"
+          class="live-button live-button-sm back-skills-btn"
+          aria-label="返回技能中心"
+          @click="emit('back-to-skills')"
+        >
+          <ArrowLeft :size="14" aria-hidden="true" />
+          <span>技能中心</span>
+        </button>
+
+        <div class="tool-title-group">
+          <div class="tool-badge">
+            <component :is="getSkillIcon(skillId)" :size="15" class="tool-badge-icon" aria-hidden="true" />
+            <span>{{ meta.badge }}</span>
+          </div>
+          <h2 class="tool-title">{{ meta.title }}</h2>
+        </div>
+      </div>
+
+      <div class="tool-header-right">
+        <button
+          v-if="isDirty"
+          type="button"
+          class="live-button live-button-sm tool-clear-btn"
+          aria-label="清空当前输入"
+          @click="requestClear"
+        >
+          <RotateCcw :size="13" aria-hidden="true" />
+          <span>清空</span>
+        </button>
+      </div>
+    </header>
+
+    <p class="tool-desc">{{ meta.description }}</p>
+
+    <!-- Model Status Bar -->
+    <div class="model-status-bar" :class="{ 'is-fake': isFakeModel }">
+      <div class="model-status-left">
+        <span class="model-status-label">当前分析模型：</span>
+        <span class="model-status-value">{{ displayModelLabel }}</span>
+      </div>
+      <div v-if="isFakeModel" class="model-status-warning">
+        <AlertCircle :size="14" aria-hidden="true" />
+        <span>fake离线测试不支持AI实务技能，请在设置中切换为在线模型</span>
+      </div>
+    </div>
+
+    <!-- Main Form Section -->
+    <section v-if="!result" class="tool-form-section">
+      <!-- Input Mode Switcher -->
+      <div class="mode-tabs-bar" role="tablist" aria-label="材料输入方式">
+        <button
+          type="button"
+          role="tab"
+          class="mode-tab-btn"
+          :class="{ 'is-active': mode === 'cards' }"
+          :aria-selected="mode === 'cards'"
+          @click="mode = 'cards'"
+        >
+          <FileText :size="14" aria-hidden="true" />
+          <span>直接录入文本 (1–3份)</span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          class="mode-tab-btn"
+          :class="{ 'is-active': mode === 'attachments' }"
+          :aria-selected="mode === 'attachments'"
+          @click="mode = 'attachments'"
+        >
+          <FileCheck :size="14" aria-hidden="true" />
+          <span>选择案件附件 (1–3份)</span>
+        </button>
+      </div>
+
+      <!-- Mode A: Cards Input -->
+      <div v-if="mode === 'cards'" class="cards-input-container">
+        <div class="cards-list">
+          <article
+            v-for="(card, index) in cards"
+            :key="card.id"
+            class="material-card"
+            :class="{ 'is-opponent': skillId === 'reply-analysis' && opponentCardId === card.id }"
+          >
+            <div class="card-header">
+              <div class="card-name-wrap">
+                <label :for="`mat-name-${card.id}`" class="card-label">材料 {{ index + 1 }} 名称：</label>
+                <input
+                  :id="`mat-name-${card.id}`"
+                  v-model="card.name"
+                  type="text"
+                  class="card-name-input"
+                  maxlength="120"
+                  placeholder="例如：租赁合同、聊天记录、答复邮件"
+                  @input="invalidateCurrentResult"
+                />
+              </div>
+
+              <div class="card-actions-wrap">
+                <!-- Opponent Reply Radio (Reply Analysis Only) -->
+                <button
+                  v-if="skillId === 'reply-analysis'"
+                  type="button"
+                  class="opponent-toggle-btn"
+                  :class="{ 'is-selected': opponentCardId === card.id }"
+                  :aria-pressed="opponentCardId === card.id"
+                  @click="selectOpponentCard(card.id)"
+                >
+                  <MessageSquareReply :size="13" aria-hidden="true" />
+                  <span>{{ opponentCardId === card.id ? '已指定为对方回复' : '设为对方回复' }}</span>
+                </button>
+
+                <button
+                  v-if="cards.length > 1"
+                  type="button"
+                  class="remove-card-btn"
+                  aria-label="删除该材料"
+                  @click="removeCard(index)"
+                >
+                  <Trash2 :size="14" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+
+            <div class="card-body">
+              <label :for="`mat-text-${card.id}`" class="card-text-label">
+                材料 {{ index + 1 }} 正文内容：
+              </label>
+              <textarea
+                :id="`mat-text-${card.id}`"
+                v-model="card.text"
+                class="card-textarea"
+                rows="6"
+                :aria-label="`材料 ${index + 1} 正文内容`"
+                placeholder="粘贴待分析材料正文内容（支持纯文本或口语陈述，多段落空行隔开）…"
+                @input="invalidateCurrentResult"
+              />
+            </div>
+
+            <div class="card-footer">
+              <span class="card-stat">
+                字数：{{ card.text.length }} 字 | 段落：{{ countParagraphs(card.text) }} 段
+              </span>
+            </div>
+          </article>
+        </div>
+
+        <!-- Add Card Button & Stats -->
+        <div class="cards-bottom-bar">
+          <button
+            v-if="cards.length < 3"
+            type="button"
+            class="live-button live-button-sm add-card-btn"
+            @click="addCard"
+          >
+            <Plus :size="14" aria-hidden="true" />
+            <span>添加另一份材料 ({{ cards.length }}/3)</span>
+          </button>
+          <div v-else class="cards-max-hint">已达到3份材料上限</div>
+
+          <div class="cards-total-stat" :class="{ 'is-overflow': totalChars > 12000 || totalParas > 500 }">
+            <span>合计：{{ totalChars }} / 12000 字</span>
+            <span class="stat-sep">•</span>
+            <span>{{ totalParas }} / 500 段</span>
+          </div>
+        </div>
+
+        <div v-if="skillId === 'reply-analysis' && !opponentCardId" class="opponent-alert-hint">
+          <AlertCircle :size="14" aria-hidden="true" />
+          <span>【对方答复分析】必须明确指定其中一份材料为对方回复。请点击上方对应材料的“设为对方回复”。</span>
+        </div>
+      </div>
+
+      <!-- Mode B: Case Attachments Picker -->
+      <div v-else class="attachments-picker-container">
+        <div v-if="!isAuthenticated" class="auth-required-box">
+          <Info :size="20" class="auth-icon" aria-hidden="true" />
+          <p class="auth-text">使用案件附件需要登录账户并进入具体案件。</p>
+          <button
+            type="button"
+            class="live-button live-button-sm login-btn"
+            @click="emit('login-request')"
+          >
+            登录账户
+          </button>
+        </div>
+
+        <div v-else-if="!sessionId" class="no-session-box">
+          <Info :size="20" class="auth-icon" aria-hidden="true" />
+          <p class="auth-text">请先在咨询会话中绑定或进入具体案件，以载入案件确认材料。</p>
+        </div>
+
+        <div v-else-if="loadingAttachments" class="loading-attachments-box">
+          <Loader2 :size="20" class="spinner-icon" aria-hidden="true" />
+          <span>正在加载案件已确认材料…</span>
+        </div>
+
+        <div v-else-if="confirmedCaseAttachments.length === 0" class="no-attachments-box">
+          <p class="no-attachments-text">当前案件尚未包含已确认的材料附件。</p>
+          <button
+            type="button"
+            class="live-button live-button-sm switch-cards-btn"
+            @click="mode = 'cards'"
+          >
+            切换到文本录入
+          </button>
+        </div>
+
+        <div v-else class="attachments-list">
+          <div class="attachments-hint">
+            <span>请勾选 1–3 份材料进行分析（已选 {{ selectedAttachmentIds.length }}/3 份）：</span>
+          </div>
+
+          <article
+            v-for="att in confirmedCaseAttachments"
+            :key="att.id"
+            class="attachment-select-card"
+            :class="{
+              'is-selected': selectedAttachmentIds.includes(att.id),
+              'is-opponent': skillId === 'reply-analysis' && opponentAttachmentId === att.id
+            }"
+          >
+            <label class="attachment-checkbox-label">
+              <input
+                type="checkbox"
+                class="attachment-checkbox"
+                :checked="selectedAttachmentIds.includes(att.id)"
+                :disabled="!selectedAttachmentIds.includes(att.id) && selectedAttachmentIds.length >= 3"
+                @change="toggleAttachmentSelection(att.id)"
+              />
+              <span class="attachment-name">{{ att.original_name }}</span>
+            </label>
+
+            <!-- Opponent Radio in Attachments Mode -->
+            <button
+              v-if="skillId === 'reply-analysis' && selectedAttachmentIds.includes(att.id)"
+              type="button"
+              class="opponent-toggle-btn"
+              :class="{ 'is-selected': opponentAttachmentId === att.id }"
+              :aria-pressed="opponentAttachmentId === att.id"
+              @click="selectOpponentAttachment(att.id)"
+            >
+              <MessageSquareReply :size="13" aria-hidden="true" />
+              <span>{{ opponentAttachmentId === att.id ? '已指定为对方回复' : '设为对方回复' }}</span>
+            </button>
+          </article>
+
+          <div v-if="skillId === 'reply-analysis' && selectedAttachmentIds.length > 0 && !opponentAttachmentId" class="opponent-alert-hint">
+            <AlertCircle :size="14" aria-hidden="true" />
+            <span>请在已勾选的附件中点击“设为对方回复”明确指定对方来源。</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Focus / Review Scope Input -->
+      <div class="focus-input-section">
+        <label for="practical-skill-focus" class="focus-label">
+          <span>关注点与分析侧重点（可选）：</span>
+          <span class="focus-char-count" :class="{ 'is-overflow': focusText.length > 500 }">
+            {{ focusText.length }} / 500 字
+          </span>
+        </label>
+        <textarea
+          id="practical-skill-focus"
+          v-model="focusText"
+          class="focus-textarea"
+          rows="2"
+          maxlength="500"
+          aria-label="关注点与分析侧重点（可选）"
+          :placeholder="meta.placeholderFocus"
+          @input="invalidateCurrentResult"
+        />
+      </div>
+
+      <!-- Action Bar -->
+      <div class="submit-action-bar">
+        <div class="submit-hints">
+          <span v-if="isFakeModel" class="error-hint">当前为离线模型，无法发起调用</span>
+          <span v-else-if="skillId === 'reply-analysis' && !opponentCardId && !opponentAttachmentId" class="warning-hint">
+            请先指定哪份材料是对方回复
+          </span>
+          <span v-else-if="!canSubmit" class="warning-hint">请完整填写材料名称与正文（1–3份，12000字内）</span>
+        </div>
+
+        <button
+          type="button"
+          class="live-button live-button-primary start-btn"
+          :disabled="!canSubmit || busy"
+          @click="startAnalysis"
+        >
+          <Loader2 v-if="busy" :size="16" class="spinner-icon" aria-hidden="true" />
+          <component :is="getSkillIcon(skillId)" v-else :size="16" aria-hidden="true" />
+          <span>{{ busy ? '正在分析材料…' : meta.actionLabel }}</span>
+        </button>
+      </div>
+
+      <!-- Error / Notice Messages -->
+      <div v-if="error" class="error-alert-box" role="alert">
+        <AlertCircle :size="16" class="alert-icon" aria-hidden="true" />
+        <span>{{ error }}</span>
+      </div>
+
+      <div v-if="notice" class="notice-alert-box" role="status">
+        <Info :size="16" class="alert-icon" aria-hidden="true" />
+        <span>{{ notice }}</span>
+      </div>
+    </section>
+
+    <!-- Results Section -->
+    <PracticalSkillResults
+      v-else
+      :skill-id="skillId"
+      :result="result"
+      @request-reset="requestClear"
+      @back-to-edit="backToEdit"
+    />
+
+    <!-- Clear Confirmation Modal -->
+    <Modal
+      v-if="clearModalOpen"
+      title="清空当前输入"
+      @close="clearModalOpen = false"
+    >
+      <div class="clear-modal-body">
+        <p>确认要清空当前录入的材料与分析结果吗？未保存的内容将被清除。</p>
+        <div class="clear-modal-actions">
+          <button
+            type="button"
+            class="live-button live-button-sm cancel-btn"
+            @click="clearModalOpen = false"
+          >
+            取消
+          </button>
+          <button
+            type="button"
+            class="live-button live-button-sm live-button-danger confirm-clear-btn"
+            @click="confirmClear"
+          >
+            确认清空
+          </button>
+        </div>
+      </div>
+    </Modal>
+  </div>
+</template>
+
+<style scoped>
+.practical-skill-tool {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.tool-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.tool-header-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.back-skills-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.tool-title-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tool-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  border-radius: 9999px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--color-primary, #2563eb);
+}
+
+.tool-badge-icon {
+  color: var(--color-primary, #2563eb);
+}
+
+.tool-title {
+  margin: 0;
+  font-size: var(--text-lg, 18px);
+  font-weight: 600;
+  color: var(--color-text, #0f172a);
+}
+
+.tool-desc {
+  margin: 0;
+  font-size: var(--text-xs, 12px);
+  color: var(--color-text-secondary, #64748b);
+  line-height: 1.5;
+}
+
+.model-status-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: var(--color-surface, #ffffff);
+  border: 1px solid var(--color-border, #e2e8f0);
+  border-radius: 6px;
+  padding: 8px 12px;
+  font-size: var(--text-xs, 12px);
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.model-status-bar.is-fake {
+  border-color: #fca5a5;
+  background: #fff5f5;
+}
+
+.model-status-label {
+  color: var(--color-text-secondary, #64748b);
+}
+
+.model-status-value {
+  font-weight: 600;
+  color: var(--color-text, #0f172a);
+}
+
+.model-status-warning {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: #dc2626;
+  font-weight: 500;
+}
+
+.tool-form-section {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.mode-tabs-bar {
+  display: flex;
+  background: var(--color-surface-sunken, #f1f5f9);
+  padding: 3px;
+  border-radius: 8px;
+  border: 1px solid var(--color-border, #e2e8f0);
+  gap: 4px;
+}
+
+.mode-tab-btn {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border: none;
+  background: transparent;
+  border-radius: 6px;
+  font-size: var(--text-xs, 12px);
+  font-weight: 500;
+  color: var(--color-text-secondary, #64748b);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.mode-tab-btn.is-active {
+  background: var(--color-surface, #ffffff);
+  color: var(--color-primary, #2563eb);
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+
+.cards-input-container {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.cards-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.material-card {
+  background: var(--color-surface, #ffffff);
+  border: 1px solid var(--color-border, #e2e8f0);
+  border-radius: 8px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: border-color 0.15s ease;
+}
+
+.material-card.is-opponent {
+  border-color: #f59e0b;
+  background: #fffdfa;
+}
+
+.card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.card-name-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+}
+
+.card-label {
+  font-size: var(--text-xs, 12px);
+  font-weight: 600;
+  color: var(--color-text, #0f172a);
+  white-space: nowrap;
+}
+
+.card-name-input {
+  flex: 1;
+  max-width: 280px;
+  padding: 4px 8px;
+  font-size: var(--text-xs, 12px);
+  border: 1px solid var(--color-border, #e2e8f0);
+  border-radius: 4px;
+  outline: none;
+}
+
+.card-name-input:focus {
+  border-color: var(--color-primary, #2563eb);
+}
+
+.card-actions-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.opponent-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  font-size: 11px;
+  border-radius: 4px;
+  border: 1px solid #cbd5e1;
+  background: var(--color-surface-sunken, #f8fafc);
+  color: var(--color-text-secondary, #475569);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.opponent-toggle-btn:hover {
+  background: #f1f5f9;
+}
+
+.opponent-toggle-btn.is-selected {
+  border-color: #f59e0b;
+  background: #fef3c7;
+  color: #92400e;
+  font-weight: 600;
+}
+
+.remove-card-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  color: #94a3b8;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.remove-card-btn:hover {
+  color: #ef4444;
+  background: #fee2e2;
+}
+
+.card-text-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-text-secondary, #64748b);
+  display: block;
+  margin-bottom: 4px;
+}
+
+.card-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border: 1px solid var(--color-border, #e2e8f0);
+  border-radius: 6px;
+  font-size: var(--text-xs, 12px);
+  line-height: 1.5;
+  outline: none;
+  resize: vertical;
+}
+
+.card-textarea:focus {
+  border-color: var(--color-primary, #2563eb);
+}
+
+.card-footer {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.card-stat {
+  font-size: 11px;
+  color: var(--color-text-secondary, #64748b);
+}
+
+.cards-bottom-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.add-card-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.cards-max-hint {
+  font-size: var(--text-xs, 12px);
+  color: var(--color-text-secondary, #64748b);
+}
+
+.cards-total-stat {
+  font-size: var(--text-xs, 12px);
+  color: var(--color-text-secondary, #64748b);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.cards-total-stat.is-overflow {
+  color: #dc2626;
+  font-weight: 600;
+}
+
+.stat-sep {
+  color: #cbd5e1;
+}
+
+.opponent-alert-hint {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  background: #fefce8;
+  border: 1px solid #fef08a;
+  border-radius: 6px;
+  font-size: 11px;
+  color: #854d0e;
+  line-height: 1.4;
+}
+
+.attachments-picker-container {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: var(--color-surface, #ffffff);
+  border: 1px solid var(--color-border, #e2e8f0);
+  border-radius: 8px;
+  padding: 14px 16px;
+}
+
+.auth-required-box,
+.no-session-box,
+.loading-attachments-box,
+.no-attachments-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 16px;
+  text-align: center;
+  gap: 8px;
+  color: var(--color-text-secondary, #64748b);
+  font-size: var(--text-xs, 12px);
+}
+
+.attachments-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.attachments-hint {
+  font-size: var(--text-xs, 12px);
+  color: var(--color-text-secondary, #64748b);
+  margin-bottom: 4px;
+}
+
+.attachment-select-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  border: 1px solid var(--color-border, #e2e8f0);
+  border-radius: 6px;
+  background: var(--color-surface-sunken, #f8fafc);
+  transition: all 0.15s ease;
+}
+
+.attachment-select-card.is-selected {
+  border-color: #93c5fd;
+  background: #eff6ff;
+}
+
+.attachment-select-card.is-opponent {
+  border-color: #f59e0b;
+  background: #fffdfa;
+}
+
+.attachment-checkbox-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  flex: 1;
+}
+
+.attachment-name {
+  font-size: var(--text-xs, 12px);
+  color: var(--color-text, #0f172a);
+}
+
+.focus-input-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.focus-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: var(--text-xs, 12px);
+  font-weight: 600;
+  color: var(--color-text, #0f172a);
+}
+
+.focus-char-count {
+  font-size: 11px;
+  font-weight: normal;
+  color: var(--color-text-secondary, #64748b);
+}
+
+.focus-char-count.is-overflow {
+  color: #dc2626;
+  font-weight: 600;
+}
+
+.focus-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border: 1px solid var(--color-border, #e2e8f0);
+  border-radius: 6px;
+  font-size: var(--text-xs, 12px);
+  line-height: 1.5;
+  outline: none;
+  resize: vertical;
+}
+
+.focus-textarea:focus {
+  border-color: var(--color-primary, #2563eb);
+}
+
+.submit-action-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-top: 8px;
+}
+
+.submit-hints {
+  font-size: var(--text-xs, 12px);
+}
+
+.warning-hint {
+  color: #b45309;
+}
+
+.error-hint {
+  color: #dc2626;
+}
+
+.start-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 18px;
+  font-size: var(--text-sm, 13px);
+  font-weight: 600;
+}
+
+.spinner-icon {
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.error-alert-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  border-radius: 6px;
+  color: #b91c1c;
+  font-size: var(--text-xs, 12px);
+  line-height: 1.5;
+}
+
+.notice-alert-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  border-radius: 6px;
+  color: #1d4ed8;
+  font-size: var(--text-xs, 12px);
+  line-height: 1.5;
+}
+
+.alert-icon {
+  flex-shrink: 0;
+}
+
+.clear-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.clear-modal-body p {
+  margin: 0;
+  font-size: var(--text-sm, 13px);
+  color: var(--color-text, #1e293b);
+  line-height: 1.5;
+}
+
+.clear-modal-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}
+</style>

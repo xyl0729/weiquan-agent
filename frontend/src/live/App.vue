@@ -38,6 +38,7 @@ import { ArrowLeft, FileText, PanelRightClose, PanelRightOpen, BookOpen, FileChe
 import { createCustomModelManager } from '@/composables/useCustomModel';
 import { usePanelWidths } from '@/composables/usePanelWidths';
 import { createPlatformModelsManager } from '@/composables/usePlatformModels';
+import { resolveEffectiveToolProviderId } from './toolProviderSelection';
 import ModelDialog from './ModelDialog.vue';
 import ModelPicker from '@/components/business/ModelPicker.vue';
 import './live.css';
@@ -95,6 +96,12 @@ const isComposing = ref(false);
 
 const customModel = createCustomModelManager();
 const platformModels = createPlatformModelsManager();
+const effectiveToolProviderId = computed(() =>
+  resolveEffectiveToolProviderId(
+    customModel.isCustomActive.value,
+    platformModels.selectedProviderId.value
+  )
+);
 const modelDialogOpen = ref(false);
 const detailsCollapsed = ref(false);
 const caseManager = createCaseManager(session);
@@ -1049,7 +1056,7 @@ async function regenerate() {
         <button
           type="button"
           class="rail-item"
-          :class="{ 'is-active': currentView === 'tools' && (activeTool === 'skills' || activeTool === 'crosscheck') }"
+          :class="{ 'is-active': currentView === 'tools' && (activeTool === 'skills' || activeTool === 'crosscheck' || activeTool === 'timeline' || activeTool === 'issues' || activeTool === 'evidence-gaps' || activeTool === 'reply-analysis') }"
           aria-label="技能中心"
           title="技能中心"
           @click="switchTool('skills')"
@@ -1199,7 +1206,7 @@ async function regenerate() {
           :active-model-label="customModel.isCustomActive.value ? customModel.shortLabel.value : platformModels.shortLabel.value"
           :is-custom-model="customModel.isCustomActive.value"
           :custom-model-snapshot="customModel.getSnapshot()"
-          :selected-provider-id="platformModels.selectedProviderId.value"
+          :selected-provider-id="effectiveToolProviderId"
           :active-provider="platformModels.activeProvider.value"
           @select-tool="onSelectTool"
           @back-to-consultation="onBackToConsultation"

@@ -133,6 +133,23 @@ class DeepSeekProvider:
         self._executor = executor
         self._health_service = health_service
 
+    async def analyze_skill(self, packet, *, timeout_seconds=None):
+        from app.providers.practical_skills import skill_instruction, validate_skill
+        async def operation():
+            content, usage, _ = await self._request({
+                'model': self.model,
+                'messages': [{'role': 'system', 'content': skill_instruction(packet.skill_id)},
+                    {'role': 'user', 'content': packet.model_dump_json()}],
+                'temperature': 0, 'max_tokens': 6144, 'response_format': {'type': 'json_object'},
+            })
+            try:
+                result = validate_skill(content, packet)
+            except ProviderOutputError as exc:
+                exc.usage = usage
+                raise
+            return result.model_copy(update={'usage': usage})
+        return await self._run_provider_call(operation, timeout_seconds=timeout_seconds)
+
     async def crosscheck_materials(self, packet, *, timeout_seconds=None):
         from app.providers.material_crosscheck import SYSTEM_INSTRUCTION, validate_crosscheck
         async def operation():
