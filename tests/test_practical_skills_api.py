@@ -125,7 +125,7 @@ def test_catalog_has_nine_executable_entries(tmp_path):
     pipeline, _ = make_pipeline(tmp_path)
     with TestClient(create_app(pipeline.settings, pipeline=pipeline)) as client:
         skills = client.get('/api/skills').json()['skills']
-        assert len(skills) == 9
+        assert len(skills) == 10
         assert set(SKILLS) <= {s['action'] for s in skills}
 
 

@@ -6,6 +6,7 @@ import DocumentDraftTool from './DocumentDraftTool.vue';
 import SkillsCenter from './SkillsCenter.vue';
 import MaterialCrosscheckTool from './MaterialCrosscheckTool.vue';
 import PracticalSkillTool from './PracticalSkillTool.vue';
+import DocumentComparisonTool from './DocumentComparisonTool.vue';
 import type { SkillAction } from '@/api/skills';
 import type { PracticalSkillId } from '@/api/practical-skills';
 import type { CustomProviderRequest, ProviderItem, Quota } from '@/api/types';
@@ -20,6 +21,7 @@ import {
   Target,
   FileQuestion,
   MessageSquareReply,
+  GitCompare,
 } from 'lucide-vue-next';
 
 export type ToolType =
@@ -28,6 +30,7 @@ export type ToolType =
   | 'documents'
   | 'skills'
   | 'crosscheck'
+  | 'comparison'
   | 'timeline'
   | 'issues'
   | 'evidence-gaps'
@@ -69,6 +72,7 @@ const materialToolRef = ref<InstanceType<typeof MaterialReviewTool> | null>(null
 const documentToolRef = ref<InstanceType<typeof DocumentDraftTool> | null>(null);
 const crosscheckToolRef = ref<InstanceType<typeof MaterialCrosscheckTool> | null>(null);
 const practicalSkillToolRef = ref<InstanceType<typeof PracticalSkillTool> | null>(null);
+const comparisonToolRef = ref<InstanceType<typeof DocumentComparisonTool> | null>(null);
 
 function isPracticalSkill(tool?: string): tool is PracticalSkillId {
   return (
@@ -115,6 +119,9 @@ function isDirty(): boolean {
   if (props.activeTool === 'crosscheck') {
     return crosscheckToolRef.value?.isDirty() ?? false;
   }
+  if (props.activeTool === 'comparison') {
+    return comparisonToolRef.value?.isDirty() ?? false;
+  }
   if (isPracticalSkill(props.activeTool)) {
     return practicalSkillToolRef.value?.isDirty() ?? false;
   }
@@ -128,6 +135,8 @@ function resetActiveTool(): void {
     documentToolRef.value?.reset();
   } else if (props.activeTool === 'crosscheck') {
     crosscheckToolRef.value?.reset();
+  } else if (props.activeTool === 'comparison') {
+    comparisonToolRef.value?.reset();
   } else if (isPracticalSkill(props.activeTool)) {
     practicalSkillToolRef.value?.reset();
   }
@@ -137,6 +146,7 @@ function resetAllTools(): void {
   materialToolRef.value?.reset();
   documentToolRef.value?.reset();
   crosscheckToolRef.value?.reset();
+  comparisonToolRef.value?.reset();
   practicalSkillToolRef.value?.reset();
 }
 
@@ -148,6 +158,9 @@ function onSelectSkill(action: SkillAction): void {
   switch (action) {
     case 'crosscheck':
       emit('select-tool', 'crosscheck');
+      break;
+    case 'comparison':
+      emit('select-tool', 'comparison');
       break;
     case 'materials':
     case 'contracts':
@@ -235,6 +248,19 @@ defineExpose({
         </button>
 
         <button
+          v-if="activeTool === 'comparison'"
+          type="button"
+          role="tab"
+          class="tool-tab-btn is-active"
+          :aria-selected="true"
+          aria-label="文书版本对比"
+          @click="emit('select-tool', 'comparison')"
+        >
+          <GitCompare :size="15" aria-hidden="true" />
+          <span>版本对比</span>
+        </button>
+
+        <button
           v-if="isPracticalSkill(activeTool)"
           type="button"
           role="tab"
@@ -290,7 +316,10 @@ defineExpose({
 
     <!-- Center Independent Workspace Area -->
     <main class="tools-content-area" tabindex="-1">
-      <div class="tools-content-inner">
+      <div
+        class="tools-content-inner"
+        :class="{ 'is-comparison': activeTool === 'comparison' }"
+      >
         <!-- Tool 0: Skills Center -->
         <SkillsCenter
           v-if="activeTool === 'skills'"
@@ -332,6 +361,23 @@ defineExpose({
           @back-to-skills="emit('select-tool', 'skills')"
           @login-request="emit('login-request')"
           @quota-update="emit('quota-update', $event)"
+        />
+
+        <!-- Tool 0.7: Document Comparison -->
+        <DocumentComparisonTool
+          v-else-if="activeTool === 'comparison'"
+          ref="comparisonToolRef"
+          :generation="generation"
+          :identity="identity"
+          :user-id="userId"
+          :session-id="currentSessionId"
+          :active-model-label="activeModelLabel"
+          :is-custom-model="isCustomModel"
+          :custom-model-snapshot="customModelSnapshot"
+          :selected-provider-id="selectedProviderId"
+          :active-provider="activeProvider"
+          @back-to-skills="emit('select-tool', 'skills')"
+          @login-request="emit('login-request')"
         />
 
         <!-- Tool 1: Law Search -->
@@ -476,6 +522,10 @@ defineExpose({
 .tools-content-inner {
   max-width: 860px;
   margin: 0 auto;
+}
+
+.tools-content-inner.is-comparison {
+  max-width: 1100px;
 }
 
 @media (max-width: 640px) {

@@ -123,9 +123,9 @@ def test_catalog_contains_only_real_workflow_actions(tmp_path):
         response = client.get('/api/skills')
         assert response.status_code == 200
         entries = response.json()['skills']
-        assert len(entries) == len({s['id'] for s in entries}) == 9
+        assert len(entries) == len({s['id'] for s in entries}) == 10
         assert {s['action'] for s in entries} == {'crosscheck', 'materials', 'contracts', 'documents', 'laws',
-            'timeline', 'issues', 'evidence-gaps', 'reply-analysis'}
+            'timeline', 'issues', 'evidence-gaps', 'reply-analysis', 'comparison'}
 
 
 def test_privacy_precedes_provider_call_and_quota_reservation(tmp_path):

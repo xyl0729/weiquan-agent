@@ -34,7 +34,7 @@ import {
   shouldSubmitComposer,
 } from './composerKeyboard';
 import ToolsWorkspace, { type ToolType } from '@/components/tools/ToolsWorkspace.vue';
-import { ArrowLeft, FileText, PanelRightClose, PanelRightOpen, BookOpen, FileCheck, FileEdit, MessageSquare, Briefcase, Sparkles } from 'lucide-vue-next';
+import { ArrowLeft, FileText, PanelRightClose, PanelRightOpen, BookOpen, FileCheck, FileEdit, MessageSquare, Briefcase, Sparkles, GitCompare } from 'lucide-vue-next';
 import { createCustomModelManager } from '@/composables/useCustomModel';
 import { usePanelWidths } from '@/composables/usePanelWidths';
 import { createPlatformModelsManager } from '@/composables/usePlatformModels';
@@ -1063,6 +1063,17 @@ async function regenerate() {
         >
           <Sparkles :size="18" aria-hidden="true" />
           <span class="rail-item-name">技能</span>
+        </button>
+        <button
+          type="button"
+          class="rail-item"
+          :class="{ 'is-active': currentView === 'tools' && activeTool === 'comparison' }"
+          aria-label="文书版本对比"
+          title="文书版本对比"
+          @click="switchTool('comparison')"
+        >
+          <GitCompare :size="18" aria-hidden="true" />
+          <span class="rail-item-name">对比</span>
         </button>
         <button
           type="button"

@@ -1,4 +1,4 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import {
   getSkills,
@@ -21,6 +21,7 @@ import {
   Target,
   FileQuestion,
   MessageSquareReply,
+  GitCompare,
 } from 'lucide-vue-next';
 
 const emit = defineEmits<{
@@ -64,6 +65,8 @@ function getActionIcon(action: SkillAction) {
       return FileQuestion;
     case 'reply-analysis':
       return MessageSquareReply;
+    case 'comparison':
+      return GitCompare;
     default:
       return Sparkles;
   }
@@ -72,6 +75,9 @@ function getActionIcon(action: SkillAction) {
 function getAiRequirementLabel(skill: SkillItem): string {
   if (skill.requires_ai) {
     return '需 AI 支持';
+  }
+  if (skill.action === 'comparison') {
+    return '本地比对 / 免AI';
   }
   if (skill.action === 'laws') {
     return '法条检索 / 免AI';
@@ -196,7 +202,7 @@ onMounted(async () => {
     <footer class="skills-footer-note" role="note">
       <ShieldCheck :size="14" class="note-icon" aria-hidden="true" />
       <span>
-        所有技能均内置原文引用与段落校验，不认定真伪、违法或终局诉求；请在核对后结合实际证据办理。
+        按技能展示引用或比对结果，请核对原件和适用范围。
       </span>
     </footer>
   </div>

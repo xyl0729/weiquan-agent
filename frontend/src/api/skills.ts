@@ -9,7 +9,8 @@ export type SkillAction =
   | 'timeline'
   | 'issues'
   | 'evidence-gaps'
-  | 'reply-analysis';
+  | 'reply-analysis'
+  | 'comparison';
 
 export interface SkillItem {
   id: string;
@@ -98,6 +99,14 @@ export const DEFAULT_SKILLS: SkillItem[] = [
     action: 'reply-analysis',
     requires_ai: true,
   },
+  {
+    id: 'document-comparison',
+    title: '文书版本对比',
+    description: '逐行比对前后文书内容，清晰展示新增、删除与修改，提供行号与变更跳转。',
+    category: '材料分析',
+    action: 'comparison',
+    requires_ai: false,
+  },
 ];
 
 const VALID_ACTIONS: SkillAction[] = [
@@ -110,6 +119,7 @@ const VALID_ACTIONS: SkillAction[] = [
   'issues',
   'evidence-gaps',
   'reply-analysis',
+  'comparison',
 ];
 
 export function validateSkillsResponse(data: unknown): SkillsResponse {
