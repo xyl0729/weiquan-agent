@@ -17,6 +17,7 @@ from pydantic import (
 )
 
 from app.agent.models import CoverageMode, TurnIntent, UsageInfo
+from app.agent.delivery_resolution import delivery_resolution, has_delivery_context
 from app.agent.progression import normalize_visible_text
 from app.retrieval.database import StatuteRecord
 
@@ -277,8 +278,6 @@ _NO_RESPONSE_MARKERS = (
     "不处理",
     "一直不回应",
 )
-_WRONG_ITEM_MARKERS = ("发错货", "错发", "发错", "货不对", "商品不对")
-_REPLACEMENT_MARKERS = ("补发", "重新发货", "重发", "换成正确")
 _DEPOSIT_DAMAGE_MARKERS = (
     "划痕",
     "损坏",
@@ -1285,26 +1284,32 @@ def _local_direct_reply(packet: GroundingPacket) -> str:
                     "及时就医并保存诊疗材料。"
                 )
 
-    if packet.topic_id == "return_refused" or any(
-        marker in combined for marker in _WRONG_ITEM_MARKERS
-    ):
+    if has_delivery_context(packet.topic_id, combined):
+        resolution = delivery_resolution(packet.case_summary + '；' + message)
         if any(marker in message for marker in _NO_RESPONSE_MARKERS):
+            request = '补发' if resolution == 'replacement' else '退款' if resolution == 'refund' else '处理诉求'
             return (
-                "如果商家在你通过平台聊天提出补发并给出合理答复期限后仍不回复，"
+                f"如果商家在你通过平台聊天提出{request}并给出合理答复期限后仍不回复，"
                 "可以直接转订单售后或平台客服，提交订单、错发商品、面单和催告记录；"
                 "平台仍不处理时，再保留工单结果并向消费投诉渠道反映。"
             )
-        if any(marker in combined for marker in _REPLACEMENT_MARKERS):
+        if resolution == 'refund':
+            return (
+                "按你当前明确表达的退款诉求继续处理。通过平台聊天写明订单、"
+                "商品交付情况、退款要求及希望回复的时间，核对退回商品与退款的安排，"
+                "并保存订单、实物照片和全部沟通记录；能否退款及具体金额仍需结合约定、履行情况和证据核对。"
+            )
+        if resolution == 'replacement':
             return (
                 "可以继续把补发正确商品作为首要诉求，不必先改成退款。"
                 "如果还没正式提出，就通过平台聊天写明订单号、错发商品、"
                 "应补发商品和合理答复期限，并保留发送记录。"
             )
-        if any(marker in combined for marker in _WRONG_ITEM_MARKERS):
-            return (
-                "你描述的是实际收到的商品与订单不一致。先固定订单和错发事实，"
-                "再通过平台留痕明确要求补发正确商品或退款。"
-            )
+        return (
+            "先对照订单、实际交付情况和完整沟通记录核对争议，保留原始材料。"
+            "通过平台留痕说明你当前希望如何处理；退款、补发或其他处理方式尚未明确时，"
+            "先核对可选方案和对方答复，不替你选定诉求。"
+        )
 
     if packet.direct_answer_draft:
         candidate = packet.direct_answer_draft.strip()

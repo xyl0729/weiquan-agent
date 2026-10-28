@@ -13,6 +13,7 @@ from app.agent.fact_assertions import (
     filter_asserted_facts,
 )
 from app.agent.short_answers import bind_pending_short_answer
+from app.agent.delivery_resolution import delivery_resolution, has_delivery_context
 from app.agent.errors import (
     CaseNoProgressError,
     DataIntegrityError,
@@ -2646,6 +2647,11 @@ class ConsultationPipeline:
                     current_goal = turn.user_message[:500]
                     break
 
+        if has_delivery_context(coverage.topic_id, case_summary):
+            resolution = delivery_resolution(case_summary)
+            current_goal = ('当前诉求：退款' if resolution == 'refund' else
+                            '当前诉求：补发正确商品' if resolution == 'replacement' else None)
+
         completed_actions = [
             turn.user_message[:500]
             for turn in turns[-8:]
@@ -2728,15 +2734,18 @@ class ConsultationPipeline:
         actions: Sequence[str],
         evidence: Sequence[str],
     ) -> tuple[list[str], list[str]]:
-        if any(
-            marker in case_summary
-            for marker in ("发错货", "错发", "发错", "补发", "重新发货")
-        ):
+        if has_delivery_context(topic_id, case_summary):
+            resolution = delivery_resolution(case_summary)
+            request = ('补发要求' if resolution == 'replacement' else
+                       '退款要求' if resolution == 'refund' else '当前处理诉求')
+            detail = ('应补发商品' if resolution == 'replacement' else
+                      '退款诉求及退回商品的安排' if resolution == 'refund' else
+                      '希望如何处理及需要核对的事项')
             return (
                 [
                     (
-                        "通过平台聊天向商家发送补发要求，写明订单号、错发商品、"
-                        "应补发商品和答复期限，并保存发送及已读记录。"
+                        f"通过平台聊天向商家发送{request}，写明订单号、商品交付情况、"
+                        f"{detail}和答复期限，并保存发送及已读记录。"
                     ),
                     (
                         "商家逾期不回复时，通过订单售后或平台客服提交投诉，"
@@ -2748,7 +2757,7 @@ class ConsultationPipeline:
                 ],
                 [
                     "保存订单详情、实际收到商品、快递面单和外包装的照片。",
-                    "保存向商家提出补发要求、答复期限、已读状态和全部回复记录。",
+                    f"保存向商家提出{request}、答复期限、已读状态和全部回复记录。",
                     "保留平台售后申请、工单编号、上传材料和平台处理结果。",
                 ],
             )

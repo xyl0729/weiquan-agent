@@ -97,3 +97,29 @@ def test_invalid_composition_keeps_facts_and_usable_rule_plan(monkeypatch,local_
         facts=local_full_test_server.state.session_store.require_session(detail['session']['session_id']).facts
         assert facts['deposit_amount']==2000 and facts['withheld_amount']==500
     finally:context.close()
+
+
+@pytest.mark.parametrize('width,height', [(1440, 1000), (390, 844)])
+def test_changed_refund_goal_reaches_rendered_followup(local_full_test_server,browser,width,height):
+    context=browser.new_context(viewport={'width':width,'height':height})
+    page=context.new_page();errors=[]
+    page.on('pageerror',lambda error:errors.append(str(error)))
+    try:
+        page.goto(local.BASE_URL)
+        send(page,'商家发错货了，我希望补发正确商品。',1)
+        send(page,'我不要补发了，现在只想退款。',2)
+        response=page.locator('.live-response').last
+        expect(response).to_contain_text('按你当前明确表达的退款诉求')
+        expect(response).not_to_contain_text('补发正确商品作为首要诉求')
+        expect(response).not_to_contain_text('不必先改成退款')
+        expect(response).to_contain_text('退款要求')
+        assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+        page.reload()
+        if width <= 900:
+            page.get_by_role('button',name='查看历史咨询记录').click()
+            page.get_by_role('dialog').locator('.live-history-open').first.click()
+        else:
+            page.locator('.live-sidebar .live-history-open').first.click()
+        expect(page.locator('.live-response').last).to_contain_text('按你当前明确表达的退款诉求')
+        assert not errors
+    finally:context.close()
