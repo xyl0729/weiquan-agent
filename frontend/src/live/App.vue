@@ -34,7 +34,9 @@ import {
   shouldSubmitComposer,
 } from './composerKeyboard';
 import ToolsWorkspace, { type ToolType } from '@/components/tools/ToolsWorkspace.vue';
-import { ArrowLeft, FileText, PanelRightClose, PanelRightOpen, BookOpen, FileCheck, FileEdit, MessageSquare, Briefcase, Sparkles, GitCompare } from 'lucide-vue-next';
+import { ArrowLeft, FileText, PanelRightClose, PanelRightOpen, BookOpen, FileCheck, FileEdit, MessageSquare, Briefcase, Sparkles, GitCompare, Handshake } from 'lucide-vue-next';
+import { isMaterialsGroup, isCommunicationGroup, isDocumentsGroup } from '@/utils/workspace-groups';
+import { sharedMaterialStore } from '@/utils/shared-material';
 import { createCustomModelManager } from '@/composables/useCustomModel';
 import { usePanelWidths } from '@/composables/usePanelWidths';
 import { createPlatformModelsManager } from '@/composables/usePlatformModels';
@@ -181,6 +183,7 @@ function onFollowupBlur() {
 }
 
 const locked = computed(() => busy.value || working.value || authBusy.value || localBusy.value);
+const currentUserId = computed(() => account.value?.user?.id ?? null);
 const maxLength = session.maxMessageLength;
 const draftLength = computed(() => Array.from(draft.value).length);
 const quotaText = computed(() => quotaLabel(identity.value, quota.value));
@@ -305,8 +308,9 @@ watch(
 );
 
 watch(
-  [() => identity.value, () => account.value?.user?.id],
+  [() => identity.value, () => account.value?.user?.id, () => sessionId.value],
   () => {
+    sharedMaterialStore.clear();
     toolsGeneration.value++;
     toolsWorkspaceRef.value?.resetAllTools();
     if (confirmation.value?.kind === 'leave-tool') {
@@ -751,6 +755,7 @@ async function openSession(id: string) {
     drawer.value = null;
     return;
   }
+  sharedMaterialStore.clear();
   if (await perform(() => recoveryNeeded.value ? openRecoveredSession(session, id) : session.openSession(id))) {
     if (recoveryNeeded.value) {
       notice.value = '已加载历史记录，未收到回复时的草稿仍保留。请核实内容是否已处理，避免重复发送。';
@@ -768,6 +773,20 @@ async function checkHistory() {
     await refreshHistory();
     drawer.value = 'history';
   }
+}
+
+function performNewCase() {
+  session.newCase();
+  toolsGeneration.value++;
+  sharedMaterialStore.clear();
+  toolsWorkspaceRef.value?.resetAllTools();
+  error.value = '';
+  notice.value = '';
+  dismissedPollingNotice.value = '';
+  recoveryNeeded.value = false;
+  reviewModalOpen.value = false;
+  drawer.value = null;
+  void nextTick(() => composer.value?.focus());
 }
 
 function requestNew() {
@@ -794,13 +813,7 @@ function requestNew() {
   if (draft.value.trim() || attachments.value.length) {
     confirmation.value = { kind: 'new' };
   } else {
-    session.newCase();
-    error.value = '';
-    notice.value = '';
-    dismissedPollingNotice.value = '';
-    recoveryNeeded.value = false;
-    drawer.value = null;
-    void nextTick(() => composer.value?.focus());
+    performNewCase();
   }
 }
 
@@ -812,15 +825,24 @@ async function confirmAction() {
     ok = await perform(() => session.deleteSession(action.session!.session_id));
   }
   if (action.kind === 'new') {
-    session.newCase();
-    error.value = '';
-    notice.value = '';
-    dismissedPollingNotice.value = '';
-    recoveryNeeded.value = false;
-    reviewModalOpen.value = false;
+    performNewCase();
     ok = true;
   }
   if (action.kind === 'leave-tool') {
+    const rawSources = toolsWorkspaceRef.value?.getActiveToolRawSources() ?? [];
+    if (rawSources.length > 0) {
+      const ok = sharedMaterialStore.captureIfValid({
+        identity: identity.value,
+        userId: currentUserId.value,
+        sessionId: sessionId.value,
+        generation: toolsGeneration.value,
+        sources: rawSources,
+      });
+      if (!ok) {
+        sharedMaterialStore.clear();
+        notice.value = '当前工具材料超出上限（12000字）或格式无效，未保留为上次材料，已清除旧材料缓存。';
+      }
+    }
     toolsWorkspaceRef.value?.resetActiveTool();
     if (action.targetView === 'consultation') {
       currentView.value = 'consultation';
@@ -839,6 +861,7 @@ async function confirmAction() {
     return;
   }
   if (action.kind === 'logout') {
+    sharedMaterialStore.clear();
     poller.stop();
     customModel.clearSecrets();
     factsModalOpen.value = false;
@@ -1056,24 +1079,35 @@ async function regenerate() {
         <button
           type="button"
           class="rail-item"
-          :class="{ 'is-active': currentView === 'tools' && (activeTool === 'skills' || activeTool === 'crosscheck' || activeTool === 'timeline' || activeTool === 'issues' || activeTool === 'evidence-gaps' || activeTool === 'reply-analysis') }"
-          aria-label="技能中心"
-          title="技能中心"
-          @click="switchTool('skills')"
+          :class="{ 'is-active': currentView === 'tools' && isMaterialsGroup(activeTool) }"
+          aria-label="材料分析"
+          title="材料分析"
+          @click="switchTool('materials')"
         >
-          <Sparkles :size="18" aria-hidden="true" />
-          <span class="rail-item-name">技能</span>
+          <FileCheck :size="18" aria-hidden="true" />
+          <span class="rail-item-name">材料</span>
         </button>
         <button
           type="button"
           class="rail-item"
-          :class="{ 'is-active': currentView === 'tools' && activeTool === 'comparison' }"
-          aria-label="文书版本对比"
-          title="文书版本对比"
-          @click="switchTool('comparison')"
+          :class="{ 'is-active': currentView === 'tools' && isCommunicationGroup(activeTool) }"
+          aria-label="沟通助手"
+          title="沟通助手"
+          @click="switchTool('negotiation')"
         >
-          <GitCompare :size="18" aria-hidden="true" />
-          <span class="rail-item-name">对比</span>
+          <Handshake :size="18" aria-hidden="true" />
+          <span class="rail-item-name">沟通</span>
+        </button>
+        <button
+          type="button"
+          class="rail-item"
+          :class="{ 'is-active': currentView === 'tools' && isDocumentsGroup(activeTool) }"
+          aria-label="文书起草"
+          title="文书起草"
+          @click="switchTool('documents')"
+        >
+          <FileEdit :size="18" aria-hidden="true" />
+          <span class="rail-item-name">文书</span>
         </button>
         <button
           type="button"
@@ -1088,25 +1122,14 @@ async function regenerate() {
         </button>
         <button
           type="button"
-          class="rail-item"
-          :class="{ 'is-active': currentView === 'tools' && activeTool === 'materials' }"
-          aria-label="材料审阅"
-          title="材料审阅"
-          @click="switchTool('materials')"
+          class="rail-item secondary-rail-item"
+          :class="{ 'is-active': currentView === 'tools' && activeTool === 'skills' }"
+          aria-label="技能中心"
+          title="技能中心"
+          @click="switchTool('skills')"
         >
-          <FileCheck :size="18" aria-hidden="true" />
-          <span class="rail-item-name">材料</span>
-        </button>
-        <button
-          type="button"
-          class="rail-item"
-          :class="{ 'is-active': currentView === 'tools' && activeTool === 'documents' }"
-          aria-label="文书起草"
-          title="文书起草"
-          @click="switchTool('documents')"
-        >
-          <FileEdit :size="18" aria-hidden="true" />
-          <span class="rail-item-name">文书</span>
+          <Sparkles :size="18" aria-hidden="true" />
+          <span class="rail-item-name">技能</span>
         </button>
       </nav>
 

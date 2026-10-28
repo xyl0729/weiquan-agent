@@ -13,6 +13,12 @@ import type { AttachmentReview } from '@/api/account-types';
 import type { CustomProviderRequest, ProviderItem, Quota } from '@/api/types';
 import Modal from '@/live/Modal.vue';
 import PracticalSkillResults from './PracticalSkillResults.vue';
+import ReuseMaterialButton from './ReuseMaterialButton.vue';
+import {
+  sharedMaterialStore,
+  type SharedMaterialSnapshot,
+  type SharedMaterialSource,
+} from '@/utils/shared-material';
 import {
   Sparkles,
   AlertCircle,
@@ -155,6 +161,7 @@ let activeAbortController: AbortController | null = null;
 let skillGen = 0;
 let sourceGen = 0;
 let attachmentLoadGen = 0;
+let applyEpoch = 0;
 let isUnmounted = false;
 
 const meta = computed(() => {
@@ -461,7 +468,143 @@ function requestClear() {
 
 function confirmClear() {
   clearModalOpen.value = false;
+  sharedMaterialStore.clear();
   reset();
+}
+
+const hasExistingContent = computed(() => {
+  const hasCardsText = cards.value.some((c) => Boolean(c.text && c.text.trim()));
+  const hasCustomCardName = cards.value.some(
+    (c, idx) => c.name.trim() !== `材料${idx + 1}` && c.name.trim().length > 0
+  );
+  const hasAttachments = selectedAttachmentIds.value.length > 0;
+  const hasFocus = Boolean(focusText.value && focusText.value.trim());
+  const hasResult = result.value !== null;
+  const hasOpponent =
+    opponentCardId.value !== null || opponentAttachmentId.value !== null;
+
+  return (
+    hasCardsText ||
+    hasCustomCardName ||
+    hasAttachments ||
+    hasFocus ||
+    hasResult ||
+    hasOpponent
+  );
+});
+
+async function applyReusedMaterial(snapshot: SharedMaterialSnapshot) {
+  if (busy.value) return;
+  if (!snapshot || !snapshot.sources || snapshot.sources.length === 0) return;
+  if (snapshot.sources.length > 3) {
+    error.value = '来源数量超出上限（最多3份），无法导入。';
+    return;
+  }
+
+  const allHaveAttachmentId = snapshot.sources.every((s) => Boolean(s.attachmentId));
+  const allHaveText = snapshot.sources.every((s) => Boolean(s.text && s.text.trim()));
+
+  const targetSid = props.sessionId;
+  const targetIdentity = props.identity;
+  const targetUserId = props.userId;
+  const targetCompGen = props.generation;
+
+  // 仅在需要附件映射且尚未加载时才异步加载附件；纯文本不await网络，防止用户输入被晚到结果覆盖
+  if (allHaveAttachmentId && sessionAttachments.value.length === 0 && targetSid && isAuthenticated.value) {
+    const thisApplyEpoch = ++applyEpoch;
+    const thisSourceGen = sourceGen;
+    await loadSessionAttachments();
+    if (
+      isUnmounted ||
+      thisApplyEpoch !== applyEpoch ||
+      thisSourceGen !== sourceGen ||
+      props.sessionId !== targetSid ||
+      props.identity !== targetIdentity ||
+      props.userId !== targetUserId ||
+      props.generation !== targetCompGen
+    ) {
+      return;
+    }
+  }
+
+  // 1. Try mapping as attachments (every source must have an attachmentId that matches confirmed/bound)
+  if (allHaveAttachmentId) {
+    const confirmedAtts = sessionAttachments.value.filter(
+      (a) => a.status === 'confirmed' || a.status === 'bound'
+    );
+    const confirmedMap = new Map(confirmedAtts.map((a) => [a.id, a]));
+    const allValid = snapshot.sources.every((s) => confirmedMap.has(s.attachmentId!));
+    if (allValid) {
+      invalidateCurrentResult();
+      focusText.value = '';
+      opponentCardId.value = null;
+      opponentAttachmentId.value = null;
+
+      mode.value = 'attachments';
+      selectedAttachmentIds.value = snapshot.sources.map((s) => s.attachmentId!);
+      notice.value = '已沿用当前案件确认附件。';
+      error.value = '';
+      return;
+    }
+  }
+
+  // 2. Try mapping as text cards (every source must have non-empty text, e.g. card text or confirmed_text)
+  if (allHaveText) {
+    let totalLen = 0;
+    for (const s of snapshot.sources) {
+      if (s.name) totalLen += s.name.length;
+      if (s.text) totalLen += s.text.length;
+    }
+    if (snapshot.sources.length > 1) {
+      totalLen += snapshot.sources.length * 2 + (snapshot.sources.length - 1) * 2;
+    }
+    if (totalLen > 12000) {
+      error.value = `上次材料总字数（${totalLen}字）超过上限（12000字），无法自动填充。`;
+      return;
+    }
+
+    invalidateCurrentResult();
+    focusText.value = '';
+    opponentCardId.value = null;
+    opponentAttachmentId.value = null;
+
+    mode.value = 'cards';
+    cards.value = snapshot.sources.map((s, idx) => ({
+      id: `card-${idx + 1}-${Date.now()}`,
+      name: s.name || `材料${idx + 1}`,
+      text: s.text || '',
+    }));
+    notice.value = '已沿用上次材料。';
+    error.value = '';
+    return;
+  }
+
+  // 3. 验证失败不抹旧输入
+  error.value = '无法完整映射全部材料，请改用当前案件确认附件或精简后手动录入。';
+}
+
+function getRawSources(): SharedMaterialSource[] {
+  if (mode.value === 'cards') {
+    return cards.value
+      .filter((c) => Boolean(c.text && c.text.trim()))
+      .map((c) => ({ name: c.name || '材料', text: c.text }));
+  } else {
+    const confirmed = sessionAttachments.value.filter(
+      (a) => a.status === 'confirmed' || a.status === 'bound'
+    );
+    const result: SharedMaterialSource[] = [];
+    for (const id of selectedAttachmentIds.value) {
+      const att = confirmed.find((a) => a.id === id);
+      if (att) {
+        result.push({
+          name: att.original_name || '附件',
+          attachmentId: att.id,
+          text: att.confirmed_text || undefined,
+        });
+      }
+    }
+    return result;
+  }
 }
 
 async function startAnalysis() {
@@ -679,6 +822,9 @@ onBeforeUnmount(() => {
 defineExpose({
   isDirty: () => isDirty.value,
   reset,
+  getRawSources,
+  hasExistingContent,
+  applyReusedMaterial,
   backToEdit,
   startAnalysis,
   mode,
@@ -725,6 +871,15 @@ defineExpose({
       </div>
 
       <div class="tool-header-right">
+        <ReuseMaterialButton
+          :identity="identity"
+          :user-id="userId"
+          :session-id="sessionId"
+          :generation="generation"
+          :has-existing-content="hasExistingContent"
+          :busy="busy"
+          @reuse="applyReusedMaterial"
+        />
         <button
           v-if="isDirty"
           type="button"

@@ -164,7 +164,11 @@ def test_changing_input_source_blocks_late_result_and_protects_hidden_text(local
         before.get_by_role('button', name='案件附件', exact=True).click()
         pending[0].fulfill(json=compare_documents(dict(name='原合同', text=OLD), dict(name='修改合同', text=NEW)))
         expect(tool.get_by_role('region', name='文书版本对比结果', exact=True)).to_have_count(0)
-        page.get_by_role('tab', name='切换到技能中心', exact=True).click()
+        skills_entry = page.get_by_role('button', name='技能中心', exact=True).filter(visible=True)
+        if skills_entry.count():
+            skills_entry.click()
+        else:
+            page.get_by_role('tab', name='切换到技能中心', exact=True).click()
         dialog = page.get_by_role('dialog', name='离开当前工具？', exact=True)
         expect(dialog).to_be_visible()
         dialog.get_by_role('button', name='取消', exact=True).click()

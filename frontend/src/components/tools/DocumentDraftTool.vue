@@ -20,6 +20,13 @@ import {
 } from '@/api/workbench';
 import type { CustomProviderRequest, ProviderItem, Quota } from '@/api/types';
 import Modal from '@/live/Modal.vue';
+import ReuseMaterialButton from './ReuseMaterialButton.vue';
+import {
+  sharedMaterialStore,
+  prepareDocumentFacts,
+  type SharedMaterialSnapshot,
+  type SharedMaterialSource,
+} from '@/utils/shared-material';
 import {
   FileEdit,
   RotateCcw,
@@ -245,15 +252,20 @@ function handleBackToForm() {
   aiMetadata.value = null;
 }
 
+function explicitUserReset() {
+  sharedMaterialStore.clear();
+  reset();
+}
+
 function requestReset() {
   if (previewResult.value && hasPreviewEdits.value) {
     pendingDiscardAction.value = () => {
-      reset();
+      explicitUserReset();
     };
     unsavedModalOpen.value = true;
     return;
   }
-  reset();
+  explicitUserReset();
 }
 
 function cancelDiscard() {
@@ -751,6 +763,29 @@ function confirmRecover() {
   }
 }
 
+const hasExistingContent = computed(() => {
+  return isDirty.value || Boolean(form.facts.trim()) || previewResult.value !== null || hasPreviewEdits.value;
+});
+
+function applyReusedMaterial(snapshot: SharedMaterialSnapshot) {
+  if (loading.value) return;
+  const res = prepareDocumentFacts(snapshot);
+  if (!res.ok) {
+    error.value = res.error || '上次材料总字数超过事实经过上限（4000字），无法直接导入，请在原文中精简后再试。';
+    return;
+  }
+  previewResult.value = null;
+  editedBody.value = '';
+  form.facts = res.facts;
+  notice.value = '已沿用上次材料事实经过。';
+  error.value = '';
+}
+
+function getRawSources(): SharedMaterialSource[] {
+  const text = form.facts.trim();
+  return text ? [{ name: '案件事实', text: form.facts }] : [];
+}
+
 function reset() {
   wordExportEpoch++;
   exportWordBusy.value = false;
@@ -840,6 +875,9 @@ onBeforeUnmount(() => {
 defineExpose({
   isDirty,
   reset,
+  getRawSources,
+  hasExistingContent,
+  applyReusedMaterial,
   recoverVersion,
 });
 </script>
@@ -947,6 +985,15 @@ defineExpose({
                 事实经过（必填，客观陈述主要经过与关键争议）
               </label>
               <div class="field-header-actions">
+                <ReuseMaterialButton
+                  :identity="identity"
+                  :user-id="userId"
+                  :session-id="sessionId"
+                  :generation="generation"
+                  :has-existing-content="hasExistingContent"
+                  :busy="loading"
+                  @reuse="applyReusedMaterial"
+                />
                 <!-- Explicit Seed Button -->
                 <button
                   v-if="sessionId"

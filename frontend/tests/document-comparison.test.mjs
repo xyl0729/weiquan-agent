@@ -635,13 +635,12 @@ test('DocumentComparisonTool: renders accessible regions, textareas, name inputs
   assert.match(html, /本地比对 \/ 免AI/);
 });
 
-test('ToolsWorkspace and App.vue: include comparison tool and rail button', async () => {
+test('ToolsWorkspace and App.vue: include comparison tool within documents workspace', async () => {
   const appVue = await readFile(new URL('../src/live/App.vue', import.meta.url), 'utf8');
 
-  // App.vue leftmost icon rail has comparison button
-  assert.match(appVue, /aria-label="文书版本对比"/);
-  assert.match(appVue, /switchTool\('comparison'\)/);
-  assert.match(appVue, /<GitCompare[\s\S]*?class="rail-item-name">对比<\/span>/);
+  // App.vue leftmost icon rail groups comparison under documents workspace
+  assert.match(appVue, /aria-label="文书起草"/);
+  assert.match(appVue, /isDocumentsGroup\(activeTool\)/);
 
   // ToolsWorkspace supports comparison
   const app = createSSRApp({
@@ -657,6 +656,7 @@ test('ToolsWorkspace and App.vue: include comparison tool and rail button', asyn
   const html = await renderToString(app);
   assert.match(html, /文书版本对比工具/);
   assert.match(html, /版本对比/);
+  assert.match(html, /aria-label="文书版本对比"/);
 });
 
 test('DocumentComparisonTool: renders clear confirmation modal with title and action buttons in default slot', async () => {

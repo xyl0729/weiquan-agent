@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import LawSearchTool from './LawSearchTool.vue';
 import MaterialReviewTool from './MaterialReviewTool.vue';
 import DocumentDraftTool from './DocumentDraftTool.vue';
@@ -10,6 +10,15 @@ import DocumentComparisonTool from './DocumentComparisonTool.vue';
 import type { SkillAction } from '@/api/skills';
 import type { PracticalSkillId } from '@/api/practical-skills';
 import type { CustomProviderRequest, ProviderItem, Quota } from '@/api/types';
+import {
+  isMaterialsGroup,
+  isCommunicationGroup,
+  isDocumentsGroup,
+  getToolGroup,
+  type WorkspaceGroup,
+  type ToolType,
+} from '@/utils/workspace-groups';
+import type { SharedMaterialSource } from '@/utils/shared-material';
 import {
   BookOpen,
   FileCheck,
@@ -25,18 +34,7 @@ import {
   Handshake,
 } from 'lucide-vue-next';
 
-export type ToolType =
-  | 'laws'
-  | 'materials'
-  | 'documents'
-  | 'skills'
-  | 'crosscheck'
-  | 'comparison'
-  | 'timeline'
-  | 'issues'
-  | 'evidence-gaps'
-  | 'reply-analysis'
-  | 'negotiation';
+export type { ToolType } from '@/utils/workspace-groups';
 
 const props = withDefaults(
   defineProps<{
@@ -200,11 +198,71 @@ function onSelectSkill(action: SkillAction): void {
   }
 }
 
+const currentGroup = computed<WorkspaceGroup>(() => getToolGroup(props.activeTool));
+
+const groupTitle = computed(() => {
+  switch (currentGroup.value) {
+    case 'materials':
+      return '材料分析';
+    case 'negotiation':
+      return '沟通助手';
+    case 'documents':
+      return '文书起草';
+    case 'laws':
+      return '法规查询';
+    case 'skills':
+      return '技能中心';
+  }
+});
+
+const groupIcon = computed(() => {
+  switch (currentGroup.value) {
+    case 'materials':
+      return FileCheck;
+    case 'negotiation':
+      return Handshake;
+    case 'documents':
+      return FileEdit;
+    case 'laws':
+      return BookOpen;
+    case 'skills':
+      return Sparkles;
+  }
+});
+
+const hasDesktopSubtabs = computed(() => {
+  return (
+    isMaterialsGroup(props.activeTool) ||
+    isCommunicationGroup(props.activeTool) ||
+    isDocumentsGroup(props.activeTool)
+  );
+});
+
+function getActiveToolRawSources(): SharedMaterialSource[] {
+  if (props.activeTool === 'materials') {
+    return materialToolRef.value?.getRawSources?.() ?? [];
+  }
+  if (props.activeTool === 'documents') {
+    return documentToolRef.value?.getRawSources?.() ?? [];
+  }
+  if (props.activeTool === 'crosscheck') {
+    return crosscheckToolRef.value?.getRawSources?.() ?? [];
+  }
+  if (props.activeTool === 'comparison') {
+    return comparisonToolRef.value?.getRawSources?.() ?? [];
+  }
+  if (isPracticalSkill(props.activeTool)) {
+    return practicalSkillToolRef.value?.getRawSources?.() ?? [];
+  }
+  return [];
+}
+
 defineExpose({
   isDirty,
   resetActiveTool,
   resetAllTools,
   recoverDocumentVersion,
+  getActiveToolRawSources,
 });
 </script>
 
@@ -224,103 +282,189 @@ defineExpose({
         </button>
 
         <div class="tools-brand-tag">
-          <Wrench :size="14" class="tools-tag-icon" aria-hidden="true" />
-          <span>独立法律工具</span>
+          <component :is="groupIcon" :size="14" class="tools-tag-icon" aria-hidden="true" />
+          <span>{{ groupTitle }}</span>
         </div>
       </div>
 
       <!-- Segmented Tool Switcher Tabs -->
-      <nav class="tools-tabs-nav" role="tablist" aria-label="工具选择">
+      <nav class="tools-tabs-nav" :class="{ 'has-no-desktop-tabs': !hasDesktopSubtabs }" role="tablist" aria-label="工具选择">
+        <!-- Small screen group switchers (live-mobile-only) -->
         <button
           type="button"
           role="tab"
-          class="tool-tab-btn"
-          :class="{ 'is-active': activeTool === 'skills' }"
-          :aria-selected="activeTool === 'skills'"
-          aria-label="切换到技能中心"
-          @click="emit('select-tool', 'skills')"
+          class="tool-tab-btn live-mobile-only"
+          :class="{ 'is-active': isMaterialsGroup(activeTool) }"
+          :aria-selected="isMaterialsGroup(activeTool)"
+          aria-label="切换到材料分析"
+          @click="emit('select-tool', 'materials')"
         >
-          <Sparkles :size="15" aria-hidden="true" />
-          <span>技能中心</span>
+          <span>材料分析</span>
         </button>
-
         <button
-          v-if="activeTool === 'crosscheck'"
           type="button"
           role="tab"
-          class="tool-tab-btn is-active"
-          :aria-selected="true"
-          aria-label="多材料交叉核对"
-          @click="emit('select-tool', 'crosscheck')"
+          class="tool-tab-btn live-mobile-only"
+          :class="{ 'is-active': isCommunicationGroup(activeTool) }"
+          :aria-selected="isCommunicationGroup(activeTool)"
+          aria-label="切换到沟通助手"
+          @click="emit('select-tool', 'negotiation')"
         >
-          <Sparkles :size="15" aria-hidden="true" />
-          <span>交叉核对</span>
+          <span>沟通助手</span>
         </button>
-
         <button
-          v-if="activeTool === 'comparison'"
           type="button"
           role="tab"
-          class="tool-tab-btn is-active"
-          :aria-selected="true"
-          aria-label="文书版本对比"
-          @click="emit('select-tool', 'comparison')"
+          class="tool-tab-btn live-mobile-only"
+          :class="{ 'is-active': isDocumentsGroup(activeTool) }"
+          :aria-selected="isDocumentsGroup(activeTool)"
+          aria-label="切换到文书起草"
+          @click="emit('select-tool', 'documents')"
         >
-          <GitCompare :size="15" aria-hidden="true" />
-          <span>版本对比</span>
+          <span>文书起草</span>
         </button>
-
-        <button
-          v-if="isPracticalSkill(activeTool)"
-          type="button"
-          role="tab"
-          class="tool-tab-btn is-active"
-          :aria-selected="true"
-          :aria-label="getPracticalSkillTabLabel(activeTool)"
-          @click="emit('select-tool', activeTool)"
-        >
-          <component :is="getPracticalSkillTabIcon(activeTool)" :size="15" aria-hidden="true" />
-          <span>{{ getPracticalSkillTabLabel(activeTool) }}</span>
-        </button>
-
         <button
           type="button"
           role="tab"
-          class="tool-tab-btn"
+          class="tool-tab-btn live-mobile-only"
           :class="{ 'is-active': activeTool === 'laws' }"
           :aria-selected="activeTool === 'laws'"
           aria-label="切换到法规查询"
           @click="emit('select-tool', 'laws')"
         >
-          <BookOpen :size="15" aria-hidden="true" />
           <span>法规查询</span>
         </button>
-
         <button
           type="button"
           role="tab"
-          class="tool-tab-btn"
-          :class="{ 'is-active': activeTool === 'materials' }"
-          :aria-selected="activeTool === 'materials'"
-          aria-label="切换到材料审阅"
-          @click="emit('select-tool', 'materials')"
+          class="tool-tab-btn live-mobile-only"
+          :class="{ 'is-active': activeTool === 'skills' }"
+          :aria-selected="activeTool === 'skills'"
+          aria-label="切换到技能中心"
+          @click="emit('select-tool', 'skills')"
         >
-          <FileCheck :size="15" aria-hidden="true" />
-          <span>材料审阅</span>
+          <span>技能中心</span>
         </button>
 
-        <button
-          type="button"
-          role="tab"
-          class="tool-tab-btn"
-          :class="{ 'is-active': activeTool === 'documents' }"
-          :aria-selected="activeTool === 'documents'"
-          aria-label="切换到文书起草"
-          @click="emit('select-tool', 'documents')"
-        >
-          <FileEdit :size="15" aria-hidden="true" />
-          <span>文书起草</span>
-        </button>
+        <!-- Sub-tabs for Materials Group -->
+        <template v-if="isMaterialsGroup(activeTool)">
+          <button
+            type="button"
+            role="tab"
+            class="tool-tab-btn"
+            :class="{ 'is-active': activeTool === 'materials' }"
+            :aria-selected="activeTool === 'materials'"
+            aria-label="材料审阅"
+            @click="emit('select-tool', 'materials')"
+          >
+            <FileCheck :size="15" aria-hidden="true" />
+            <span>材料审阅</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="tool-tab-btn"
+            :class="{ 'is-active': activeTool === 'crosscheck' }"
+            :aria-selected="activeTool === 'crosscheck'"
+            aria-label="多材料交叉核对"
+            @click="emit('select-tool', 'crosscheck')"
+          >
+            <Sparkles :size="15" aria-hidden="true" />
+            <span>交叉核对</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="tool-tab-btn"
+            :class="{ 'is-active': activeTool === 'timeline' }"
+            :aria-selected="activeTool === 'timeline'"
+            aria-label="事件时间线"
+            @click="emit('select-tool', 'timeline')"
+          >
+            <CalendarClock :size="15" aria-hidden="true" />
+            <span>时间线</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="tool-tab-btn"
+            :class="{ 'is-active': activeTool === 'issues' }"
+            :aria-selected="activeTool === 'issues'"
+            aria-label="争议焦点提炼"
+            @click="emit('select-tool', 'issues')"
+          >
+            <Target :size="15" aria-hidden="true" />
+            <span>争议焦点</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="tool-tab-btn"
+            :class="{ 'is-active': activeTool === 'evidence-gaps' }"
+            :aria-selected="activeTool === 'evidence-gaps'"
+            aria-label="证据缺口检查"
+            @click="emit('select-tool', 'evidence-gaps')"
+          >
+            <FileQuestion :size="15" aria-hidden="true" />
+            <span>证据缺口</span>
+          </button>
+        </template>
+
+        <!-- Sub-tabs for Communication Group -->
+        <template v-else-if="isCommunicationGroup(activeTool)">
+          <button
+            type="button"
+            role="tab"
+            class="tool-tab-btn"
+            :class="{ 'is-active': activeTool === 'negotiation' }"
+            :aria-selected="activeTool === 'negotiation'"
+            aria-label="协商沟通准备"
+            @click="emit('select-tool', 'negotiation')"
+          >
+            <Handshake :size="15" aria-hidden="true" />
+            <span>协商准备</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="tool-tab-btn"
+            :class="{ 'is-active': activeTool === 'reply-analysis' }"
+            :aria-selected="activeTool === 'reply-analysis'"
+            aria-label="对方答复分析"
+            @click="emit('select-tool', 'reply-analysis')"
+          >
+            <MessageSquareReply :size="15" aria-hidden="true" />
+            <span>答复分析</span>
+          </button>
+        </template>
+
+        <!-- Sub-tabs for Documents Group -->
+        <template v-else-if="isDocumentsGroup(activeTool)">
+          <button
+            type="button"
+            role="tab"
+            class="tool-tab-btn"
+            :class="{ 'is-active': activeTool === 'documents' }"
+            :aria-selected="activeTool === 'documents'"
+            aria-label="文书起草"
+            @click="emit('select-tool', 'documents')"
+          >
+            <FileEdit :size="15" aria-hidden="true" />
+            <span>文书起草</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="tool-tab-btn"
+            :class="{ 'is-active': activeTool === 'comparison' }"
+            :aria-selected="activeTool === 'comparison'"
+            aria-label="文书版本对比"
+            @click="emit('select-tool', 'comparison')"
+          >
+            <GitCompare :size="15" aria-hidden="true" />
+            <span>版本对比</span>
+          </button>
+        </template>
       </nav>
     </header>
 
@@ -492,6 +636,12 @@ defineExpose({
   border-radius: 8px;
   border: 1px solid var(--color-border, #e2e6ed);
   gap: 2px;
+}
+
+@media (min-width: 641px) {
+  .tools-tabs-nav.has-no-desktop-tabs {
+    display: none;
+  }
 }
 
 .tool-tab-btn {

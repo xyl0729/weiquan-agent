@@ -48,10 +48,11 @@ def switch_tool_account(page, email):
 def open_tool(page, name):
     # Wait for the async app and identity bootstrap before counting responsive entries.
     expect(page.get_by_role('button', name='新咨询', exact=True)).to_be_enabled()
-    entry = page.get_by_role('button', name=re.compile(name)).filter(visible=True)
+    navigation_name = '材料分析' if name == '材料审阅' else name
+    entry = page.get_by_role('button', name=re.compile(navigation_name)).filter(visible=True)
     if entry.count() == 0:
         page.get_by_role('button', name='打开独立法律工具', exact=True).click()
-        page.get_by_role('tab', name=f'切换到{name}', exact=True).click()
+        page.get_by_role('tab', name=f'切换到{navigation_name}', exact=True).click()
     else:
         entry.first.click()
     region = page.get_by_role('region', name=f'{name}工作区', exact=True)
@@ -95,7 +96,7 @@ def test_desktop_feature_rail_is_compact_and_keeps_history_available(local_full_
         expect(nav).to_be_visible(); expect(sidebar).to_be_visible()
         box = nav.bounding_box(); history = sidebar.bounding_box()
         assert box['width'] <= 76 and box['x'] + box['width'] <= history['x'] + 1
-        for name in ('法规查询', '材料审阅', '文书起草', '智能咨询'):
+        for name in ('法规查询', '材料分析', '文书起草', '智能咨询'):
             button = nav.get_by_role('button', name=re.compile(name))
             expect(button).to_be_visible()
             assert button.bounding_box()['width'] <= 48
@@ -103,7 +104,8 @@ def test_desktop_feature_rail_is_compact_and_keeps_history_available(local_full_
             if name == '智能咨询':
                 expect(page.locator('#live-message')).to_be_visible()
             else:
-                expect(page.get_by_role('region', name=f'{name}工作区', exact=True)).to_be_visible()
+                region_name = '材料审阅' if name == '材料分析' else name
+                expect(page.get_by_role('region', name=f'{region_name}工作区', exact=True)).to_be_visible()
             expect(sidebar).to_be_visible()
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
         OUT.mkdir(parents=True, exist_ok=True)

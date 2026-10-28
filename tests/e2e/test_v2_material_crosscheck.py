@@ -160,7 +160,11 @@ def test_switching_input_mode_does_not_hide_unsaved_material(crosscheck_qwen, lo
     try:
         tool = open_crosscheck(page)
         tool.get_by_role('tab', name='选择案件已确认材料', exact=True).click()
-        page.get_by_role('tab', name='切换到技能中心', exact=True).click()
+        skills_entry = page.get_by_role('button', name='技能中心', exact=True).filter(visible=True)
+        if skills_entry.count():
+            skills_entry.click()
+        else:
+            page.get_by_role('tab', name='切换到技能中心', exact=True).click()
         dialog = page.get_by_role('dialog', name='离开当前工具？', exact=True)
         expect(dialog).to_be_visible()
         dialog.get_by_role('button', name='取消', exact=True).click()

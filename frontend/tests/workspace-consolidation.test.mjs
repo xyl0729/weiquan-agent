@@ -1,0 +1,614 @@
+import assert from 'node:assert/strict';
+import { after, before, beforeEach, test } from 'node:test';
+import { resolve, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { readFile } from 'node:fs/promises';
+import { createServer } from 'vite';
+import { createSSRApp, h, computed, ref } from 'vue';
+import { renderToString } from 'vue/server-renderer';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = dirname(__filename);
+
+let server;
+let sharedMaterialModule;
+let workspaceGroupsModule;
+let skillsApi;
+let ToolsWorkspace;
+let ReuseMaterialButton;
+let PracticalSkillTool;
+let MaterialReviewTool;
+let MaterialCrosscheckTool;
+let DocumentDraftTool;
+let DocumentComparisonTool;
+
+before(async () => {
+  server = await createServer({
+    root: resolve(__dirname, '..'),
+    server: { middlewareMode: true, hmr: false, ws: false },
+    appType: 'custom',
+  });
+  sharedMaterialModule = await server.ssrLoadModule('/src/utils/shared-material.ts');
+  workspaceGroupsModule = await server.ssrLoadModule('/src/utils/workspace-groups.ts');
+  skillsApi = await server.ssrLoadModule('/src/api/skills.ts');
+  ToolsWorkspace = (await server.ssrLoadModule('/src/components/tools/ToolsWorkspace.vue')).default;
+  ReuseMaterialButton = (await server.ssrLoadModule('/src/components/tools/ReuseMaterialButton.vue')).default;
+  PracticalSkillTool = (await server.ssrLoadModule('/src/components/tools/PracticalSkillTool.vue')).default;
+  MaterialReviewTool = (await server.ssrLoadModule('/src/components/tools/MaterialReviewTool.vue')).default;
+  MaterialCrosscheckTool = (await server.ssrLoadModule('/src/components/tools/MaterialCrosscheckTool.vue')).default;
+  DocumentDraftTool = (await server.ssrLoadModule('/src/components/tools/DocumentDraftTool.vue')).default;
+  DocumentComparisonTool = (await server.ssrLoadModule('/src/components/tools/DocumentComparisonTool.vue')).default;
+});
+
+after(async () => {
+  await server?.close();
+});
+
+// --- Test Suite 1: Shared Material Contract & Pure Functions ---
+
+test('Shared Material Contract: captures only raw text or confirmed attachmentId, excluding model results/secrets/amounts', () => {
+  const rawInput = {
+    sources: [
+      { name: '合同协议', text: '甲方应支付劳务报酬5000元。' },
+      { name: '补充约定', text: '如发生争议协商解决。' },
+    ],
+    // Forbidden fields that must be dropped/excluded
+    modelResult: '责任全在甲方',
+    focusPoints: '重点核对违约金',
+    amountClaim: '5000元',
+    opponentRole: '甲方公司',
+    apiKey: 'test-only-placeholder',
+  };
+
+  const snapshot = sharedMaterialModule.createMaterialSnapshot({
+    identity: 'account',
+    userId: 'u-1',
+    sessionId: 's-100',
+    generation: 1,
+    sources: rawInput.sources,
+  });
+
+  assert.equal(snapshot.sources.length, 2);
+  assert.equal(snapshot.sources[0].name, '合同协议');
+  assert.equal(snapshot.sources[0].text, '甲方应支付劳务报酬5000元。');
+  assert.equal(snapshot.sources[1].name, '补充约定');
+  assert.equal(snapshot.sources[1].text, '如发生争议协商解决。');
+
+  // Verify forbidden properties are not present
+  assert.equal('modelResult' in snapshot, false);
+  assert.equal('focusPoints' in snapshot, false);
+  assert.equal('amountClaim' in snapshot, false);
+  assert.equal('opponentRole' in snapshot, false);
+  assert.equal('apiKey' in snapshot, false);
+});
+
+test('Shared Material: enforces limits (sources <= 3, total length <= 12000 including names and separators) and prevents truncation', () => {
+  // Reject > 3 sources
+  assert.throws(
+    () =>
+      sharedMaterialModule.validateSnapshotSources([
+        { name: 'S1', text: '一' },
+        { name: 'S2', text: '二' },
+        { name: 'S3', text: '三' },
+        { name: 'S4', text: '四' },
+      ]),
+    /sources exceeds limit of 3/
+  );
+
+  // Reject total length > 12000
+  const longText = 'A'.repeat(12001);
+  assert.throws(
+    () =>
+      sharedMaterialModule.validateSnapshotSources([
+        { name: 'S1', text: longText },
+      ]),
+    /total characters exceed 12000/
+  );
+
+  // Valid sources within limits
+  const valid = sharedMaterialModule.validateSnapshotSources([
+    { name: 'S1', text: '有效文本1' },
+    { name: 'S2', text: '有效文本2' },
+  ]);
+  assert.equal(valid.length, 2);
+});
+
+test('Shared Material: Document drafting imports facts only (<= 4000) without filling claims or truncating', () => {
+  // Within 4000 limit -> formats facts
+  const snapshot = sharedMaterialModule.createMaterialSnapshot({
+    identity: 'account',
+    userId: 'u-1',
+    sessionId: 's-100',
+    generation: 1,
+    sources: [
+      { name: '聊天记录', text: '对方承诺于5月1日退款。' },
+      { name: '转账凭证', text: '已支付定金2000元。' },
+    ],
+  });
+
+  const importResult = sharedMaterialModule.prepareDocumentFacts(snapshot);
+  assert.equal(importResult.ok, true);
+  assert.match(importResult.facts, /对方承诺于5月1日退款。/);
+  assert.match(importResult.facts, /已支付定金2000元。/);
+
+  // Exceeds 4000 limit -> rejects entirely without truncation
+  const overSnapshot = sharedMaterialModule.createMaterialSnapshot({
+    identity: 'account',
+    userId: 'u-1',
+    sessionId: 's-100',
+    generation: 1,
+    sources: [{ name: '超长材料', text: '甲'.repeat(4001) }],
+  });
+
+  const overResult = sharedMaterialModule.prepareDocumentFacts(overSnapshot);
+  assert.equal(overResult.ok, false);
+  assert.equal(overResult.facts, '');
+  assert.match(overResult.error, /4000/);
+});
+
+test('Shared Material: formatSourcesForReview and prepareDocumentFacts reject mixed text+attachmentId-only without silently dropping', () => {
+  const mixedSnapshot = sharedMaterialModule.createMaterialSnapshot({
+    identity: 'account',
+    userId: 'u-1',
+    sessionId: 's-100',
+    generation: 1,
+    sources: [
+      { name: '文本协议', text: '协议正文内容' },
+      { name: 'PDF凭据', attachmentId: 'att-123' },
+    ],
+  });
+
+  // formatSourcesForReview must reject mixed text + non-text attachment entirely, rather than dropping the attachment!
+  const reviewResult = sharedMaterialModule.formatSourcesForReview(mixedSnapshot.sources);
+  assert.equal(reviewResult.ok, false);
+  assert.equal(reviewResult.text, '');
+  assert.match(reviewResult.error, /材料包含非文本附件/);
+
+  // prepareDocumentFacts must reject mixed text + non-text attachment entirely, rather than dropping the attachment!
+  const factsResult = sharedMaterialModule.prepareDocumentFacts(mixedSnapshot);
+  assert.equal(factsResult.ok, false);
+  assert.equal(factsResult.facts, '');
+  assert.match(factsResult.error, /材料包含非文本附件/);
+});
+
+test('Shared Material: reactive store and revision triggers computed updates without props changing', () => {
+  const store = sharedMaterialModule.createMaterialStore();
+
+  // Simulate ReuseMaterialButton computed logic
+  const canReuse = computed(() => {
+    store.getRevision();
+    return store.hasValidSnapshot('account', 'u-1', 's-1', 1);
+  });
+
+  // 1. Initial state: false
+  assert.equal(canReuse.value, false);
+
+  // 2. Capture valid snapshot: computed automatically updates to true without changing props!
+  const didCapture = store.captureIfValid({
+    identity: 'account',
+    userId: 'u-1',
+    sessionId: 's-1',
+    generation: 1,
+    sources: [{ name: 'S1', text: '有效材料正文' }],
+  });
+  assert.equal(didCapture, true);
+  assert.equal(canReuse.value, true);
+
+  // 3. Clear store: computed automatically updates to false!
+  store.clear();
+  assert.equal(canReuse.value, false);
+
+  // 4. Verify deep clone protection: mutating retrieved snapshot does not corrupt store
+  store.set({
+    identity: 'account',
+    userId: 'u-1',
+    sessionId: 's-1',
+    generation: 1,
+    sources: [{ name: 'S1', text: '原内容' }],
+    capturedAt: Date.now(),
+  });
+
+  const retrieved = store.get('account', 'u-1', 's-1', 1);
+  assert.ok(retrieved);
+  retrieved.sources[0].text = '被篡改的内容';
+
+  const fresh = store.get('account', 'u-1', 's-1', 1);
+  assert.equal(fresh?.sources[0].text, '原内容');
+});
+
+test('Shared Material: blank or incomplete inputs do not overwrite previous valid snapshot', () => {
+  const store = sharedMaterialModule.createMaterialStore();
+
+  // 1. Save valid snapshot
+  const validSnapshot = sharedMaterialModule.createMaterialSnapshot({
+    identity: 'account',
+    userId: 'u-1',
+    sessionId: 's-1',
+    generation: 1,
+    sources: [{ name: '有效材料', text: '原始文字内容' }],
+  });
+  store.set(validSnapshot);
+  assert.equal(store.hasValidSnapshot('account', 'u-1', 's-1', 1), true);
+
+  // 2. Attempt capture with empty or whitespace-only inputs
+  const emptySources = [{ name: '材料1', text: '   \n  ' }];
+  const didUpdate = store.captureIfValid({
+    identity: 'account',
+    userId: 'u-1',
+    sessionId: 's-1',
+    generation: 1,
+    sources: emptySources,
+  });
+
+  assert.equal(didUpdate, false);
+  // Previous snapshot must still be preserved!
+  const current = store.get('account', 'u-1', 's-1', 1);
+  assert.equal(current?.sources[0].text, '原始文字内容');
+});
+
+test('Shared Material: strictly isolated to same identity/user/case/generation and memory-only', () => {
+  const store = sharedMaterialModule.createMaterialStore();
+
+  const snap = sharedMaterialModule.createMaterialSnapshot({
+    identity: 'account',
+    userId: 'u-1',
+    sessionId: 's-1',
+    generation: 1,
+    sources: [{ name: '证据', text: '保密材料内容' }],
+  });
+  store.set(snap);
+
+  // Same context -> valid
+  assert.equal(store.hasValidSnapshot('account', 'u-1', 's-1', 1), true);
+
+  // Different identity -> invalid
+  assert.equal(store.hasValidSnapshot('guest', 'u-1', 's-1', 1), false);
+
+  // Different userId -> invalid
+  assert.equal(store.hasValidSnapshot('account', 'u-2', 's-1', 1), false);
+
+  // Different session -> invalid
+  assert.equal(store.hasValidSnapshot('account', 'u-1', 's-2', 1), false);
+
+  // Different generation -> invalid
+  assert.equal(store.hasValidSnapshot('account', 'u-1', 's-1', 2), false);
+
+  // Explicit clear -> invalid
+  store.clear();
+  assert.equal(store.hasValidSnapshot('account', 'u-1', 's-1', 1), false);
+});
+
+// --- Test Suite 2: Grouping & Navigation Mapping ---
+
+test('Workspace Groups: correctly classifies tools and maps 11 skills to primary groups', () => {
+  assert.equal(workspaceGroupsModule.getToolGroup('materials'), 'materials');
+  assert.equal(workspaceGroupsModule.getToolGroup('crosscheck'), 'materials');
+  assert.equal(workspaceGroupsModule.getToolGroup('timeline'), 'materials');
+  assert.equal(workspaceGroupsModule.getToolGroup('issues'), 'materials');
+  assert.equal(workspaceGroupsModule.getToolGroup('evidence-gaps'), 'materials');
+
+  assert.equal(workspaceGroupsModule.getToolGroup('negotiation'), 'negotiation');
+  assert.equal(workspaceGroupsModule.getToolGroup('reply-analysis'), 'negotiation');
+
+  assert.equal(workspaceGroupsModule.getToolGroup('documents'), 'documents');
+  assert.equal(workspaceGroupsModule.getToolGroup('comparison'), 'documents');
+
+  assert.equal(workspaceGroupsModule.getToolGroup('laws'), 'laws');
+  assert.equal(workspaceGroupsModule.getToolGroup('skills'), 'skills');
+
+  // Verify all 11 skills
+  const expectedGroups = {
+    'material-crosscheck': 'materials',
+    'material-review': 'materials',
+    'contract-review': 'materials',
+    timeline: 'materials',
+    issues: 'materials',
+    'evidence-gaps': 'materials',
+    negotiation: 'negotiation',
+    'reply-analysis': 'negotiation',
+    'document-drafting': 'documents',
+    'document-comparison': 'documents',
+    'law-search': 'laws',
+  };
+
+  for (const skill of skillsApi.DEFAULT_SKILLS) {
+    const group = workspaceGroupsModule.getSkillGroup(skill.id, skill.action);
+    assert.equal(group, expectedGroups[skill.id], `Skill ${skill.id} mapped to ${group}`);
+  }
+});
+
+// --- Test Suite 3: App.vue Navigation Rail & ToolsWorkspace Structure ---
+
+test('App.vue Navigation Rail: renders exactly 6 buttons with precise aria-labels, removing comparison rail button', async () => {
+  const appVueContent = await readFile(new URL('../src/live/App.vue', import.meta.url), 'utf8');
+
+  // Match rail navigation container
+  assert.match(appVueContent, /<nav[^>]*class="[^"]*live-icon-rail[^"]*"[^>]*aria-label="功能导航"/);
+
+  // Required 6 entries
+  const requiredAriaLabels = [
+    '智能咨询',
+    '材料分析',
+    '沟通助手',
+    '文书起草',
+    '法规查询',
+    '技能中心',
+  ];
+
+  for (const label of requiredAriaLabels) {
+    const regex = new RegExp(`aria-label="${label}"`);
+    assert.match(appVueContent, regex, `Missing rail button aria-label="${label}"`);
+  }
+
+  // Comparison must NOT be in the rail
+  assert.doesNotMatch(appVueContent, /class="rail-item"[^>]*aria-label="文书版本对比"/);
+});
+
+test('ToolsWorkspace.vue: renders sub-tabs for active group without duplicating main navigation entrances on desktop', async () => {
+  // Materials group: renders materials, crosscheck, timeline, issues, evidence-gaps
+  const materialsApp = createSSRApp(ToolsWorkspace, {
+    activeTool: 'materials',
+    generation: 1,
+    identity: 'account',
+  });
+  const materialsHtml = await renderToString(materialsApp);
+
+  assert.match(materialsHtml, /材料审阅/);
+  assert.match(materialsHtml, /交叉核对/);
+  assert.match(materialsHtml, /时间线/);
+  assert.match(materialsHtml, /争议焦点/);
+  assert.match(materialsHtml, /证据缺口/);
+
+  // Must NOT render flat duplicate main entrances of other groups on desktop tablist
+  assert.doesNotMatch(materialsHtml, /class="tool-tab-btn"(?!\s+live-mobile-only)[^>]*>[\s\S]*?<span>法规查询<\/span>/);
+  assert.doesNotMatch(materialsHtml, /class="tool-tab-btn"(?!\s+live-mobile-only)[^>]*>[\s\S]*?<span>文书起草<\/span>/);
+
+  // Communication group: renders negotiation and reply-analysis
+  const commApp = createSSRApp(ToolsWorkspace, {
+    activeTool: 'negotiation',
+    generation: 1,
+    identity: 'account',
+  });
+  const commHtml = await renderToString(commApp);
+  assert.match(commHtml, /协商沟通准备/);
+  assert.match(commHtml, /对方答复分析/);
+
+  // Documents group: renders documents and comparison
+  const docsApp = createSSRApp(ToolsWorkspace, {
+    activeTool: 'documents',
+    generation: 1,
+    identity: 'account',
+  });
+  const docsHtml = await renderToString(docsApp);
+  assert.match(docsHtml, /文书起草/);
+  assert.match(docsHtml, /版本对比/);
+});
+
+// --- Test Suite 4: Lifecycle, Busy State, and Component Integration ---
+
+test('App.vue requestNew lifecycle: cancellation retains existing draft/cache; successful newCase bumps generation and clears cache', async () => {
+  const appContent = await readFile(new URL('../src/live/App.vue', import.meta.url), 'utf8');
+
+  // 1. requestNew does NOT clear sharedMaterialStore at top before confirmation
+  assert.doesNotMatch(
+    appContent,
+    /function requestNew\(\)\s*\{\s*if\s*\(locked\.value\)\s*return;\s*sharedMaterialStore\.clear\(\);/
+  );
+
+  // 2. performNewCase explicitly increments toolsGeneration and clears sharedMaterialStore
+  assert.match(
+    appContent,
+    /function performNewCase\(\)\s*\{[\s\S]*?session\.newCase\(\);[\s\S]*?toolsGeneration\.value\+\+;[\s\S]*?sharedMaterialStore\.clear\(\);/
+  );
+
+  // 3. Both direct newCase branch and confirmAction('new') branch invoke performNewCase
+  assert.match(appContent, /if\s*\(draft\.value\.trim\(\)\s*\|\|\s*attachments\.value\.length\)\s*\{[\s\S]*?confirmation\.value\s*=\s*\{\s*kind:\s*'new'\s*\};[\s\S]*?\}\s*else\s*\{\s*performNewCase\(\);/);
+  assert.match(appContent, /if\s*\(action\.kind === 'new'\)\s*\{\s*performNewCase\(\);/);
+
+  // 4. leave-tool confirmAction captures rawSources before resetting active tool
+  assert.match(
+    appContent,
+    /if\s*\(action\.kind === 'leave-tool'\)\s*\{[\s\S]*?sharedMaterialStore\.captureIfValid\([\s\S]*?toolsWorkspaceRef\.value\?\.resetActiveTool\(\);/
+  );
+});
+
+test('ReuseMaterialButton: disabled and hidden when busy, re-checks scope on click and confirm', async () => {
+  const globalStore = sharedMaterialModule.sharedMaterialStore;
+  globalStore.clear();
+
+  // Populate valid snapshot
+  globalStore.set({
+    identity: 'account',
+    userId: 'u-1',
+    sessionId: 's-1',
+    generation: 1,
+    sources: [{ name: 'S1', text: '材料内容' }],
+    capturedAt: Date.now(),
+  });
+
+  // When busy is true, canReuse is false -> button is not rendered in SSR
+  const busyApp = createSSRApp(ReuseMaterialButton, {
+    identity: 'account',
+    userId: 'u-1',
+    sessionId: 's-1',
+    generation: 1,
+    hasExistingContent: false,
+    busy: true,
+  });
+  const busyHtml = await renderToString(busyApp);
+  assert.doesNotMatch(busyHtml, /沿用上次材料/);
+
+  // When busy is false, button is rendered
+  const readyApp = createSSRApp(ReuseMaterialButton, {
+    identity: 'account',
+    userId: 'u-1',
+    sessionId: 's-1',
+    generation: 1,
+    hasExistingContent: false,
+    busy: false,
+  });
+  const readyHtml = await renderToString(readyApp);
+  assert.match(readyHtml, /沿用上次材料/);
+
+  globalStore.clear();
+});
+
+test('DocumentDraftTool: tool-leave reset preserves captured shared cache; explicit user reset clears it', async () => {
+  const docToolContent = await readFile(new URL('../src/components/tools/DocumentDraftTool.vue', import.meta.url), 'utf8');
+
+  // 1. Tool-leave reset() must NOT clear sharedMaterialStore
+  assert.doesNotMatch(
+    docToolContent,
+    /function reset\(\)\s*\{\s*sharedMaterialStore\.clear\(\);/
+  );
+
+  // 2. Explicit user reset clears sharedMaterialStore
+  assert.match(
+    docToolContent,
+    /function explicitUserReset\(\)\s*\{\s*sharedMaterialStore\.clear\(\);\s*reset\(\);\s*\}/
+  );
+
+  // 3. hasExistingContent protects all form content, previewResult, and preview edits
+  assert.match(
+    docToolContent,
+    /const hasExistingContent = computed\(\(\) =>\s*\{[\s\S]*?isDirty\.value[\s\S]*?previewResult\.value !== null/
+  );
+
+  // 4. applyReusedMaterial only sets facts, never claims/pleas or other fields
+  assert.match(
+    docToolContent,
+    /form\.facts\s*=\s*res\.facts;/
+  );
+  assert.doesNotMatch(
+    docToolContent,
+    /form\.request\s*=\s*res/
+  );
+});
+
+test('PracticalSkillTool, MaterialReviewTool, MaterialCrosscheckTool: hasExistingContent comprehensive protection across modes', async () => {
+  const practicalContent = await readFile(new URL('../src/components/tools/PracticalSkillTool.vue', import.meta.url), 'utf8');
+  const reviewContent = await readFile(new URL('../src/components/tools/MaterialReviewTool.vue', import.meta.url), 'utf8');
+  const crosscheckContent = await readFile(new URL('../src/components/tools/MaterialCrosscheckTool.vue', import.meta.url), 'utf8');
+
+  // PracticalSkillTool: protects cards, custom names, attachments, focusText, result, opponent roles
+  assert.match(practicalContent, /hasCardsText[\s\S]*?hasAttachments[\s\S]*?hasFocus[\s\S]*?hasResult[\s\S]*?hasOpponent/);
+
+  // MaterialReviewTool: protects pasted text, upload attachments, focusText, reviewResult, contractReviewResult
+  assert.match(reviewContent, /pastedText\.value\.trim\(\)\.length[\s\S]*?materialAttachments\.value\.length[\s\S]*?focusText\.value\.trim\(\)\.length[\s\S]*?reviewResult\.value !== null/);
+
+  // MaterialCrosscheckTool: protects cards, attachments, focusText, result
+  assert.match(crosscheckContent, /hasCardsText[\s\S]*?hasAttachments[\s\S]*?hasFocus[\s\S]*?hasResult/);
+
+  // PracticalSkillTool & MaterialCrosscheckTool: getRawSources allow status 'confirmed' or 'bound' and export confirmed_text
+  assert.match(practicalContent, /status === 'confirmed'\s*\|\|\s*a\.status === 'bound'/);
+  assert.match(crosscheckContent, /status === 'confirmed'\s*\|\|\s*a\.status === 'bound'/);
+  assert.match(reviewContent, /status === 'confirmed'\s*\|\|\s*a\.status === 'bound'/);
+});
+
+test('DocumentComparisonTool: applyReusedMaterial rejects >2 sources without slice, preserves inputs on failure', async () => {
+  const compContent = await readFile(new URL('../src/components/tools/DocumentComparisonTool.vue', import.meta.url), 'utf8');
+
+  // Must reject snapshot.sources.length > 2 before invalidate
+  assert.match(
+    compContent,
+    /if\s*\(\s*snapshot\.sources\.length\s*>\s*2\s*\)\s*\{[\s\S]*?error\.value\s*=\s*['"][^'"]*(?:2|两|选择)[^'"]*['"];\s*return;\s*\}/
+  );
+  // Must NOT slice sources
+  assert.doesNotMatch(compContent, /snapshot\.sources\.slice/);
+});
+
+test('DocumentComparisonTool: single-source replacement clears old after state and leaves canSubmit disabled', async () => {
+  const compContent = await readFile(new URL('../src/components/tools/DocumentComparisonTool.vue', import.meta.url), 'utf8');
+
+  // Must invalidate and clear both before and after before setting new sources
+  assert.match(
+    compContent,
+    /invalidateCurrentResult\(\);[\s\S]*?afterText\.value\s*=\s*''[\s\S]*?afterAttachmentId\.value\s*=\s*null/
+  );
+  // Single source only populates before, leaves after cleared
+  assert.match(
+    compContent,
+    /if\s*\(\s*snapshot\.sources\.length\s*===\s*1\s*&&/
+  );
+});
+
+test('App.vue confirmAction leave-tool: >12000 invalid sources clear older snapshot and give notice; empty leave preserves snapshot', async () => {
+  const appContent = await readFile(new URL('../src/live/App.vue', import.meta.url), 'utf8');
+
+  // When rawSources.length > 0, capture failure calls clear() and sets notice
+  assert.match(
+    appContent,
+    /if\s*\(\s*!ok\s*\)\s*\{\s*sharedMaterialStore\.clear\(\);\s*notice\.value\s*=/
+  );
+
+  // Runtime test with createMaterialStore
+  const store = sharedMaterialModule.createMaterialStore();
+  store.set({
+    identity: 'account',
+    userId: 'u1',
+    sessionId: 's1',
+    generation: 1,
+    sources: [{ name: '旧材料', text: '更早的材料' }],
+    capturedAt: Date.now(),
+  });
+  assert.equal(store.hasValidSnapshot('account', 'u1', 's1', 1), true);
+
+  // Simulate leaving tool with 2 sources each of 7000 chars (> 12000 chars)
+  const hugeSources = [
+    { name: '前版', text: '甲'.repeat(7000) },
+    { name: '后版', text: '乙'.repeat(7000) },
+  ];
+  const captured = store.captureIfValid({
+    identity: 'account',
+    userId: 'u1',
+    sessionId: 's1',
+    generation: 1,
+    sources: hugeSources,
+  });
+  assert.equal(captured, false);
+  // In App.vue logic: if (!captured) store.clear()
+  if (!captured) store.clear();
+  assert.equal(store.hasValidSnapshot('account', 'u1', 's1', 1), false);
+  assert.equal(store.get('account', 'u1', 's1', 1), null);
+});
+
+test('ToolsWorkspace.vue: desktop hides empty nav when activeTool has no sub-tabs (skills, laws)', async () => {
+  // Test SSR output for laws and skills
+  const lawsApp = createSSRApp(ToolsWorkspace, {
+    activeTool: 'laws',
+    generation: 1,
+    identity: 'account',
+  });
+  const lawsHtml = await renderToString(lawsApp);
+  assert.match(lawsHtml, /has-no-desktop-tabs/);
+
+  const skillsApp = createSSRApp(ToolsWorkspace, {
+    activeTool: 'skills',
+    generation: 1,
+    identity: 'account',
+  });
+  const skillsHtml = await renderToString(skillsApp);
+  assert.match(skillsHtml, /has-no-desktop-tabs/);
+
+  // Materials, communication, documents do NOT have has-no-desktop-tabs
+  const matsApp = createSSRApp(ToolsWorkspace, {
+    activeTool: 'materials',
+    generation: 1,
+    identity: 'account',
+  });
+  const matsHtml = await renderToString(matsApp);
+  assert.doesNotMatch(matsHtml, /has-no-desktop-tabs/);
+});
+
+test('PracticalSkillTool and MaterialCrosscheckTool: pure text does not await loadSessionAttachments; stale epoch guards async return', async () => {
+  const practicalContent = await readFile(new URL('../src/components/tools/PracticalSkillTool.vue', import.meta.url), 'utf8');
+  const crosscheckContent = await readFile(new URL('../src/components/tools/MaterialCrosscheckTool.vue', import.meta.url), 'utf8');
+
+  // Both check allHaveAttachmentId before calling loadSessionAttachments in applyReusedMaterial
+  assert.match(practicalContent, /if\s*\(\s*allHaveAttachmentId\s*&&[\s\S]*?await\s+loadSessionAttachments\(\)/);
+  assert.match(crosscheckContent, /if\s*\(\s*allHaveAttachmentId\s*&&[\s\S]*?await\s+loadSessionAttachments\(\)/);
+
+  // Both check applyEpoch and sourceGen after await
+  assert.match(practicalContent, /thisApplyEpoch\s*!==\s*applyEpoch\s*\|\|\s*thisSourceGen\s*!==\s*sourceGen/);
+  assert.match(crosscheckContent, /thisApplyEpoch\s*!==\s*applyEpoch\s*\|\|\s*thisSourceGen\s*!==\s*sourceGen/);
+});

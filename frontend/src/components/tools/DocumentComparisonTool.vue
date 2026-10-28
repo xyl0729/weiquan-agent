@@ -11,6 +11,12 @@ import { getSession } from '@/api/http.js';
 import type { AttachmentReview } from '@/api/account-types';
 import type { CustomProviderRequest, ProviderItem } from '@/api/types';
 import Modal from '@/live/Modal.vue';
+import ReuseMaterialButton from './ReuseMaterialButton.vue';
+import {
+  sharedMaterialStore,
+  type SharedMaterialSnapshot,
+  type SharedMaterialSource,
+} from '@/utils/shared-material';
 import DocumentComparisonResults from './DocumentComparisonResults.vue';
 import {
   GitCompare,
@@ -229,7 +235,153 @@ function requestClear() {
 
 function confirmClear() {
   clearModalOpen.value = false;
+  sharedMaterialStore.clear();
   reset();
+}
+
+const hasExistingContent = computed(() => {
+  return Boolean(
+    beforeText.value.trim() ||
+    afterText.value.trim() ||
+    beforeAttachmentId.value ||
+    afterAttachmentId.value ||
+    result.value !== null
+  );
+});
+
+function applyReusedMaterial(snapshot: SharedMaterialSnapshot) {
+  if (busy.value) return;
+  if (!snapshot || !snapshot.sources || snapshot.sources.length === 0) return;
+  if (snapshot.sources.length > 2) {
+    error.value = '文书版本对比仅支持1至2份材料，无法自动导入多份材料，请先选择要对比的两份材料。';
+    return;
+  }
+
+  const allHaveText = snapshot.sources.every((s) => Boolean(s.text && s.text.trim()));
+  if (allHaveText) {
+    let totalLen = 0;
+    for (const s of snapshot.sources) {
+      if (s.name) totalLen += s.name.length;
+      if (s.text) totalLen += s.text.length;
+    }
+    if (snapshot.sources.length > 1) {
+      totalLen += snapshot.sources.length * 2 + (snapshot.sources.length - 1) * 2;
+    }
+    if (totalLen > 12000) {
+      error.value = `上次材料总字数（${totalLen}字）超过上限（12000字），无法自动填充。`;
+      return;
+    }
+
+    // 成功导入前先清空两边旧状态并invalidate，再填1或2份；单份时after为空、不能提交。
+    invalidateCurrentResult();
+
+    beforeMode.value = 'text';
+    beforeName.value = '前版文书';
+    beforeText.value = '';
+    beforeAttachmentId.value = null;
+
+    afterMode.value = 'text';
+    afterName.value = '后版文书';
+    afterText.value = '';
+    afterAttachmentId.value = null;
+
+    const s0 = snapshot.sources[0];
+    if (snapshot.sources.length === 2) {
+      const s1 = snapshot.sources[1];
+      if (s0 && s1) {
+        beforeMode.value = 'text';
+        beforeName.value = s0.name || '前版文书';
+        beforeText.value = s0.text || '';
+        afterMode.value = 'text';
+        afterName.value = s1.name || '后版文书';
+        afterText.value = s1.text || '';
+        notice.value = '已沿用上次两份材料分别填入前版与后版。';
+        error.value = '';
+        return;
+      }
+    }
+    if (snapshot.sources.length === 1 && s0) {
+      beforeMode.value = 'text';
+      beforeName.value = s0.name || '前版文书';
+      beforeText.value = s0.text || '';
+      notice.value = '已沿用上次材料填入前版文书，请录入后版文书进行对比。';
+      error.value = '';
+      return;
+    }
+  }
+
+  const allHaveAttachmentId = snapshot.sources.every((s) => Boolean(s.attachmentId));
+  if (allHaveAttachmentId) {
+    const confirmedAtts = sessionAttachments.value.filter(
+      (a) => a.status === 'confirmed' || a.status === 'bound'
+    );
+    const confirmedMap = new Map(confirmedAtts.map((a) => [a.id, a]));
+    const allValid = snapshot.sources.every((s) => confirmedMap.has(s.attachmentId!));
+    if (allValid) {
+      const src0 = snapshot.sources[0];
+      if (src0 && src0.attachmentId) {
+        invalidateCurrentResult();
+
+        beforeMode.value = 'attachment';
+        beforeName.value =
+          src0.name ||
+          confirmedMap.get(src0.attachmentId)?.original_name ||
+          '前版文书';
+        beforeText.value = '';
+        beforeAttachmentId.value = src0.attachmentId;
+
+        afterMode.value = 'text';
+        afterName.value = '后版文书';
+        afterText.value = '';
+        afterAttachmentId.value = null;
+
+        if (snapshot.sources.length === 2) {
+          const src1 = snapshot.sources[1];
+          if (src1 && src1.attachmentId) {
+            afterMode.value = 'attachment';
+            afterName.value =
+              src1.name ||
+              confirmedMap.get(src1.attachmentId)?.original_name ||
+              '后版文书';
+            afterAttachmentId.value = src1.attachmentId;
+            notice.value = '已沿用上次两份附件分别填入前版与后版。';
+          }
+        } else {
+          notice.value = '已沿用上次附件填入前版文书，请录入或选择后版文书进行对比。';
+        }
+        error.value = '';
+        return;
+      }
+    }
+  }
+
+  // 验证失败时不得抹旧输入
+  error.value = '无法完整映射全部材料，请在原文中精简后再试。';
+}
+
+function getRawSources(): SharedMaterialSource[] {
+  const sources: SharedMaterialSource[] = [];
+  if (beforeMode.value === 'text' && beforeText.value.trim()) {
+    sources.push({ name: beforeName.value || '前版文书', text: beforeText.value });
+  } else if (beforeMode.value === 'attachment' && beforeAttachmentId.value) {
+    const att = sessionAttachments.value.find((a) => a.id === beforeAttachmentId.value);
+    sources.push({
+      name: beforeName.value || att?.original_name || '前版附件',
+      attachmentId: beforeAttachmentId.value,
+      text: att?.confirmed_text || undefined,
+    });
+  }
+  if (afterMode.value === 'text' && afterText.value.trim()) {
+    sources.push({ name: afterName.value || '后版文书', text: afterText.value });
+  } else if (afterMode.value === 'attachment' && afterAttachmentId.value) {
+    const att = sessionAttachments.value.find((a) => a.id === afterAttachmentId.value);
+    sources.push({
+      name: afterName.value || att?.original_name || '后版附件',
+      attachmentId: afterAttachmentId.value,
+      text: att?.confirmed_text || undefined,
+    });
+  }
+  return sources;
 }
 
 async function loadSessionAttachments() {
@@ -480,6 +632,9 @@ onBeforeUnmount(() => {
 defineExpose({
   isDirty: () => isDirty.value,
   reset,
+  getRawSources,
+  hasExistingContent,
+  applyReusedMaterial,
   backToEdit,
   startComparison,
   beforeName,
@@ -795,6 +950,15 @@ defineExpose({
       <!-- Action Footer -->
       <footer class="compare-action-footer">
         <div class="footer-left">
+          <ReuseMaterialButton
+            :identity="identity"
+            :user-id="userId"
+            :session-id="sessionId"
+            :generation="generation"
+            :has-existing-content="hasExistingContent"
+            :busy="busy"
+            @reuse="applyReusedMaterial"
+          />
           <button
             type="button"
             class="live-button live-button-sm reset-all-btn"

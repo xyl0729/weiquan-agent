@@ -384,7 +384,7 @@ test('ToolsWorkspace.vue SSR render: renders navigation tabs and back button', a
   });
   const html = await renderToString(app);
   assert.match(html, /法规查询/);
-  assert.match(html, /材料审阅/);
+  assert.match(html, /材料分析/);
   assert.match(html, /文书起草/);
   assert.match(html, /返回咨询/);
   assert.match(html, /aria-label="独立法律工具工作区"/);
@@ -458,7 +458,7 @@ test('App.vue integration contract: wires leftmost icon rail, pending actions, a
   assert.match(appVue, /class="[^"]*live-icon-rail[^"]*"/);
   assert.match(appVue, /智能咨询/);
   assert.match(appVue, /法规查询/);
-  assert.match(appVue, /材料审阅/);
+  assert.match(appVue, /材料分析/);
   assert.match(appVue, /文书起草/);
 
   // 3. Mobile header tool toggle button

@@ -33,6 +33,13 @@ import type { CustomProviderRequest, ProviderItem, Quota } from '@/api/types';
 import AttachmentReviewComponent from '@/live/AttachmentReview.vue';
 import Modal from '@/live/Modal.vue';
 import MaterialImportDialog from './MaterialImportDialog.vue';
+import ReuseMaterialButton from './ReuseMaterialButton.vue';
+import {
+  sharedMaterialStore,
+  formatSourcesForReview,
+  type SharedMaterialSnapshot,
+  type SharedMaterialSource,
+} from '@/utils/shared-material';
 import MaterialAnalysisResult from './MaterialAnalysisResult.vue';
 import { useMaterialWorkbenchImport } from '@/composables/materialWorkbenchImport';
 import { attachmentFileError } from '@/live/attachments';
@@ -310,7 +317,80 @@ function requestClear() {
 
 function confirmClear() {
   clearModalOpen.value = false;
+  sharedMaterialStore.clear();
   reset();
+}
+
+const hasExistingContent = computed(() => {
+  return (
+    pastedText.value.trim().length > 0 ||
+    materialAttachments.value.length > 0 ||
+    focusText.value.trim().length > 0 ||
+    reviewResult.value !== null ||
+    contractReviewResult.value !== null
+  );
+});
+
+function applyReusedMaterial(snapshot: SharedMaterialSnapshot) {
+  if (reviewBusy.value || contractReviewBusy.value || uploadBusy.value) return;
+  if (!snapshot || !snapshot.sources || snapshot.sources.length === 0) return;
+  if (snapshot.sources.length > 3) {
+    error.value = '来源数量超出上限（最多3份），无法导入。';
+    return;
+  }
+
+  // 1. If all sources have attachmentId and match existing materialAttachments
+  const allHaveAttachmentId = snapshot.sources.every((s) => Boolean(s.attachmentId));
+  if (allHaveAttachmentId && materialAttachments.value.length > 0) {
+    const confirmed = materialAttachments.value.filter(
+      (a) => a.status === 'confirmed' || a.status === 'bound'
+    );
+    const confirmedMap = new Map(confirmed.map((a) => [a.id, a]));
+    const allValid = snapshot.sources.every((s) => confirmedMap.has(s.attachmentId!));
+    if (allValid) {
+      invalidateCurrentReview(false);
+      focusText.value = '';
+      mode.value = 'upload';
+      notice.value = '已沿用确认附件。';
+      error.value = '';
+      return;
+    }
+  }
+
+  // 2. If all sources have text (card text or confirmed_text)
+  const allHaveText = snapshot.sources.every((s) => Boolean(s.text && s.text.trim()));
+  if (allHaveText) {
+    const formatted = formatSourcesForReview(snapshot.sources);
+    if (!formatted.ok) {
+      error.value = formatted.error || '上次材料超过12000字，无法导入。';
+      return;
+    }
+    invalidateCurrentReview(false);
+    focusText.value = '';
+    mode.value = 'paste';
+    pastedText.value = formatted.text;
+    notice.value = '已沿用上次材料。';
+    error.value = '';
+    return;
+  }
+
+  // 验证失败不抹旧输入
+  error.value = '材料包含非文本附件，无法完整导入为单文本审阅，请在材料分析中分别使用附件或精简后录入。';
+}
+
+function getRawSources(): SharedMaterialSource[] {
+  if (mode.value === 'paste') {
+    const text = pastedText.value.trim();
+    return text ? [{ name: '审阅材料', text: pastedText.value }] : [];
+  } else {
+    return materialAttachments.value
+      .filter((a) => a.status === 'confirmed' || a.status === 'bound')
+      .map((a) => ({
+        name: a.original_name || '附件',
+        attachmentId: a.id,
+        text: a.confirmed_text || undefined,
+      }));
+  }
 }
 
 async function handleFileUpload(event: Event) {
@@ -866,6 +946,9 @@ async function onConfirmImport() {
 defineExpose({
   isDirty,
   reset,
+  getRawSources,
+  hasExistingContent,
+  applyReusedMaterial,
   reviewMethod,
   focusText,
   pastedText,
@@ -996,9 +1079,20 @@ defineExpose({
         <div class="form-field">
           <div class="field-header-row">
             <label for="material-paste-input" class="field-label">材料全文内容</label>
-            <span class="char-count" :class="{ 'is-limit': pastedText.length > 12000 }">
-              {{ pastedText.length }} / 12,000 字
-            </span>
+            <div style="display: flex; align-items: center; gap: 8px;">
+              <ReuseMaterialButton
+                :identity="identity"
+                :user-id="userId"
+                :session-id="sessionId"
+                :generation="generation"
+                :has-existing-content="hasExistingContent"
+                :busy="reviewBusy || contractReviewBusy || uploadBusy"
+                @reuse="applyReusedMaterial"
+              />
+              <span class="char-count" :class="{ 'is-limit': pastedText.length > 12000 }">
+                {{ pastedText.length }} / 12,000 字
+              </span>
+            </div>
           </div>
           <textarea
             id="material-paste-input"
@@ -1025,6 +1119,15 @@ defineExpose({
             :disabled="uploadBusy || reviewBusy || contractReviewBusy || materialAttachments.length >= 3"
             aria-label="选择审阅材料文件"
             @change="handleFileUpload"
+          />
+          <ReuseMaterialButton
+            :identity="identity"
+            :user-id="userId"
+            :session-id="sessionId"
+            :generation="generation"
+            :has-existing-content="hasExistingContent"
+            :busy="reviewBusy || contractReviewBusy || uploadBusy"
+            @reuse="applyReusedMaterial"
           />
           <button
             type="button"
