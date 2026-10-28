@@ -488,6 +488,7 @@ _ARTICLE_PATTERN = re.compile(
 )
 _NUMBER_PATTERN = re.compile(r"(?<![A-Za-z\d])[+\-−]?\d+(?:,\d{3})*(?:\.\d+)?")
 _DATE_NUMBERS = re.compile(r"(?<!\d)(\d{4})[./-](\d{1,2})[./-](\d{1,2})(?!\d)")
+_OUTLINE_NUMBERS = re.compile(r'^([ \t]*)[1-9](?:\.(?!\d)|、)[ \t]+(?=[^\d\s])(?!(?:元|块|人民币|美元|天|日|月|年|%|倍))', re.M)
 
 
 def _numeric_values(text: str) -> set[Decimal]:
@@ -495,6 +496,7 @@ def _numeric_values(text: str) -> set[Decimal]:
     # decimal amount. Keep punctuation outside matches so a trailing full stop
     # cannot make an unapproved amount disappear from validation.
     text = unicodedata.normalize('NFKC', text)
+    text = _OUTLINE_NUMBERS.sub(r'\1', text)
     text = _DATE_NUMBERS.sub(lambda match: ' '.join(match.groups()), text)
     return {Decimal(value.replace(',', '').replace('−', '-'))
             for value in _NUMBER_PATTERN.findall(text)}
@@ -509,7 +511,7 @@ _UNSAFE_CONCLUSION_PATTERNS = (
 # 代对方许诺义务（对方并未作出承诺，写进信里会误导用户），
 # 以及替用户放弃权利或作出让步。
 _LETTER_FORBIDDEN_PATTERNS = (
-    re.compile(r"(?:您|你|对方|贵(?:公司|方|司))?\s*(?:必须|应当|须|应)"
+    re.compile(r"(?:您|你|对方|贵(?:公司|方|司))?\s*(?<![不未答回响])(?:必须|应当|须|应)"
                r".{0,12}(?:赔偿|退款|退还|支付|承担全部)"),
     re.compile(r"(?:限|于).{0,8}(?:日内|小时内|个工作日内)"
                r".{0,10}(?:赔偿|退款|退还|支付|处理完毕)"),
@@ -1098,7 +1100,7 @@ def _unverified_prose_overreach(text: str, packet: GroundingPacket) -> bool:
     source = packet.case_summary + '；' + packet.current_message
     accepted = explicit_commitment_actions(source)
     authorized_signature = re.search(r'(?:授权|委托)[^。；;，,\n]{0,20}(?:签约|签署|签字|代理)', source)
-    for sentence in re.split(r'[。；;\n]', text):
+    for sentence in re.split(r'[。；;\n]|但是|但|然而|不过|而且|并且|同时|所以|因此', text):
         for clause in re.split(r'[，,]', sentence):
             assumed_role = re.search(r'(?:朋友|同学|亲属|家人)(?:是|作为)[^。；;，,\n]{0,12}代理人|(?:你|您)(?:作为|是)[^。；;，,\n]{0,12}(?:委托人|代理人|实际控制人)', clause)
             liability = re.search(r'(?:你|您)(?:需要|应当|必须|应该)(?:依法)?承担[^，,。；;\n]{0,15}责任', clause)
@@ -1109,7 +1111,9 @@ def _unverified_prose_overreach(text: str, packet: GroundingPacket) -> bool:
             prefix = clause[:claim.start()]
             # A qualifier must govern this claim, not an unrelated later clause.
             conditional_liability = liability and re.match(r'\s*(?:如果|假如|假设|要是|若|如经核实)', sentence) and re.search(r'证据|事实|确认|核实|损坏|过错|责任|约定', sentence.split('，')[0].split(',')[0])
-            if re.search(r'如果|假如|假设|要是|若|如经核实|是否|尚不能|不能认定|不要(?:说|写|承认|表示)', prefix) or conditional_liability:
+            # Negation or a reported demand must directly govern this claim;
+            # an earlier denial cannot authorize a later liability assertion.
+            if re.search(r'(?:如果|假如|假设|要是|若|如经核实|是否|尚不能|不能认定|不能(?:当然|直接)?(?:作为|视为|代表)|不(?:等于|代表|意味着)|不要(?:说|写|承认|表示)|强制|迫使|逼迫|要求|让)\s*$', prefix) or conditional_liability:
                 continue
             if (assumed_role and not authorized_signature) or liability or (assent and not commitment_actions(assent.group()).issubset(accepted)):
                 return True
@@ -1471,4 +1475,16 @@ def _has_context_anchor(text: str, packet: GroundingPacket) -> bool:
                 compact[index : index + width]
                 for index in range(max(0, len(compact) - width + 1))
             )
-    return any(keyword and keyword in normalized for keyword in keywords)
+    if any(keyword and keyword in normalized for keyword in keywords):
+        return True
+    # Short spoken replies and their answers can share concepts without sharing
+    # a character pair. Require two specific concepts; generic workflow words
+    # such as "处理/核对/沟通" cannot supply this additional anchor.
+    concepts = (
+        r'照片|图片|视频|影像|实物证据|损坏证据',
+        r'答应|同意|承诺|接受',
+        r'赔钱|赔偿|赔款|支付|付款',
+        r'授权|代表|代理|代为',
+    )
+    current = packet.current_message
+    return sum(bool(re.search(pattern,current) and re.search(pattern,text)) for pattern in concepts) >= 2

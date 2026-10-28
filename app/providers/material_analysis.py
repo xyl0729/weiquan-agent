@@ -179,6 +179,7 @@ explanation说明材料中可看出的内容与不确定处；question列出应�
 只能在statute_refs中选择本包提供且确有参考价值的ref；没有合适依据就留空。摘要、标题、说明和建议均不直接写法律名称、法条号或链接，法律依据只通过statute_refs交系统回填；合同条号也请用“该段约定”代替。不编案例或确定法律结论。
 严禁捏造人物、日期、金额、比例、责任和固定处理期限；保留原数值、不换算退款；修改建议中的新金额和期限用“双方协商确定”而非自填数字。
 日期和金额必须逐字沿用原文中已经出现的数值，禁止自行加减、合计、换算或推算截止日。例如原文只有交接日期与“7日内”，不能计算出原文未出现的退款日期；应写“约定退款期限是否届满，需结合交接与收款记录核对”。不要将计算值作为事实，即使算术看似正确也不允许。
+中文数值也必须原样保留：“五百元”不能改写成“500元”，“七天”不能改成“7天”；“三千二”等口语简写存在歧义，应原样引用并提示核对，不能猜成3200或3002。不要在summary、purpose等正文里自行增加阿拉伯数字编号，分项使用已有JSON数组。
 findings为空只能说明当前材料不足或未形成可定位问题，不能说合同无风险；next_steps最多6项。
 JSON键严格为summary,sources,findings,next_steps；source键source_id,title,purpose,paragraphs；finding键source_id,paragraph,kind,title,explanation,question,suggestion,statute_refs。
 summary<=1000字,title<=100字,purpose<=500字,explanation<=500字,question<=300字,suggestion<=600字，每个next_step<=300字。'''

@@ -10,7 +10,7 @@ from app.agent.models import (
     GuidanceResult,
     RiskFlag,
 )
-from app.agent.routing import FALLBACK_TOPIC_LABEL, is_unknown_fact_placeholder
+from app.agent.routing import FALLBACK_TOPIC_LABEL, is_unknown_fact_placeholder, describes_only_property_damage
 from app.retrieval.expansion import infer_topic
 
 
@@ -338,7 +338,7 @@ def _select_profile(
         profile = _PROFILES.get(coverage.topic_id)
         if profile is not None:
             return profile
-    if message:
+    if message and not describes_only_property_damage(message):
         inferred = infer_topic(message)
         if inferred is not None:
             fallback = _PROFILES.get(inferred)
@@ -358,7 +358,7 @@ class GuidanceBuilder:
         if coverage.mode == "formal":
             raise ValueError("正式覆盖应由 Playbook 构建方案")
         profile = _select_profile(coverage, message)
-        if coverage.topic_id in {'service_contract', 'property_neighbor'}:
+        if coverage.topic_id in {'service_contract', 'property_neighbor'} or describes_only_property_damage(message):
             context = message + ' ' + str(facts.get('counterparty', ''))
             if re.search(r'朋友|同学|邻居|亲戚|家人', context) and not re.search(r'平台|订单|客服|店家|商家|门店|公司|物业|业委会|公共区域', context):
                 profile = replace(profile,

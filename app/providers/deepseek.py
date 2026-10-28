@@ -304,10 +304,16 @@ class DeepSeekProvider:
                 "本轮存在明确问题时，explicit_question 摘录该问题，"
                 "bounded_answer 先直接回答，再说明判断边界；"
                 "facts_to_verify 最多列 3 项决定判断的待核对事实。"
+                "risk_flags只允许immediate_danger、minor_harm、urgent_medical、suspected_crime、fraud_loss、evidence_loss这六个英文代码；没有当前明确风险时返回[]，绝不能填写中文说明或自创代码。"
                 "facts.request 只能是用户本人的明确诉求；对方要求用户付款、赔偿、"
                 "签字或放弃权利，不等于用户同意，不得改成用户的承诺。"
                 "严格区分受伤者、主张赔偿者、付款人、签约人、所有人和代理人；"
                 "不能仅凭付款或亲友关系推断用户是实际控制人或有权代别人承诺。"
+                "抓坏沙发、咬坏鞋等仅物品受损，不是人身损害；没有人受伤时不能选择personal_injury。"
+                "亲友间寄养宠物也不是房屋租赁，不能仅因出现家、沙发等词选择general_rental；"
+                "没有合适主题时用unknown并描述真实争议，不要强行套入无关主题。"
+                "没有完整授权与协议证据时，不得把亲友的承诺断言为有权代理或无权代理，"
+                "应说明还需核对授权范围、协议与完整沟通。"
                 "stated_goal 必须让 explicit_question 为 null，并用"
                 "bounded_answer 直接确认和落实该诉求。其他没有明确问题"
                 "的轮次也可以提供安全、针对当前消息的 bounded_answer；"
@@ -780,6 +786,7 @@ class DeepSeekProvider:
             "used_statute_ids、letter_body。先直接回应 current_message，再给出当前可"
             "执行动作。direct_reply 可以按原始描述组织语言，必须区分对方主张、"
             "用户确认和待核对事实；不得替用户认可损坏、赔偿责任或作出付款承诺。"
+            "遇到更正或简短否认时，先引用 current_message 中与更正有关的关键原话，再解释影响，不能只说收到更正。"
             "未核验纠纷只能给条件性说明，不得断言用户需要承担赔偿责任。再给出可"
             "执行动作和要保留的证据。actions 必须逐字复制"
             "allowed_actions 中的项目，evidence 必须逐字复制"
@@ -1227,7 +1234,16 @@ def _load_json_object(content: str) -> dict[str, Any]:
     # Some OpenAI-compatible models wrap one JSON object in an array even
     # with json_object enabled. This wrapper changes no fields or meaning;
     # all downstream schema, provenance and safety validation still runs.
-    if isinstance(raw, list) and len(raw) == 1 and isinstance(raw[0], dict):
+    if isinstance(raw, list) and raw and all(
+        isinstance(item, dict) and set(item) == {'field','value'}
+        and isinstance(item['field'], str) and item['field']
+        for item in raw
+    ):
+        fields = [item['field'] for item in raw]
+        if len(set(fields)) != len(fields):
+            raise ProviderOutputError()
+        raw = {item['field']:item['value'] for item in raw}
+    elif isinstance(raw, list) and len(raw) == 1 and isinstance(raw[0], dict):
         raw = raw[0]
     if not isinstance(raw, dict):
         raise ProviderOutputError()

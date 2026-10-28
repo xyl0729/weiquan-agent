@@ -61,6 +61,16 @@ GENERIC_FACT_NAMES = frozenset(
     }
 )
 
+
+def describes_only_property_damage(message: str) -> bool:
+    objects = r'(?:沙发|鞋|衣服|家具|地板|手机|电脑|门窗|桌椅)'
+    damage = r'(?:抓坏|咬坏|撞坏|损坏|抓破|咬破|撕坏|打坏)'
+    property_damage = re.search(damage+r'[^，,。；;\n]{0,8}'+objects+'|'+objects+r'[^，,。；;\n]{0,8}'+damage, message)
+    injury_cues = ('受伤','伤人','抓伤','咬伤','咬我','咬了我','抓我','抓了我',
+        '人身','就医','伤口','流血','骨折','伤情','医疗','医院','摔伤','撞伤','擦伤','缝针','伤残','死亡')
+    injury_text = re.sub(r'(?:没有人|没有|无人|没人|并未|未|没)(?:受伤|伤人|流血|抓伤|咬伤)', '', message)
+    return bool(property_damage and not any(cue in injury_text for cue in injury_cues))
+
 _UNKNOWN_FACT_MARKERS = frozenset(
     {
         "unknown",
@@ -911,6 +921,15 @@ class ScenarioRouter:
         )
         candidate = self._candidate(extraction.candidate_topic_id)
         explicit = self.registry.infer_from_text(message)
+        property_only = describes_only_property_damage(message)
+        if property_only:
+            if candidate is not None and (candidate.id == 'personal_injury' or (
+                candidate.id not in {'service_contract','property_neighbor'}
+                and candidate.id != contextual_formal_topic_id and candidate.match_score(message) == 0
+            )):
+                candidate = None
+            if explicit is not None and explicit.id == 'personal_injury':
+                explicit = None
         explicitly_low = (
             extraction.confidence is not None
             and extraction.confidence < self.min_confidence
@@ -928,6 +947,8 @@ class ScenarioRouter:
         previous_unverified = self._previous_unverified(
             previous_topic_id
         )
+        if property_only and previous_unverified is not None and previous_unverified.id == 'personal_injury':
+            previous_unverified = None
         candidate_score = (
             candidate.match_score(message)
             if candidate is not None
@@ -1029,7 +1050,7 @@ class ScenarioRouter:
             mode="unverified_guidance",
             confidence=extraction.confidence,
             risk_flags=(),
-            model_label=extraction.topic_label,
+            model_label=('物品损坏与交接争议' if property_only and candidate is None else extraction.topic_label),
         )
         return RoutedExtraction(
             coverage=coverage,
