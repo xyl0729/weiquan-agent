@@ -7,6 +7,7 @@ import AttachmentReview from './AttachmentReview.vue';
 import GenerationDisclosure from './GenerationDisclosure.vue';
 import PlanDocument from '@/components/business/PlanDocument.vue';
 import BrandMark from '@/components/common/BrandMark.vue';
+import SafeMarkdownText from '@/components/common/SafeMarkdownText.vue';
 import { RefreshCw, FileClock, Phone } from 'lucide-vue-next';
 
 const props = withDefaults(
@@ -235,8 +236,8 @@ async function copyLetter() {
 
     <!-- Case 1: Plan with verdict (Initial Plan or Plan Update) -->
     <template v-if="plan && response.verdict">
-      <p v-if="guidance?.direct_answer" class="live-plain live-direct-text">{{ guidance.direct_answer }}</p>
-      <p v-if="response.reply?.text && response.turn_kind === 'plan_update'" class="live-plain live-direct-text">{{ response.reply.text }}</p>
+      <SafeMarkdownText v-if="guidance?.direct_answer" :content="guidance.direct_answer" class="live-direct-text" />
+      <SafeMarkdownText v-if="response.reply?.text && response.turn_kind === 'plan_update'" :content="response.reply.text" class="live-direct-text" />
 
       <PlanDocument
         :turn-id="response.turn_id"
@@ -296,7 +297,7 @@ async function copyLetter() {
         </div>
       </div>
 
-      <p v-if="response.reply?.text" class="live-plain live-direct-text">{{ response.reply.text }}</p>
+      <SafeMarkdownText v-if="response.reply?.text" :content="response.reply.text" class="live-direct-text" />
 
       <!-- Subsequent materials folded into a clearly named details element (default closed) -->
       <details v-if="hasEmergencyFollowup" class="live-emergency-followup">
@@ -360,8 +361,8 @@ async function copyLetter() {
 
       <p v-if="summary" class="live-plain live-summary">{{ summary }}</p>
 
-      <p v-if="guidance?.direct_answer" class="live-plain live-direct-text">{{ guidance.direct_answer }}</p>
-      <p v-if="response.reply?.text" class="live-plain live-direct-text">{{ response.reply.text }}</p>
+      <SafeMarkdownText v-if="guidance?.direct_answer" :content="guidance.direct_answer" class="live-direct-text" />
+      <SafeMarkdownText v-if="response.reply?.text" :content="response.reply.text" class="live-direct-text" />
 
       <section v-if="plan?.time_limit" class="live-time-limit">
         <h3>{{ plan.time_limit.label }}</h3>

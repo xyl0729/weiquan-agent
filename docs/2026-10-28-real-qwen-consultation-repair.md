@@ -26,6 +26,10 @@
 
 ## 部署边界
 
+本地最终验证：后端 2358 passed / 53 skipped；前端 Node 537 passed / 0 skipped；整页浏览器 24 passed；类型检查与生产构建成功。跳过项包括未配置 PostgreSQL 的集成测试及 Windows 符号链接限制。日志分别为 `.tmp/pet-backend-accepted-20261028.log`、`.tmp/pet-frontend-node-accepted-20261028.log`、`.tmp/pet-browser-acceptance-20261028.log`。
+
+本地 8000 已切换到 `.tmp/pet-web-final-20261028` 冻结构建，启动脚本 `.tmp/serve_pet_quality_final_20261028.py`。切换前通过 SQLite backup API 备份并 quick_check；原库仍为 3 个咨询、5 轮记录。只读浏览器复核历史 200、2 轮可见、输入框可用，无新咨询 POST、无页面异常。备份位于 `.tmp/pet-quality-backup-20261028/164958/`。
+
 尚未部署。本地回归不能替代生产 PostgreSQL、邮件、配额或真实多用户并发验证。未运行或跳过的 PostgreSQL 测试必须在部署环境补验。前端编译产物需要和后端代码一同更新；生产 DeepSeek／千问凭据仍由部署环境配置，不把本地密钥写入代码或交接材料。
 
 已存在历史记录保持原样。引用容量修复允许原先保存成功但响应失败的记录重新读取；语义上已有错误的历史文本不会自动重写，需要新一轮更正或重新生成。

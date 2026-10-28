@@ -9,6 +9,7 @@ import PlanDocument from "@/components/business/PlanDocument.vue";
 import EvidenceChecklist from "@/components/business/EvidenceChecklist.vue";
 import LetterCard from "@/components/business/LetterCard.vue";
 import LimitationsNote from "@/components/business/LimitationsNote.vue";
+import SafeMarkdownText from "@/components/common/SafeMarkdownText.vue";
 import { formatLegalRef } from "@/utils/format";
 import { Phone, Info } from "lucide-vue-next";
 
@@ -195,9 +196,11 @@ const handleScrollToCitation = (ref: string) => {
         class="turn-plain-layout"
       >
         <!-- Unboxed plain text -->
-        <p v-if="response.reply?.text" class="assistant-unboxed-text">
-          {{ response.reply.text }}
-        </p>
+        <SafeMarkdownText
+          v-if="response.reply?.text"
+          class="assistant-unboxed-text"
+          :content="response.reply.text"
+        />
 
         <!-- QuestionPrompt with isAnswered wiring -->
         <QuestionPrompt
@@ -236,9 +239,11 @@ const handleScrollToCitation = (ref: string) => {
         class="turn-plain-layout"
       >
         <!-- Unboxed plain text -->
-        <p v-if="response.reply?.text" class="assistant-unboxed-text">
-          {{ response.reply.text }}
-        </p>
+        <SafeMarkdownText
+          v-if="response.reply?.text"
+          class="assistant-unboxed-text"
+          :content="response.reply.text"
+        />
 
         <!-- Clickable Citation Chips (scrolls to existing citation on page) -->
         <div
@@ -294,12 +299,11 @@ const handleScrollToCitation = (ref: string) => {
         </div>
 
         <!-- Direct answer plain text (unboxed) -->
-        <p
+        <SafeMarkdownText
           v-if="response.guidance?.direct_answer"
           class="assistant-unboxed-text"
-        >
-          {{ response.guidance.direct_answer }}
-        </p>
+          :content="response.guidance.direct_answer"
+        />
 
         <!-- Question prompt for next_question with isAnswered wiring -->
         <QuestionPrompt
@@ -384,7 +388,6 @@ const handleScrollToCitation = (ref: string) => {
   font-size: var(--text-body);
   color: var(--color-text);
   line-height: var(--leading-body);
-  white-space: pre-line;
   margin: 0 0 var(--space-3) 0;
 }
 
