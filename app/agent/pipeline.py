@@ -2950,6 +2950,7 @@ class ConsultationPipeline:
             direct_answer=direct_answer,
             next_question=next_question,
             turn_intent=extraction.turn_intent,
+            letter=base_guidance.communication_guide,
         )
         draft, usage, request_id = await self._compose_grounded_answer(
             run=run,
@@ -2962,7 +2963,6 @@ class ConsultationPipeline:
             base_request_id=extraction.request_id,
         )
         citations = self._grounded_citations(packet, draft)
-        reply_text = self._grounded_followup_text(draft)
         run.begin("followup")
         return PipelineResult(
             session_id=session.id,
@@ -2971,21 +2971,22 @@ class ConsultationPipeline:
             followup_round=session.followup_round,
             can_ask_more=draft.next_question is not None,
             status="need_more_facts",
-            turn_kind="followup_answer",
+            turn_kind="unverified_guidance",
             questions=(),
-            limitations=(),
+            limitations=tuple(base_guidance.limitations),
             provider_name=provider.name,
             provider_model=provider.model,
             provider_request_id=request_id,
             usage=usage,
             scenario_id=None,
-            coverage=None,
-            guidance=None,
-            reply=PipelineReply(
-                text=reply_text,
-                suggested_actions=tuple(draft.actions[:3]),
-                citation_refs=tuple(item.ref for item in citations),
-            ),
+            coverage=coverage,
+            guidance=base_guidance.model_copy(update={
+                'direct_answer': self._grounded_text(draft),
+                'actions': draft.actions,
+                'evidence_now': draft.evidence,
+                'next_question': draft.next_question,
+                'communication_guide': self._grounded_letter(base_guidance.communication_guide, draft),
+            }),
             reply_citations=citations,
         )
 

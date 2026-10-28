@@ -373,6 +373,22 @@ class GuidanceBuilder:
                     question='双方原先如何约定，对方是否实际拒绝交接或提供了损失依据？')
         if coverage.mode == "emergency_guidance":
             return self._emergency(coverage, profile, facts)
+        context = message + ' ' + str(facts.get('harm', '')) + ' ' + str(facts.get('counterparty', ''))
+        repair = coverage.topic_id == 'service_contract' and re.search(r'送修|维修|修理|修好|零件', context)
+        if repair:
+            request = str(facts.get('request') or '').strip()
+            profile = replace(profile,
+                recipient='接收送修物品的维修方或门店负责人',
+                channels=('原先联系维修的微信、短信或电子邮件等可留痕渠道', '门店当面沟通后以文字确认'),
+                objective=(f'请回应我的当前诉求：{request}；' if request else '') + '说明检测结果、维修及零件处理记录，确认物品现状和后续处理安排',
+                evidence=('保存送修单、维修协议、报价、授权确认和付款记录，区分报修与同意更换零件',
+                          '保存维修方关于故障、旧零件去向和处理方案的完整原始回复；记录现有物品状态，不补造过去记录'),
+                actions=('要求维修方书面说明检测结果、已实施的维修、更换零件清单及授权依据，确认送修物品的当前状态',
+                         '对已称丢弃的旧零件，要求说明处理时间、原因和记录，并保留相关聊天；尚存物品及零件请先保留，避免继续拆改造成取证困难',
+                         '按当前诉求核对能否继续修复及预计完成安排；若无法修复或拒绝处理，再对照协议核对费用、物品交还和争议解决方式，不把维修费直接当成损失金额'),
+                question=('对方有没有说明还能否修好，以及预计何时完成？' if not re.search(r'修不好|不能修|无法修', message)
+                          else '协议对修不好时的费用处理和物品交还有没有约定？'))
+            return self._unverified(coverage, profile, facts).model_copy(update={'next_question': profile.question})
         return self._unverified(coverage, profile, facts)
 
     def build_unverified_stage(

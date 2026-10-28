@@ -605,17 +605,30 @@ def derive_unverified_stage(
             and coverage.get("mode") == "unverified_guidance"
             and coverage.get("topic_id") == topic_id
         ):
-            start = index
-            stage = 1
+            if start < 0:
+                start = index
+                stage = 1
+        elif (isinstance(coverage, Mapping)
+              and coverage.get('mode') != 'emergency_guidance'
+              and coverage.get('topic_id') != topic_id
+              and turn.response.get('turn_kind') != 'new_case'):
+            start = -1
+            stage = 0
     if start < 0:
         return 0
 
     for turn in turns[start + 1 :]:
         response = turn.response
-        if response.get("turn_kind") != "followup_answer":
+        if response.get("turn_kind") not in {"followup_answer", "unverified_guidance"}:
             continue
-        visible = project_response(response)
-        joined = "".join(visible.core_units)
+        if response.get('turn_kind') == 'unverified_guidance':
+            guidance = response.get('guidance') or {}
+            joined = normalize_visible_text(' '.join([
+                guidance.get('direct_answer') or '', *guidance.get('actions', []),
+            ]))
+        else:
+            visible = project_response(response)
+            joined = "".join(visible.core_units)
         anchored = max(
             (
                 candidate

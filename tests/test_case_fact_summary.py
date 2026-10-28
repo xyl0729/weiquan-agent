@@ -201,8 +201,8 @@ def test_legacy_unverified_followups_respect_lineage_and_later_plan(tmp_path):
         session_id=guidance.session_id, message='继续',
     )) for _ in range(2)]
     for result in repeats:
-        assert result.turn_kind == 'followup_answer'
-        assert result.coverage is None
+        assert result.turn_kind == 'unverified_guidance'
+        assert result.coverage.mode == 'unverified_guidance'
         assert result.public_payload()['case_facts'] == []
     formal = run(pipeline.consult(
         session_id=guidance.session_id,

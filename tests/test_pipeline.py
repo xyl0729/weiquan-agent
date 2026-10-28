@@ -464,16 +464,16 @@ def test_food_foreign_object_followups_keep_evidence_and_amount_boundary(
     assert first.coverage.topic_id == "logistics_travel_food"
     assert first.guidance is not None
     assert "停止食用" in first.guidance.direct_answer
-    assert second.reply is not None
-    assert "吃掉一部分" in second.reply.text
-    assert "实物状态改变" in second.reply.text
-    assert "现在进入第" not in second.reply.text
-    assert third.reply is not None
-    assert "实际损失" in third.reply.text
-    assert "价款十倍" in third.reply.text
-    assert "损失三倍" in third.reply.text
-    assert "一千元" in third.reply.text
-    assert "不等于这些条件自动成立" in third.reply.text
+    assert second.guidance is not None
+    assert "吃掉一部分" in second.guidance.direct_answer
+    assert "实物状态改变" in second.guidance.direct_answer
+    assert "现在进入第" not in second.guidance.direct_answer
+    assert third.guidance is not None
+    assert "实际损失" in third.guidance.direct_answer
+    assert "价款十倍" in third.guidance.direct_answer
+    assert "损失三倍" in third.guidance.direct_answer
+    assert "一千元" in third.guidance.direct_answer
+    assert "不等于这些条件自动成立" in third.guidance.direct_answer
     citations = (
         *first.reply_citations,
         *second.reply_citations,
@@ -667,11 +667,11 @@ def test_game_account_followup_calls_provider_with_conversation_context(
     assert first.turn_kind == "unverified_guidance"
     assert first.coverage is not None
     assert first.coverage.topic_id == "game_account_dispute"
-    assert second.turn_kind == "followup_answer"
-    assert second.reply is not None
-    assert "暂时不足以判断能否直接起诉" in second.reply.text
-    assert "诈骗" not in second.reply.text
-    assert second.reply.suggested_actions == (
+    assert second.turn_kind == "unverified_guidance"
+    assert second.guidance is not None
+    assert "暂时不足以判断能否直接起诉" in second.guidance.direct_answer
+    assert "诈骗" not in second.guidance.direct_answer
+    assert tuple(second.guidance.actions) == (
         "立即修改密码、退出其他设备登录并保护验证码和绑定信息",
         "通过游戏平台官方入口申诉封禁，要求核对登录、违规和处罚记录",
     )
@@ -694,8 +694,8 @@ def test_game_account_followup_calls_provider_with_conversation_context(
 
     turns = store.list_turns(first.session_id)
     assert len(turns) == 2
-    assert turns[-1].response["coverage"] is None
-    assert turns[-1].response["turn_kind"] == "followup_answer"
+    assert turns[-1].response["coverage"]["mode"] == "unverified_guidance"
+    assert turns[-1].response["turn_kind"] == "unverified_guidance"
 
 
 def test_direct_question_without_model_answer_returns_local_guidance(
@@ -791,7 +791,7 @@ def test_first_direct_question_keeps_guidance_and_answer_in_context(
         )
     )
 
-    assert second.turn_kind == "followup_answer"
+    assert second.turn_kind == "unverified_guidance"
     second_context = provider.extraction_context_calls[1]
     recent = second_context["recent_conversation"]
     assert isinstance(recent, list)
@@ -845,13 +845,13 @@ def test_unverified_bare_continue_keeps_current_stage_and_still_replies(
         )
         replies.append(current)
 
-    assert all(item.turn_kind == "followup_answer" for item in replies)
-    assert all(item.coverage is None for item in replies)
-    assert all(item.guidance is None for item in replies)
-    assert all("如果其实已经做过" in item.reply.text for item in replies)
-    assert all("说明对方怎样回复" in item.reply.text for item in replies)
-    assert all("第 " not in item.reply.text for item in replies)
-    assert len({item.reply.text for item in replies}) == 1
+    assert all(item.turn_kind == "unverified_guidance" for item in replies)
+    assert all(item.coverage.mode == "unverified_guidance" for item in replies)
+    assert all(item.guidance is not None for item in replies)
+    assert all("如果其实已经做过" in item.guidance.direct_answer for item in replies)
+    assert all("说明对方怎样回复" in item.guidance.direct_answer for item in replies)
+    assert all("第 " not in item.guidance.direct_answer for item in replies)
+    assert len({item.guidance.direct_answer for item in replies}) == 1
     assert provider.extraction_calls == 7
     final = run(
         pipeline.consult(
@@ -859,7 +859,7 @@ def test_unverified_bare_continue_keeps_current_stage_and_still_replies(
             message="继续",
         )
     )
-    assert final.turn_kind == "followup_answer"
+    assert final.turn_kind == "unverified_guidance"
     assert provider.extraction_calls == 8
     assert len(store.list_turns(first.session_id)) == 8
 
@@ -893,10 +893,10 @@ def test_unverified_status_update_jumps_to_next_stage_with_provider(
         )
     )
 
-    assert result.turn_kind == "followup_answer"
-    assert expected_fragment in result.reply.text
-    assert result.coverage is None
-    assert result.guidance is None
+    assert result.turn_kind == "unverified_guidance"
+    assert expected_fragment in result.guidance.direct_answer
+    assert result.coverage.mode == "unverified_guidance"
+    assert result.guidance is not None
     assert result.provider_request_id is not None
     assert provider.extraction_calls == 2
 
@@ -980,10 +980,10 @@ def test_resolved_emergency_resumes_unverified_stage(
     )
 
     assert emergency.turn_kind == "emergency_guidance"
-    assert resumed.turn_kind == "followup_answer"
-    assert resumed.reply is not None
-    assert "紧急风险解除" in resumed.reply.text
-    assert "医疗服务纠纷" in resumed.reply.text
+    assert resumed.turn_kind == "unverified_guidance"
+    assert resumed.guidance is not None
+    assert "紧急风险解除" in resumed.guidance.direct_answer
+    assert "医疗服务纠纷" in resumed.guidance.direct_answer
     assert resumed.provider_request_id is not None
     assert provider.extraction_calls == 3
 

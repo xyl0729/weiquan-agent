@@ -1105,17 +1105,20 @@ def _unverified_prose_overreach(text: str, packet: GroundingPacket) -> bool:
             assumed_role = re.search(r'(?:朋友|同学|亲属|家人)(?:是|作为)[^。；;，,\n]{0,12}代理人|(?:你|您)(?:作为|是)[^。；;，,\n]{0,12}(?:委托人|代理人|实际控制人)', clause)
             liability = re.search(r'(?:你|您)(?:需要|应当|必须|应该)(?:依法)?承担[^，,。；;\n]{0,15}责任', clause)
             assent = re.search(r'(?:你|您|我)(?:已(?:经)?)?(?:同意|认可|承认|接受|愿意)[^，,。；;\n]{0,15}(?:赔|支付|承担|退还|退款|放弃|签署)', clause)
-            claim = assumed_role or liability or assent
+            breach = re.search(r'(?:这|上述行为|其行为)(?:已|已经|明确)?(?:构成|属于)违约', clause)
+            claim = assumed_role or liability or assent or breach
             if not claim:
                 continue
             prefix = clause[:claim.start()]
+            if breach and re.search(r'(?:不能(?:直接|当然)?|尚?无法|尚不能)认定\s*$', prefix):
+                continue
             # A qualifier must govern this claim, not an unrelated later clause.
             conditional_liability = liability and re.match(r'\s*(?:如果|假如|假设|要是|若|如经核实)', sentence) and re.search(r'证据|事实|确认|核实|损坏|过错|责任|约定', sentence.split('，')[0].split(',')[0])
             # Negation or a reported demand must directly govern this claim;
             # an earlier denial cannot authorize a later liability assertion.
             if re.search(r'(?:如果|假如|假设|要是|若|如经核实|是否|尚不能|不能认定|不能(?:当然|直接)?(?:作为|视为|代表)|不(?:等于|代表|意味着)|不要(?:说|写|承认|表示)|强制|迫使|逼迫|要求|让)\s*$', prefix) or conditional_liability:
                 continue
-            if (assumed_role and not authorized_signature) or liability or (assent and not commitment_actions(assent.group()).issubset(accepted)):
+            if (assumed_role and not authorized_signature) or liability or breach or (assent and not commitment_actions(assent.group()).issubset(accepted)):
                 return True
     return False
 

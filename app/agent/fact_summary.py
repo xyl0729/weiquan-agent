@@ -1,5 +1,6 @@
 ﻿"""Curated, bounded case summary, not proof that user statements are verified."""
 from decimal import Decimal
+import math
 
 from app.playbooks.schema import normalize_slot_value
 
@@ -17,7 +18,20 @@ REASONS = {'no_reason':'未说明理由','normal_wear':'正常使用损耗','nai
 
 def summarize_case_facts(registry, scenario_id, facts):
     if not scenario_id:
-        return ()
+        labels = {'counterparty': '相关方', 'harm': '争议情况', 'request': '当前诉求',
+                  'amount': '涉及数额（按陈述）', 'evidence_status': '材料情况',
+                  'event_time': '事件时间', 'location': '地点'}
+        rows = []
+        for key, label in labels.items():
+            value = facts.get(key)
+            if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+                continue
+            if isinstance(value, float) and not math.isfinite(value):
+                continue
+            text = str(value).strip()
+            if text:
+                rows.append({'key': key, 'label': label, 'value': text[:300]})
+        return tuple(rows)
     try:
         playbook=registry.get(scenario_id)
     except (KeyError, LookupError):
