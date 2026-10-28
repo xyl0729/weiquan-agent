@@ -12,6 +12,7 @@ from app.agent.fact_assertions import (
     filter_asserted_cleared_slots,
     filter_asserted_facts,
 )
+from app.agent.short_answers import bind_pending_short_answer
 from app.agent.errors import (
     CaseNoProgressError,
     DataIntegrityError,
@@ -2316,6 +2317,21 @@ class ConsultationPipeline:
                 evidence_texts=[item.confirmed_text for item in (*previous, *evidence)],
             ),
         })
+        if run.playbook is not None and run.turns and not evidence:
+            short_answer = bind_pending_short_answer(
+                message, playbook=run.playbook,
+                previous_response=run.turns[-1].response,
+                previous_facts=run.turns[-1].facts,
+            )
+            if short_answer is not None:
+                extraction = extraction.model_copy(update={
+                    "candidate_topic_id": run.playbook.id,
+                    "facts": short_answer,
+                    "unknown_slots": [name for name in extraction.unknown_slots if name not in short_answer],
+                    "turn_intent": "new_fact",
+                    "explicit_question": None,
+                    "bounded_answer": None,
+                })
         if extraction.turn_intent in {"question", "stated_goal"} and (
             extraction.bounded_answer is None
         ):

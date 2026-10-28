@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from datetime import date
+from decimal import Decimal
 from typing import Any, Literal
 
 from pydantic import (
@@ -485,7 +487,18 @@ _URL_PATTERN = re.compile(r"(?:https?://|www\.)", re.IGNORECASE)
 _ARTICLE_PATTERN = re.compile(
     r"第[零〇一二三四五六七八九十百千万两0-9]+条"
 )
-_NUMBER_PATTERN = re.compile(r"(?<![A-Za-z])\d+(?:\.\d+)?")
+_NUMBER_PATTERN = re.compile(r"(?<![A-Za-z\d])[+\-−]?\d+(?:,\d{3})*(?:\.\d+)?")
+_DATE_NUMBERS = re.compile(r"(?<!\d)(\d{4})[./-](\d{1,2})[./-](\d{1,2})(?!\d)")
+
+
+def _numeric_values(text: str) -> set[Decimal]:
+    # Dotted dates must expose all components rather than being mistaken for a
+    # decimal amount. Keep punctuation outside matches so a trailing full stop
+    # cannot make an unapproved amount disappear from validation.
+    text = unicodedata.normalize('NFKC', text)
+    text = _DATE_NUMBERS.sub(lambda match: ' '.join(match.groups()), text)
+    return {Decimal(value.replace(',', '').replace('−', '-'))
+            for value in _NUMBER_PATTERN.findall(text)}
 _UNSAFE_CONCLUSION_PATTERNS = (
     re.compile(r"(?:一定|必然|肯定|保证).{0,10}(?:胜诉|获赔|立案|赔偿)"),
     re.compile(r"(?:就是|已经|明确)(?:构成)?(?:诈骗|违法|犯罪)"),
@@ -1138,9 +1151,11 @@ def merge_grounded_answer(
         ensure_ascii=False,
         sort_keys=True,
     )
-    for number in _NUMBER_PATTERN.findall(visible_text):
-        if number not in allowed_source:
-            raise ValueError("成文结果增加了依据包之外的数字")
+    # Compare whole numeric values, not substrings (200 is not 2000), while
+    # accepting display-only changes such as 2000.00 or 2,000.00. Signs remain
+    # significant and no arithmetic, scaling or unit conversion is performed.
+    if not _numeric_values(visible_text).issubset(_numeric_values(allowed_source)):
+        raise ValueError("成文结果增加了依据包之外的数字")
 
     if not _has_context_anchor(composition.direct_reply, packet):
         raise ValueError("成文结果没有回应当前问题或诉求")

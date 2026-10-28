@@ -799,7 +799,10 @@ class DeepSeekProvider:
         bounded_packet["one_allowed_next_question"] = local_draft.next_question
         schema = GroundedAnswerComposition.model_json_schema()["properties"]
         bounded_packet["output_limits"] = {
-            name: {key: spec[key] for key in ("minItems", "maxItems", "minLength", "maxLength") if key in spec}
+            name: {key: branch[key]
+                   for branch in (spec, *spec.get("anyOf", []))
+                   for key in ("minItems", "maxItems", "minLength", "maxLength")
+                   if key in branch}
             for name, spec in schema.items()
             if name not in {"provider", "model", "request_id", "usage"}
         }
@@ -866,6 +869,16 @@ class DeepSeekProvider:
             "limitations",
             "used_statute_ids",
         )
+        # Nullable/blank representations carry no new content. Only optional
+        # lists may become empty; required actions/evidence remain strict.
+        for name in ("legal_explanation", "limitations", "used_statute_ids"):
+            if raw.get(name) is None:
+                raw[name] = []
+        for name in ("legal_explanation", "limitations"):
+            if isinstance(raw.get(name), list):
+                raw[name] = [item.strip() if isinstance(item, str) else item for item in raw[name]]
+        if local_draft.next_question is None and isinstance(raw.get("next_question"), str) and not raw["next_question"].strip():
+            raw["next_question"] = None
         # letter_body 是 str | None 且 min_length=1，模型给空串会直接触发
         # ValidationError，让整轮咨询失败；依据包没有草稿时给出正文也会被
         # _merged_letter 拒绝。这两种情况都只说明这一段正文不可用，其余

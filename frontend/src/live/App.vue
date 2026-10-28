@@ -33,6 +33,10 @@ import {
   createCompositionTracker,
   shouldSubmitComposer,
 } from './composerKeyboard';
+import {
+  resolveActivePendingQuestion,
+  resolveComposerPlaceholder,
+} from './followupQuestion';
 import ToolsWorkspace, { type ToolType } from '@/components/tools/ToolsWorkspace.vue';
 import { ArrowLeft, FileText, PanelRightClose, PanelRightOpen, BookOpen, FileCheck, FileEdit, MessageSquare, Briefcase, Sparkles, GitCompare, Handshake } from 'lucide-vue-next';
 import { isMaterialsGroup, isCommunicationGroup, isDocumentsGroup } from '@/utils/workspace-groups';
@@ -115,6 +119,17 @@ const letterDraft = createLetterDraft(session);
 const letterModalOpen = ref(false);
 const workbenchModalOpen = ref(false);
 const overviewModalOpen = ref(false);
+
+const activeFollowupQuestion = computed(() =>
+  resolveActivePendingQuestion({
+    turns: turns.value,
+    busy: busy.value,
+  })
+);
+
+const followupPlaceholder = computed(() =>
+  resolveComposerPlaceholder(activeFollowupQuestion.value)
+);
 
 function openOverviewModal() {
   if (locked.value || !initialized.value) return;
@@ -1575,6 +1590,22 @@ async function regenerate() {
                 </div>
               </section>
 
+              <!-- Target 1: Active single pending question banner in composer dock -->
+              <div
+                v-if="activeFollowupQuestion"
+                id="live-pending-question-dock"
+                class="live-pending-question-dock"
+                data-testid="live-pending-question"
+                role="region"
+                aria-label="当前待答问题"
+              >
+                <div class="live-pending-question-header">
+                  <span class="live-pending-question-badge">当前待确认事实</span>
+                  <span class="live-pending-question-tip">可直接回复“2000”、“没有”等，无需重复格式</span>
+                </div>
+                <p class="live-pending-question-text">{{ activeFollowupQuestion }}</p>
+              </div>
+
               <form
                 id="live-composer"
                 class="live-composer compact-composer"
@@ -1589,7 +1620,7 @@ async function regenerate() {
                   v-model="draft"
                   rows="1"
                   :disabled="locked"
-                  placeholder="继续补充事实，或输入你想了解的法律问题…"
+                  :placeholder="followupPlaceholder"
                   aria-describedby="live-compose-hint"
                   @focus="isComposerFocused = true"
                   @blur="onFollowupBlur"

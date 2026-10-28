@@ -158,23 +158,25 @@ const actualModelTitle = computed(() => {
   return '';
 });
 
-const PROVIDER_ERROR_MESSAGES: Record<string, string> = {
-  provider_rate_limited: '模型服务触发请求限流，暂未完成自动生成，先展示规则整理的方案。',
-  provider_rejected: '模型服务认证或访问被拒绝，暂未完成自动生成，先展示规则整理的方案。',
-  provider_timeout: '模型服务请求超时，暂未完成自动生成，先展示规则整理的方案。',
-  provider_unavailable: '模型服务暂时不可用，暂未完成自动生成，先展示规则整理的方案。',
-  provider_busy: '模型服务当前繁忙，暂未完成自动生成，先展示规则整理的方案。',
-  provider_invalid_output: '模型服务返回内容未通过校验，暂未完成自动生成，先展示规则整理的方案。',
-  provider_configuration: '模型服务配置或端点不正确，暂未完成自动生成，先展示规则整理的方案。',
-  provider_network: '模型服务网络连接异常，暂未完成自动生成，先展示规则整理的方案。',
+const PROVIDER_ERROR_REASONS: Record<string, string> = {
+  provider_rate_limited: '模型服务触发请求限流',
+  provider_rejected: '模型服务认证或访问被拒绝',
+  provider_timeout: '模型服务请求超时',
+  provider_unavailable: '模型服务暂时不可用',
+  provider_busy: '模型服务当前繁忙',
+  provider_invalid_output: '模型服务返回内容未通过校验',
+  provider_configuration: '模型服务配置或端点不正确',
+  provider_network: '模型服务网络连接异常',
 };
 
 const degradedNotice = computed(() => {
   const code = props.response.provider_error_code;
-  if (code && PROVIDER_ERROR_MESSAGES[code]) {
-    return PROVIDER_ERROR_MESSAGES[code];
+  const baseNotice = 'AI本轮未生成成功，已展示规则整理的参考方案，事实记录仍可继续补充或重试。';
+  if (!code) {
+    return baseNotice;
   }
-  return '自动生成暂未完成，先展示规则整理的方案。';
+  const reason = PROVIDER_ERROR_REASONS[code] || '服务异常';
+  return `${baseNotice}（${reason} · ${code}）`;
 });
 
 const copyStatus = ref('');
@@ -208,7 +210,12 @@ async function copyLetter() {
     <GenerationDisclosure :response="response" :coverage-notice="response.coverage?.notice" />
 
     <!-- Degraded notice banner (clean card with icon & retry button) -->
-    <div v-if="response.degraded" class="live-degraded" role="status">
+    <div
+      v-if="response.degraded"
+      class="live-degraded"
+      role="status"
+      :data-provider-error-code="response.provider_error_code || undefined"
+    >
       <div class="live-degraded-body">
         <FileClock :size="16" class="live-degraded-icon" aria-hidden="true" />
         <p class="live-degraded-text">{{ degradedNotice }}</p>

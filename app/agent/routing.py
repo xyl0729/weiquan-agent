@@ -715,6 +715,22 @@ class TopicRegistry:
 
 
 class SafetySignalGate:
+    _active_assault = re.compile(r"(?:正在|仍在)(?:(?:殴打|打|攻击)我(?:们)?|对我(?:们)?(?:进行)?(?:殴打|施暴|攻击))")
+
+    @classmethod
+    def _has_active_assault(cls, message: str) -> bool:
+        for clause in re.split(r"[，,。；;！？!?\n]", message):
+            for match in cls._active_assault.finditer(clause):
+                prefix = clause[:match.start()]
+                if re.search(r"如果|假如|假设|要是|万一|例如|比如|电影|小说|故事|台词", prefix):
+                    continue
+                if re.search(r"(?:没有人?|没人|并非|不是|并不|无人).{0,4}$", prefix):
+                    continue
+                if re.search(r"昨天|前天|去年|当时|之前|以前|曾经|那天", prefix) and not re.search(r"现在|今天|此刻|眼下|目前", prefix):
+                    continue
+                return True
+        return False
+
     _patterns: dict[RiskFlag, tuple[str, ...]] = {
         "immediate_danger": (
             "拿刀威胁",
@@ -790,6 +806,8 @@ class SafetySignalGate:
                 for phrase in phrases
             ):
                 detected.add(risk_flag)
+        if self._has_active_assault(normalized):
+            detected.add("immediate_danger")
         return tuple(flag for flag in _RISK_ORDER if flag in detected)
 
 
