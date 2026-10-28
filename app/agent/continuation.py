@@ -169,6 +169,8 @@ def _recent_turns(turns: Sequence[TurnRecord]) -> list[RecentCaseTurn]:
     selected: list[RecentCaseTurn] = []
     remaining = 4000
     for turn in reversed(turns):
+        if turn.response.get('turn_kind') == 'new_case':
+            continue
         if len(selected) >= 4 or remaining <= 0:
             break
         user_message = turn.user_message[: min(500, remaining)].strip()

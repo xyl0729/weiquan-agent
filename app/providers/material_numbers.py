@@ -3,9 +3,11 @@ import re
 import unicodedata
 from decimal import Decimal
 
-_ANCHORS = re.compile(r'[+\-−]?\d+(?:[.,:/-]\d+)*|[零〇一二三四五六七八九十百千万亿两壹贰叁肆伍陆柒捌玖拾佰仟萬億]+(?:元|年|月|日|天|倍|%)')
+_CHINESE = '零〇一二三四五六七八九十百千万亿两壹贰叁肆伍陆柒捌玖拾佰仟萬億'
+_ANCHORS = re.compile(r'[+\-−]?\d+(?:[.,:/-]\d+)*|[' + _CHINESE + r']+(?:块钱|块|元|年|月|日|天|倍|%)|[零〇一二三四五六七八九两壹贰叁肆伍陆柒捌玖][' + _CHINESE + r']*[十百千万亿拾佰仟萬億][' + _CHINESE + r']*')
 
-_LABEL = re.compile(r'(^|[\n:;：；])\s*(?:\([1-9]\d{0,2}\)|[1-9]\d{0,2}[、)]|[1-9]\d{0,2}\.(?!\d))(?!\s*(?:元|天|日|月|年|%|倍))', re.M)
+_LABEL = re.compile(r'(^|[\n:;：；！？!?])\s*[1-9](?:[、)]|\.(?!\d))[ \t]+(?=[^\d\s])(?!(?:元|块|人民币|天|日|月|年|小时|工作日|%|倍))', re.M)
+_LINE_LABEL = re.compile(r'(^|\n)[ \t]*(?:[1-9][、)]|\([1-9]\))[ \t]*(?=[^\d\s])(?!(?:元|块|人民币|天|日|月|年|小时|工作日|%|倍))')
 _DATE = re.compile(r'(?<!\d)(\d{4})(?:年|[-/.])(\d{1,2})(?:月|[-/.])(\d{1,2})(?:日|号)?(?!\d)')
 _MONTH_DAY = re.compile(r'(?<!\d)(\d{1,2})月(\d{1,2})(?:日|号)')
 _NUMBER = r'[+\-−]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?'
@@ -20,6 +22,7 @@ _UNITS = {'块钱': '元', '块': '元', '人民币': '元', '日': '天', '个�
 
 def numeric_anchors(text: str) -> set[str]:
     text = _LABEL.sub(r'\1', unicodedata.normalize('NFKC', text))
+    text = _LINE_LABEL.sub(r'\1', text)
     anchors = set()
 
     def date(match):

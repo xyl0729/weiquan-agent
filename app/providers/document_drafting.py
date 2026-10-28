@@ -47,7 +47,7 @@ def narrative_has_request(facts: str) -> bool:
         conditional = conditional or bool(re.search(r'如果|假如|假设|要是|万一|例如|比如', clause))
         self_request = re.search(r'^\s*(?:我(?:们)?(?:的诉求(?:是|为)|要求|请求|希望|想要|要|想(?=退|索|让))|请|希望|请求|要求)\s*\S', clause)
         withdrawn = re.search(r'(?:我|要求|请求|希望|决定|后来|现在|改为).*(?:不要|不再|不想|不要求|不希望|不退款|不退钱|撤回|取消|放弃)', clause)
-        question = re.search(r'想问|了解|咨询|是否|能否|是不是|能不能|可不可以|怎么|[吗么呢]$', clause.strip()) or any(c in delimiter for c in '!?！？')
+        question = re.search(r'想问|了解|咨询|是否|能否|是不是|能不能|可不可以|怎么|[吗么呢]$', clause.strip()) or any(c in delimiter for c in '?？')
         if not conditional:
             if withdrawn:
                 approved = False

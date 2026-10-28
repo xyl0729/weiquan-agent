@@ -17,7 +17,8 @@ _DRAFT_DECISION = re.compile(
     r'(?:我|本人|我们)(?:(?:现在|现|已经|已|自愿|明确|将会|将|会)\s*){0,6}(?P<action>同意|接受|承诺|保证|放弃|认可|承认)'
     r'|(?:我|本人|我们)(?:(?:现在|现|已经|已|明确)\s*){0,6}确认[^，。；！？\n]{0,24}(?:结清|和解|收妥|无异议|责任|违约)'
     r'|(?:我|本人|我们|双方)(?:现已|已经|已|明确){1,6}(?:全部|最终|完全)?(?:结清|达成和解|解决争议)'
-    r'|(?:我|本人|我们)(?:(?:现在|现|已经|已|明确)\s*){0,6}(?:愿意|自愿)[^，。；！？\n]{0,12}(?:承担|支付|赔偿|放弃|撤诉|撤回|扣款|扣除)'
+    r'|(?:我|本人|我们)(?:(?:现在|现|已经|已|明确)\s*){0,6}(?:愿意|自愿|愿)[^，。；！？\n]{0,12}(?:承担|支付|赔偿|放弃|撤诉|撤回|扣款|扣除)'
+    r'|(?:我|本人|我们)(?:已经|已)(?:撤诉|撤回(?:投诉|申请|请求|诉求))'
     r'|(?P<no_objection>(?:我|本人|我们)(?:对[^，。；！？\n]{1,16})?(?:没有|已无|无)(?:任何|其他)?异议)')
 
 
@@ -261,6 +262,18 @@ def validate_skill(content, packet):
                     continue
                 opponent_text = '\n'.join(paragraphs[s][p] for s, p in refs if s == packet.opponent_source_id)
                 verify(item.statement, opponent_text)
+                # Quote whole clauses, so a negation cannot be silently cut off.
+                def quote_text(text):
+                    return re.sub(r'\s+', '', text).strip('，,。；;！？!?：:「」“”"\'')
+                quoted = quote_text(item.statement)
+                original = re.sub(r'\s+', '', opponent_text)
+                boundaries = '，,。；;！？!?：:「」“”"\''
+                if not quoted or not any(
+                    (match.start() == 0 or original[match.start()-1] in boundaries)
+                    and (match.end() == len(original) or original[match.end()] in boundaries)
+                    for match in re.finditer(re.escape(quoted), original)
+                ):
+                    raise ValueError('opponent statement must quote a complete source clause')
             kept.append(item)
         if omitted and not kept:
             raise ValueError('no item references the designated opponent reply')
@@ -305,5 +318,7 @@ summary非空<=1000字，不写自造的条目数量或统计数字，next_steps
 不把对方的强硬回复直接定性为法律上的胁迫、诈骗或违法，使用待核对的协商条件描述；不在材料不完整时断言法定义务或必然存在的权利。
 历史照片或视频只能寻找当时真实留下的原件或备份，不能建议补拍、补录、重建入住时或事发时的照片/视频作为历史证据。可记录当前状况，但须注明真实拍摄时间并说明不能证明过去状态；不能把“找回原件”和“补拍过去”并列为替代办法。
 答复分析中每项statement只复述指定对方来源，不要将用户保留流水、缺少照片等自己的情况另列成对方的答复。自己的材料只作为背景，补充到已有对方观点的核对问题中，不能省略该项对方原文引用。
+statement必须逐字摘录引用段落中的完整句子或完整逗号/冒号分句，不得删去否定词；解释放入interpretation，不改写对方原话。
+recorded_positions每项最多3条，涉及更多主体时按争议合并；不补热线、不自行要求限时回复，不因想提供帮助而新增任何数字。没有证据的签收只能记为系统或客服主张，不能写用户本人已签收。
 材料没有明确的全额退款/赔偿诉求或记载时，不能扩张成全额、全部、足额退赔。票据缺口只作为补证和核对问题，不写“无票据即可拒绝扣款、应全额退还”等责任结论；仍需结合交接、实际损失、维修和约定材料核对。
 ''' + TASK_INSTRUCTIONS[skill_id]

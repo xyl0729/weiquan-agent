@@ -21,7 +21,10 @@ class RegenerationLimited(RateLimitError):
 
 
 def public_response(value: dict[str, Any]) -> dict[str, Any]:
-    return deepcopy({k: v for k, v in value.items() if k != PRIVATE_KEY})
+    result = deepcopy({k: v for k, v in value.items() if k != PRIVATE_KEY})
+    if len((value.get(PRIVATE_KEY) or {}).get('attempts', [])) >= 2:
+        result['regeneration_available'] = False
+    return result
 
 
 def stored_response(response, snapshot):
@@ -41,8 +44,10 @@ def claim_state(value, *, token, now):
     if any(item["status"] == "started" and now - item["at"] < CLAIM_TTL_SECONDS
            for item in attempts):
         raise RegenerationConflict("本轮重新生成仍在处理中，请稍后查看结果。")
-    if len(attempts) >= 2 or (attempts and now - attempts[-1]["at"] < 30):
-        raise RegenerationLimited("Retry limit reached; wait before retrying")
+    if len(attempts) >= 2:
+        raise RegenerationLimited("本轮重新生成次数已用完，请继续补充事实或发起新咨询。")
+    if attempts and now - attempts[-1]["at"] < 30:
+        raise RegenerationLimited("重新生成间隔过短，请稍后再试。")
     result = deepcopy(value)
     for attempt in result[PRIVATE_KEY]["attempts"]:
         if attempt["status"] == "started":

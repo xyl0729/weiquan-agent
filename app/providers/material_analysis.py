@@ -110,6 +110,9 @@ def validate_material_analysis(content: str, packet: MaterialAnalysisPacket) -> 
         for item in prose.findings:
             if item.source_id not in paragraphs or item.paragraph not in paragraphs[item.source_id]:
                 raise ValueError('finding paragraph')
+            cited_anchors = numeric_anchors(paragraphs[item.source_id][item.paragraph])
+            if any(not numeric_anchors(text) <= cited_anchors for text in (item.title, item.explanation, item.question, item.suggestion)):
+                raise ValueError('finding numbers outside cited paragraph')
             if len(set(item.statute_refs)) != len(item.statute_refs) or not set(item.statute_refs) <= laws:
                 raise ValueError('unknown law')
         source_text = '\n'.join(p.text for s in packet.sources for p in s.paragraphs)
@@ -118,8 +121,11 @@ def validate_material_analysis(content: str, packet: MaterialAnalysisPacket) -> 
         texts += [s.purpose for s in prose.sources]
         names = {s.source_id: s.name for s in packet.sources}
         for item in prose.sources:
+            own_anchors = numeric_anchors('\n'.join(paragraphs[item.source_id].values()))
+            if not numeric_anchors(item.purpose) <= own_anchors:
+                raise ValueError('unsupported source purpose')
             if (_UNSAFE.search(item.title) or inline_law(item.title, source_text)
-                    or not numeric_anchors(item.title) <= anchors | numeric_anchors(names[item.source_id])):
+                    or not numeric_anchors(item.title) <= own_anchors | numeric_anchors(names[item.source_id])):
                 raise ValueError('unsupported title')
         texts += [v for f in prose.findings for v in (f.title, f.explanation, f.question, f.suggestion)]
         for text in texts:
@@ -143,7 +149,6 @@ def validate_material_analysis_with_omissions(content: str, packet: MaterialAnal
         try:
             prose = MaterialAnalysisProse.model_validate(json.loads(content))
             source_text = '\n'.join(p.text for s in packet.sources for p in s.paragraphs)
-            anchors = numeric_anchors(source_text)
             retained = []
             # Validate every finding's references before considering omission.
             paragraphs = {s.source_id: {p.index for p in s.paragraphs} for s in packet.sources}
@@ -156,7 +161,8 @@ def validate_material_analysis_with_omissions(content: str, packet: MaterialAnal
                 texts = (finding.title, finding.explanation, finding.question, finding.suggestion)
                 if any(_UNSAFE.search(t) or inline_law(t, source_text) for t in texts):
                     raise ValueError('unsupported prose')
-                if all(numeric_anchors(t) <= anchors for t in texts):
+                cited = next(p.text for s in packet.sources if s.source_id == finding.source_id for p in s.paragraphs if p.index == finding.paragraph)
+                if all(numeric_anchors(t) <= numeric_anchors(cited) for t in texts):
                     retained.append(finding)
             if not retained or len(retained) == len(prose.findings):
                 raise ValueError('no partial report')
@@ -173,6 +179,7 @@ materials：提炼实际材料摘要、有意义的证据名称与拟证明事�
 contracts：结合整份材料找具体约定、履约或沟通分歧及待核对问题；材料也可能包含付款、聊天、履约记录，不能把聊天当成已签合同条款。
 输入可以是口语、一段话、零散聊天或混合材料，不要求固定模板或小标题。不要要求用户按示例重写；能分析多少就据实分析，缺少的人物、金额、日期应提问核对，不能自行补齐。
 每个输入source必须有且只有一条sources说明。title要按实际内容命名，purpose写拟证明事项及核对边界，paragraphs只选该source确有的原文段落编号。
+每个finding中的数字仅能来自其source_id和paragraph所定位的原文段落，不能借用其他材料或其他段落的数字；跨材料关联以待核对问题描述，不补入未在该段记载的金额。
 paragraphs可引用该source中多个真实段落（最多500个，不能重复），并非只能引用5段；不能按材料小标题自行创建新source_id。
 findings最多8项，每项定位一个真实source_id和paragraph；不要生成quote或网址，原文由系统回填。kind为fact/dispute/missing/clause。
 explanation说明材料中可看出的内容与不确定处；question列出应补问的问题，suggestion给具体取证/核对或条款修改建议，不能只有笼统免责声明。

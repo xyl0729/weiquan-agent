@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sqlite3
+import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
@@ -666,6 +667,31 @@ class ConsultationPipeline:
                 )
                 if resumed is not None:
                     return resumed
+
+            # A question about this assistant's scope is not a new dispute.
+            scope_question = re.fullmatch(
+                r'(?:那|另外|顺便)?[^，,。；;！!？?\n]{0,30}(?:能|可以)(?:在)?(?:这里|这儿|这个助手)(?:问|咨询)(?:一下)?(?:吗|么)[？?]?',
+                normalized_message,
+            )
+            if scope_question and not run.attachment_ids:
+                previous_case_turn = next((t for t in reversed(turns)
+                    if t.response.get('usage', {}).get('model') != 'service-scope-v1'), None)
+                scope_text = '这里主要帮助整理法律咨询与维权问题。你可以描述具体事情；如果是另一件纠纷，建议新建咨询，避免和当前事情混在一起。当前咨询的事实和处理进度保持不变。'
+                if (previous_case_turn is not None
+                    and previous_case_turn.response.get('turn_kind') == 'fact_collection'
+                    and len(previous_case_turn.response.get('questions', [])) == 1):
+                    scope_text += '\n继续当前咨询，请回答此前的问题：' + previous_case_turn.response['questions'][0]
+                result = PipelineResult(
+                    session_id=run.session.id, turn_id=turn_id, audit_id=audit_id,
+                    followup_round=run.session.followup_round, can_ask_more=False,
+                    status=_session_pipeline_status(run.session), turn_kind='followup_answer',
+                    questions=(), limitations=(), provider_name='local', provider_model='service-scope-v1',
+                    provider_request_id=None, usage=UsageInfo(),
+                    reply=PipelineReply(text=scope_text),
+                )
+                return self._persist_success(run, result, message=normalized_message, facts=run.session.facts,
+                    rule_matches=[], jurisdiction=active_jurisdiction, preserve_session_state=True,
+                    bind_attachments=False, consume_quota=False, allow_duplicate=True)
 
             unverified_override = None
             if run.playbook is not None or turns:
@@ -2323,10 +2349,12 @@ class ConsultationPipeline:
             ),
         })
         if run.playbook is not None and run.turns and not evidence:
+            previous_case_turn = next((t for t in reversed(run.turns)
+                if t.response.get('usage', {}).get('model') != 'service-scope-v1'), None)
             short_answer = bind_pending_short_answer(
                 message, playbook=run.playbook,
-                previous_response=run.turns[-1].response,
-                previous_facts=run.turns[-1].facts,
+                previous_response=previous_case_turn.response if previous_case_turn else {},
+                previous_facts=run.session.facts,
             )
             if short_answer is not None:
                 extraction = extraction.model_copy(update={
@@ -2540,6 +2568,8 @@ class ConsultationPipeline:
         relevant = []
         matched_topic = False
         for turn in reversed(turns):
+            if turn.response.get('turn_kind') == 'new_case':
+                continue
             coverage = turn.response.get("coverage")
             if isinstance(coverage, Mapping):
                 if coverage.get("mode") == "emergency_guidance":
