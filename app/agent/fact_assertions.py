@@ -33,6 +33,51 @@ _BOOLEAN_SLOTS = frozenset({
 _RETRACTION = re.compile(r"撤回|收回|作废|说错|不确认|没确认|未确认|无法确认|不确定|不清楚|记不清|不知道")
 
 
+def commitment_actions(text: str) -> set[str]:
+    """Keep compensation, payment, signatures and waivers separate."""
+    patterns = {
+        'compensation': r'赔', 'payment': r'支付|付钱|付款',
+        'refund': r'退款|退还', 'liability': r'承担|承认',
+        'signature': r'签署|签字|签协议', 'waiver': r'放弃',
+    }
+    return {name for name, pattern in patterns.items() if re.search(pattern, text)}
+
+
+def _explicit_commitment_choices(message: str) -> list[str]:
+    choices: list[str] = []
+    for clause in re.split(r'[，,；;。\n]', asserted_text(message)):
+        match = re.match(r'\s*(?:但|而|现在|后来)?我(?:们)?(?:已(?:经)?)?(?:愿意|同意|自愿|决定|答应|接受|想要|想|希望|会)(?:先)?(.+)', clause)
+        if match:
+            choice = re.split(r'但|不过|可是|(?:并|也)?不(?:愿|同意|接受|想)|拒绝', match[1], maxsplit=1)[0]
+            if choice and not re.match(r'不|没|未|拒绝|对方|你|他|她|商家|店家', choice):
+                choices.append(choice)
+    return choices
+
+
+def explicit_commitment_actions(message: str) -> set[str]:
+    return set().union(*(commitment_actions(choice) for choice in _explicit_commitment_choices(message)))
+
+
+def _request_reverses_a_demand(message: str, value: Any) -> bool:
+    """Do not turn a reported demand into the user's payment/waiver consent."""
+    if not isinstance(value, str):
+        return False
+    positive_parts = [part for part in re.split(r'[，,；;。\n]', value)
+                      if not re.search(r'不愿|不想|不同意|不接受|拒绝|不要|不(?:直接|先|再)?(?:支付|付款|承担|承认|签|赔|退)', part)]
+    requested_actions = commitment_actions('；'.join(positive_parts))
+    if not requested_actions:
+        return False
+    if re.search(r'(?:要求|让|希望)(?:对方|他|她|商家|店家).{0,8}(?:赔|支付|退款|退还)', value):
+        return False
+    demand = re.search(r'(?:让|要求|叫|逼|要)(?:我|我们)(?:们)?[^，,；;。\n]{0,30}(?:赔|付|退|承担|承认|签|放弃)', message)
+    if not demand:
+        return False
+    # A reported demand needs the user's matching choice, not agreement to a
+    # different payment or object. Uncertain paraphrases remain unconfirmed.
+    choices = _explicit_commitment_choices(message)
+    return not all(any(part.strip() in choice for choice in choices) for part in positive_parts if commitment_actions(part))
+
+
 def _explicit_money_numbers(text: str) -> frozenset[Decimal]:
     # Compare only unambiguous monetary values. Do not guess a Chinese amount,
     # turn date components into money, or reject an elliptical numeric reply.
@@ -194,6 +239,8 @@ def filter_asserted_facts(
     unasserted_numbers = {Decimal(match.group()) for match in _NUMBER.finditer(unasserted)}
     retained = {}
     for name, value in facts.items():
+        if name == 'request' and _request_reverses_a_demand(normalized, value):
+            continue
         cues = _FACT_CUES.get(name, ())
         if isinstance(value, (int, float)) and not isinstance(value, bool):
             numeric = Decimal(str(value))

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+import re
 from typing import Any
 
 from app.agent.models import (
@@ -87,11 +88,11 @@ _PROFILES: dict[str, _GuidanceProfile] = {
             "保存就医票据、诊断材料、证人线索和沟通记录",
         ),
         actions=(
-            "先根据伤情就医，并如实向医务人员说明受伤经过",
+            "先确认受伤者是否需要及时就医，由受伤者或陪同人员保留诊疗记录",
             "尽快书面通知场所或相关方保存监控和事件登记",
         ),
         escalation=("伤情明显或事实争议较大时，向专业人员咨询",),
-        question="受伤后是否已经就医并留下诊疗记录？",
+        question="受伤者目前是否已得到必要处理，对方是否提供了伤情和事发经过的材料？",
     ),
     "labor_termination": _GuidanceProfile(
         recipient="用人单位人力资源部门或有权作出决定的负责人",
@@ -357,6 +358,19 @@ class GuidanceBuilder:
         if coverage.mode == "formal":
             raise ValueError("正式覆盖应由 Playbook 构建方案")
         profile = _select_profile(coverage, message)
+        if coverage.topic_id in {'service_contract', 'property_neighbor'}:
+            context = message + ' ' + str(facts.get('counterparty', ''))
+            if re.search(r'朋友|同学|邻居|亲戚|家人', context) and not re.search(r'平台|订单|客服|店家|商家|门店|公司|物业|业委会|公共区域', context):
+                profile = replace(profile,
+                    recipient='与你作出约定的对方',
+                    channels=('双方使用的微信、短信等可留痕方式', '当面沟通后以文字确认'),
+                    objective='核对双方约定、物品现状、交接安排和对方主张费用的依据',
+                    evidence=('保存双方原先约定、交接或付款记录以及完整聊天',
+                              '保留物品现状记录；如对方主张损失或费用，核对其照片、说明和凭证'),
+                    actions=('先确认当前希望如何处理，以及对方是否实际拒绝或提出条件',
+                             '如对方主张费用或损失，请其说明依据，核对后再协商'),
+                    escalation=('双方无法协商时，整理约定和争议材料，咨询调解或法律帮助渠道',),
+                    question='双方原先如何约定，对方是否实际拒绝交接或提供了损失依据？')
         if coverage.mode == "emergency_guidance":
             return self._emergency(coverage, profile, facts)
         return self._unverified(coverage, profile, facts)
@@ -485,7 +499,7 @@ class GuidanceBuilder:
                 "以下内容用于整理信息、留存材料和联系处理渠道，不代替"
                 "针对个案的专业法律意见。",
             ],
-            next_question=profile.question,
+            next_question=(None if facts.get('request') else profile.question),
         )
 
     def _emergency(

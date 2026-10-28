@@ -93,6 +93,9 @@ _ANSWER_BOUNDARY_MARKERS = (
     "还需核对",
     "需进一步核对",
 )
+_NATURAL_ANSWER_BOUNDARY = re.compile(
+    r"在[^。；;\n]{0,24}(?:核实|查清|看清|弄清|核对)[^。；;\n]{0,24}(?:之前|前)"
+)
 _DETERMINISTIC_CONCLUSION_PATTERNS = (
     re.compile(r"(?:肯定|必然|一定)(?:可以|能够|会)?(?:立案|胜诉|获赔)"),
     re.compile(r"(?:已经|已|就是|属于|明确)(?:构成)?诈骗"),
@@ -301,6 +304,10 @@ class DeepSeekProvider:
                 "本轮存在明确问题时，explicit_question 摘录该问题，"
                 "bounded_answer 先直接回答，再说明判断边界；"
                 "facts_to_verify 最多列 3 项决定判断的待核对事实。"
+                "facts.request 只能是用户本人的明确诉求；对方要求用户付款、赔偿、"
+                "签字或放弃权利，不等于用户同意，不得改成用户的承诺。"
+                "严格区分受伤者、主张赔偿者、付款人、签约人、所有人和代理人；"
+                "不能仅凭付款或亲友关系推断用户是实际控制人或有权代别人承诺。"
                 "stated_goal 必须让 explicit_question 为 null，并用"
                 "bounded_answer 直接确认和落实该诉求。其他没有明确问题"
                 "的轮次也可以提供安全、针对当前消息的 bounded_answer；"
@@ -585,6 +592,7 @@ class DeepSeekProvider:
                 marker in answer
                 for marker in _ANSWER_BOUNDARY_MARKERS
             )
+            and not _NATURAL_ANSWER_BOUNDARY.search(answer)
         ):
             raise ProviderOutputError()
 
@@ -770,6 +778,9 @@ class DeepSeekProvider:
             "顶层字段只能是 direct_reply、actions、evidence、"
             "legal_explanation、limitations、next_question、"
             "used_statute_ids、letter_body。先直接回应 current_message，再给出当前可"
+            "执行动作。direct_reply 可以按原始描述组织语言，必须区分对方主张、"
+            "用户确认和待核对事实；不得替用户认可损坏、赔偿责任或作出付款承诺。"
+            "未核验纠纷只能给条件性说明，不得断言用户需要承担赔偿责任。再给出可"
             "执行动作和要保留的证据。actions 必须逐字复制"
             "allowed_actions 中的项目，evidence 必须逐字复制"
             "evidence_targets 中的项目，legal_explanation 只能逐字复制"
@@ -778,8 +789,7 @@ class DeepSeekProvider:
             "verified_statutes.statute_id，next_question 必须逐字复制"
             "one_allowed_next_question；该值为 null 时也必须输出 JSON null。"
             "这是后端去重后允许的唯一追问，不得自行删去、改写或复问。"
-            "letter_body 是用户将要发给对方的沟通正文，也是唯一允许你自己"
-            "组织语言的字段：以 letter_draft 为唯一事实来源改写，只能让它"
+            "letter_body 是用户将要发给对方的沟通正文：以 letter_draft 为唯一事实来源改写，只能让它"
             "更像真人书面陈述，可以调整语序、合并重复的句子、去掉生硬的"
             "模板措辞。只写 confirmed_facts 和 letter_draft 里已有的事实，"
             "不得补充任何新情节；诉求必须与 letter_objective 一致；"
@@ -1214,6 +1224,11 @@ def _load_json_object(content: str) -> dict[str, Any]:
         raw = json.loads(normalized)
     except json.JSONDecodeError as exc:
         raise ProviderOutputError() from exc
+    # Some OpenAI-compatible models wrap one JSON object in an array even
+    # with json_object enabled. This wrapper changes no fields or meaning;
+    # all downstream schema, provenance and safety validation still runs.
+    if isinstance(raw, list) and len(raw) == 1 and isinstance(raw[0], dict):
+        raw = raw[0]
     if not isinstance(raw, dict):
         raise ProviderOutputError()
     return raw

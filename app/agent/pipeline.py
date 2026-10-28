@@ -2124,6 +2124,10 @@ class ConsultationPipeline:
             CoverageResult.model_validate(latest_coverage(run.turns) or {
                 'mode': 'unverified_guidance', 'topic_id': 'unknown', 'topic_label': '待确认的问题',
                 'confidence': None, 'playbook_id': None, 'notice': '请为新的纠纷单独建立咨询。'}))
+        if coverage.mode == 'emergency_guidance' and not self.router.safety_gate.detect(message):
+            # A redirect to a separate case does not assert that the earlier
+            # emergency is active in this new message; keep history untouched.
+            coverage = None
         run.finish()
         run.begin("followup")
         result = PipelineResult(
@@ -3637,6 +3641,13 @@ class ConsultationPipeline:
             run.persist and result.degraded and run.regeneration_snapshot
         ))
         result = replace(result, case_facts=summarize_case_facts(self.registry, result.scenario_id, facts))
+        # Apply the HTTP/history contract before accepting a conversation turn.
+        from app.api.schemas import ConsultResponse
+        from pydantic import ValidationError
+        try:
+            ConsultResponse.model_validate(result.public_payload())
+        except ValidationError as exc:
+            raise DataIntegrityError('response_contract_invalid', '答复格式未通过校验，本轮尚未保存，请重试') from exc
         candidate = project_response(result.public_payload())
         # A newly reserved, confirmed upload is progress even if advice is unchanged.
         # Preserve expected_latest_turn_id so concurrent writes still conflict.

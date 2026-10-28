@@ -1091,6 +1091,31 @@ def _validate_rewritten_items(
             )
 
 
+def _unverified_prose_overreach(text: str, packet: GroundingPacket) -> bool:
+    if packet.coverage_mode == 'formal':
+        return False
+    from app.agent.fact_assertions import commitment_actions, explicit_commitment_actions
+    source = packet.case_summary + '；' + packet.current_message
+    accepted = explicit_commitment_actions(source)
+    authorized_signature = re.search(r'(?:授权|委托)[^。；;，,\n]{0,20}(?:签约|签署|签字|代理)', source)
+    for sentence in re.split(r'[。；;\n]', text):
+        for clause in re.split(r'[，,]', sentence):
+            assumed_role = re.search(r'(?:朋友|同学|亲属|家人)(?:是|作为)[^。；;，,\n]{0,12}代理人|(?:你|您)(?:作为|是)[^。；;，,\n]{0,12}(?:委托人|代理人|实际控制人)', clause)
+            liability = re.search(r'(?:你|您)(?:需要|应当|必须|应该)(?:依法)?承担[^，,。；;\n]{0,15}责任', clause)
+            assent = re.search(r'(?:你|您|我)(?:已(?:经)?)?(?:同意|认可|承认|接受|愿意)[^，,。；;\n]{0,15}(?:赔|支付|承担|退还|退款|放弃|签署)', clause)
+            claim = assumed_role or liability or assent
+            if not claim:
+                continue
+            prefix = clause[:claim.start()]
+            # A qualifier must govern this claim, not an unrelated later clause.
+            conditional_liability = liability and re.match(r'\s*(?:如果|假如|假设|要是|若|如经核实)', sentence) and re.search(r'证据|事实|确认|核实|损坏|过错|责任|约定', sentence.split('，')[0].split(',')[0])
+            if re.search(r'如果|假如|假设|要是|若|如经核实|是否|尚不能|不能认定|不要(?:说|写|承认|表示)', prefix) or conditional_liability:
+                continue
+            if (assumed_role and not authorized_signature) or liability or (assent and not commitment_actions(assent.group()).issubset(accepted)):
+                return True
+    return False
+
+
 def merge_grounded_answer(
     packet: GroundingPacket,
     draft: GroundedAnswerDraft,
@@ -1123,6 +1148,10 @@ def merge_grounded_answer(
         raise ValueError("成文结果缺少具体动作或证据")
 
     letter = _merged_letter(packet, composition)
+    if _unverified_prose_overreach(composition.direct_reply, packet) or (
+        letter and _unverified_prose_overreach(letter, packet)
+    ):
+        raise ValueError('成文结果替用户认责或增加了未经确认的赔偿承诺')
 
     visible_text = "\n".join(
         [
@@ -1313,7 +1342,7 @@ def _local_direct_reply(packet: GroundingPacket) -> str:
 
     if packet.direct_answer_draft:
         candidate = packet.direct_answer_draft.strip()
-        if _has_context_anchor(candidate, packet):
+        if _has_context_anchor(candidate, packet) and not _unverified_prose_overreach(candidate, packet):
             return candidate
 
     if packet.topic_id == "deposit_deduction" and any(

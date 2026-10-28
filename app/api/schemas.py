@@ -406,7 +406,9 @@ class ReplyResponse(BaseModel):
     )
     citation_refs: list[str] = Field(
         default_factory=list,
-        max_length=3,
+        # A grounded reply can use core and expanded-library articles.
+        # Keep this in step with GroundingPacket.verified_statutes.
+        max_length=12,
     )
     new_case: NewCaseResponse | None = None
 
@@ -516,13 +518,13 @@ class ConsultResponse(BaseModel):
             self.coverage is not None
             and self.coverage.mode != "formal"
             and not (
-                self.turn_kind == "fact_collection"
+                self.turn_kind in {"fact_collection", "new_case"}
                 and self.coverage.mode == "unverified_guidance"
             )
         ):
             raise ValueError(
                 "非指导轮次只能包含正式覆盖结果，"
-                "安全澄清可保留未核验主题"
+                "安全澄清或新咨询提示可保留未核验主题"
             )
 
         if self.turn_kind == "fact_collection":
