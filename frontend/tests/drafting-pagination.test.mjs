@@ -290,6 +290,17 @@ test('DocumentDraftTool.vue SSR render: renders complaint_letter tab, tone optio
   assert.match(html, /免费模板起草/);
   // Model indicator
   assert.match(html, /DeepSeek/);
+  const settings = html.match(/<details\b([^>]*)class="extra-elements-details"([^>]*)>([\s\S]*?)<\/details>/);
+  assert.ok(settings, 'template, tone and optional fields remain accessible in more settings');
+  assert.doesNotMatch(settings[1] + settings[2], /\bopen\b/, 'more settings are collapsed by default');
+  assert.match(settings[3], /投诉申请/);
+  assert.match(settings[3], /客观严谨（默认）/);
+  assert.match(settings[3], /draft-sender/);
+  assert.match(settings[3], /免费模板起草/);
+  const primaryActions = html.match(/<div class="form-actions-bar"[^>]*>([\s\S]*?)<\/div>/);
+  assert.ok(primaryActions);
+  assert.match(primaryActions[1], /AI 智能起草/);
+  assert.doesNotMatch(primaryActions[1], /免费模板起草/, 'one drafting action is prominent');
 });
 
 test('DocumentDraftTool.vue SSR render: guest prompts login required without exposing draft form', async () => {

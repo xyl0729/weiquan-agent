@@ -577,7 +577,7 @@ async function generateAiDraft() {
   try {
     const res = await generateDocument(
       {
-        kind: selectedKind.value,
+        kind: 'factual_statement',
         document_use: selectedUse.value,
         counterparty: selectedUse.value === 'complaint' && form.counterparty.trim() ? form.counterparty.trim() : undefined,
         facts: form.facts.trim(),
@@ -1064,27 +1064,15 @@ defineExpose({
 
 <template>
   <div class="document-draft-tool" role="region" aria-label="文书起草工作区">
-    <header class="tool-intro-header">
+    <header v-if="!previewResult" class="tool-intro-header">
       <div class="tool-title-row">
         <FileEdit :size="20" class="tool-title-icon" aria-hidden="true" />
         <h2 class="tool-main-title">文书起草</h2>
       </div>
       <p class="tool-main-desc">
-        填写事实要点，可选选用本地免费模板或当前配置的AI模型辅助起草个人维权文书草稿。
+        说明事情经过和实际诉求，起草一份可修改的文书。
       </p>
     </header>
-
-    <!-- Compact Notice Hint with Folded Details -->
-    <div class="draft-short-hint" role="note">
-      <Info :size="14" class="hint-icon" aria-hidden="true" />
-      <span class="hint-text">本工具不擅自保存文书数据，生成后请及时下载保存或保存到本咨询。</span>
-      <details class="draft-disclaimer-details">
-        <summary class="disclaimer-summary">说明与声明</summary>
-        <div class="disclaimer-body">
-          <p>未保存的编辑仅保留在当前页面，刷新会丢失；可下载或保存到本咨询，最多20份。本草稿不具有律师函或司法裁判文书效力。</p>
-        </div>
-      </details>
-    </div>
 
     <!-- Login Required Prompt -->
     <div v-if="!isAuthenticated" class="auth-required-card" role="region" aria-label="需要登录">
@@ -1108,8 +1096,7 @@ defineExpose({
         <!-- Purpose Selector Bar (向对方交涉 / 向平台或部门投诉 / 陈述情况或留档) -->
         <div class="purpose-selector-bar" role="radiogroup" aria-label="选择文书实际用途">
           <div class="purpose-bar-header">
-            <span class="purpose-bar-title required-label">文书实际用途（AI起草）</span>
-            <span class="purpose-bar-tip">按实际用途成稿，决定文书结构与称谓对象</span>
+            <span class="purpose-bar-title required-label">这份文书用来做什么</span>
           </div>
           <div class="purpose-pill-group">
             <button
@@ -1150,64 +1137,13 @@ defineExpose({
           </div>
         </div>
 
-        <!-- Compact Template Selector Pills -->
-        <div class="template-selector-bar" role="radiogroup" aria-label="选择文书种类模板">
-          <button
-            type="button"
-            role="radio"
-            class="template-pill-btn"
-            :class="{ 'is-selected': selectedKind === 'refund_request' }"
-            :aria-checked="selectedKind === 'refund_request'"
-            :disabled="loading"
-            @click="selectKind('refund_request')"
-          >
-            <span class="pill-name">退款申请</span>
-          </button>
-
-          <button
-            type="button"
-            role="radio"
-            class="template-pill-btn"
-            :class="{ 'is-selected': selectedKind === 'payment_notice' }"
-            :aria-checked="selectedKind === 'payment_notice'"
-            :disabled="loading"
-            @click="selectKind('payment_notice')"
-          >
-            <span class="pill-name">催款通知</span>
-          </button>
-
-          <button
-            type="button"
-            role="radio"
-            class="template-pill-btn"
-            :class="{ 'is-selected': selectedKind === 'factual_statement' }"
-            :aria-checked="selectedKind === 'factual_statement'"
-            :disabled="loading"
-            @click="selectKind('factual_statement')"
-          >
-            <span class="pill-name">情况说明</span>
-          </button>
-
-          <button
-            type="button"
-            role="radio"
-            class="template-pill-btn"
-            :class="{ 'is-selected': selectedKind === 'complaint_letter' }"
-            :aria-checked="selectedKind === 'complaint_letter'"
-            :disabled="loading"
-            @click="selectKind('complaint_letter')"
-          >
-            <span class="pill-name">投诉申请</span>
-          </button>
-        </div>
-
         <!-- Elements Form: Facts first, extra elements folded -->
-        <form class="draft-elements-form" @submit.prevent="generatePreview">
+        <form class="draft-elements-form" @submit.prevent="generateAiDraft">
           <!-- 1. Facts (Required) - Directly Visible in First Screen -->
           <div class="form-field full-field">
             <div class="field-header-row">
               <label for="draft-facts" class="field-label required-label">
-                事实经过（必填，客观陈述主要经过与关键争议）
+                事情经过
               </label>
               <div class="field-header-actions">
                 <ReuseMaterialButton
@@ -1229,7 +1165,7 @@ defineExpose({
                   @click="openSeedModal"
                 >
                   <FileDown :size="13" aria-hidden="true" />
-                  <span>从当前案件预填事实</span>
+                  <span>填入案件事实</span>
                 </button>
                 <span class="char-count" :class="{ 'is-limit': form.facts.length > 4000 }">
                   {{ form.facts.length }} / 4,000 字
@@ -1239,10 +1175,10 @@ defineExpose({
             <textarea
               id="draft-facts"
               v-model="form.facts"
-              rows="5"
+              rows="6"
               class="base-textarea"
               maxlength="4000"
-              placeholder="例如：本人于2026年3月1日与对方签订租房合同并交纳押金3000元。合同于9月30日正常到期，房屋已验收合格无损坏，但对方至今以各种借口拒绝退还押金，现要求全额退款…（可在事情经过中直接写明诉求，未明确的由生成结果提示补充）"
+              placeholder="例如：租房合同已到期，已交押金3000元。房东迟迟未退，双方对房屋是否有损坏存在争议。只写已知情况，不确定的请注明。"
               :disabled="loading"
             ></textarea>
           </div>
@@ -1257,7 +1193,7 @@ defineExpose({
                 >
                   {{ requestLabel }}
                 </label>
-                <span class="field-sub-hint">可在事情经过中直接写明诉求，未明确的由起草结果提示补充</span>
+                <span class="field-sub-hint">已在事情经过中写明，可留空</span>
               </div>
               <span class="char-count">{{ form.request.length }} / 2,000 字</span>
             </div>
@@ -1273,9 +1209,49 @@ defineExpose({
           </div>
 
           <!-- Folded Optional Elements Details -->
-          <details class="extra-elements-details" :open="selectedUse !== null">
-            <summary class="extra-elements-summary">补充文书要素（可选）</summary>
+          <details class="extra-elements-details">
+            <summary class="extra-elements-summary">更多设置：语气、补充信息、固定模板</summary>
             <div class="extra-elements-body">
+              <!-- Tone Options Selector (plain / firm / polite) -->
+              <div class="tone-selector-section">
+                <span class="tone-label">语气风格：</span>
+                <div class="tone-options-group" role="radiogroup" aria-label="文书语气风格">
+                  <button
+                    type="button"
+                    role="radio"
+                    class="tone-pill-btn"
+                    :class="{ 'is-selected': selectedTone === 'plain' }"
+                    :aria-checked="selectedTone === 'plain'"
+                    :disabled="loading"
+                    @click="selectedTone = 'plain'"
+                  >
+                    <span>客观严谨（默认）</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    class="tone-pill-btn"
+                    :class="{ 'is-selected': selectedTone === 'firm' }"
+                    :aria-checked="selectedTone === 'firm'"
+                    :disabled="loading"
+                    @click="selectedTone = 'firm'"
+                  >
+                    <span>坚定有力</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    class="tone-pill-btn"
+                    :class="{ 'is-selected': selectedTone === 'polite' }"
+                    :aria-checked="selectedTone === 'polite'"
+                    :disabled="loading"
+                    @click="selectedTone = 'polite'"
+                  >
+                    <span>诚恳协商</span>
+                  </button>
+                </div>
+              </div>
+
               <!-- Dual Parties: Sender & Recipient -->
               <div class="form-row-2">
                 <div class="form-field">
@@ -1382,68 +1358,80 @@ defineExpose({
                   />
                 </div>
               </div>
+              <div class="template-options">
+                <span class="field-label">固定模板类型（仅用于免费模板起草）</span>
+                <!-- Compact Template Selector Pills -->
+                <div class="template-selector-bar" role="radiogroup" aria-label="选择文书种类模板">
+                  <button
+                    type="button"
+                    role="radio"
+                    class="template-pill-btn"
+                    :class="{ 'is-selected': selectedKind === 'refund_request' }"
+                    :aria-checked="selectedKind === 'refund_request'"
+                    :disabled="loading"
+                    @click="selectKind('refund_request')"
+                  >
+                    <span class="pill-name">退款申请</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="radio"
+                    class="template-pill-btn"
+                    :class="{ 'is-selected': selectedKind === 'payment_notice' }"
+                    :aria-checked="selectedKind === 'payment_notice'"
+                    :disabled="loading"
+                    @click="selectKind('payment_notice')"
+                  >
+                    <span class="pill-name">催款通知</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="radio"
+                    class="template-pill-btn"
+                    :class="{ 'is-selected': selectedKind === 'factual_statement' }"
+                    :aria-checked="selectedKind === 'factual_statement'"
+                    :disabled="loading"
+                    @click="selectKind('factual_statement')"
+                  >
+                    <span class="pill-name">情况说明</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="radio"
+                    class="template-pill-btn"
+                    :class="{ 'is-selected': selectedKind === 'complaint_letter' }"
+                    :aria-checked="selectedKind === 'complaint_letter'"
+                    :disabled="loading"
+                    @click="selectKind('complaint_letter')"
+                  >
+                    <span class="pill-name">投诉申请</span>
+                  </button>
+                </div>
+                <!-- Free Template Button -->
+                <button
+                  type="button"
+                  @click="generatePreview"
+                  class="live-button draft-template-btn"
+                  :disabled="loading || !form.facts.trim()"
+                >
+                  <Loader2 v-if="loading && loadingAction === 'template'" :size="14" class="btn-spinner" aria-hidden="true" />
+                  <FileText v-else :size="14" aria-hidden="true" />
+                  <span>{{ loading && loadingAction === 'template' ? '正在整理…' : '免费模板起草' }}</span>
+                </button>
+              </div>
             </div>
           </details>
 
-          <!-- Tone Options Selector (plain / firm / polite) -->
-          <div class="tone-selector-section">
-            <span class="tone-label">语气风格：</span>
-            <div class="tone-options-group" role="radiogroup" aria-label="文书语气风格">
-              <button
-                type="button"
-                role="radio"
-                class="tone-pill-btn"
-                :class="{ 'is-selected': selectedTone === 'plain' }"
-                :aria-checked="selectedTone === 'plain'"
-                :disabled="loading"
-                @click="selectedTone = 'plain'"
-              >
-                <span>客观严谨（默认）</span>
-              </button>
-              <button
-                type="button"
-                role="radio"
-                class="tone-pill-btn"
-                :class="{ 'is-selected': selectedTone === 'firm' }"
-                :aria-checked="selectedTone === 'firm'"
-                :disabled="loading"
-                @click="selectedTone = 'firm'"
-              >
-                <span>坚定有力</span>
-              </button>
-              <button
-                type="button"
-                role="radio"
-                class="tone-pill-btn"
-                :class="{ 'is-selected': selectedTone === 'polite' }"
-                :aria-checked="selectedTone === 'polite'"
-                :disabled="loading"
-                @click="selectedTone = 'polite'"
-              >
-                <span>诚恳协商</span>
-              </button>
-            </div>
-          </div>
-
           <!-- Model Tag & Action Buttons Bar -->
           <div class="form-actions-bar">
-            <!-- Free Template Button -->
-            <button
-              type="submit"
-              class="live-button draft-template-btn"
-              :disabled="loading || !form.facts.trim()"
-            >
-              <Loader2 v-if="loading && loadingAction === 'template'" :size="14" class="btn-spinner" aria-hidden="true" />
-              <FileText v-else :size="14" aria-hidden="true" />
-              <span>{{ loading && loadingAction === 'template' ? '正在整理…' : '免费模板起草' }}</span>
-            </button>
-
             <!-- Explicit AI Generation Button -->
             <button
-              type="button"
+              type="submit"
               class="live-button live-primary draft-ai-btn"
               :disabled="loading || !form.facts.trim()"
-              @click="generateAiDraft"
             >
               <Loader2 v-if="loading && loadingAction === 'ai'" :size="14" class="btn-spinner" aria-hidden="true" />
               <Sparkles v-else :size="14" aria-hidden="true" />
@@ -1473,52 +1461,37 @@ defineExpose({
 
       <!-- Mode View B: Editable Preview & Export -->
       <div v-else class="draft-preview-view">
-        <!-- AI Mode Banner / Template Mode Banner -->
-        <div v-if="generationMode === 'ai'" class="ai-mode-status-bar" role="status">
-          <div class="ai-status-left">
-            <span class="ai-status-badge">
-              <Sparkles :size="12" aria-hidden="true" />
-              <span>AI 智能起草</span>
-            </span>
-            <span class="ai-status-model">模型：{{ aiMetadata?.model || activeModelLabel }}</span>
-            <span v-if="appliedUseLabel" class="ai-status-purpose">用途：{{ appliedUseLabel }}</span>
-          </div>
-          <span class="ai-status-disclaimer">· AI根据事实起草，仅供参考，不作为已确认法律事实</span>
-        </div>
-        <div v-else-if="generationMode === 'historical'" class="template-mode-status-bar" role="status">
-          <div class="template-status-left">
-            <span class="template-status-badge">
-              <FileText :size="12" aria-hidden="true" />
-              <span>历史文书版本</span>
-            </span>
-            <span class="template-status-info">已载入历史文书版本（保留原有起草记录与说明，未重新调用AI或模板）</span>
-          </div>
-          <span class="template-status-disclaimer">· 历史内容仅供参考，请核对案件事实与诉求</span>
-        </div>
-        <div v-else class="template-mode-status-bar" role="status">
-          <div class="template-status-left">
-            <span class="template-status-badge">
-              <FileText :size="12" aria-hidden="true" />
-              <span>免费固定模板</span>
-            </span>
-            <span class="template-status-info">依据通用法律文书模板生成（非AI智能起草）</span>
-          </div>
-          <span class="template-status-disclaimer">· 模板内容仅供参考，请核对案件事实与诉求</span>
+        <div class="draft-generation-status" role="status">
+          <span v-if="generationMode === 'ai'" :title="'模型：' + (aiMetadata?.model || activeModelLabel)">AI 智能起草</span>
+          <span v-else-if="generationMode === 'historical'">历史文书版本 · 保留原有起草记录与说明</span>
+          <span v-else>免费固定模板 · 未调用AI</span>
+          <span v-if="appliedUseLabel">{{ appliedUseLabel }}</span>
         </div>
 
-        <div class="draft-short-hint" role="note">
-          <Info :size="14" class="hint-icon" aria-hidden="true" />
-          <span class="hint-text">{{ previewResult.notice }} 请对照原始输入核对事实、请求、日期和金额，核对后再发送或使用。</span>
+        <div class="preview-editor-box">
+          <div class="editor-title-wrap">
+            <label for="doc-edit-title" class="field-label">文书标题</label>
+            <input
+              id="doc-edit-title"
+              v-model="editedTitle"
+              type="text"
+              maxlength="120"
+              class="base-input title-editor-input"
+            />
+          </div>
+
+          <div class="editor-body-wrap">
+            <label for="doc-edit-body" class="field-label">正文（可修改）</label>
+            <textarea
+              id="doc-edit-body"
+              v-model="editedBody"
+              :rows="exportMode === 'communication' ? 5 : 15"
+              class="base-textarea body-editor-textarea"
+            ></textarea>
+          </div>
         </div>
 
-        <!-- Collapsed Raw Facts Source Comparison (AI mode only, outside final body) -->
-        <details v-if="generationMode === 'ai' && form.facts.trim()" class="source-comparison-details">
-          <summary class="source-comparison-summary">核对原始事实陈述（点击展开）</summary>
-          <div class="source-comparison-body">
-            <div class="source-comparison-hint">提示：以下为输入的事实要点原稿，请对照原始输入核对事实、请求、日期和金额。</div>
-            <div class="source-facts-content">{{ form.facts }}</div>
-          </div>
-        </details>
+        <p v-if="previewResult.notice" class="draft-result-notice" role="note">{{ previewResult.notice }}</p>
 
         <!-- Missing Fields Tag Alert -->
         <div
@@ -1528,7 +1501,7 @@ defineExpose({
         >
           <div class="missing-banner-header">
             <AlertCircle :size="15" aria-hidden="true" />
-            <span>待完善要素提示：文书中以下要素未填写，已在草稿中用【待填写】标出：</span>
+            <span>待补充：</span>
           </div>
           <div class="missing-tags-list">
             <span
@@ -1541,7 +1514,6 @@ defineExpose({
           </div>
         </div>
 
-        <!-- Editable Preview Box -->
         <DocumentExportReview
           :mode="exportMode"
           :title="editedTitle"
@@ -1553,94 +1525,65 @@ defineExpose({
           :message="exportReview.message.value"
           @change="exportReview.setCheck"
         />
-        <div class="preview-editor-box">
-          <div class="editor-header-bar">
-            <div class="editor-title-wrap">
-              <label for="doc-edit-title" class="field-label">文书标题（可直接修改）</label>
-              <input
-                id="doc-edit-title"
-                v-model="editedTitle"
-                type="text"
-                maxlength="120"
-                class="base-input title-editor-input"
-              />
-            </div>
+        <div class="editor-actions-wrap">
+          <button
+            type="button"
+            class="live-button live-button-sm back-edit-btn"
+            @click="handleBackToForm"
+          >
+            <ArrowLeft :size="13" aria-hidden="true" />
+            <span>修改输入</span>
+          </button>
 
-            <div class="editor-actions-wrap">
-              <button
-                type="button"
-                class="live-button live-button-sm back-edit-btn"
-                @click="handleBackToForm"
-              >
-                <ArrowLeft :size="13" aria-hidden="true" />
-                <span>返回修改要素</span>
-              </button>
+          <!-- Save Version to Current Case -->
+          <button
+            type="button"
+            class="live-button live-button-sm save-version-btn"
+            :disabled="workbenchSave.saveBusy.value || isSavedClean"
+            title="保存到本咨询已保存文书与分析，最多20份"
+            @click="onSaveVersionToCase"
+          >
+            <Loader2 v-if="workbenchSave.saveBusy.value" :size="13" class="btn-spinner" aria-hidden="true" />
+            <Check v-else-if="isSavedClean" :size="13" aria-hidden="true" />
+            <BookmarkPlus v-else :size="13" aria-hidden="true" />
+            <span>{{ workbenchSave.saveBusy.value ? '正在保存…' : (isSavedClean ? '已保存到本咨询' : '保存到本咨询') }}</span>
+          </button>
 
-              <!-- Save Version to Current Case -->
-              <button
-                type="button"
-                class="live-button live-button-sm save-version-btn"
-                :disabled="workbenchSave.saveBusy.value || isSavedClean"
-                title="保存到本咨询已保存文书与分析，最多20份"
-                @click="onSaveVersionToCase"
-              >
-                <Loader2 v-if="workbenchSave.saveBusy.value" :size="13" class="btn-spinner" aria-hidden="true" />
-                <Check v-else-if="isSavedClean" :size="13" aria-hidden="true" />
-                <BookmarkPlus v-else :size="13" aria-hidden="true" />
-                <span>{{ workbenchSave.saveBusy.value ? '正在保存…' : (isSavedClean ? '已保存到本咨询' : '保存到本咨询') }}</span>
-              </button>
+          <button
+            type="button"
+            class="live-button live-button-sm copy-btn"
+            :class="{ 'is-success': copySuccess }"
+            @click="onCopy"
+          >
+            <Copy :size="13" aria-hidden="true" />
+            <span>{{ copySuccess ? '已复制' : '复制全文' }}</span>
+          </button>
 
-              <button
-                type="button"
-                class="live-button live-button-sm copy-btn"
-                :class="{ 'is-success': copySuccess }"
-                @click="onCopy"
-              >
-                <Copy :size="13" aria-hidden="true" />
-                <span>{{ copySuccess ? '已复制' : '复制全文' }}</span>
-              </button>
+          <button
+            type="button"
+            class="live-button live-button-sm download-btn"
+            @click="onDownload"
+          >
+            <Download :size="13" aria-hidden="true" />
+            <span>下载 TXT</span>
+          </button>
 
-              <button
-                type="button"
-                class="live-button live-button-sm download-btn"
-                @click="onDownload"
-              >
-                <Download :size="13" aria-hidden="true" />
-                <span>下载 TXT</span>
-              </button>
-
-              <button
-                type="button"
-                class="live-button live-button-sm download-btn"
-                :disabled="exportWordBusy"
-                title="导出为 Word (.docx) 格式文档"
-                @click="onDownloadDocx"
-              >
-                <Loader2 v-if="exportWordBusy" :size="13" class="btn-spinner" aria-hidden="true" />
-                <Download v-else :size="13" aria-hidden="true" />
-                <span>{{ exportWordBusy ? '导出中…' : '下载 Word' }}</span>
-              </button>
-            </div>
-          </div>
-
-          <div class="editor-body-wrap">
-            <label for="doc-edit-body" class="field-label">文书正文（可直接在此修改）</label>
-            <textarea
-              id="doc-edit-body"
-              v-model="editedBody"
-              rows="15"
-              class="base-textarea body-editor-textarea"
-            ></textarea>
-          </div>
-
-          <div class="editor-footer-hint">
-            <span>提示：文书可下载或点击「保存到本咨询」存档至工作台。请在核对无误后使用。</span>
-          </div>
+          <button
+            type="button"
+            class="live-button live-button-sm download-btn"
+            :disabled="exportWordBusy"
+            title="导出为 Word (.docx) 格式文档"
+            @click="onDownloadDocx"
+          >
+            <Loader2 v-if="exportWordBusy" :size="13" class="btn-spinner" aria-hidden="true" />
+            <Download v-else :size="13" aria-hidden="true" />
+            <span>{{ exportWordBusy ? '导出中…' : '下载 Word' }}</span>
+          </button>
         </div>
       </div>
 
       <!-- Action Notices & Errors -->
-      <div v-if="notice" class="live-notice feedback-banner" role="status">
+      <div v-if="notice && notice !== previewResult?.notice" class="live-notice feedback-banner" role="status">
         <CheckCircle2 :size="15" aria-hidden="true" />
         <span>{{ notice }}</span>
       </div>
@@ -1649,6 +1592,13 @@ defineExpose({
         <AlertCircle :size="15" aria-hidden="true" />
         <span>{{ error }}</span>
       </div>
+      <details class="draft-disclaimer-details">
+        <summary class="disclaimer-summary">保存与使用说明</summary>
+        <div class="disclaimer-body">
+          <p>本工具不擅自保存文书数据，生成后请及时下载保存或保存到本咨询（最多20份）。未保存的编辑仅保留在当前页面，刷新会丢失。</p>
+          <p>草稿仅供参考，不作为已确认法律事实，请核对事实与诉求。本草稿不具有律师函或司法裁判文书效力。</p>
+        </div>
+      </details>
     </template>
 
     <!-- Seed Prefill Modal -->
@@ -1779,6 +1729,7 @@ defineExpose({
   gap: 16px;
   width: 100%;
   max-width: 100%;
+  min-width: 0;
   box-sizing: border-box;
 }
 
@@ -1813,30 +1764,8 @@ defineExpose({
   line-height: var(--leading-normal, 1.6);
 }
 
-.draft-short-hint {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
-  background-color: var(--color-surface-sunken, #f8fafc);
-  border: 1px solid var(--color-border, #e2e6ed);
-  border-radius: 6px;
-  font-size: var(--text-xs, 12px);
-  color: var(--color-text-secondary);
-  flex-wrap: wrap;
-}
-
-.hint-icon {
-  color: var(--color-primary);
-  flex-shrink: 0;
-}
-
-.hint-text {
-  flex: 1;
-}
-
 .draft-disclaimer-details {
-  margin-left: auto;
+  font-size: var(--text-xs, 12px);
 }
 
 .disclaimer-summary {
@@ -1891,10 +1820,7 @@ defineExpose({
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 12px 14px;
-  background: var(--color-surface, #ffffff);
-  border: 1px solid var(--color-border, #e2e6ed);
-  border-radius: 8px;
+  padding: 0;
 }
 
 .purpose-bar-header {
@@ -1909,11 +1835,6 @@ defineExpose({
   font-size: var(--text-xs, 12px);
   font-weight: 600;
   color: var(--color-text);
-}
-
-.purpose-bar-tip {
-  font-size: 11px;
-  color: var(--color-text-tertiary, #64748b);
 }
 
 .purpose-pill-group {
@@ -1947,16 +1868,6 @@ defineExpose({
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
 }
 
-.ai-status-purpose {
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--ink-700, #1e3a5f);
-  background: var(--ink-50, #f2f6fa);
-  padding: 1px 6px;
-  border-radius: 3px;
-  border: 1px solid var(--ink-200, #c5d5e6);
-}
-
 .template-selector-bar {
   display: flex;
   gap: 8px;
@@ -1987,11 +1898,14 @@ defineExpose({
   font-weight: 600;
 }
 
+.draft-form-view {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
 .draft-elements-form {
-  padding: 16px;
-  background: var(--color-surface, #ffffff);
-  border: 1px solid var(--color-border, #e2e6ed);
-  border-radius: 8px;
+  margin: 0;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -2008,12 +1922,15 @@ defineExpose({
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  flex-wrap: wrap;
 }
 
 .field-header-actions {
   display: flex;
   align-items: center;
   gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
 }
 
 .seed-btn {
@@ -2092,10 +2009,8 @@ defineExpose({
 }
 
 .extra-elements-details {
-  border: 1px solid var(--color-border, #e2e6ed);
-  border-radius: 6px;
-  padding: 8px 12px;
-  background: var(--color-surface-sunken, #f8fafc);
+  border-top: 1px solid var(--color-border, #e2e6ed);
+  padding-top: 10px;
 }
 
 .extra-elements-summary {
@@ -2113,6 +2028,13 @@ defineExpose({
   gap: 12px;
 }
 
+.template-options {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+
 .form-row-2 {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -2123,6 +2045,7 @@ defineExpose({
   display: flex;
   align-items: center;
   gap: 10px;
+  flex-wrap: wrap;
   font-size: var(--text-xs, 12px);
 }
 
@@ -2134,6 +2057,7 @@ defineExpose({
 .tone-options-group {
   display: flex;
   gap: 6px;
+  flex-wrap: wrap;
 }
 
 .tone-pill-btn {
@@ -2173,17 +2097,21 @@ defineExpose({
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 8px;
-  background: var(--color-surface-sunken, #f8fafc);
-  border: 1px solid var(--color-border, #e2e6ed);
-  border-radius: 4px;
+  min-width: 0;
+  max-width: 100%;
   font-size: 11px;
   color: var(--color-text-secondary);
+}
+
+.indicator-text {
+  overflow-wrap: anywhere;
+  min-width: 0;
 }
 
 .indicator-dot {
   width: 6px;
   height: 6px;
+  flex-shrink: 0;
   border-radius: 50%;
   background: #10b981;
 }
@@ -2205,6 +2133,18 @@ defineExpose({
   to { transform: rotate(360deg); }
 }
 
+.document-draft-tool button:focus-visible,
+.document-draft-tool summary:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 3px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .btn-spinner {
+    animation: none;
+  }
+}
+
 /* Preview view styles */
 .draft-preview-view {
   display: flex;
@@ -2212,78 +2152,26 @@ defineExpose({
   gap: 14px;
 }
 
-.ai-mode-status-bar {
+.draft-generation-status {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 8px 12px;
-  background: var(--ink-50, #f2f6fa);
-  border: 1px solid var(--ink-200, #c5d5e6);
-  border-radius: 6px;
-  font-size: var(--text-xs, 12px);
-}
-
-.ai-status-left {
-  display: flex;
-  align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
-}
-
-.ai-status-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-weight: 600;
-  color: var(--color-primary);
-}
-
-.ai-status-model {
   color: var(--color-text-secondary);
-}
-
-.ai-status-disclaimer {
-  color: var(--color-text-tertiary);
-  font-size: 11px;
-}
-
-.source-comparison-details {
-  border: 1px solid var(--color-border, #e2e6ed);
-  border-radius: 6px;
-  padding: 8px 12px;
-  background: var(--color-surface-sunken, #f8fafc);
-}
-
-.source-comparison-summary {
   font-size: var(--text-xs, 12px);
-  font-weight: 500;
-  color: var(--color-primary, #1e3a5f);
-  cursor: pointer;
-  user-select: none;
+  overflow-wrap: anywhere;
 }
 
-.source-comparison-body {
-  margin-top: 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+.draft-generation-status > span:first-child {
+  font-weight: 600;
+  color: var(--color-text);
 }
 
-.source-comparison-hint {
-  font-size: 11px;
-  color: var(--color-text-tertiary, #64748b);
-}
-
-.source-facts-content {
+.draft-result-notice {
+  margin: 0;
+  color: var(--color-text-secondary);
   font-size: var(--text-xs, 12px);
-  color: var(--color-text, #1e293b);
-  line-height: 1.5;
-  white-space: pre-wrap;
-  max-height: 180px;
-  overflow-y: auto;
-  padding: 8px 10px;
-  background: #ffffff;
-  border: 1px solid var(--color-border, #e2e6ed);
-  border-radius: 4px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
 }
 
 .missing-fields-banner {
@@ -2296,6 +2184,7 @@ defineExpose({
   gap: 6px;
   font-size: var(--text-xs, 12px);
   color: #854d0e;
+  overflow-wrap: anywhere;
 }
 
 .missing-banner-header {
@@ -2318,26 +2207,14 @@ defineExpose({
 }
 
 .preview-editor-box {
-  padding: 16px;
-  background: var(--color-surface, #ffffff);
-  border: 1px solid var(--color-border, #e2e6ed);
-  border-radius: 8px;
   display: flex;
   flex-direction: column;
   gap: 14px;
 }
 
-.editor-header-bar {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
 .editor-title-wrap {
   flex: 1;
-  min-width: 200px;
+  min-width: min(200px, 100%);
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -2345,6 +2222,12 @@ defineExpose({
 
 .title-editor-input {
   font-weight: 600;
+}
+
+.editor-body-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 
 .editor-actions-wrap {
@@ -2365,14 +2248,9 @@ defineExpose({
 }
 
 .body-editor-textarea {
-  font-family: 'Consolas', 'Menlo', 'Monaco', monospace;
+  font-family: inherit;
   font-size: var(--text-xs, 12px);
   line-height: 1.6;
-}
-
-.editor-footer-hint {
-  font-size: 11px;
-  color: var(--color-text-tertiary);
 }
 
 .feedback-banner {
@@ -2488,48 +2366,6 @@ defineExpose({
   .reset-btn {
     margin-left: 0;
   }
-}
-
-.template-mode-status-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 8px 12px;
-  background-color: var(--color-surface-sunken, #f8fafc);
-  border: 1px solid var(--color-border, #e2e6ed);
-  border-radius: 6px;
-  font-size: var(--text-xs, 12px);
-  flex-wrap: wrap;
-}
-
-.template-status-left {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.template-status-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 8px;
-  background-color: var(--color-surface, #ffffff);
-  border: 1px solid var(--color-border, #e2e6ed);
-  border-radius: 12px;
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--color-text-secondary);
-}
-
-.template-status-info {
-  color: var(--color-text-secondary);
-  font-size: 11px;
-}
-
-.template-status-disclaimer {
-  font-size: 11px;
-  color: var(--color-text-tertiary);
 }
 
 </style>

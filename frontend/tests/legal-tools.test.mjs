@@ -463,7 +463,8 @@ test('DocumentDraftTool.vue SSR render: guest prompts login required, account re
   assert.match(accountHtml, /退款申请/);
   assert.match(accountHtml, /催款通知/);
   assert.match(accountHtml, /情况说明/);
-  assert.match(accountHtml, /事实经过（必填/);
+  assert.match(accountHtml, /<label for="draft-facts"[^>]*>\s*事情经过\s*<\/label>/);
+  assert.match(accountHtml, /<textarea id="draft-facts"/);
   assert.match(accountHtml, /免费模板起草/);
   assert.match(accountHtml, /向对方交涉/);
   assert.match(accountHtml, /生成后请及时下载保存或保存到本咨询/);

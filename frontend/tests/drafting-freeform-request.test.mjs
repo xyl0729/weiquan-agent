@@ -50,7 +50,7 @@ test('DocumentDraftTool: refund_request with empty request and non-empty facts c
   globalThis.fetch = async (url, opts) => {
     calls.push({ url: String(url), body: JSON.parse(opts.body) });
     return Response.json({
-      kind: 'refund_request',
+      kind: 'factual_statement',
       title: '退款申请',
       body: '退款申请\n\n事实经过：\n我付了3200元买柜子，商家一直不发货，我要求退款。\n\n具体请求：\n请退还货款。',
       missing_fields: ['接收人', '提交人', '落款日期'],
@@ -72,7 +72,7 @@ test('DocumentDraftTool: refund_request with empty request and non-empty facts c
 
   assert.equal(tool.error.value, '');
   assert.equal(calls.length, 1);
-  assert.equal(calls[0].body.kind, 'refund_request');
+  assert.equal(calls[0].body.kind, 'factual_statement');
   assert.equal(calls[0].body.document_use, 'negotiation');
   assert.equal(calls[0].body.facts, '我付了3200元买柜子，商家一直不发货，我要求退款。');
   assert.equal(calls[0].body.request, undefined);
@@ -91,7 +91,7 @@ test('DocumentDraftTool: payment_notice with empty request and non-empty facts c
   globalThis.fetch = async (url, opts) => {
     calls.push({ url: String(url), body: JSON.parse(opts.body) });
     return Response.json({
-      kind: 'payment_notice',
+      kind: 'factual_statement',
       title: '催款通知',
       body: '催款通知\n\n事实经过：\n完成室内装修木工工工作，验收合格，尚欠款15000元未结清，请于3日内支付。\n\n具体请求：\n结清欠付劳务报酬15000元。',
       missing_fields: ['接收人', '提交人', '落款日期'],
@@ -113,7 +113,7 @@ test('DocumentDraftTool: payment_notice with empty request and non-empty facts c
 
   assert.equal(tool.error.value, '');
   assert.equal(calls.length, 1);
-  assert.equal(calls[0].body.kind, 'payment_notice');
+  assert.equal(calls[0].body.kind, 'factual_statement');
   assert.equal(calls[0].body.document_use, 'negotiation');
   assert.equal(calls[0].body.request, undefined);
   assert.equal(tool.generationMode.value, 'ai');
@@ -129,7 +129,7 @@ test('DocumentDraftTool: complaint_letter with empty request and non-empty facts
   globalThis.fetch = async (url, opts) => {
     calls.push({ url: String(url), body: JSON.parse(opts.body) });
     return Response.json({
-      kind: 'complaint_letter',
+      kind: 'factual_statement',
       title: '投诉申请',
       body: '投诉申请\n\n事实经过：\n商家虚假宣传并在无资质情况下提供医美注射，现向市场监管局投诉要求查处。\n\n具体请求：\n依法查处违规行为。',
       missing_fields: ['被申请人', '提交人', '落款日期'],
@@ -151,7 +151,7 @@ test('DocumentDraftTool: complaint_letter with empty request and non-empty facts
 
   assert.equal(tool.error.value, '');
   assert.equal(calls.length, 1);
-  assert.equal(calls[0].body.kind, 'complaint_letter');
+  assert.equal(calls[0].body.kind, 'factual_statement');
   assert.equal(calls[0].body.document_use, 'complaint');
   assert.equal(calls[0].body.request, undefined);
   assert.equal(tool.generationMode.value, 'ai');
@@ -191,7 +191,7 @@ test('DocumentDraftTool: passes explicit request when filled by user', async () 
   globalThis.fetch = async (url, opts) => {
     calls.push({ url: String(url), body: JSON.parse(opts.body) });
     return Response.json({
-      kind: 'refund_request',
+      kind: 'factual_statement',
       title: '退款申请',
       body: '退款申请正文',
       missing_fields: [],

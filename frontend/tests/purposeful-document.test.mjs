@@ -31,14 +31,21 @@ for (const mode of ['ai', 'template']) {
           };
           state.editedTitle.value = '退款函';
           state.editedBody.value = '请提供退款凭证。';
+          state.notice.value = state.previewResult.value.notice;
         }
         return state;
       },
     }, { generation: 1, identity: 'account', userId: 'user-purposeful' }));
     const assertHints = html => {
-      const editorIndex = html.indexOf('preview-editor-box');
-      assert.match(html.slice(0, editorIndex), /内容仅供参考，不代表事实已核实。/);
-      assert.match(html.slice(0, editorIndex), /请对照原始输入核对事实、请求、日期和金额/);
+      const bodyIndex = html.indexOf('id="doc-edit-body"');
+      const noticeIndex = html.indexOf('内容仅供参考，不代表事实已核实。');
+      const missingIndex = html.indexOf('missing-field-tag');
+      const reviewIndex = html.indexOf('document-export-review');
+      const actionsIndex = html.indexOf('editor-actions-wrap');
+      assert.ok(bodyIndex >= 0 && bodyIndex < noticeIndex, 'editable body is shown before usage conditions');
+      assert.ok(noticeIndex < missingIndex && missingIndex < reviewIndex && reviewIndex < actionsIndex, 'usage conditions and missing information remain before export actions');
+      assert.equal(html.split('内容仅供参考，不代表事实已核实。').length - 1, 1, 'specific usage notice appears once');
+      assert.match(html, /复制或导出前核对/);
       assert.match(html, /missing-field-tag[^>]*>收件人/);
       assert.doesNotMatch(html, /未替换原始事实/);
       assert.match(html, /class="[^"]*copy-btn"/);
@@ -222,6 +229,46 @@ test('API contract: 422 specific validation error detail is displayed, not gener
   );
 });
 
+for (const kind of ['refund_request', 'payment_notice', 'factual_statement', 'complaint_letter']) {
+  test(`DocumentDraftTool: ${kind} fixed template stays selected while AI uses neutral kind and preserves purpose and input`, async () => {
+    const { app, getSetup } = createDraftComponent();
+    await renderToString(app);
+    const tool = getSetup();
+    const calls = [];
+    globalThis.fetch = async (url, opts) => {
+      const body = JSON.parse(opts.body);
+      calls.push({ url: String(url), body });
+      return Response.json({
+        kind: body.kind, title: '事项核对函', body: '请确认维修安排。',
+        missing_fields: [], notice: '请核对。', generation_mode: 'ai',
+        provider_id: 'qwen', model: 'fixture',
+        usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 },
+      });
+    };
+    tool.selectKind(kind);
+    tool.selectUse('negotiation');
+    tool.form.facts = '本月房租2800元已付，维修师傅尚未上门。';
+    tool.form.request = '请确认上门时间，不要求退款。';
+    await tool.generateAiDraft();
+    assert.equal(tool.error.value, '');
+    assert.equal(calls[0].url, '/api/tools/documents/generate');
+    assert.equal(calls[0].body.kind, 'factual_statement');
+    assert.equal(calls[0].body.document_use, 'negotiation');
+    assert.equal(calls[0].body.facts, tool.form.facts);
+    assert.equal(calls[0].body.request, tool.form.request);
+    assert.equal(tool.selectedKind.value, kind);
+    tool.handleBackToForm();
+    tool.confirmDiscard();
+    await tool.generatePreview();
+    assert.equal(tool.error.value, '');
+    assert.equal(calls[1].url, '/api/tools/documents/preview');
+    assert.equal(calls[1].body.kind, kind);
+    assert.equal(calls[1].body.facts, tool.form.facts);
+    assert.equal(calls[1].body.request, tool.form.request);
+    assert.equal(calls[1].body.document_use, undefined);
+  });
+}
+
 test('DocumentDraftTool: initial selection is empty, shows 3 purpose options, blocks AI generation if unselected', async () => {
   const { app, getSetup } = createDraftComponent();
   await renderToString(app);
@@ -274,7 +321,7 @@ test('DocumentDraftTool: complaint allows counterparty to be empty or filled and
   globalThis.fetch = async (url, opts) => {
     calls.push({ url: String(url), body: JSON.parse(opts.body) });
     return Response.json({
-      kind: 'complaint_letter',
+      kind: 'factual_statement',
       title: '投诉申请书',
       body: '投诉申请书正文内容',
       missing_fields: ['被投诉对象'],
@@ -311,7 +358,7 @@ test('DocumentDraftTool: switching purpose with edited preview opens discard mod
   const tool = getSetup();
 
   globalThis.fetch = async () => Response.json({
-    kind: 'refund_request',
+    kind: 'factual_statement',
     title: '退款协商函',
     body: '协商函正文',
     missing_fields: [],
