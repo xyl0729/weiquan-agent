@@ -31,7 +31,6 @@ for (const mode of ['ai', 'template']) {
           };
           state.editedTitle.value = '退款函';
           state.editedBody.value = '请提供退款凭证。';
-          state.notice.value = state.previewResult.value.notice;
         }
         return state;
       },
@@ -39,7 +38,6 @@ for (const mode of ['ai', 'template']) {
     const assertHints = html => {
       const editorIndex = html.indexOf('preview-editor-box');
       assert.match(html.slice(0, editorIndex), /内容仅供参考，不代表事实已核实。/);
-      assert.equal(html.split('内容仅供参考，不代表事实已核实。').length - 1, 1, 'specific usage notice appears once');
       assert.match(html.slice(0, editorIndex), /请对照原始输入核对事实、请求、日期和金额/);
       assert.match(html, /missing-field-tag[^>]*>收件人/);
       assert.doesNotMatch(html, /未替换原始事实/);

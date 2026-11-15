@@ -1064,15 +1064,27 @@ defineExpose({
 
 <template>
   <div class="document-draft-tool" role="region" aria-label="文书起草工作区">
-    <header v-if="!previewResult" class="tool-intro-header">
+    <header class="tool-intro-header">
       <div class="tool-title-row">
         <FileEdit :size="20" class="tool-title-icon" aria-hidden="true" />
         <h2 class="tool-main-title">文书起草</h2>
       </div>
       <p class="tool-main-desc">
-        说明事情经过和实际诉求，起草一份可修改的文书。
+        填写事实要点，可选选用本地免费模板或当前配置的AI模型辅助起草个人维权文书草稿。
       </p>
     </header>
+
+    <!-- Compact Notice Hint with Folded Details -->
+    <div class="draft-short-hint" role="note">
+      <Info :size="14" class="hint-icon" aria-hidden="true" />
+      <span class="hint-text">本工具不擅自保存文书数据，生成后请及时下载保存或保存到本咨询。</span>
+      <details class="draft-disclaimer-details">
+        <summary class="disclaimer-summary">说明与声明</summary>
+        <div class="disclaimer-body">
+          <p>未保存的编辑仅保留在当前页面，刷新会丢失；可下载或保存到本咨询，最多20份。本草稿不具有律师函或司法裁判文书效力。</p>
+        </div>
+      </details>
+    </div>
 
     <!-- Login Required Prompt -->
     <div v-if="!isAuthenticated" class="auth-required-card" role="region" aria-label="需要登录">
@@ -1096,7 +1108,8 @@ defineExpose({
         <!-- Purpose Selector Bar (向对方交涉 / 向平台或部门投诉 / 陈述情况或留档) -->
         <div class="purpose-selector-bar" role="radiogroup" aria-label="选择文书实际用途">
           <div class="purpose-bar-header">
-            <span class="purpose-bar-title required-label">这份文书用来做什么</span>
+            <span class="purpose-bar-title required-label">文书实际用途（AI起草）</span>
+            <span class="purpose-bar-tip">按实际用途成稿，决定文书结构与称谓对象</span>
           </div>
           <div class="purpose-pill-group">
             <button
@@ -1194,7 +1207,7 @@ defineExpose({
           <div class="form-field full-field">
             <div class="field-header-row">
               <label for="draft-facts" class="field-label required-label">
-                事情经过
+                事实经过（必填，客观陈述主要经过与关键争议）
               </label>
               <div class="field-header-actions">
                 <ReuseMaterialButton
@@ -1216,7 +1229,7 @@ defineExpose({
                   @click="openSeedModal"
                 >
                   <FileDown :size="13" aria-hidden="true" />
-                  <span>填入案件事实</span>
+                  <span>从当前案件预填事实</span>
                 </button>
                 <span class="char-count" :class="{ 'is-limit': form.facts.length > 4000 }">
                   {{ form.facts.length }} / 4,000 字
@@ -1226,10 +1239,10 @@ defineExpose({
             <textarea
               id="draft-facts"
               v-model="form.facts"
-              rows="6"
+              rows="5"
               class="base-textarea"
               maxlength="4000"
-              placeholder="例如：租房合同已到期，已交押金3000元。房东迟迟未退，双方对房屋是否有损坏存在争议。只写已知情况，不确定的请注明。"
+              placeholder="例如：本人于2026年3月1日与对方签订租房合同并交纳押金3000元。合同于9月30日正常到期，房屋已验收合格无损坏，但对方至今以各种借口拒绝退还押金，现要求全额退款…（可在事情经过中直接写明诉求，未明确的由生成结果提示补充）"
               :disabled="loading"
             ></textarea>
           </div>
@@ -1244,7 +1257,7 @@ defineExpose({
                 >
                   {{ requestLabel }}
                 </label>
-                <span class="field-sub-hint">已在事情经过中写明，可留空</span>
+                <span class="field-sub-hint">可在事情经过中直接写明诉求，未明确的由起草结果提示补充</span>
               </div>
               <span class="char-count">{{ form.request.length }} / 2,000 字</span>
             </div>
@@ -1260,8 +1273,8 @@ defineExpose({
           </div>
 
           <!-- Folded Optional Elements Details -->
-          <details class="extra-elements-details">
-            <summary class="extra-elements-summary">更多设置：语气、补充信息、固定模板</summary>
+          <details class="extra-elements-details" :open="selectedUse !== null">
+            <summary class="extra-elements-summary">补充文书要素（可选）</summary>
             <div class="extra-elements-body">
               <!-- Dual Parties: Sender & Recipient -->
               <div class="form-row-2">
@@ -1620,11 +1633,14 @@ defineExpose({
             ></textarea>
           </div>
 
+          <div class="editor-footer-hint">
+            <span>提示：文书可下载或点击「保存到本咨询」存档至工作台。请在核对无误后使用。</span>
+          </div>
         </div>
       </div>
 
       <!-- Action Notices & Errors -->
-      <div v-if="notice && notice !== previewResult?.notice" class="live-notice feedback-banner" role="status">
+      <div v-if="notice" class="live-notice feedback-banner" role="status">
         <CheckCircle2 :size="15" aria-hidden="true" />
         <span>{{ notice }}</span>
       </div>
@@ -1633,13 +1649,6 @@ defineExpose({
         <AlertCircle :size="15" aria-hidden="true" />
         <span>{{ error }}</span>
       </div>
-      <details class="draft-disclaimer-details">
-        <summary class="disclaimer-summary">保存与使用说明</summary>
-        <div class="disclaimer-body">
-          <p>本工具不擅自保存文书数据。未保存的编辑仅保留在当前页面，刷新会丢失；可下载或保存到本咨询，最多20份。</p>
-          <p>草稿仅供参考，不作为已确认法律事实，请核对事实与诉求。本草稿不具有律师函或司法裁判文书效力。</p>
-        </div>
-      </details>
     </template>
 
     <!-- Seed Prefill Modal -->
