@@ -8,6 +8,28 @@ import { renderToString } from 'vue/server-renderer';
 let server, toolsApi, ToolsWorkspace, LawSearchTool, MaterialReviewTool, DocumentDraftTool;
 const originalFetch = globalThis.fetch;
 
+for (const type of ['material', 'contract']) {
+  test(`AI ${type} result keeps scope and law warnings beside the report`, async () => {
+    const { default: MaterialAnalysisResult } = await server.ssrLoadModule('/src/components/tools/MaterialAnalysisResult.vue');
+    const result = {
+      analysis_mode: 'ai', source_count: 0, sources: [], findings: [], evidence_outline: [], next_steps: [],
+      summary: '已保留材料中的待核对事项。',
+      notice: '部分分析已省略，本报告并非完整审查。',
+      law_notice: '法规库暂不可用，本次未提供法条。',
+      model: 'offline-fixture', provider_id: 'fixture', usage: { input_tokens: 0, output_tokens: 0, total_tokens: 0 },
+    };
+    const html = await renderToString(createSSRApp(MaterialAnalysisResult, {
+      type, [type === 'material' ? 'materialResult' : 'contractResult']: result,
+    }));
+    assert.match(html, /部分分析已省略，本报告并非完整审查。/);
+    assert.match(html, /法规库暂不可用，本次未提供法条。/);
+    assert.ok(html.indexOf(result.notice) < html.indexOf('综合摘要'));
+    assert.doesNotMatch(html, /审查通过/);
+    assert.match(html, /下载审/);
+    assert.match(html, /保存到本咨询/);
+  });
+}
+
 before(async () => {
   server = await createServer({
     server: { middlewareMode: true, hmr: false, ws: false },
@@ -443,7 +465,9 @@ test('DocumentDraftTool.vue SSR render: guest prompts login required, account re
   assert.match(accountHtml, /情况说明/);
   assert.match(accountHtml, /事实经过（必填/);
   assert.match(accountHtml, /免费模板起草/);
-  assert.match(accountHtml, /保存版本至案件/);
+  assert.match(accountHtml, /向对方交涉/);
+  assert.match(accountHtml, /生成后请及时下载保存或保存到本咨询/);
+  assert.doesNotMatch(accountHtml, /class="[^"]*save-version-btn/);
 });
 
 test('App.vue integration contract: wires leftmost icon rail, pending actions, and dirty confirmation', async () => {

@@ -147,16 +147,16 @@ def test_fact_correction_invalidates_old_actions_and_export(local_full_test_serv
         facts.get_by_role('button',name='改动预览',exact=True).click()
         facts.get_by_role('button',name='确认并保存案情',exact=True).click()
         expect(facts).to_have_count(0)
-        expect(page.locator('.live-turn')).to_have_count(2)
+        # 输入框为空时，保存案情后自动按新事实重新分析一轮。
+        expect(page.locator('.live-turn')).to_have_count(3, timeout=15000)
+        expect(page.locator('.live-turn').last).to_contain_text('请按我刚确认的案情重新分析')
+        expect(field).to_be_enabled(timeout=15000)
         dialog=case_tool(page,'行动记录')
-        expect(dialog).to_contain_text('尚未按新事实重新分析')
-        expect(dialog.get_by_label('第1步进度',exact=True)).to_have_count(0)
+        expect(dialog).not_to_contain_text('OLD PERSONAL RESULT')
         page.keyboard.press('Escape')
         export=case_tool(page,'导出摘要')
         preview=export.get_by_label('案件摘要纯文本预览',exact=True)
-        expect(preview).to_have_value(re.compile('尚未按新事实重新分析'))
         expect(preview).not_to_have_value(re.compile('OLD PERSONAL RESULT'))
-        expect(preview).to_have_value(re.compile('未导出旧方案'))
     finally:
         context.close()
 

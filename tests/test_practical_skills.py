@@ -13,6 +13,113 @@ SOURCES = [
 SKILLS = ['timeline', 'issues', 'evidence-gaps', 'reply-analysis']
 
 
+@pytest.mark.parametrize('fixes_reference', [True, False])
+def test_skill_repairs_candidate_reference_scope_then_reviews_complete_result(fixes_reference):
+    import asyncio
+    import httpx
+    from app.providers.qwen import QwenProvider
+    from app.providers.content_review import ContentReviewUnavailable
+    from tests.test_providers import deepseek_response
+    packet = prepare_skill('issues', SOURCES)
+    draft = prose('issues')
+    draft['items'][0]['references'] = [dict(source_id='text-1', paragraph=1)]
+    captured = []
+    def handler(request):
+        body = json.loads(request.content); captured.append(body)
+        if len(captured) in (1, 3):
+            if len(captured) == 3 and fixes_reference:
+                draft['items'][0]['references'].append(dict(source_id='text-2', paragraph=1))
+            return deepseek_response(json.dumps(draft))
+        review = json.loads(body['messages'][1]['content'])
+        source = next(s for s in review['sources'] if ''.join(e['text'] for e in s['excerpts']) == SOURCES[1]['text'])
+        units = []
+        for u in review['units']:
+            selected = (next(s for s in review['sources'] if s['source_id'] in u['allowed_source_ids'])
+                if u['claim_mode']=='proposed_action' else source)
+            units.append(dict(unit_id=u['unit_id'],status='supported',category=None,
+                references=[dict(source_id=selected['source_id'],quote=''.join(e['text'] for e in selected['excerpts']))]))
+        return deepseek_response(json.dumps(dict(units=units, unresolved_needs=[])))
+    async def exercise():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            provider = QwenProvider(api_key='fixture', client=client, content_review_enabled=True)
+            if fixes_reference:
+                result = await provider.analyze_skill(packet)
+                assert len(result.analysis.items[0].references) == 2
+            else:
+                with pytest.raises(ContentReviewUnavailable): await provider.analyze_skill(packet)
+    asyncio.run(exercise())
+    assert len(captured) == 4
+    assert captured[0]['messages'][1] == captured[2]['messages'][1]
+    assert 'candidate_reference_scope' in captured[2]['messages'][-1]['content']
+    assert len(json.loads(captured[1]['messages'][1]['content'])['units']) == len(json.loads(captured[3]['messages'][1]['content'])['units'])
+
+
+def test_recorded_payment_breakdown_is_not_a_new_payment_commitment():
+    from app.providers.practical_skills import draft_makes_decision
+    assert not draft_makes_decision('10月20日我支付的480元中，备注明确有周转箱押金300元。')
+    assert not draft_makes_decision('2026年10月20日我支付了480元，其中备注转录费180元。')
+    assert draft_makes_decision('我支付480元。')
+    assert draft_makes_decision('我支付的480元款项，你收到后我支付300元。')
+
+
+def test_empty_top_level_reference_metadata_does_not_discard_valid_items():
+    packet = prepare_skill('timeline', SOURCES)
+    output = prose('timeline')
+    output['references'] = []
+    result = assemble_skill(validate_skill(json.dumps(output, ensure_ascii=False), packet), packet)
+    assert result['items'][0]['references'][0]['quote'] == SOURCES[0]['text']
+
+
+def test_reply_analysis_omits_explicitly_self_attributed_items_before_assessing_their_advice():
+    packet = prepare_skill('reply-analysis', SOURCES, opponent_source_id='text-2')
+    output = prose('reply-analysis')
+    bad = copy.deepcopy(output['items'][0])
+    bad.update(statement='用户要求退还押金。', interpretation='这是用户的回应。', response_direction='该行为属于不当得利。')
+    output['items'].append(bad)
+    result = validate_skill(json.dumps(output, ensure_ascii=False), packet, allow_omissions=True)
+    assert len(result.analysis.items) == 1 and result.omitted_items == 1
+
+
+def test_optional_partial_report_omits_uncited_amount_but_keeps_valid_item():
+    packet = prepare_skill('timeline', SOURCES)
+    output = prose('timeline')
+    bad = copy.deepcopy(output['items'][0])
+    bad['event'] = '对方维修费500元已经确认。'
+    output['items'].append(bad)
+    with pytest.raises(ProviderOutputError):
+        validate_skill(json.dumps(output, ensure_ascii=False), packet)
+    composition = validate_skill(json.dumps(output, ensure_ascii=False), packet, allow_omissions=True)
+    result = assemble_skill(composition, packet)
+    assert len(result['items']) == 1
+    assert result['items'][0]['event'] == output['items'][0]['event']
+    assert composition.omitted_items == 1
+    assert '已排除1项' in result['notice'] and '原文核对' in result['notice']
+    assert '不属于指定对方答复' not in result['notice']
+
+
+@pytest.mark.parametrize('bad', ['all_uncited', 'unknown_reference', 'unsafe_advice'])
+def test_optional_partial_report_never_hides_missing_sources_or_unsafe_advice(bad):
+    packet = prepare_skill('timeline', SOURCES)
+    output = prose('timeline')
+    if bad == 'all_uncited':
+        output['items'][0]['event'] = '维修费500元已确认。'
+    elif bad == 'unknown_reference':
+        output['items'][0]['references'][0]['source_id'] = 'not-present'
+    else:
+        output['items'][0]['event'] = '没有任何风险，可以放心签字。'
+    with pytest.raises(ProviderOutputError):
+        validate_skill(json.dumps(output, ensure_ascii=False), packet, allow_omissions=True)
+
+
+@pytest.mark.parametrize('extra', [None, [{'source_id': 'text-1', 'paragraph': 1}], 'text-1'])
+def test_nonempty_or_invalid_top_level_references_are_not_ignored(extra):
+    packet = prepare_skill('timeline', SOURCES)
+    output = prose('timeline')
+    output['references'] = extra
+    with pytest.raises(ProviderOutputError):
+        validate_skill(json.dumps(output, ensure_ascii=False), packet)
+
+
 def prose(skill):
     reference = [dict(source_id='text-1', paragraph=1)]
     items = {

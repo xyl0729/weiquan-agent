@@ -182,12 +182,12 @@ function renderIdentity(refs, state) {
     refs.accountSummary.textContent =
       identity.user?.email || "已登录";
     refs.quotaSummary.textContent = quota
-      ? `今日 ${quota.remaining_daily} · 本月 ${quota.remaining_monthly}`
+      ? `今日剩余 ${quota.remaining_tokens} / ${quota.daily_token_limit} token · 已用 ${quota.used_tokens} · 预留/待结算 ${quota.reserved_tokens}`
       : "正在读取额度";
     if (quota) {
       refs.quotaSummary.title = [
         `日额度重置：${formatQuotaReset(quota.day_resets_at)}`,
-        `月额度重置：${formatQuotaReset(quota.month_resets_at)}`,
+        "北京时间零点重置；生成、审核和修稿均计入",
       ].join("；");
     }
     return;
@@ -1778,8 +1778,7 @@ function identityQuotaExhausted(identity) {
   }
   if (hasRegisteredAccount(identity)) {
     return (
-      identity.quota.remaining_daily <= 0 ||
-      identity.quota.remaining_monthly <= 0
+      identity.quota.remaining_tokens <= 0
     );
   }
   return identity.quota.remaining_total <= 0;

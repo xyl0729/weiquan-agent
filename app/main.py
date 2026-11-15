@@ -110,7 +110,7 @@ def probe_ocr_readiness() -> bool:
 @asynccontextmanager
 async def _lifespan(application: FastAPI) -> AsyncIterator[None]:
     settings: Settings = application.state.settings
-    if settings.deployment_mode == "production":
+    if settings.deployment_mode in {"production", "local"}:
         configure_safe_json_logging(settings.logs_path)
     initialize_auth_dependencies(application)
     _, quota = initialize_trial_dependencies(application)
@@ -251,6 +251,7 @@ async def _safe_error_handler(
         safe_error_status(exc),
         exc.code,
         exc.safe_message,
+        review_issues=getattr(exc, 'review_issues', None),
     )
 
 
@@ -258,10 +259,11 @@ def _error_response(
     status_code: int,
     code: str,
     message: str,
+    review_issues=None,
 ) -> JSONResponse:
     return JSONResponse(
         status_code=status_code,
-        content=safe_error_detail(code, message),
+        content=safe_error_detail(code, message, review_issues),
     )
 
 

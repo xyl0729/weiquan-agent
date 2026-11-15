@@ -7,7 +7,20 @@ import pytest
 from app.agent.errors import ProviderError, RequestInputError
 from app.config import Settings
 from app.providers.custom import OpenAICompatibleProvider, validate_custom_base_url
+from app.providers.deepseek import DeepSeekProvider
 from tests.test_providers import EXTRACTION_CONTEXT, deepseek_response
+
+
+def test_free_quota_failure_does_not_instruct_user_to_change_credentials():
+    response = httpx.Response(403, json={'error':{'code':'insufficient_quota', 'message':'Free quota exhausted.'}})
+    with pytest.raises(ProviderError) as caught:
+        OpenAICompatibleProvider._raise_for_status(response)
+    assert '额度' in caught.value.safe_message
+    assert '密钥' not in caught.value.safe_message
+    assert not caught.value.retryable
+    with pytest.raises(ProviderError) as auth:
+        OpenAICompatibleProvider._raise_for_status(httpx.Response(401, json={'error':{'code':'invalid_api_key'}}))
+    assert '认证' in auth.value.safe_message
 
 
 @pytest.mark.parametrize("url", [
@@ -65,24 +78,122 @@ def test_custom_deepseek_probe_explicitly_disables_default_thinking():
     assert bodies[0]["thinking"] == {"type": "disabled"}
 
 
-@pytest.mark.parametrize("enabled", [False, True])
-def test_qianwen_qwen_profile_controls_thinking_without_openrouter_fields(enabled):
+def test_zhipu_uses_free_model_standard_endpoint_and_non_thinking_json():
+    from app.providers.zhipu import ZhipuProvider
+    bodies = []
+    def handler(request):
+        assert str(request.url) == 'https://open.bigmodel.cn/api/paas/v4/chat/completions'
+        bodies.append(json.loads(request.content))
+        return deepseek_response('{"ok":true}')
+    async def exercise():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            assert await ZhipuProvider(api_key='test-zhipu-only', client=client).test_connection()
+    asyncio.run(exercise())
+    assert bodies[0]['model'] == 'glm-4.7-flash'
+    assert bodies[0]['thinking'] == {'type': 'disabled'}
+    assert bodies[0]['response_format'] == {'type': 'json_object'}
+
+
+@pytest.mark.parametrize('enabled', [False, True])
+def test_siliconflow_xing_respects_requested_thinking_mode(enabled):
     bodies = []
     def handler(request):
         bodies.append(json.loads(request.content))
         return deepseek_response('{"ok":true}')
     async def exercise():
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-            provider = OpenAICompatibleProvider(api_key="offline-fixture-key", model="qwen3.8-27b",
+            provider = OpenAICompatibleProvider(api_key='offline-fixture-key',
+                model='XingChenAGI/Xing4.0-29B', base_url='https://api.siliconflow.cn/v1',
+                reasoning_enabled=enabled, client=client)
+            assert await provider.test_connection()
+    asyncio.run(exercise())
+    assert bodies[0]['enable_thinking'] is enabled
+    if enabled:
+        assert bodies[0]['thinking_budget'] == 2048
+    else:
+        assert 'thinking_budget' not in bodies[0]
+    assert 'reasoning' not in bodies[0] and 'thinking' not in bodies[0]
+
+
+@pytest.mark.parametrize('temperature', [0, 0.1])
+def test_siliconflow_xing_preserves_task_sampling_temperature(temperature):
+    bodies = []
+    def handler(request):
+        bodies.append(json.loads(request.content))
+        return deepseek_response('{"ok":true}')
+    async def exercise():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            provider = OpenAICompatibleProvider(api_key='offline-fixture-key',
+                model='XingChenAGI/Xing4.0-29B', base_url='https://api.siliconflow.cn/v1', client=client)
+            await provider._request({'model': provider.model, 'temperature': temperature,
+                'messages': [{'role': 'user', 'content': 'Return JSON.'}], 'max_tokens': 8192})
+    asyncio.run(exercise())
+    assert bodies[0]['temperature'] == temperature
+    assert bodies[0]['max_tokens'] == 8192
+    assert bodies[0]['enable_thinking'] is False
+
+
+@pytest.mark.parametrize('host,model,expected', [
+    ('api.siliconflow.cn', 'XingChenAGI/Xing4.0-29B', 'json_schema'),
+    ('api.siliconflow.cn', 'other-model', 'json_object'),
+    ('api.openai.com', 'XingChenAGI/Xing4.0-29B', 'json_object'),
+])
+def test_document_output_contract_is_sent_only_on_verified_route(host, model, expected):
+    from app.providers.document_drafting import DocumentDraftPacket, DocumentProse
+    sent = []
+    def handler(request):
+        sent.append(json.loads(request.content))
+        return deepseek_response('{"facts":"已付200元，尚未交付。","request":"请退还200元。"}')
+    async def exercise():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            provider = OpenAICompatibleProvider(api_key='fixture',model=model,base_url=f'https://{host}/v1',client=client)
+            result = await provider.generate_document(DocumentDraftPacket(kind='refund_request',tone='plain',
+                facts='已付200元，尚未交付。',request='请退还200元。'))
+            assert result.request == '请退还200元。'
+    asyncio.run(exercise())
+    actual = sent[0]['response_format']
+    assert actual['type'] == expected
+    if expected == 'json_schema':
+        assert actual['json_schema']['strict'] is True
+        assert actual['json_schema']['schema'] == DocumentProse.model_json_schema()
+    assert len(sent) == 1
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+@pytest.mark.parametrize("model", ["qwen3.8-27b", "deepseek-v4-pro-0813"])
+def test_qianwen_profile_controls_thinking_without_openrouter_fields(enabled, model):
+    bodies = []
+    def handler(request):
+        bodies.append(json.loads(request.content))
+        return deepseek_response('{"ok":true}')
+    async def exercise():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            provider = OpenAICompatibleProvider(api_key="offline-fixture-key", model=model,
                 base_url="https://maas.qianwenaiapi.com/compatible-mode/v1", reasoning_enabled=enabled, client=client)
             assert await provider.test_connection()
     asyncio.run(exercise())
     assert bodies[0]["enable_thinking"] is enabled
     assert "reasoning" not in bodies[0] and "thinking" not in bodies[0]
-    assert bodies[0]["max_tokens"] == (2048 if enabled else 512)
+    assert bodies[0]["max_tokens"] == (2048 if enabled or model.startswith("deepseek") else 512)
 
 
-def test_qianwen_kimi_probe_does_not_disable_mandatory_reasoning():
+def test_platform_deepseek_on_qianwen_uses_gateway_thinking_control():
+    bodies = []
+    def handler(request):
+        bodies.append(json.loads(request.content))
+        return deepseek_response('{"ok":true}')
+    async def exercise():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            provider = DeepSeekProvider(api_key="offline-fixture-key", model="deepseek-v4-pro-0813",
+                base_url="https://maas.qianwenaiapi.com/compatible-mode/v1", client=client)
+            await provider._request({"model": provider.model,
+                "messages": [{"role": "user", "content": "ping"}]})
+    asyncio.run(exercise())
+    assert bodies[0]["enable_thinking"] is False
+    assert "thinking" not in bodies[0]
+
+
+def test_qianwen_kimi_probe_uses_verified_non_thinking_route():
     bodies = []
     def handler(request):
         bodies.append(json.loads(request.content))
@@ -93,7 +204,7 @@ def test_qianwen_kimi_probe_does_not_disable_mandatory_reasoning():
                 base_url="https://maas.qianwenaiapi.com/compatible-mode/v1", reasoning_enabled=False, client=client)
             assert await provider.test_connection()
     asyncio.run(exercise())
-    assert "enable_thinking" not in bodies[0] and "thinking" not in bodies[0]
+    assert bodies[0]["enable_thinking"] is False and "thinking" not in bodies[0]
     assert bodies[0]["max_tokens"] == 2048
 
 
@@ -183,3 +294,85 @@ def test_concurrent_request_providers_keep_headers_models_and_endpoints_isolated
 def test_operator_host_permission_cannot_be_configured_as_ip_or_wildcard(host):
     with pytest.raises(ValueError):
         Settings(_env_file=None, custom_llm_allowed_hosts=host)
+
+
+def test_qianwen_kimi_fast_route_and_glm_required_reasoning():
+    from app.providers.qwen import QwenProvider
+    for model, expected in (("kimi-k3", False), ("glm-5.3", True)):
+        provider = QwenProvider(api_key="test-only", model=model, base_url="https://maas.qianwenaiapi.com/compatible-mode/v1")
+        body = provider._prepare_request_payload({"model": model, "max_tokens": 8192})
+        assert body.get("enable_thinking") is expected
+
+
+def test_platform_flash_preserves_low_sampling_but_kimi_does_not_receive_unsupported_temperature():
+    from app.providers.qwen import QwenProvider
+    for model in ('qwen3.8-flash', 'kimi-k3', 'glm-5.3'):
+        provider = QwenProvider(api_key='test-only', model=model,
+                                base_url='https://maas.qianwenaiapi.com/compatible-mode/v1')
+        body = provider._prepare_request_payload({'model': model, 'temperature': 0.1})
+        if model == 'qwen3.8-flash':
+            assert body['temperature'] == 0.1
+        else:
+            assert 'temperature' not in body
+
+
+def test_platform_flash_structured_tools_require_grounded_output_fields():
+    from app.providers.qwen import QwenProvider
+    from app.providers.material_analysis import MaterialAnalysisProse
+    schema = MaterialAnalysisProse.model_json_schema()
+    for model in ('qwen3.8-flash', 'kimi-k3'):
+        provider = QwenProvider(api_key='test-only', model=model)
+        format = provider._json_response_format(schema, name='material_review')
+        if model == 'qwen3.8-flash':
+            assert format['type'] == 'json_schema'
+            definition = format['json_schema']['schema']['$defs']['AnalysisFinding']
+            assert 'paragraph' in definition['required']
+            assert definition['additionalProperties'] is False
+            assert 'statute_refs' in definition['required']
+        else:
+            assert format == {'type': 'json_object'}
+    assert 'statute_refs' not in schema['$defs']['AnalysisFinding']['required']
+
+
+def test_flash_material_schema_keeps_one_description_per_actual_source():
+    from app.providers.qwen import QwenProvider
+    from app.tools.ai_materials import prepare_material_analysis
+    from tests.test_ai_material_analysis import source, prose
+    packet, _ = prepare_material_analysis(source(), task='materials')
+    sent = []
+    def handler(request):
+        sent.append(json.loads(request.content))
+        return deepseek_response(json.dumps(prose(packet), ensure_ascii=False))
+    async def exercise():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            await QwenProvider(api_key='test-only', model='qwen3.8-flash', client=client).analyze_materials(packet)
+    asyncio.run(exercise())
+    schema = sent[0]['response_format']['json_schema']['schema']
+    assert schema['properties']['sources']['maxItems'] == len(packet.sources)
+    assert schema['properties']['sources']['minItems'] == len(packet.sources)
+
+
+def test_supported_openrouter_continuation_sends_bounded_schema_and_still_validates_output():
+    from tests.test_providers import continuation_context
+    sent = []
+    answer = {'route':'same_case', 'scenario_id':'return_refused', 'facts':{},
+        'cleared_slots':[], 'answer':'继续核对订单和商家回复。',
+        'action_refs':[], 'citation_refs':[], 'confidence':.9}
+    def handler(request):
+        sent.append(json.loads(request.content))
+        return deepseek_response(json.dumps(answer, ensure_ascii=False))
+    async def exercise():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            provider = OpenAICompatibleProvider(api_key='test-only',
+                model='nvidia/nemotron-3.5-super-vl:free', base_url='https://openrouter.ai/api/v1', client=client)
+            result = await provider.continue_case('商家还是不回复', continuation_context())
+            assert result.answer == answer['answer']
+            answer['action_refs'] = ['A999']
+            with pytest.raises(ProviderError):
+                await provider.continue_case('商家还是不回复', continuation_context())
+    asyncio.run(exercise())
+    schema = sent[0]['response_format']['json_schema']['schema']
+    assert schema['additionalProperties'] is False
+    assert schema['properties']['action_refs']['maxItems'] == 3
+    assert schema['properties']['citation_refs']['maxItems'] == 3
+    assert not {'provider', 'model', 'usage', 'request_id'} & schema['properties'].keys()

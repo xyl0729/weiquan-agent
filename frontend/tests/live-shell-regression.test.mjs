@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'vite';
+import { parse } from '@vue/compiler-sfc';
 
 let server;
 before(async () => {
@@ -94,16 +95,54 @@ test('App.vue mobile case details button retains aria-label="查看案件资料"
 test('App.vue correctly binds ResponseDocument props and events without bogus regenerating prop', async () => {
   const appVue = await readFile(new URL('../src/live/App.vue', import.meta.url), 'utf8');
 
-  // ResponseDocument props: :busy="locked", :answered
-  assert.match(appVue, /<ResponseDocument[^>]*:busy="locked"/);
-  assert.match(appVue, /<ResponseDocument[^>]*:answered="index\s*<\s*turns\.length\s*-\s*1"/);
+  const { descriptor } = parse(appVue);
+  assert.ok(descriptor.template?.ast, 'App.vue template AST must exist');
 
-  // Does NOT pass non-existent regenerating prop
-  assert.doesNotMatch(appVue, /<ResponseDocument[^>]*:regenerating=/);
+  function findComponentNodes(node, tagName) {
+    const results = [];
+    if (node?.tag === tagName) {
+      results.push(node);
+    }
+    if (node?.children) {
+      for (const child of node.children) {
+        if (child.type === 1) {
+          results.push(...findComponentNodes(child, tagName));
+        }
+      }
+    }
+    return results;
+  }
 
-  // Connects @new-case and @jump-latest events
-  assert.match(appVue, /<ResponseDocument[^>]*@new-case="requestNew"/);
-  assert.match(appVue, /<ResponseDocument[^>]*@jump-latest="jumpToTurn/);
+  const responseDocNodes = findComponentNodes(descriptor.template.ast, 'ResponseDocument');
+  assert.ok(responseDocNodes.length >= 1, 'must find ResponseDocument component');
+
+  for (const node of responseDocNodes) {
+    const props = node.props;
+
+    // ResponseDocument props: :busy="locked", :answered
+    const busyProp = props.find((p) => p.name === 'bind' && p.arg?.content === 'busy');
+    assert.ok(busyProp && busyProp.exp?.content === 'locked', ':busy="locked" must be bound');
+
+    const answeredProp = props.find((p) => p.name === 'bind' && p.arg?.content === 'answered');
+    assert.ok(
+      answeredProp && answeredProp.exp?.content.replace(/\s+/g, '') === 'index<turns.length-1',
+      ':answered must bind index < turns.length - 1'
+    );
+
+    // Does NOT pass non-existent regenerating prop
+    const regeneratingProp = props.find((p) => p.name === 'bind' && p.arg?.content === 'regenerating');
+    assert.equal(regeneratingProp, undefined, 'does not pass non-existent regenerating prop');
+
+    // Connects @new-case and @jump-latest events
+    const newCaseHandler = props.find((p) => p.name === 'on' && p.arg?.content === 'new-case');
+    assert.ok(newCaseHandler && newCaseHandler.exp?.content === 'requestNew', '@new-case="requestNew" must be bound');
+
+    const jumpLatestHandler = props.find((p) => p.name === 'on' && p.arg?.content === 'jump-latest');
+    assert.ok(
+      jumpLatestHandler && /jumpToTurn/.test(jumpLatestHandler.exp?.content || ''),
+      '@jump-latest="jumpToTurn..." must be bound'
+    );
+  }
 });
 
 test('App.vue removes fake hidden error DOM and CSS hack, keeping unified LiveFeedback', async () => {

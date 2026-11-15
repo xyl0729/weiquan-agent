@@ -25,6 +25,11 @@ _REQUEST_CONTEXT: ContextVar[_RequestLogContext | None] = ContextVar(
 )
 
 
+def current_request_id() -> str | None:
+    context = _REQUEST_CONTEXT.get()
+    return context.request_id if context is not None else None
+
+
 def identity_log_digest(
     identity_kind: str,
     identity_id: str,

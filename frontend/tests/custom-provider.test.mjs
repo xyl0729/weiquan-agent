@@ -426,7 +426,7 @@ test('sendBlockReason enforces account-only BYOK and bypasses platform quota che
     locked: false,
     draft: '咨询拖欠工资问题',
     attachments: [],
-    quota: { remaining_daily: 0, remaining_monthly: 0, day_resets_at: '', month_resets_at: '' },
+    quota: { daily_token_limit: 100000, used_tokens: 100000, reserved_tokens: 0, remaining_tokens: 0, day_resets_at: '', },
     privacyRequired: false,
     isCustomProvider: false,
   };

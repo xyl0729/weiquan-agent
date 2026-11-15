@@ -24,6 +24,24 @@ class DraftProvider(FakeProvider):
         return DocumentComposition(facts='已付款，尚未交付。', request='', usage=UsageInfo(input_tokens=5, output_tokens=7))
 
 
+def test_message_api_publishes_exact_message_and_no_identity_placeholders(tmp_path):
+    pipeline, _ = make_pipeline(tmp_path)
+    body = '请发送完整报告。请告知发送时间。'
+    class MessageProvider(DraftProvider):
+        async def generate_document(self, packet, **kwargs):
+            assert packet.output_format == 'communication'
+            return DocumentComposition(facts=packet.facts, request=body)
+    pipeline.provider = MessageProvider()
+    with TestClient(create_app(pipeline.settings, pipeline=pipeline)) as client:
+        response = client.post('/api/tools/documents/generate', json={
+            'kind':'factual_statement', 'document_use':'negotiation', 'facts':'报告还没收到。',
+            'request':'拟两句微信，索要完整报告并问发送时间。'})
+    assert response.status_code == 200, response.text
+    assert response.json()['output_format'] == 'communication'
+    assert response.json()['body'] == body
+    assert response.json()['missing_fields'] == []
+
+
 def test_ai_api_does_not_create_sessions_or_append_source_to_deliverable(tmp_path):
     pipeline, store = make_pipeline(tmp_path)
     pipeline.provider = DraftProvider()
@@ -49,7 +67,7 @@ def test_fake_unavailable_and_invalid_request(tmp_path):
 
 
 @pytest.mark.parametrize('outcome', ['ok', 'invalid', 'error', 'cancel'])
-def test_registered_quota_success_once_and_all_failures_refunded(tmp_path, outcome):
+def test_synthetic_document_output_does_not_invent_upstream_usage(tmp_path, outcome):
     pipeline, _ = make_pipeline(tmp_path)
     class Provider(DraftProvider):
         async def generate_document(self, packet, **kwargs):
@@ -72,10 +90,9 @@ def test_registered_quota_success_once_and_all_failures_refunded(tmp_path, outco
             assert result.status_code == (200 if outcome == 'ok' else 503)
         except BaseException:
             assert outcome == 'cancel'
-    assert quota.registered_status('fixture-user').remaining_daily == (9 if outcome == 'ok' else 10)
+    assert quota.registered_status('fixture-user').remaining_tokens == 100000
     reservations = list(quota.store._reservations.values())
-    assert len(reservations) == 1
-    assert reservations[0].status == ('succeeded' if outcome == 'ok' else 'refunded')
+    assert not reservations  # This fake provider makes no HTTP model call.
 
 
 def test_privacy_required_before_provider_or_quota(tmp_path):
@@ -188,7 +205,7 @@ def test_attempt_limit_persists_across_requests_models_and_apps_and_records_fail
             response = client.post('/api/tools/documents/generate',json={'kind':'refund_request','facts':'事实','provider_id':'qwen' if index % 2 else 'deepseek'})
             assert response.status_code == (503 if index < 3 else 429)
     assert len(calls) == 3
-    assert quota.registered_status('bounded-user').remaining_daily == 10
+    assert quota.registered_status('bounded-user').remaining_tokens == 100000
     usage = store.get_usage(day=datetime.now(UTC).date(), client_hash=hash_client_identifier('0.0.0.0'), provider='qwen')
     assert usage is not None and usage.total_tokens == 90
 

@@ -1,5 +1,6 @@
 """Independent browser acceptance; isolated fake server, never real API credit."""
 import re
+import socket
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -14,6 +15,22 @@ from app.agent.models import UsageInfo
 from app.providers.catalog import ProviderCatalog, ProviderResolver
 from app.providers.document_drafting import DocumentComposition
 from app.providers.fake import FakeProvider
+
+
+@pytest.fixture(autouse=True)
+def isolated_drafting_ports(monkeypatch):
+    for module in (local, public):
+        with socket.socket() as probe:
+            probe.bind(('127.0.0.1', 0))
+            port = probe.getsockname()[1]
+        monkeypatch.setattr(module, 'PORT', port)
+        monkeypatch.setattr(module, 'BASE_URL', f'http://127.0.0.1:{port}')
+
+
+def open_drafting_tool(page):
+    tool = open_tool(page, '文书起草')
+    tool.get_by_role('radio', name='向对方交涉', exact=True).click()
+    return tool
 
 
 @pytest.fixture
@@ -42,7 +59,7 @@ def drafting_qwen(monkeypatch):
         result.settings = result.settings.model_copy(update={'llm_provider': 'qwen',
             'qwen_api_key': settings().qwen_api_key, 'deepseek_api_key': None})
         result.provider_resolver = ProviderResolver(ProviderCatalog.from_settings(result.settings),
-            {'fake': result.provider, 'qwen': SyntheticQwen()})
+            {'fake': result.provider, **{name: SyntheticQwen() for name in ('qwen', 'qwen_flash', 'qwen_glm', 'qwen_kimi')}})
         return result, store
 
     monkeypatch.setattr(local, 'Settings', settings)
@@ -141,7 +158,7 @@ def test_ai_draft_uses_selected_qwen_and_downloads_edited_output(
     page = context.new_page()
     try:
         page.goto(local.BASE_URL)
-        region = open_tool(page, '文书起草')
+        region = open_drafting_tool(page)
         expect(region).to_contain_text('Qwen3.8-27B')
         region.get_by_role('radio', name='投诉申请', exact=False).click()
         region.locator('#draft-facts').fill('已付款299元，尚未收到商品。')
@@ -176,7 +193,7 @@ def test_failed_ai_draft_preserves_facts_and_free_template_still_works(
     page = context.new_page()
     try:
         page.goto(local.BASE_URL)
-        region = open_tool(page, '文书起草')
+        region = open_drafting_tool(page)
         facts = '已付款299元，尚未收到商品。'
         region.locator('#draft-facts').fill(facts)
         region.locator('#draft-request').fill('请核对订单并协商退款。')
@@ -212,7 +229,7 @@ def test_switching_to_byok_preserves_form_and_uses_only_custom_snapshot(
             if r.method == 'POST' and r.url.endswith('/api/tools/documents/generate') else None)
     try:
         page.goto(local.BASE_URL)
-        region = open_tool(page, '文书起草')
+        region = open_drafting_tool(page)
         expect(region).to_contain_text('Qwen3.8-27B')
         facts = '已经付款，商品尚未收到。'
         region.locator('#draft-facts').fill(facts)
@@ -239,24 +256,72 @@ def test_switching_to_byok_preserves_form_and_uses_only_custom_snapshot(
 
 
 def test_account_ai_success_updates_visible_quota_without_reloading(
-    drafting_qwen, public_beta_server, browser,
+    drafting_qwen, public_beta_server, browser, monkeypatch,
 ):
     application, _ = public_beta_server
+    import httpx
+    from app.providers.deepseek import DeepSeekProvider
+    from app.deps import get_consultation_pipeline
+    from starlette.requests import Request
+    pipeline = get_consultation_pipeline(Request({'type':'http', 'app':application, 'headers':[]}))
+    provider = pipeline.platform_provider('qwen')
+    original = provider.generate_document
+    async def metered(packet, **kwargs):
+        def respond(request):
+            return httpx.Response(200, json={'choices':[{'message':{'content':'{}'}}],
+                'usage':{'prompt_tokens':13,'completion_tokens':7,'total_tokens':20}})
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+            wire = DeepSeekProvider(api_key='synthetic', client=client, max_retries=0)
+            await wire._request({'messages':[], 'max_tokens':128})
+        return await original(packet, **kwargs)
+    monkeypatch.setattr(provider, 'generate_document', metered)
     context = browser.new_context(viewport={'width': 1440, 'height': 900})
     page = context.new_page()
     try:
         prepare_private_tool_accounts(context, application, 'ai-draft-quota')
         page.goto(public.BASE_URL)
-        expect(page.locator('.live-quota')).to_contain_text('今日剩余 10 次')
-        region = open_tool(page, '文书起草')
+        expect(page.locator('.live-quota')).to_contain_text('今日剩余 100,000 / 100,000 token')
+        region = open_drafting_tool(page)
         region.locator('#draft-facts').fill('已经付款，商品尚未收到。')
         region.locator('#draft-request').fill('请核对订单并协商退款。')
         with page.expect_response(lambda r: r.url.endswith('/api/tools/documents/generate')) as response:
             region.get_by_role('button', name='AI 智能起草', exact=True).click()
         assert response.value.status == 200, response.value.text()
-        assert response.value.json()['quota']['remaining_daily'] == 9
+        assert response.value.json()['quota']['remaining_tokens'] == 99980
         expect(region.locator('#doc-edit-body')).to_be_visible()
-        expect(page.locator('.live-quota')).to_contain_text('今日剩余 9 次')
+        expect(page.locator('.live-quota')).to_contain_text('今日剩余 99,980 / 100,000 token')
+        expect(page.locator('.live-quota')).to_contain_text('已用 20')
+    finally:
+        context.close()
+
+
+def test_account_token_quota_refreshes_at_daily_reset_without_reloading(public_beta_server, browser):
+    application, _ = public_beta_server
+    context = browser.new_context(viewport={'width':1440, 'height':900})
+    page = context.new_page()
+    try:
+        prepare_private_tool_accounts(context, application, 'daily-token-reset')
+        page.clock.install(time=__import__('datetime').datetime(2026, 11, 13, 15, 59, 58,
+            tzinfo=__import__('datetime').timezone.utc))
+        reads = []
+        def account(route):
+            response = route.fetch()
+            data = response.json()
+            reset = '2026-11-13T16:00:00Z' if not reads else '2026-11-14T16:00:00Z'
+            remaining = 0 if not reads else 100000
+            data['quota'].update(used_tokens=100000-remaining, remaining_tokens=remaining,
+                reserved_tokens=0, day_resets_at=reset)
+            reads.append(reset)
+            route.fulfill(response=response, json=data)
+        page.route('**/api/auth/me', account)
+        page.goto(public.BASE_URL)
+        expect(page.locator('.live-quota')).to_contain_text('今日剩余 0 / 100,000 token')
+        page.locator('#live-message').fill('请帮我核对记录。')
+        expect(page.locator('#live-composer button[type=submit]')).to_be_disabled()
+        page.clock.run_for(3000)
+        expect(page.locator('.live-quota')).to_contain_text('今日剩余 100,000 / 100,000 token')
+        expect(page.locator('#live-composer button[type=submit]')).to_be_enabled()
+        assert len(reads) == 2
     finally:
         context.close()
 
@@ -272,7 +337,7 @@ def test_byok_profile_change_cancels_pending_draft_without_losing_facts(
     page.route('**/api/tools/documents/generate', lambda route: pending.append(route))
     try:
         page.goto(local.BASE_URL)
-        region = open_tool(page, '文书起草')
+        region = open_drafting_tool(page)
         expect(region).to_contain_text('Qwen3.8-27B')
         page.get_by_role('button', name='打开模型与咨询引擎设置', exact=True).click()
         dialog = page.get_by_role('dialog', name='模型与咨询引擎设置', exact=True)
@@ -314,7 +379,7 @@ def test_offline_ai_is_explicitly_unavailable_and_template_stays_free(local_full
             if r.method == 'POST' and r.url.endswith('/api/tools/documents/generate') else None)
     try:
         page.goto(local.BASE_URL)
-        region = open_tool(page, '文书起草')
+        region = open_drafting_tool(page)
         expect(region).to_contain_text('离线演示')
         facts = '已经付款，商品尚未收到。'
         region.locator('#draft-facts').fill(facts)
@@ -329,27 +394,26 @@ def test_offline_ai_is_explicitly_unavailable_and_template_stays_free(local_full
         context.close()
 
 
-def test_ai_reports_unstated_request_in_result_but_statement_can_omit_it(drafting_qwen, local_full_test_server, browser):
+def test_ai_requests_missing_goal_before_call_but_statement_can_omit_it(drafting_qwen, local_full_test_server, browser):
     calls, _ = drafting_qwen
     context = browser.new_context()
     page = context.new_page()
     try:
         page.goto(local.BASE_URL)
         expect(page.locator('#live-message')).to_be_enabled()
-        region = open_tool(page, '文书起草')
+        region = open_drafting_tool(page)
         facts = '支付2000元年卡费用，使用不到两个月健身房停业。'
         region.locator('#draft-facts').fill(facts)
         region.get_by_role('button', name='AI 智能起草', exact=True).click()
-        body = region.locator('#doc-edit-body')
-        expect(body).to_have_value(re.compile('待填写：具体请求'))
-        assert len(calls) == 1 and calls[0].kind == 'refund_request' and not calls[0].request
-        region.get_by_role('button', name='返回修改要素', exact=True).click()
+        expect(region.get_by_role('alert')).to_contain_text('希望')
+        assert len(calls) == 0
         expect(region.locator('#draft-facts')).to_have_value(facts)
         region.get_by_role('radio', name='情况说明', exact=False).click()
+        region.get_by_role('radio', name='陈述情况或留档', exact=True).click()
         region.get_by_role('button', name='AI 智能起草', exact=True).click()
         body = region.locator('#doc-edit-body')
         expect(body).to_have_value(re.compile('2000元'))
         expect(body).not_to_have_value(re.compile('原始填写事实|待填写：金额|待填写：具体请求'))
-        assert len(calls) == 2 and calls[1].kind == 'factual_statement'
+        assert len(calls) == 1 and calls[0].kind == 'factual_statement'
     finally:
         context.close()

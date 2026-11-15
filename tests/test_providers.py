@@ -6,6 +6,106 @@ from collections.abc import Callable
 
 import httpx
 import pytest
+
+
+@pytest.mark.parametrize('outcome', ['ok', 'empty', 'missing_usage', 'timeout'])
+def test_each_platform_http_attempt_accounts_tokens_even_when_output_fails(outcome):
+    from app.limits.reservations import InMemoryQuotaStore, QuotaService, token_quota_scope, active_token_quota
+    quota = QuotaService(InMemoryQuotaStore())
+    requests = []
+    def respond(request):
+        requests.append(request)
+        if outcome == 'timeout':
+            raise httpx.ReadTimeout('synthetic timeout', request=request)
+        body = {'choices': [{'message': {'content': None if outcome == 'empty' else '{}'}}]}
+        if outcome != 'missing_usage':
+            body['usage'] = {'prompt_tokens': 20, 'completion_tokens': 10, 'total_tokens': 30,
+                'completion_tokens_details': {'reasoning_tokens': 4}}
+        return httpx.Response(200, json=body)
+    async def exercise():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+            provider = DeepSeekProvider(api_key='synthetic', client=client, max_retries=0)
+            with token_quota_scope(quota, 'one'):
+                try:
+                    result = await provider._request({'messages': [], 'max_tokens': 128})
+                    assert result[1].accounting_complete is (outcome == 'ok')
+                except ProviderError:
+                    assert outcome in {'empty', 'timeout'}
+        assert active_token_quota.get() is None
+    asyncio.run(exercise())
+    status = quota.registered_status('one')
+    assert len(requests) == 1
+    if outcome in {'ok', 'empty'}:
+        assert status.used_tokens == 30 and status.reserved_tokens == 0
+    else:
+        assert status.used_tokens == 0 and status.reserved_tokens > 0
+    assert quota.registered_status('two').remaining_tokens == 100000
+
+
+def test_token_limit_stops_the_next_review_before_http_and_byok_scope_is_exempt():
+    from app.limits.reservations import InMemoryQuotaStore, QuotaService, token_quota_scope
+    from app.limits.quota import QuotaExceededError
+    quota = QuotaService(InMemoryQuotaStore(), registered_daily_token_limit=2500)
+    requests = []
+    def respond(request):
+        requests.append(request)
+        return httpx.Response(200, json={'choices':[{'message':{'content':'{}'}}],
+            'usage':{'prompt_tokens':300, 'completion_tokens':20, 'total_tokens':320}})
+    async def exercise():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+            provider = DeepSeekProvider(api_key='synthetic', client=client, max_retries=0)
+            with token_quota_scope(quota, 'user'):
+                await provider._request({'messages': [], 'max_tokens':128})
+                with pytest.raises(QuotaExceededError):
+                    await provider._request({'messages': [], 'max_tokens':128})
+            with token_quota_scope(quota, None):
+                await provider._request({'messages': [], 'max_tokens':128})
+    asyncio.run(exercise())
+    assert len(requests) == 2 and quota.registered_status('user').used_tokens == 320
+
+
+def test_qwen_glm_gateway_requires_explicit_thinking_mode():
+    from app.providers.qwen import QwenProvider
+    provider = QwenProvider(api_key=None,model='glm-5.3',base_url='https://maas.qianwenaiapi.com/compatible-mode/v1')
+    body = provider._prepare_request_payload({'messages':[],'max_tokens':8192})
+    assert body['enable_thinking'] is True
+    assert body['reasoning_effort'] == 'low'
+    assert body['max_tokens'] == 8192
+
+
+def test_structured_retry_explains_the_known_condition_failure_without_extra_calls():
+    from app.agent.models import UsageInfo
+    seen = []
+    provider = DeepSeekProvider(api_key=None)
+
+    async def request(payload):
+        seen.append(payload)
+        return 'candidate', UsageInfo(), None
+
+    provider._request = request
+
+    def validate(content, usage, request_id):
+        if len(seen) == 1:
+            raise ProviderOutputError('正文将未经原始输入确认的条件写成事实，请保留待核对条件')
+        return content
+
+    assert asyncio.run(provider._request_structured({'messages': []}, validate, attempts=2)) == 'candidate'
+    assert len(seen) == 2
+    assert '条件写成事实' in seen[1]['messages'][-1]['content']
+    assert '如果' in seen[1]['messages'][-1]['content']
+
+
+def test_requesting_compensation_basis_is_not_a_deterministic_legal_answer():
+    from app.agent.models import ExtractionResult
+    result = ExtractionResult(candidate_topic_id='service_contract', turn_intent='question',
+        explicit_question='找谁、准备哪些材料，帮我拟消息解释赔偿依据。',
+        bounded_answer='可先与搬家公司协商，协商不成再向平台投诉；准备订单、付款凭证和损坏照片。请书面说明仅赔100元的合同或法律依据、定损标准及计算方式；我未同意该金额。',
+        provider='qwen', model='test')
+    message='搬家公司损坏书桌，我该找谁、准备哪些材料？帮我拟消息要求解释赔偿依据。'
+    DeepSeekProvider._validate_bounded_answer(result, message)
+    for text in ['可直接要求赔偿全部损失。', '请说明依据。对方一定会赔偿全部损失。', '请说明依据。法院会立案。']:
+        with pytest.raises(ProviderOutputError):
+            DeepSeekProvider._validate_bounded_answer(result.model_copy(update={'bounded_answer':text}), message)
 from pydantic import ValidationError
 
 from app.agent.models import (
@@ -326,13 +426,13 @@ def test_fake_provider_is_deterministic_and_filters_slots() -> None:
     )
 
     assert result.scenario_id == "deposit_deduction"
+    # “扣了2000元押金”只说明扣款金额，不能据此推定押金总额。
     assert result.facts == {
-        "deposit_amount": 2000.0,
         "withheld_amount": 2000.0,
         "landlord_reason": "normal_wear",
         "has_checkout_photos": True,
     }
-    assert result.unknown_slots == []
+    assert result.unknown_slots == ["deposit_amount"]
     assert result.provider == "fake"
     assert result.usage.total_tokens == 0
 
@@ -794,6 +894,48 @@ def test_deepseek_provider_does_not_repair_missing_direct_answer() -> None:
         run(exercise())
 
     assert calls == 1
+
+
+@pytest.mark.parametrize('answer', [None, '依据民法典第七千一百一十八条，学校必定赔偿。'])
+@pytest.mark.parametrize('question', ['学校是不是只要不能证明自己没错就要赔？', '为什么老师没有主动处理？'])
+def test_reviewed_extraction_keeps_question_without_generating_an_unverified_answer(answer, question):
+    context = {**MULTI_SCENARIO_CONTEXT, 'allowed_topic_ids':['education_minor_safety'],
+        'topic_definitions':{'education_minor_safety':{'label':'校园安全','coverage':'unverified_guidance'}},
+        'generic_fact_names':['harm'], 'is_followup':False}
+    sent = []
+    raw = {'candidate_topic_id':'education_minor_safety','turn_intent':'question',
+        'facts':{'harm':'12岁孩子劳动课摔伤'},'unknown_slots':[],
+        'explicit_question':question,
+        'bounded_answer':answer, 'confidence':.9}
+    def handler(request):
+        sent.append(json.loads(request.content))
+        return deepseek_response(json.dumps(raw,ensure_ascii=False))
+    async def exercise():
+        async with make_client(handler) as client:
+            return await DeepSeekProvider(api_key='fixture',client=client,content_review_enabled=True).extract_facts(
+                '12岁孩子劳动课摔伤，学校是不是只要不能证明自己没错就要赔？',context)
+    result=run(exercise())
+    assert result.turn_intent == 'question'
+    assert result.explicit_question in '12岁孩子劳动课摔伤，学校是不是只要不能证明自己没错就要赔？'
+    assert '为什么老师没有主动处理' not in result.explicit_question
+    assert result.bounded_answer is None and result.facts_to_verify == []
+    assert result.facts == raw['facts']
+    assert '不生成法律答案' in sent[0]['messages'][0]['content']
+    assert len(sent)==1
+
+
+def test_reviewed_extraction_normalizes_stated_goal_without_an_answer():
+    from app.agent.models import UsageInfo
+    context = {**MULTI_SCENARIO_CONTEXT, 'allowed_topic_ids':['education_minor_safety'],
+        'topic_definitions':{'education_minor_safety':{'coverage':'unverified_guidance'}},
+        'generic_fact_names':[], 'is_followup':False}
+    message = '我想要退费。'
+    raw = {'candidate_topic_id':'education_minor_safety', 'turn_intent':'question',
+        'explicit_question':message, 'facts':{}, 'confidence':.9}
+    result = DeepSeekProvider(api_key='fixture',content_review_enabled=True)._validate_extraction_output(
+        json.dumps(raw,ensure_ascii=False),UsageInfo(),None,context,message)
+    assert result.turn_intent == 'stated_goal' and result.explicit_question is None
+    assert result.bounded_answer is None
 
 
 def test_deepseek_provider_discards_unverified_non_whitelisted_fields() -> None:
@@ -1585,7 +1727,7 @@ def test_deepseek_provider_composes_grounded_answer_in_one_call() -> None:
     grounded_input = json.loads(messages[1]["content"])
     assert grounded_input["current_message"] == packet.current_message
     assert grounded_input["allowed_actions"] == [action]
-    assert grounded_input["output_limits"]["used_statute_ids"]["maxItems"] == 12
+    assert grounded_input["output_limits"]["used_statute_ids"]["maxItems"] == 20
     assert grounded_input["output_limits"]["direct_reply"]["maxLength"] == 1200
     assert "output_limits" in messages[0]["content"]
 

@@ -29,6 +29,8 @@ from app.limits.quota import QuotaExceededError
 
 
 def safe_error_status(exc: SafeApplicationError) -> int:
+    if exc.code == 'content_review_required':
+        return 422
     if isinstance(exc, AuthError):
         return exc.status_code
     if isinstance(exc, AttachmentError):
@@ -61,5 +63,15 @@ def safe_error_status(exc: SafeApplicationError) -> int:
     return 500
 
 
-def safe_error_detail(code: str, message: str) -> dict[str, Any]:
-    return {"detail": {"code": code, "message": message}}
+def safe_error_detail(code: str, message: str, review_issues=None) -> dict[str, Any]:
+    detail = {"code": code, "message": message}
+    if code in {'content_review_required', 'content_review_unavailable'}:
+        allowed = {'unsupported_fact', 'role_reversal', 'unsupported_commitment',
+                   'legal_applicability', 'missing_condition', 'unresolved_request', 'source_conflict'}
+        detail['review_issues'] = [
+            {key: item[key][:200 if key == 'excerpt' else 300] for key in ('category', 'excerpt', 'question')}
+            for item in (review_issues or [])[:3]
+            if isinstance(item, dict) and item.get('category') in allowed
+            and all(isinstance(item.get(key), str) for key in ('category', 'excerpt', 'question'))
+        ]
+    return {"detail": detail}

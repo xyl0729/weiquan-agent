@@ -32,12 +32,15 @@ const props = defineProps<{
   hasActiveCase?: boolean;
   isImported?: boolean;
   isImportBusy?: boolean;
+  saveBusy?: boolean;
+  isSaved?: boolean;
 }>();
 
 const emit = defineEmits<{
   'open-import': [];
   'download-txt': [];
   'copy-suggestion': [suggestion: string, key: string];
+  'save-to-case': [];
 }>();
 
 const showParagraphs = ref<Record<string, boolean>>({});
@@ -203,6 +206,18 @@ const totalContractFindings = computed(() => {
           </button>
         </template>
 
+        <!-- Save to case button -->
+        <button
+          type="button"
+          class="live-button live-button-sm save-to-case-btn"
+          :disabled="saveBusy || isSaved"
+          @click="emit('save-to-case')"
+        >
+          <Check v-if="isSaved" :size="13" aria-hidden="true" />
+          <FolderPlus v-else :size="13" aria-hidden="true" />
+          <span>{{ saveBusy ? '保存中…' : (isSaved ? '已保存到本咨询' : '保存到本咨询') }}</span>
+        </button>
+
         <!-- Download TXT button -->
         <button
           type="button"
@@ -212,6 +227,14 @@ const totalContractFindings = computed(() => {
           <Download :size="13" aria-hidden="true" />
           <span>{{ type === 'material' ? '下载审阅报告 (TXT)' : '下载审查意见 (TXT)' }}</span>
         </button>
+      </div>
+    </div>
+
+    <div v-if="activeResult.notice" class="law-notice-banner" role="note">
+      <AlertCircle :size="15" class="notice-icon" aria-hidden="true" />
+      <div class="notice-body">
+        <strong>审阅范围与提示：</strong>
+        <span>{{ activeResult.notice }}</span>
       </div>
     </div>
 
@@ -235,7 +258,7 @@ const totalContractFindings = computed(() => {
           剩余 {{ activeResult.quota.remaining_total }} 次
         </span>
         <span v-else class="meta-val">
-          今日剩余 {{ activeResult.quota.remaining_daily }} / 本月剩余 {{ activeResult.quota.remaining_monthly }}
+          今日剩余 {{ activeResult.quota.remaining_tokens }} / {{ activeResult.quota.daily_token_limit }} token；已用 {{ activeResult.quota.used_tokens }}；预留/待结算 {{ activeResult.quota.reserved_tokens }}；北京时间零点重置
         </span>
       </div>
     </div>

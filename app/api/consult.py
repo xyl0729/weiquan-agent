@@ -30,9 +30,8 @@ from app.deps import (
     get_quota_service,
     request_client_ip,
 )
-from app.limits.reservations import QuotaCallController, QuotaService
+from app.limits.reservations import QuotaService, token_quota_scope
 from app.health.system import require_new_work_capacity
-from uuid import uuid4
 
 
 router = APIRouter(prefix="/api", tags=["consultation"])
@@ -84,7 +83,7 @@ async def consult_stream(
         auth=auth,
         quota=quota,
     )
-    return consult_event_stream(runner)
+    return consult_event_stream(runner, provider_budget_seconds=settings.llm_total_timeout_seconds)
 
 
 def _prepare_consult(
@@ -102,43 +101,35 @@ def _prepare_consult(
         raise RequestInputError(
             f"message 长度不能超过 {settings.max_message_length}"
         )
-    quota_call = None
     if isinstance(principal, RegisteredPrincipal):
         if auth.requires_privacy_acceptance(
             user_id=principal.user_id,
             context="consultation",
         ):
             raise PrivacyRequiredError()
-        if payload.custom_provider is None:
-            quota_call = QuotaCallController(
-                quota,
-                kind="registered",
-                subject_id=principal.user_id,
-                logical_call_id=str(uuid4()),
-            )
     custom_provider = resolve_custom_provider(payload.custom_provider, request, settings)
     platform_provider = pipeline.platform_provider(payload.provider_id) if payload.provider_id is not None else None
     client_identifier = request_client_ip(request)
 
     async def run(progress: ProgressCallback | None) -> ConsultResponse:
-        result = await pipeline.consult(
-            message=payload.message,
-            session_id=(
-                str(payload.session_id)
-                if payload.session_id is not None
-                else None
-            ),
-            jurisdiction=payload.jurisdiction,
-            client_identifier=client_identifier,
-            attachment_ids=[
-                str(attachment_id)
-                for attachment_id in payload.attachment_ids
-            ],
-            owner_id=principal.user_id,
-            provider_override=custom_provider if custom_provider is not None else platform_provider,
-            quota_call=quota_call,
-            progress=progress,
-        )
+        with token_quota_scope(quota, principal.user_id if isinstance(principal, RegisteredPrincipal) and custom_provider is None else None):
+            result = await pipeline.consult(
+                message=payload.message,
+                session_id=(
+                    str(payload.session_id)
+                    if payload.session_id is not None
+                    else None
+                ),
+                jurisdiction=payload.jurisdiction,
+                client_identifier=client_identifier,
+                attachment_ids=[
+                    str(attachment_id)
+                    for attachment_id in payload.attachment_ids
+                ],
+                owner_id=principal.user_id,
+                provider_override=custom_provider if custom_provider is not None else platform_provider,
+                progress=progress,
+            )
         public_payload = result.public_payload()
         if not isinstance(principal, LocalPrincipal):
             public_payload["quota"] = quota.registered_status(

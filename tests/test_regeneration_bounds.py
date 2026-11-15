@@ -20,7 +20,7 @@ def test_retry_never_cuts_a_legal_condition_mid_sentence(tmp_path):
     pipeline, store, initial = setup_case(tmp_path)
     pipeline.provider = FakeProvider()
     direct = "请核对合同及送达记录。" * 100 + "但只有满足法定条件时才适用。"
-    merged = SimpleNamespace(direct_reply=direct, legal_explanation=[])
+    merged = SimpleNamespace(direct_reply=direct, legal_explanation=[], letter_body=None)
     with patch("app.agent.grounding.merge_grounded_answer", return_value=merged):
         result = run(RegenerationService(pipeline).regenerate(initial.session_id, initial.turn_id,
             owner_id=LOCAL_DEVELOPMENT_OWNER_ID, client_identifier="test"))

@@ -117,6 +117,12 @@ const RUNTIME_CONFIG_FIELDS = new Set(["identity_mode"]);
 const CONSULT_TIMEOUT_MS = 75_000;
 let csrfToken = "";
 
+export const SAFE_VALIDATION_CODES = new Set([
+  "invalid_request",
+  "request_validation",
+  "invalid_provider",
+]);
+
 export class ApiError extends Error {
   constructor({
     code,
@@ -131,6 +137,12 @@ export class ApiError extends Error {
     this.status = status;
     this.retryable = retryable;
     this.userMessage = userMessage;
+  }
+
+  get isValidationRejection() {
+    const isClientOrInputStatus =
+      this.status === 0 || (this.status >= 400 && this.status < 500 && this.status !== 409);
+    return isClientOrInputStatus && SAFE_VALIDATION_CODES.has(this.code);
   }
 }
 
@@ -786,6 +798,7 @@ async function safeFetch(path, options) {
 
 async function responseError(response) {
   let code = "request_failed";
+  let reviewIssues;
   try {
     const payload = await response.json();
     if (
@@ -794,9 +807,41 @@ async function responseError(response) {
       typeof payload.detail.code === "string"
     ) {
       code = payload.detail.code;
+      reviewIssues = payload.detail.review_issues;
     }
   } catch {
     // The UI never displays an unstructured response body.
+  }
+
+  if (code === "content_review_required" || code === "content_review_unavailable") {
+    const categories = {
+      unsupported_fact: "事实缺少材料来源支持，请核对原文或补充凭证。",
+      role_reversal: "当事人角色或行为主体可能颠倒，请核对是谁提出、支付或承诺。",
+      unsupported_commitment: "承诺或责任缺少明确来源，请核对是否作过该项承诺。",
+      legal_applicability: "法律依据或适用范围待核对，请补充对应依据与适用事实。",
+      missing_condition: "关键适用条件尚不明确，请补充条件是否成立及相应材料。",
+      unresolved_request: "关键诉求尚未得到回应，请核对希望解决的问题。",
+      source_conflict: "材料记载存在冲突，请核对各方说法与凭证。",
+    };
+    const messages = [
+      "内容核对未完成，本次未生成新结果。输入已保留；如仍显示已有内容，那是此前版本。",
+    ];
+    if (Array.isArray(reviewIssues)) {
+      for (const issue of reviewIssues) {
+        if (!isObject(issue) || typeof issue.category !== "string" || !Object.hasOwn(categories, issue.category) || typeof issue.excerpt !== "string") continue;
+        const excerpt = Array.from(issue.excerpt).slice(0, 200).join("");
+        messages.push(`${messages.length}. ${categories[issue.category]}${excerpt ? ` 待核对摘录：「${excerpt}」` : ""}`);
+        if (messages.length === 4) break;
+      }
+    }
+    if (code === "content_review_unavailable") messages.push("生成或核对未能完成，可稍后重试；这不表示您的描述有误。");
+    return new ApiError({
+      code,
+      status: response.status,
+      message: "Content review did not approve a new result",
+      userMessage: messages.join(" "),
+      retryable: code === "content_review_unavailable",
+    });
   }
 
   if (code === "session_not_found") {
@@ -834,8 +879,7 @@ async function responseError(response) {
     trial_identity_limit_exceeded: "当前设备暂时无法领取新的试用次数。",
     trial_quota_exceeded: "试用次数已经用完，注册后可继续使用。",
     trial_daily_capacity_exceeded: "今日匿名试用名额已用完，请明天再试。",
-    registered_daily_quota_exceeded: "今日 10 次咨询额度已经用完。",
-    registered_monthly_quota_exceeded: "本月 50 次咨询额度已经用完。",
+    daily_token_quota_exceeded: "今日剩余 token 不足以完成下一步模型调用，请在北京时间零点重置后继续。",
     new_work_paused:
       "当前暂停新的咨询和附件上传，请稍后再试。",
     service_capacity_full: "当前咨询排队已满，请稍后再试。",
@@ -851,11 +895,17 @@ async function responseError(response) {
       "工作台记录已被修改或案情已更新，请刷新核对后再保存。",
     version_limit_exceeded:
       "当前案件文书版本已达上限（最多20份），无法再创建新版本。",
+    version_limit:
+      "当前咨询文书与分析版本已达上限（最多20份），无法再创建新版本。建议先下载导出。",
+    workbench_size_limit:
+      "案件工作台文字总量已达到上限，请先下载保管已有版本并缩短本次内容；原记录未改变。",
+    document_request_required:
+      "请补充你希望对方或接收单位处理什么，也可以直接在事情经过中说明自己的诉求。",
     provider_rate_limited: "模型服务触发请求限流，请稍后重试。",
     provider_rejected: "模型服务认证或访问被拒绝，请核对密钥或端点权限。",
     provider_timeout: "模型服务请求超时，请稍后重试。",
     provider_busy: "模型服务当前繁忙，请稍后重试。",
-    provider_invalid_output: "模型服务返回格式无法解析，请检查配置或更换模型。",
+    provider_invalid_output: "生成结果未通过格式或内容核对，输入已保留，请重试。",
     provider_configuration: "模型服务配置或端点不正确，请核对参数。",
     provider_network: "模型服务网络连接异常，请稍后重试。",
   };
@@ -1455,18 +1505,13 @@ function validateTrialQuota(value) {
 
 function validateRegisteredQuota(value) {
   const quota = expectObject(value);
-  if (
-    !Number.isInteger(quota.remaining_daily) ||
-    quota.remaining_daily < 0 ||
-    quota.remaining_daily > 10 ||
-    !Number.isInteger(quota.remaining_monthly) ||
-    quota.remaining_monthly < 0 ||
-    quota.remaining_monthly > 50
-  ) {
+  if (!['daily_token_limit', 'used_tokens', 'reserved_tokens', 'remaining_tokens'].every(
+    key => Number.isSafeInteger(quota[key]) && quota[key] >= 0
+  ) || quota.daily_token_limit < 1 || quota.remaining_tokens !== Math.max(0,
+    quota.daily_token_limit - quota.used_tokens - quota.reserved_tokens)) {
     throw invalidResponseError();
   }
   expectString(quota.day_resets_at);
-  expectString(quota.month_resets_at);
   return quota;
 }
 

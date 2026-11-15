@@ -17,8 +17,10 @@ import type {
   SaveLetterRequest,
 } from './types';
 import type { RuntimeConfig, CaptchaConfig, PrivacyPolicy, Account, TrialStart, AttachmentReview } from './account-types';
+export const SAFE_VALIDATION_CODES: Set<string>;
 export class ApiError extends Error {
   code: string; status: number; retryable: boolean; userMessage: string;
+  readonly isValidationRejection: boolean;
   constructor(options: { code: string; message: string; userMessage: string; status?: number; retryable?: boolean });
 }
 export function getHealth(): Promise<unknown>;

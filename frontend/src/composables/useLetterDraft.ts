@@ -1,4 +1,5 @@
 import { computed, ref, watch } from 'vue';
+import { DOCUMENT_EXPORT_REVIEW_NOTICE } from '@/composables/useDocumentExportReview';
 import type { ConsultationState } from '@/composables/useConsultation';
 import * as network from '@/api/client';
 import type {
@@ -360,7 +361,14 @@ export function createLetterDraft(
   }
 
   async function copyBody(): Promise<boolean> {
-    const textToCopy = localBody.value;
+    const parts = [localBody.value];
+    if (isHistorical.value) parts.push('【历史草稿，尚未按新案情核对】');
+    if (isDirty.value) parts.push('【注：当前包含未保存的本地修改】');
+    if (letterData.value?.required_before_send?.length) {
+      parts.push('发送前核对事项：\n' + letterData.value.required_before_send.map(item => `- ${item}`).join('\n'));
+    }
+    parts.push(DOCUMENT_EXPORT_REVIEW_NOTICE);
+    const textToCopy = parts.join('\n\n');
     const adapter = options.clipboardAdapter || defaultClipboardAdapter;
     return await adapter(textToCopy);
   }
@@ -388,6 +396,8 @@ export function createLetterDraft(
       }
     }
 
+    lines.push('');
+    lines.push(DOCUMENT_EXPORT_REVIEW_NOTICE);
     const fullContent = lines.join('\n');
     const safeFilename = generateSafeTxtFilename(options.uuidGenerator);
     const blob = new Blob([fullContent], { type: 'text/plain;charset=utf-8' });

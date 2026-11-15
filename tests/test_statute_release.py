@@ -62,14 +62,16 @@ def change_catalog(setup, table, **changes):
         connection.execute(f'UPDATE {table} SET payload_json=?', (json.dumps(payload, ensure_ascii=False),))
 
 
-def test_no_approval_releases_97_seed_and_keeps_inputs(setup):
+def test_no_approval_releases_complete_seed_and_keeps_inputs(setup):
     catalog, _, output, _ = setup
     before = catalog.read_bytes()
     report = api().build_release(catalog, ROOT/'data/seed_statutes.yaml', output, as_of=AS_OF)
-    assert report['statute_count'] == 97 and report['approved_count'] == 0
+    from app.retrieval.schema import load_seed_bundle
+    expected_count = len(load_seed_bundle(ROOT/'data/seed_statutes.yaml').statutes)
+    assert report['statute_count'] == expected_count and report['approved_count'] == 0
     with closing(connect_database(output)) as connection:
-        assert connection.execute('SELECT count(*) FROM statutes').fetchone()[0] == 97
-        assert connection.execute('SELECT count(*) FROM statutes_fts').fetchone()[0] == 97
+        assert connection.execute('SELECT count(*) FROM statutes').fetchone()[0] == expected_count
+        assert connection.execute('SELECT count(*) FROM statutes_fts').fetchone()[0] == expected_count
     assert catalog.read_bytes() == before
 
 

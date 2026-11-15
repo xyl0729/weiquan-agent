@@ -1,7 +1,10 @@
 import asyncio
 from copy import deepcopy
 import pytest
-from app.agent.errors import ProviderError
+from app.agent.errors import ProviderError, ProviderOutputError
+from types import SimpleNamespace
+import json
+import sqlite3
 from app.agent.models import UsageInfo
 from app.agent.regeneration import RegenerationService
 from app.db.contracts import LOCAL_DEVELOPMENT_OWNER_ID
@@ -14,6 +17,22 @@ class CountingProvider(FakeProvider):
     async def compose_grounded_answer(self, packet, *, timeout_seconds=None):
         value = await super().compose_grounded_answer(packet, timeout_seconds=timeout_seconds)
         return value.model_copy(update={"usage": UsageInfo(input_tokens=3, output_tokens=4, total_tokens=7)})
+
+
+def test_regeneration_refreshes_sendable_text_in_saved_turn(tmp_path):
+    pipeline, store = make_pipeline(tmp_path, provider=FakeProvider(composition_error=ProviderError('provider_timeout')))
+    initial = run(pipeline.consult(message=MESSAGE, jurisdiction='CN'))
+    message = '关于商品质量问题，请书面回复退货处理安排。'
+    class ReplacementProvider(CountingProvider):
+        async def compose_grounded_answer(self, packet, **kwargs):
+            value = await super().compose_grounded_answer(packet, **kwargs)
+            return value.model_copy(update={'letter_body': message})
+    pipeline.provider = ReplacementProvider()
+    result = run(RegenerationService(pipeline).regenerate(initial.session_id, initial.turn_id,
+        owner_id=LOCAL_DEVELOPMENT_OWNER_ID, client_identifier='test'))
+    assert result['plan']['communication_guide']['message'] == message
+    assert result['plan']['communication_text'] == message
+    assert store.list_turns(initial.session_id)[0].response['plan']['communication_text'] == message
 
 
 def test_real_pipeline_same_turn_no_extraction(tmp_path):
@@ -48,3 +67,73 @@ def test_repeated_provider_failure_preserves_original(tmp_path):
         owner_id=LOCAL_DEVELOPMENT_OWNER_ID, client_identifier="test"))
     assert result == old
     assert store.list_turns(initial.session_id)[0].response == old
+
+
+@pytest.mark.parametrize('failure', ['required', 'provider_timeout', 'outer_timeout'])
+def test_content_review_failure_keeps_old_version_and_raises_specific_issue(tmp_path, failure):
+    from app.providers.content_review import ContentReviewRequired, ContentReviewUnavailable
+    provider = FakeProvider(composition_error=ProviderError('provider_timeout'))
+    pipeline, store = make_pipeline(tmp_path, provider=provider)
+    initial = run(pipeline.consult(message=MESSAGE, jurisdiction='CN'))
+    original = store.list_turns(initial.session_id)[0].response
+    class Rejected(FakeProvider):
+        content_review_enabled = True
+        async def compose_grounded_answer(self, *args, **kwargs):
+            if failure == 'outer_timeout':
+                await asyncio.sleep(1)
+            if failure == 'provider_timeout':
+                raise ProviderError('provider_timeout')
+            error = ContentReviewRequired([{'category':'source_conflict', 'excerpt':'原始说法', 'question':'请核对。'}])
+            error.usage = UsageInfo(input_tokens=5, output_tokens=2)
+            raise error
+    pipeline.provider = Rejected()
+    if failure == 'outer_timeout':
+        pipeline.settings = pipeline.settings.model_copy(update={'llm_total_timeout_seconds': .01})
+    with pytest.raises(ContentReviewRequired if failure == 'required' else ContentReviewUnavailable):
+        run(RegenerationService(pipeline).regenerate(initial.session_id, initial.turn_id,
+            owner_id=LOCAL_DEVELOPMENT_OWNER_ID, client_identifier='test'))
+    assert store.list_turns(initial.session_id)[0].response == original
+
+
+@pytest.mark.parametrize('cancelled', [False, True, 'timeout'])
+@pytest.mark.parametrize('with_controls', [False, True])
+def test_failed_retry_keeps_measured_usage_without_replacing_answer(tmp_path, cancelled, with_controls):
+    pipeline, store = make_pipeline(tmp_path, provider=FakeProvider(composition_error=ProviderError('provider_timeout')))
+    initial = run(pipeline.consult(message=MESSAGE, jurisdiction='CN'))
+    original = store.list_turns(initial.session_id)[0].response
+    class MeasuredFailure(FakeProvider):
+        async def compose_grounded_answer(self, *args, **kwargs):
+            if cancelled == 'timeout':
+                try:
+                    await asyncio.sleep(1)
+                except asyncio.CancelledError as error:
+                    error.usage = UsageInfo(input_tokens=3, output_tokens=4)
+                    raise
+            error = asyncio.CancelledError() if cancelled else ProviderOutputError()
+            error.usage = UsageInfo(input_tokens=3, output_tokens=4)
+            raise error
+    pipeline.provider = MeasuredFailure()
+    if cancelled == 'timeout':
+        pipeline.settings = pipeline.settings.model_copy(update={'llm_total_timeout_seconds': 0.01})
+    recorded = []
+    if with_controls:
+        pipeline.usage_controls_by_provider[pipeline.provider.name] = SimpleNamespace(
+            before_call=lambda _: None,
+            after_call=lambda _, usage: recorded.append(usage.total_tokens) or usage)
+    async def exercise():
+        return await RegenerationService(pipeline).regenerate(initial.session_id, initial.turn_id,
+            owner_id=LOCAL_DEVELOPMENT_OWNER_ID, client_identifier='test')
+    if cancelled is True:
+        with pytest.raises(asyncio.CancelledError):
+            run(exercise())
+    else:
+        assert run(exercise()) == original
+    assert store.list_turns(initial.session_id)[0].response == original
+    with sqlite3.connect(tmp_path / 'app.db') as db:
+        raw = json.loads(db.execute('SELECT response_json FROM turns WHERE id=?', (initial.turn_id,)).fetchone()[0])
+    attempt = raw['_regeneration']['attempts'][-1]
+    assert attempt['usage']['total_tokens'] == 7
+    assert attempt['status'] == 'degraded'
+    if cancelled == 'timeout':
+        assert attempt['error'] == 'provider_timeout'
+    assert recorded == ([7] if with_controls else [])

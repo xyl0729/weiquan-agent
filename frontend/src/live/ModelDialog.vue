@@ -134,7 +134,7 @@ function clearKeyInput() {
           <ul class="model-feature-list">
             <li>支持劳动纠纷、租房维权等已登记维权场景</li>
             <li>成文依据仅限已核验法律法规库与案件事实，未经核实不作法律定性</li>
-            <li>受账户每日及每月咨询额度限制，无需自行配置模型密钥</li>
+            <li>受账户每日 token 额度限制，无需自行配置模型密钥</li>
           </ul>
         </div>
       </div>

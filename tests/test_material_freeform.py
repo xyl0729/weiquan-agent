@@ -9,6 +9,42 @@ from app.tools.ai_materials import prepare_material_analysis
 from tests.test_ai_material_analysis import source, prose
 
 
+def test_english_yuan_receipt_preserves_currency_without_guessing_an_exchange_rate():
+    from app.providers.material_numbers import numeric_anchors
+    assert numeric_anchors('180 yuan') == numeric_anchors('180元')
+    assert numeric_anchors('180USD') != numeric_anchors('180元')
+    assert not numeric_anchors('1800元') <= numeric_anchors('180 yuan')
+
+
+def test_real_paragraph_label_is_metadata_but_wrong_label_stays_rejected():
+    inputs = source('收据名称。\nServicefee180yuan')
+    packet, _ = prepare_material_analysis(inputs, task='materials')
+    raw = prose(packet)
+    raw['findings'][0]['explanation'] = '收据第2段明确记载了Servicefee180yuan。'
+    result = validate_material_analysis(json.dumps(raw, ensure_ascii=False), packet)
+    assert '所引段落' in result.findings[0].explanation
+    raw['findings'][0]['explanation'] = '收据第99段明确记载了Servicefee180yuan。'
+    with pytest.raises(ProviderOutputError):
+        validate_material_analysis(json.dumps(raw, ensure_ascii=False), packet)
+
+
+def test_single_source_summary_can_name_its_real_paragraphs():
+    packet, _ = prepare_material_analysis(source('收据名称。\nServicefee180yuan\nBoxdeposit300yuan\nPaidtotal480yuan'), task='materials')
+    raw = prose(packet)
+    raw['summary'] = '包含四行英文文本。第2行记载180元，第3行记载300元，第4行记载480元。'
+    assert validate_material_analysis(json.dumps(raw, ensure_ascii=False), packet)
+    raw['summary'] = '第99行记载180元。'
+    with pytest.raises(ProviderOutputError):
+        validate_material_analysis(json.dumps(raw, ensure_ascii=False), packet)
+
+
+def test_inline_numbered_requests_are_labels_but_money_and_days_are_not():
+    from app.providers.material_numbers import numeric_anchors
+    assert numeric_anchors('我要求：1）先核对碎片；2）再核对押金。') == set()
+    assert numeric_anchors('金额：1元。')
+    assert numeric_anchors('期限：1天。')
+
+
 def validate(text, summary, name=None):
     inputs = source(text)
     if name:
@@ -53,6 +89,13 @@ def test_equivalent_forms_are_accepted(original, summary):
     ('我付了3万', '付款3元。'),
     ('押金3千', '押金3元。'),
     ('我付了3万', '付款3。'),
+    ('没有给具体金额', '（1）美元应退。'),
+    ('没有给具体金额', '（1）分钟内答复。'),
+    ('没有给具体金额', '金额：（1）欧元。'),
+    ('没有给具体金额', '（1）3200元已付款。'),
+    ('没有给具体金额', '先核对；（1）澳元应退。'),
+    ('没有给具体金额', '先核对；（1）万元应退。'),
+    ('没有给具体金额', '先核对；（1）$应退。'),
 ])
 def test_numeric_roles_and_whole_dates_cannot_be_swapped(original, summary):
     with pytest.raises(ProviderOutputError):

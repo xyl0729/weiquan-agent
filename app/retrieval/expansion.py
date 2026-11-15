@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import sqlite3
+import re
 from dataclasses import dataclass
 
 
@@ -493,6 +494,13 @@ _VEHICLE_WORDS = ("车", "机动车", "驾驶")
 _ACCIDENT_WORDS = ("事故", "撞", "肇事", "追尾", "赔", "责任", "出事")
 
 
+def has_non_housing_deposit(message: str) -> bool:
+    item_deposit = bool(re.search(r'(?:箱子|周转箱|箱|瓶子|瓶|杯子|充电宝|单车|自行车|电动车|工具)(?:的)?押金', message))
+    item_context = '押金' in message and bool(re.search(r'箱子|周转箱|瓶子|杯子|充电宝|单车|自行车|电动车|工具', message))
+    return (item_deposit or item_context) and not bool(
+        re.search(r'房东|租房|房租|退租|房屋租赁|租房合同', message))
+
+
 def infer_topic(message: str) -> str | None:
     """按口语触发词推断纠纷主题，供精选依据映射使用。
 
@@ -512,6 +520,8 @@ def infer_topic(message: str) -> str | None:
     ):
         return "traffic_accident"
     for topic_id, triggers in _TOPIC_TRIGGERS:
+        if topic_id == 'general_rental' and has_non_housing_deposit(message):
+            continue
         if any(trigger in message for trigger in triggers):
             return topic_id
     return None

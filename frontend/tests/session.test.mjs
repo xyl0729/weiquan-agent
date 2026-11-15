@@ -46,6 +46,24 @@ test('failed stream preserves draft and does not invent a successful turn', asyn
   await state.initialize(); await assert.rejects(state.send('需要帮助'));
   assert.equal(state.turns.value.length, 0); assert.equal(state.draft.value, '需要帮助'); assert.equal(state.busy.value, false);
 });
+
+test('failed account generation refreshes consumed token quota without retrying generation', async () => {
+  let reads = 0, sends = 0;
+  const state = createSession(client({
+    getRuntimeConfig: async () => ({ identity_mode: 'account' }),
+    refreshCsrfToken: async () => {},
+    getCurrentAccount: async () => ({ user: { id: 'user' }, quota: {
+      daily_token_limit: 100000, used_tokens: reads++ ? 12000 : 0, reserved_tokens: 0,
+      remaining_tokens: reads > 1 ? 88000 : 100000, day_resets_at: '2026-11-13T16:00:00Z',
+    } }),
+    consultStream: async () => { sends++; throw Error('review rejected'); },
+  }));
+  await state.initialize();
+  await assert.rejects(state.send('请核对材料'));
+  assert.equal(state.quota.value.used_tokens, 12000);
+  assert.equal(sends, 1);
+  assert.equal(state.turns.value.length, 0);
+});
 test('unconfirmed attachment is never sent to the model', async () => {
   let calls = 0; const state = createSession(client({ consultStream: async () => { calls++; return fixture; } }));
   await state.initialize(); state.attachments.value = [{ id: 'a', status: 'review_required' }];
@@ -158,7 +176,7 @@ test('guest or trial preserves draft when logging in, but logout clears draft, t
     getRuntimeConfig: async () => ({ identity_mode: 'account' }),
     getCurrentAccount: async () => { throw { status: 401 }; },
     startTrial: async () => ({ identity_id: 'trial', quota: { remaining_total: 5 } }),
-    loginAccount: async () => { loginCalled = true; return { user: { id: 'u1', email: 'test@example.com', status: 'active' }, quota: { remaining_daily: 10, remaining_monthly: 100, day_resets_at: '', month_resets_at: '' } }; },
+    loginAccount: async () => { loginCalled = true; return { user: { id: 'u1', email: 'test@example.com', status: 'active' }, quota: { daily_token_limit: 100000, used_tokens: 0, reserved_tokens: 0, remaining_tokens: 100000, day_resets_at: '', } }; },
     logoutAccount: async () => {},
     listSessions: async () => ({ sessions: [{ session_id: 's-1', title: '会话' }] }),
   }));
@@ -195,7 +213,7 @@ test('account logout clears draft, history, attachments, turns even when logout 
   const state = createSession(client({
     getRuntimeConfig: async () => ({ identity_mode: 'account' }),
     getCurrentAccount: async () => { throw { status: 401 }; },
-    loginAccount: async () => ({ user: { id: 'u1', email: 'test@example.com', status: 'active' }, quota: { remaining_daily: 10, remaining_monthly: 100 } }),
+    loginAccount: async () => ({ user: { id: 'u1', email: 'test@example.com', status: 'active' }, quota: { daily_token_limit: 100000, used_tokens: 0, reserved_tokens: 0, remaining_tokens: 100000, } }),
     logoutAccount: async () => { throw new Error('network disconnect'); },
     listSessions: async () => ({ sessions: [{ session_id: 's-1', title: '旧案' }] }),
   }));
@@ -221,7 +239,7 @@ test('direct login from accountA to accountB clears unsent draft and isolation d
   const state = createSession(client({
     getRuntimeConfig: async () => ({ identity_mode: 'account' }),
     getCurrentAccount: async () => { throw { status: 401 }; },
-    loginAccount: async ({ email }) => ({ user: { id: email, email, status: 'active' }, quota: { remaining_daily: 10, remaining_monthly: 100 } }),
+    loginAccount: async ({ email }) => ({ user: { id: email, email, status: 'active' }, quota: { daily_token_limit: 100000, used_tokens: 0, reserved_tokens: 0, remaining_tokens: 100000, } }),
     listSessions: async () => ({ sessions: [{ session_id: `session-of-${currentUser}`, title: currentUser }] }),
   }));
   await state.initialize();

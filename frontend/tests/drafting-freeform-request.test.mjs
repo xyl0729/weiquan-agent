@@ -63,6 +63,7 @@ test('DocumentDraftTool: refund_request with empty request and non-empty facts c
     });
   };
 
+  tool.selectUse('negotiation');
   tool.selectedKind.value = 'refund_request';
   tool.form.facts = '我付了3200元买柜子，商家一直不发货，我要求退款。';
   tool.form.request = '';
@@ -72,6 +73,7 @@ test('DocumentDraftTool: refund_request with empty request and non-empty facts c
   assert.equal(tool.error.value, '');
   assert.equal(calls.length, 1);
   assert.equal(calls[0].body.kind, 'refund_request');
+  assert.equal(calls[0].body.document_use, 'negotiation');
   assert.equal(calls[0].body.facts, '我付了3200元买柜子，商家一直不发货，我要求退款。');
   assert.equal(calls[0].body.request, undefined);
   assert.equal(tool.generationMode.value, 'ai');
@@ -91,7 +93,7 @@ test('DocumentDraftTool: payment_notice with empty request and non-empty facts c
     return Response.json({
       kind: 'payment_notice',
       title: '催款通知',
-      body: '催款通知\n\n事实经过：\n完成室内装潢木工工作，验收合格，尚欠款15000元未结清，请于3日内支付。\n\n具体请求：\n结清欠付劳务报酬15000元。',
+      body: '催款通知\n\n事实经过：\n完成室内装修木工工工作，验收合格，尚欠款15000元未结清，请于3日内支付。\n\n具体请求：\n结清欠付劳务报酬15000元。',
       missing_fields: ['接收人', '提交人', '落款日期'],
       notice: 'AI草稿，请核对。',
       generation_mode: 'ai',
@@ -102,8 +104,9 @@ test('DocumentDraftTool: payment_notice with empty request and non-empty facts c
     });
   };
 
+  tool.selectUse('negotiation');
   tool.selectedKind.value = 'payment_notice';
-  tool.form.facts = '完成室内装潢木工工作，验收合格，尚欠款15000元未结清，请于3日内支付。';
+  tool.form.facts = '完成室内装修木工工工作，验收合格，尚欠款15000元未结清，请于3日内支付。';
   tool.form.request = '';
 
   await tool.generateAiDraft();
@@ -111,6 +114,7 @@ test('DocumentDraftTool: payment_notice with empty request and non-empty facts c
   assert.equal(tool.error.value, '');
   assert.equal(calls.length, 1);
   assert.equal(calls[0].body.kind, 'payment_notice');
+  assert.equal(calls[0].body.document_use, 'negotiation');
   assert.equal(calls[0].body.request, undefined);
   assert.equal(tool.generationMode.value, 'ai');
   assert.ok(tool.previewResult.value);
@@ -138,6 +142,7 @@ test('DocumentDraftTool: complaint_letter with empty request and non-empty facts
     });
   };
 
+  tool.selectUse('complaint');
   tool.selectedKind.value = 'complaint_letter';
   tool.form.facts = '商家虚假宣传并在无资质情况下提供医美注射，现向市场监管局投诉要求查处。';
   tool.form.request = '   ';
@@ -147,6 +152,7 @@ test('DocumentDraftTool: complaint_letter with empty request and non-empty facts
   assert.equal(tool.error.value, '');
   assert.equal(calls.length, 1);
   assert.equal(calls[0].body.kind, 'complaint_letter');
+  assert.equal(calls[0].body.document_use, 'complaint');
   assert.equal(calls[0].body.request, undefined);
   assert.equal(tool.generationMode.value, 'ai');
   assert.ok(tool.previewResult.value);
@@ -163,6 +169,7 @@ test('DocumentDraftTool: rejects generateAiDraft when request exceeds 2000 chara
     return Response.json({});
   };
 
+  tool.selectUse('negotiation');
   tool.selectedKind.value = 'refund_request';
   tool.form.facts = '购买手机出现严重故障，商家拒绝退款。';
   tool.form.request = '退款'.repeat(1001); // 2002 characters > 2000
@@ -197,6 +204,7 @@ test('DocumentDraftTool: passes explicit request when filled by user', async () 
     });
   };
 
+  tool.selectUse('negotiation');
   tool.selectedKind.value = 'refund_request';
   tool.form.facts = '购买手机出现严重故障。';
   tool.form.request = '要求商家全额退还货款3500元。';
@@ -205,5 +213,6 @@ test('DocumentDraftTool: passes explicit request when filled by user', async () 
 
   assert.equal(calls.length, 1);
   assert.equal(calls[0].body.request, '要求商家全额退还货款3500元。');
+  assert.equal(calls[0].body.document_use, 'negotiation');
   assert.equal(tool.error.value, '');
 });

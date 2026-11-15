@@ -1,6 +1,6 @@
 """Explicit multi-material comparison using existing privacy and model budgets."""
 from typing import Literal
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -19,7 +19,7 @@ from app.config import Settings
 from app.deps import get_active_settings, get_attachment_service, get_consultation_pipeline, get_quota_service, request_client_ip
 from app.health.system import require_new_work_capacity
 from app.limits.rate_limit import DailyRateLimiter
-from app.limits.reservations import QuotaCallController, QuotaService
+from app.limits.reservations import QuotaService, token_quota_scope
 from app.limits.usage import UsageTracker
 from app.providers.material_crosscheck import prepare_crosscheck, assemble_crosscheck
 from app.tools.schemas import MaterialReviewRequest, clean_text
@@ -46,7 +46,7 @@ class CrossCheckRequest(BaseModel):
     sources: list[NamedMaterial] = Field(default_factory=list, max_length=3)
     attachment_ids: list[UUID] = Field(default_factory=list, max_length=3)
     focus: str = Field(default='', max_length=500, strict=True)
-    provider_id: Literal['fake', 'deepseek', 'qwen'] | None = None
+    provider_id: Literal['fake', 'deepseek', 'qwen', 'qwen_flash', 'qwen_glm', 'qwen_kimi', 'zhipu'] | None = None
     custom_provider: CustomProviderRequest | None = None
 
     @field_validator('focus')
@@ -86,7 +86,6 @@ async def crosscheck(payload: CrossCheckRequest, request: Request,
     DailyRateLimiter(pipeline.store, limit=settings.document_generation_attempt_limit_per_day).check_and_increment(f'material-analysis:{principal.user_id}')
     controls = pipeline.regeneration_usage_controls(provider) if custom is None else None
     client_id = request_client_ip(request)
-    call = QuotaCallController(quota, kind='registered', subject_id=principal.user_id, logical_call_id=str(uuid4())) if isinstance(principal, RegisteredPrincipal) and custom is None else None
     recorded = False
 
     def record(usage):
@@ -99,19 +98,14 @@ async def crosscheck(payload: CrossCheckRequest, request: Request,
     try:
         if controls is not None:
             controls.before_call(client_id)
-        if call is not None:
-            call.reserve()
-        composition = await provider.crosscheck_materials(packet)
+        with token_quota_scope(quota, principal.user_id if isinstance(principal, RegisteredPrincipal) and custom is None else None):
+            composition = await provider.crosscheck_materials(packet)
         usage = record(composition.usage); recorded = True
         result = assemble_crosscheck(composition, packet)
         result.update(provider_id=provider.name, model=provider.model, usage=usage.model_dump(),
             quota=quota.registered_status(principal.user_id).model_dump() if isinstance(principal, RegisteredPrincipal) else None)
-        if call is not None:
-            call.succeed()
         return result
     except BaseException as exc:
-        if call is not None:
-            call.refund()
         if not recorded and isinstance(getattr(exc, 'usage', None), UsageInfo):
             record(exc.usage)
         raise

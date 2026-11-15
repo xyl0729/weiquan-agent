@@ -155,10 +155,11 @@ export interface TrialQuota {
 }
 
 export interface RegisteredQuota {
-  remaining_daily: number;
-  remaining_monthly: number;
+  daily_token_limit: number;
+  used_tokens: number;
+  reserved_tokens: number;
+  remaining_tokens: number;
   day_resets_at: string;
-  month_resets_at: string;
 }
 
 export type Quota = TrialQuota | RegisteredQuota;
@@ -194,7 +195,7 @@ export interface CustomProviderTestResponse {
   model: string;
 }
 
-export type PlatformProviderId = "deepseek" | "qwen" | "fake";
+export type PlatformProviderId = "deepseek" | "qwen" | "qwen_flash" | "qwen_glm" | "qwen_kimi" | "zhipu" | "fake";
 
 export interface ProviderItem {
   id: string;

@@ -171,7 +171,7 @@ def test_changing_input_source_blocks_late_result_and_protects_hidden_text(local
             page.get_by_role('tab', name='切换到技能中心', exact=True).click()
         dialog = page.get_by_role('dialog', name='离开当前工具？', exact=True)
         expect(dialog).to_be_visible()
-        dialog.get_by_role('button', name='取消', exact=True).click()
+        dialog.get_by_role('button', name='取消并去保存', exact=True).click()
         before.get_by_role('button', name='粘贴文本', exact=True).click()
         expect(tool.locator('#compare-before-text')).to_have_value(OLD)
     finally:

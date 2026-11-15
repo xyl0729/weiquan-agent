@@ -2668,8 +2668,7 @@ function consultationQuotaExhausted(identity) {
   }
   if (hasRegisteredAccount(identity)) {
     return (
-      identity.quota.remaining_daily <= 0 ||
-      identity.quota.remaining_monthly <= 0
+      identity.quota.remaining_tokens <= 0
     );
   }
   return identity.quota.remaining_total <= 0;

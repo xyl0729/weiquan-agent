@@ -3,6 +3,7 @@ import { computed, reactive, ref, watch } from 'vue';
 import type { FactField, SessionFactsResponse } from '@/api/types';
 import Modal from './Modal.vue';
 import { AlertCircle, CheckCircle2, Clock, ExternalLink, HelpCircle, RotateCcw } from 'lucide-vue-next';
+import { formatFactValue } from '@/utils/labels';
 
 const props = defineProps<{
   facts: SessionFactsResponse | null;
@@ -187,6 +188,18 @@ function reviewStateClass(state: FactField['review_state']) {
   return 'state-unconfirmed';
 }
 
+function formatPreviewField(field: FactField | undefined, val: any): string {
+  if (val === null || val === undefined || val === '') return '';
+  if (typeof val === 'boolean' || field?.type === 'boolean') {
+    return val ? '是' : '否';
+  }
+  if (field?.type === 'enum' && field.options) {
+    const opt = field.options.find((o) => o.value === val);
+    if (opt?.label) return opt.label;
+  }
+  return formatFactValue(val);
+}
+
 function onSubmit() {
   if (!hasChanges.value || hasErrors.value) return;
   emit('submit', pendingUpdates.value);
@@ -246,7 +259,7 @@ function onSubmit() {
                 {{ facts.fields.find(f => f.key === k)?.label || k }}:
               </span>
               <span v-if="val === null" class="preview-withdrawn">撤回 / 清除该事实</span>
-              <span v-else class="preview-value">{{ val }}</span>
+              <span v-else class="preview-value">{{ formatPreviewField(facts.fields.find(f => f.key === k), val) }}</span>
             </li>
           </ul>
         </div>

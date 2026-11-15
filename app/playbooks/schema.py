@@ -35,6 +35,7 @@ class SlotDefinition(BaseModel):
         max_length=500,
     )
     values: list[str] | None = Field(default=None, min_length=1)
+    value_labels: dict[str, list[str]] = Field(default_factory=dict)
     minimum: float | None = None
     maximum: float | None = None
     max_length: int | None = Field(default=None, ge=1, le=10000)
@@ -49,6 +50,14 @@ class SlotDefinition(BaseModel):
                 raise ValueError("enum values 不得重复")
         elif self.values is not None:
             raise ValueError("只有 enum 槽位可以声明 values")
+        if self.value_labels:
+            if self.type != 'enum' or not set(self.value_labels) <= set(self.values or []):
+                raise ValueError('选项中文名称必须对应当前枚举值')
+            if any(not labels for labels in self.value_labels.values()):
+                raise ValueError('枚举值至少需要一个中文名称')
+            labels = [label for values in self.value_labels.values() for label in values]
+            if any(not label.strip() or len(label) > 100 for label in labels) or len(set(labels)) != len(labels):
+                raise ValueError('选项中文名称不能为空或重复')
 
         if self.type not in {"number", "integer"} and (
             self.minimum is not None or self.maximum is not None

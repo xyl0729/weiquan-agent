@@ -25,6 +25,17 @@ from app.agent.progression import (
 from app.db.models import TurnRecord
 
 
+@pytest.mark.parametrize('message', ['换个事，我的猫被扣着了', '再换个事，我要注销账号', '换一件事：朋友借钱没还', '换个事儿，快递给我送丢了'])
+def test_colloquial_explicit_case_switch_starts_a_new_case(message):
+    from app.agent.case_switch import explicit_separate_case
+    assert explicit_separate_case(message)
+    assert classify_turn_intent(message) == 'new_case'
+
+
+def test_mentioning_a_case_switch_is_not_itself_a_case_switch():
+    assert classify_turn_intent('我不是要换个事，还是刚才花店的事') != 'new_case'
+
+
 def _turn(response: dict, *, message: str = "继续") -> TurnRecord:
     return TurnRecord(
         id=str(uuid4()),
@@ -97,7 +108,7 @@ def test_unverified_stage_does_not_advance_without_completed_action(
     [
         ("我已经联系商家但被拒绝了", 6),
         ("书面发过去三天了，商家一直没回复", 5),
-        ("我已经向平台投诉并拿到受理编号", 7),
+        ("我已经向平台投诉并拿到受理编号", 4),
     ],
 )
 def test_unverified_stage_advances_only_from_explicit_status(

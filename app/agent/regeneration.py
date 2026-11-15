@@ -6,6 +6,7 @@ from copy import deepcopy
 from typing import Any
 
 from app.agent.errors import ConsultationConflictError, RateLimitError
+from app.agent.models import UsageInfo
 
 PRIVATE_KEY = "_regeneration"
 # More than the maximum 90s provider budget; crash recovery must remain bounded.
@@ -82,6 +83,12 @@ def immutable_response(value):
     for field, key in (("reply", "text"), ("guidance", "direct_answer"), ("plan", "summary")):
         if result.get(field):
             result[field].pop(key, None)
+            if field in {'guidance', 'plan'}:
+                guide = result[field].get('communication_guide')
+                if isinstance(guide, dict):
+                    guide.pop('message', None)
+                if field == 'plan':
+                    result[field].pop('communication_text', None)
     return result
 
 
@@ -108,6 +115,7 @@ class RegenerationService:
         claimed = pipeline.store.claim_regeneration(session_id, turn_id, owner_id=owner_id, token=token)
         original = public_response(claimed)
         replacement, error, usage = None, None, {}
+        review_error = None
         try:
             snapshot = claimed[PRIVATE_KEY]
             packet = GroundingPacket.model_validate(snapshot["packet"])
@@ -116,9 +124,17 @@ class RegenerationService:
             if controls is not None:
                 controls.before_call(client_identifier)
             async with asyncio.timeout(pipeline.settings.llm_total_timeout_seconds):
-                composition = await provider.compose_grounded_answer(
-                    packet, timeout_seconds=pipeline.settings.llm_total_timeout_seconds
-                )
+                try:
+                    composition = await provider.compose_grounded_answer(
+                        packet, timeout_seconds=pipeline.settings.llm_total_timeout_seconds
+                    )
+                except BaseException as exc:
+                    measured = getattr(exc, 'usage', None)
+                    if isinstance(measured, UsageInfo):
+                        usage = measured.model_dump(mode='json')
+                        if controls is not None:
+                            usage = controls.after_call(client_identifier, measured).model_dump(mode='json')
+                    raise
             # Account actual returned usage even when identity/grounding validation fails.
             usage = composition.usage.model_dump(mode="json")
             if controls is not None:
@@ -127,7 +143,9 @@ class RegenerationService:
                              "request_id": composition.request_id}
             if composition.provider != provider.name or composition.model != provider.model:
                 raise ProviderOutputError()
-            merged = merge_grounded_answer(packet, draft, composition)
+            merged = (GroundedAnswerDraft.model_validate(composition.model_dump(include=set(GroundedAnswerDraft.model_fields)))
+                      if getattr(provider, 'content_review_enabled', False)
+                      else merge_grounded_answer(packet, draft, composition))
             replacement = deepcopy(original)
             # The validated direct reply is already bounded to 1200 characters.
             # Never cut a legal qualification to make room for optional explanation.
@@ -140,6 +158,13 @@ class RegenerationService:
                 replacement["guidance"]["direct_answer"] = text
             elif replacement.get("plan"):
                 replacement["plan"]["summary"] = text
+            if merged.letter_body:
+                for field in ('guidance', 'plan'):
+                    section = replacement.get(field)
+                    if section and section.get('communication_guide'):
+                        section['communication_guide']['message'] = merged.letter_body
+                        if field == 'plan':
+                            section['communication_text'] = merged.letter_body
             replacement["degraded"] = False
             replacement["provider_error_code"] = None
             replacement["regeneration_available"] = False
@@ -148,13 +173,24 @@ class RegenerationService:
         except TimeoutError:
             error = "provider_timeout"
             replacement = None
+            if getattr(provider, 'content_review_enabled', False):
+                from app.providers.content_review import ContentReviewUnavailable
+                review_error = ContentReviewUnavailable()
         except (SafeApplicationError, ValueError) as exc:
             error = exc.code if isinstance(exc, SafeApplicationError) else "provider_invalid_output"
             replacement = None
+            if error in {'content_review_required', 'content_review_unavailable', 'daily_token_quota_exceeded'}:
+                review_error = exc
+            elif getattr(provider, 'content_review_enabled', False):
+                from app.providers.content_review import ContentReviewUnavailable
+                review_error = ContentReviewUnavailable()
         except BaseException:
             # Cancellation/bugs release the claim, but never manufacture a successful answer.
             pipeline.store.finish_regeneration(session_id, turn_id, owner_id=owner_id, token=token,
                 expected=original, replacement=None, usage=usage, error="regeneration_interrupted")
             raise
-        return pipeline.store.finish_regeneration(session_id, turn_id, owner_id=owner_id, token=token,
+        result = pipeline.store.finish_regeneration(session_id, turn_id, owner_id=owner_id, token=token,
             expected=original, replacement=replacement, usage=usage, error=error)
+        if review_error is not None:
+            raise review_error
+        return result

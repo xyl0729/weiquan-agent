@@ -11,6 +11,7 @@ from app.main import create_app
 from app.providers.catalog import ProviderCatalog, ProviderResolver
 from app.providers.factory import create_provider
 from app.providers.fake import FakeProvider
+from app.providers.qwen import QWEN_PLATFORM_MODELS
 from tests.test_pipeline import make_pipeline
 from tests.test_providers import deepseek_response
 
@@ -56,12 +57,20 @@ class QwenFake(FakeProvider):
     model = "qwen3.8-27b"
 
 
+def platform_resolver(settings, default, *, qwen=None):
+    providers = {'fake': default, 'qwen': qwen if qwen is not None else QwenFake()}
+    for provider_id, model in QWEN_PLATFORM_MODELS.items():
+        provider = QwenFake()
+        provider.model = model
+        providers[provider_id] = provider
+    return ProviderResolver(ProviderCatalog.from_settings(settings), providers)
+
+
 def test_platform_selection_is_per_request_and_never_requires_browser_key(tmp_path):
     pipeline, store = make_pipeline(tmp_path)
     settings = pipeline.settings.model_copy(update={"qwen_api_key": SecretStr("server-qwen-sentinel")})
     pipeline.settings = settings
-    pipeline.provider_resolver = ProviderResolver(ProviderCatalog.from_settings(settings),
-        {"fake": pipeline.provider, "qwen": QwenFake()})
+    pipeline.provider_resolver = platform_resolver(settings, pipeline.provider)
     with TestClient(create_app(settings, pipeline=pipeline)) as client:
         catalog = client.get("/api/providers")
         assert catalog.status_code == 200 and "server-qwen-sentinel" not in catalog.text
@@ -102,12 +111,63 @@ def test_production_qwen_rejects_insecure_or_credential_bearing_endpoint(tmp_pat
 def platform_pipeline(tmp_path):
     pipeline, store = make_pipeline(tmp_path)
     pipeline.settings = pipeline.settings.model_copy(update={"qwen_api_key": SecretStr("server-qwen-sentinel")})
-    pipeline.provider_resolver = ProviderResolver(ProviderCatalog.from_settings(pipeline.settings),
-        {"fake": pipeline.provider, "qwen": QwenFake()})
+    pipeline.provider_resolver = platform_resolver(pipeline.settings, pipeline.provider)
     return pipeline, store
 
 
-def test_platform_qwen_still_charges_registered_quota(tmp_path):
+@pytest.mark.parametrize('operation', ['consult', 'document', 'material', 'contract', 'crosscheck', 'skill'])
+@pytest.mark.parametrize('limit', [100000, 2600])
+def test_all_account_model_routes_meter_generation_and_review(tmp_path, operation, limit):
+    from app.limits.reservations import QuotaService, InMemoryQuotaStore
+    from app.providers.deepseek import DeepSeekProvider
+    from tests.test_ai_material_analysis_api import registered_app
+    from tests.test_document_generation_api import DraftProvider
+    from tests.test_ai_material_analysis import AnalysisProvider, TEXT
+    from tests.test_material_crosscheck import CrossCheckProvider
+    from tests.test_material_crosscheck_api import BODY
+    from tests.test_practical_skills_api import PracticalProvider, body
+    choices = {
+        'consult': (QwenFake(), 'compose_grounded_answer', '/api/consult', {'message':'房东不退押金怎么办？'}),
+        'document': (DraftProvider(), 'generate_document', '/api/tools/documents/generate', {'kind':'refund_request','facts':'已付款，尚未交付。'}),
+        'material': (AnalysisProvider(), 'analyze_materials', '/api/tools/materials/analyze', {'text':TEXT}),
+        'contract': (AnalysisProvider(), 'analyze_materials', '/api/tools/contracts/analyze', {'text':TEXT}),
+        'crosscheck': (CrossCheckProvider(), 'crosscheck_materials', '/api/tools/materials/crosscheck', BODY),
+        'skill': (PracticalProvider(), 'analyze_skill', '/api/skills/analyze', body()),
+    }
+    provider, method, route, payload = choices[operation]
+    original = getattr(provider, method)
+    sent = []
+    def respond(request):
+        sent.append(request)
+        return httpx.Response(200, json={'choices':[{'message':{'content':'{}'}}],
+            'usage':{'prompt_tokens':300,'completion_tokens':200,'total_tokens':500}})
+    async def metered(*args, **kwargs):
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+            transport = DeepSeekProvider(api_key='synthetic', client=client, max_retries=0)
+            # Exercise the production HTTP meter for both generation and review.
+            for _ in range(2):
+                await transport._request({'messages':[], 'max_tokens':128})
+        return await original(*args, **kwargs)
+    setattr(provider, method, metered)
+    pipeline, _ = make_pipeline(tmp_path, provider=provider)
+    quota = QuotaService(InMemoryQuotaStore(), registered_daily_token_limit=limit)
+    application = registered_app(pipeline, quota=quota)
+    from app.auth.dependencies import require_write_principal
+    from app.auth.principal import RegisteredPrincipal
+    user = '11111111-1111-4111-8111-111111111111'
+    application.dependency_overrides[require_write_principal] = lambda: RegisteredPrincipal(user, 'session', 'user')
+    with TestClient(application) as client:
+        result = client.post(route, json=payload)
+    assert result.status_code == (200 if limit == 100000 else 429), result.text
+    status = quota.registered_status(user)
+    assert status.used_tokens == 500 * len(sent)
+    assert len(sent) == (2 if limit == 100000 else 1)
+    assert status.reserved_tokens == 0
+    if limit == 2600:
+        assert result.json()['detail']['code'] == 'daily_token_quota_exceeded'
+
+
+def test_synthetic_platform_qwen_has_no_upstream_token_charge(tmp_path):
     from app.deps import get_consultation_pipeline
     from tests.test_auth_api import ORIGIN, _client, _register_and_verify
     pipeline, store = platform_pipeline(tmp_path)
@@ -119,10 +179,10 @@ def test_platform_qwen_still_charges_registered_quota(tmp_path):
     csrf = client.get("/api/auth/csrf").json()["csrf_token"]
     headers = {"Origin": ORIGIN, "X-CSRF-Token": csrf}
     client.post("/api/privacy/accept", headers=headers, json={"policy_version":"2026-08-10","context":"consultation"})
-    before = client.get("/api/auth/me").json()["quota"]["remaining_daily"]
+    before = client.get("/api/auth/me").json()["quota"]["remaining_tokens"]
     response = client.post("/api/consult", headers=headers, json={"message":"房东不退押金怎么办？","provider_id":"qwen"})
     assert response.status_code == 200 and response.json()["usage"]["provider"] == "qwen"
-    assert response.json()["quota"]["remaining_daily"] == before - 1
+    assert response.json()["quota"]["remaining_tokens"] == before
 
 
 def test_trial_platform_selection_is_explicit_and_keeps_trial_quota(tmp_path):
@@ -150,8 +210,7 @@ def test_selected_platform_regeneration_keeps_frozen_turn_and_model(tmp_path):
                 raise ProviderError("provider_unavailable")
             return await super().compose_grounded_answer(*args, **kwargs)
     pipeline, _ = platform_pipeline(tmp_path)
-    pipeline.provider_resolver = ProviderResolver(ProviderCatalog.from_settings(pipeline.settings),
-        {"fake": pipeline.provider, "qwen": OnceUnavailable()})
+    pipeline.provider_resolver = platform_resolver(pipeline.settings, pipeline.provider, qwen=OnceUnavailable())
     with TestClient(create_app(pipeline.settings, pipeline=pipeline)) as client:
         first = client.post("/api/consult", json={"provider_id":"qwen",
             "message":"押金2000元，房东扣2000元，没理由，而且合同没写可以扣。"})
@@ -179,3 +238,56 @@ def test_unavailable_platform_choice_does_not_fall_back_or_create_a_turn(tmp_pat
         assert result.status_code == 503
         assert result.json()["detail"]["code"] == "provider_unavailable"
         assert store.list_sessions() == []
+
+
+@pytest.mark.parametrize('stage', ['extract', 'review'])
+@pytest.mark.parametrize('stream', [False, True])
+@pytest.mark.parametrize('failure', ['quota', 'network', 'rate_limit'])
+def test_qwen_transport_failure_survives_review_and_public_api(tmp_path, stage, stream, failure):
+    from app.agent.models import UsageInfo
+    from app.providers.qwen import QwenProvider
+    from tests.test_consult_stream import parse_events
+    calls = []
+    def handler(request):
+        calls.append(request)
+        if failure == 'network':
+            raise httpx.ReadError('upstream-private-marker', request=request)
+        if failure == 'rate_limit':
+            return httpx.Response(429, json={'error': {'message': 'upstream-private-marker'}})
+        return httpx.Response(403, json={'error': {'code': 'insufficient_quota',
+            'message': 'Free quota exhausted. upstream-private-marker'}})
+    transport = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    provider = QwenProvider(api_key='server-qwen-sentinel', model='kimi-k3.1-pro',
+        base_url='https://maas.qianwenaiapi.com/compatible-mode/v1',
+        client=transport, content_review_enabled=True)
+    class QuotaFailure(QwenFake):
+        content_review_enabled = True
+        async def extract_facts(self, *args, **kwargs):
+            if stage == 'extract':
+                return await provider.extract_facts(*args, **kwargs)
+            return await super().extract_facts(*args, **kwargs)
+        async def compose_grounded_answer(self, packet, **kwargs):
+            candidate = await super().compose_grounded_answer(packet, **kwargs)
+            candidate = candidate.model_copy(update={'usage': UsageInfo(input_tokens=10, output_tokens=5, total_tokens=15)})
+            return await provider._review_candidate('consultation', packet, candidate, [])
+    pipeline, store = platform_pipeline(tmp_path)
+    pipeline.provider_resolver = platform_resolver(pipeline.settings, pipeline.provider, qwen=QuotaFailure())
+    with TestClient(create_app(pipeline.settings, pipeline=pipeline)) as client:
+        response = client.post('/api/consult/stream' if stream else '/api/consult',
+            json={'provider_id': 'qwen', 'message': '房东不退押金怎么办？'})
+        if stream:
+            events = parse_events(response.text)
+            assert events[-1][0] == 'error' and not any(e == 'result' for e, _ in events)
+            body = events[-1][1]
+        else:
+            assert response.status_code == 503
+            body = response.json()
+        assert body['detail']['code'] == {'quota':'provider_rejected', 'network':'provider_network',
+                                         'rate_limit':'provider_rate_limited'}[failure]
+        if failure == 'quota':
+            assert '额度' in body['detail']['message']
+        assert 'upstream-private-marker' not in response.text
+        assert 'server-qwen-sentinel' not in response.text
+        assert len(calls) == 1
+        with __import__('sqlite3').connect(pipeline.settings.database_path) as db:
+            assert db.execute('SELECT COUNT(*) FROM turns').fetchone()[0] == 0

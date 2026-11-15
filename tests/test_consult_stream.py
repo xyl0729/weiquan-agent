@@ -75,6 +75,16 @@ def local_client(tmp_path: Path) -> tuple[TestClient, Any]:
     )
 
 
+@pytest.mark.parametrize('budget,expected', [(60, '75000'), (240, '255000')])
+def test_stream_advertises_configured_wait_budget(tmp_path, budget, expected):
+    pipeline, _ = make_pipeline(tmp_path)
+    settings = pipeline.settings.model_copy(update={'llm_total_timeout_seconds': budget})
+    client = TestClient(create_app(settings, pipeline=pipeline))
+    response = client.post('/api/consult/stream', json={'message': FIRST_MESSAGE})
+    assert response.headers.get('x-consult-timeout-ms') == expected
+    assert parse_events(response.text)[-1][0] == 'result'
+
+
 def test_stream_reports_steps_in_order_then_same_result_as_json(
     tmp_path: Path,
 ) -> None:
@@ -313,13 +323,13 @@ class GatedProvider(FakeProvider):
 
 
 @pytest.mark.parametrize(
-    ("fail", "remaining_daily", "degraded"),
-    [(False, 9, False), (True, 10, True)],
+    ("fail", "remaining_total", "degraded"),
+    [(False, 4, False), (True, 5, True)],
 )
 def test_client_disconnect_does_not_interrupt_consultation(
     tmp_path: Path,
     fail: bool,
-    remaining_daily: int,
+    remaining_total: int,
     degraded: bool,
 ) -> None:
     provider = GatedProvider(fail=fail)
@@ -327,7 +337,7 @@ def test_client_disconnect_does_not_interrupt_consultation(
     quota = QuotaService(InMemoryQuotaStore())
     quota_call = QuotaCallController(
         quota,
-        kind="registered",
+        kind="trial",
         subject_id="user-1",
         logical_call_id="call-1",
     )
@@ -370,8 +380,8 @@ def test_client_disconnect_does_not_interrupt_consultation(
     turns = store.list_turns(sessions[0].id)
     assert len(turns) == 1
     assert turns[0].response["degraded"] is degraded
-    assert quota.registered_status("user-1").remaining_daily == (
-        remaining_daily
+    assert quota.trial_status("user-1").remaining_total == (
+        remaining_total
     )
 
 

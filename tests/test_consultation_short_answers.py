@@ -10,6 +10,46 @@ from pathlib import Path
 from app.agent.routing import SafetySignalGate
 
 
+@pytest.mark.parametrize('scenario,answer,expected', [
+    ('small_claim_procedure', '程序异议', 'objection'),
+    ('small_claim_procedure', '排除案件', 'excluded_case'),
+    ('small_claim_procedure', '审理期限', 'time_limit'),
+    ('overtime_pay', '仲裁时效', 'arbitration_limit'),
+    ('return_refused', '七天无理由退货', 'seven_day_return'),
+    ('auto_renewal', '隐藏条款', 'hidden_term'),
+])
+def test_displayed_enum_answer_binds_only_the_current_question(scenario, answer, expected):
+    book = PlaybookRegistry.from_directory(Path('app/playbooks')).get(scenario)
+    slot = book.slots.by_name['issue_type']
+    response = {'turn_kind': 'fact_collection', 'coverage': {'mode': 'formal', 'playbook_id': scenario},
+                'questions': [slot.ask]}
+    assert bind_pending_short_answer(answer, playbook=book, previous_response=response,
+                                     previous_facts={}) == {'issue_type': expected}
+    for text in ('不是' + answer, '如果是' + answer + '呢？', answer + '，另外我还有一件事'):
+        assert bind_pending_short_answer(text, playbook=book, previous_response=response, previous_facts={}) is None
+    assert bind_pending_short_answer(answer, playbook=book, previous_response=response,
+                                     previous_facts={'issue_type': expected}) is None
+
+
+def test_enum_answer_survives_model_missing_the_selected_option(tmp_path):
+    provider = FakeProvider(responses=[
+        ExtractionResult(candidate_topic_id='small_claim_procedure', facts={}, unknown_slots=['issue_type'],
+                         confidence=.99, provider='fake', model='fake-deterministic-v1'),
+        ExtractionResult(candidate_topic_id='unknown', facts={}, confidence=.3,
+                         provider='fake', model='fake-deterministic-v1'),
+    ])
+    pipeline, store = make_pipeline(tmp_path, provider=provider)
+    first = run(pipeline.consult(message='想了解小额诉讼程序，需要准备什么？'))
+    assert first.turn_kind == 'fact_collection'
+    async def unexpected_extraction(*args, **kwargs):
+        raise AssertionError('已绑定的明确选项不应再次请求模型提取')
+    provider.extract_facts = unexpected_extraction
+    result = run(pipeline.consult(session_id=first.session_id, message='程序异议'))
+    assert store.require_session(first.session_id).facts['issue_type'] == 'objection'
+    assert result.turn_kind != 'fact_collection'
+    assert not result.degraded
+
+
 def extraction(facts, unknown=()):
     return ExtractionResult(candidate_topic_id='deposit_deduction',
         facts=facts, unknown_slots=list(unknown), confidence=.99,
@@ -68,13 +108,20 @@ def test_ambiguous_hypothetical_or_full_prose_is_not_forced_into_pending_slot(pe
 
 
 @pytest.mark.parametrize('change', [
-    {'turn_kind':'initial_plan'}, {'questions':[]}, {'questions':['押金总额是多少元？','为什么扣款？']},
+    {'turn_kind':'initial_plan'}, {'questions':[]},
     {'coverage':{'mode':'emergency_guidance','playbook_id':'deposit_deduction'}},
     {'coverage':{'mode':'formal','playbook_id':'return_refused'}},
 ])
 def test_short_answer_requires_one_current_formal_question(pending_total,change):
     book,response=pending_total
     assert bind_pending_short_answer('2000',playbook=book,previous_response={**response,**change},previous_facts={}) is None
+
+
+def test_short_answer_fills_first_matching_question_when_several_were_asked(pending_total):
+    book,response=pending_total
+    several={**response,'questions':['押金总额是多少元？','为什么扣款？']}
+    assert bind_pending_short_answer('2000',playbook=book,previous_response=several,previous_facts={}) == {'deposit_amount':2000.0}
+    assert bind_pending_short_answer('没有',playbook=book,previous_response=several,previous_facts={}) is None
 
 
 def test_already_answered_slot_cannot_be_overwritten_from_stale_question(pending_total):

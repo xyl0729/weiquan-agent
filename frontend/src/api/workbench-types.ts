@@ -42,10 +42,17 @@ export interface ClaimItem {
   links: ClaimLink[];
 }
 
+export interface DocumentVersionMetadata {
+  output_format?: 'document' | 'communication' | null;
+  notice?: string;
+  missing_fields?: string[];
+}
+
 export interface DocumentVersionItem {
   id: string;
   title: string;
   body: string;
+  metadata?: DocumentVersionMetadata | null;
   source_turn_id: string | null;
   created_at: string;
 }
@@ -76,6 +83,7 @@ export interface CreateVersionRequest {
   expected_revision: number;
   title: string;
   body: string;
+  metadata?: DocumentVersionMetadata | null;
 }
 
 export interface DocumentSeedFactItem {

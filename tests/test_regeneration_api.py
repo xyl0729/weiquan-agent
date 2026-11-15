@@ -14,6 +14,45 @@ from app.providers.fake import FakeProvider
 from app.agent.errors import ProviderError
 
 
+@pytest.mark.parametrize('limit', [100000, 2600])
+def test_account_regeneration_uses_daily_token_quota_and_preserves_failed_original(tmp_path, limit):
+    import httpx
+    from types import SimpleNamespace
+    from app.auth.dependencies import require_write_principal
+    from app.auth.principal import RegisteredPrincipal
+    from app.providers.deepseek import DeepSeekProvider
+    from app.limits.reservations import QuotaService, InMemoryQuotaStore
+    owner = '11111111-1111-4111-8111-111111111111'
+    pipeline, _ = make_pipeline(tmp_path, provider=FakeProvider(composition_error=ProviderError('provider_timeout')))
+    first = run(pipeline.consult(message=MESSAGE, jurisdiction='CN', owner_id=owner))
+    provider = FakeProvider()
+    original = provider.compose_grounded_answer
+    sent = []
+    def respond(request):
+        sent.append(request)
+        return httpx.Response(200, json={'choices':[{'message':{'content':'{}'}}],
+            'usage':{'prompt_tokens':300,'completion_tokens':200,'total_tokens':500}})
+    async def compose(*args, **kwargs):
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+            wire = DeepSeekProvider(api_key='synthetic', client=client, max_retries=0)
+            for _ in range(2):
+                await wire._request({'messages':[], 'max_tokens':128})
+        return await original(*args, **kwargs)
+    provider.compose_grounded_answer = compose
+    pipeline.provider = provider
+    client = client_for(pipeline)
+    quota = QuotaService(InMemoryQuotaStore(), registered_daily_token_limit=limit)
+    client.app.dependency_overrides[require_write_principal] = lambda: RegisteredPrincipal(owner, 'session', 'user')
+    client.app.dependency_overrides[get_auth_service] = lambda: SimpleNamespace(requires_privacy_acceptance=lambda **kw:False)
+    client.app.dependency_overrides[get_quota_service] = lambda: quota
+    response = client.post(f'/api/sessions/{first.session_id}/turns/{first.turn_id}/regenerate')
+    assert response.status_code == (200 if limit == 100000 else 429), response.text
+    assert quota.registered_status(owner).used_tokens == 500 * len(sent)
+    if limit == 2600:
+        assert response.json()['detail']['code'] == 'daily_token_quota_exceeded'
+        assert pipeline.store.list_turns(first.session_id, owner_id=owner)[0].response['degraded']
+
+
 def client_for(pipeline, mode="local"):
     app = FastAPI()
     settings = pipeline.settings.model_copy(update={"deployment_mode": mode})

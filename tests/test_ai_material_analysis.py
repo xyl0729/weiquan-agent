@@ -95,6 +95,27 @@ def test_provider_omits_one_unverified_numeric_finding_with_visible_warning():
     asyncio.run(run())
 
 
+def test_reviewed_analysis_repairs_numeric_finding_instead_of_omitting_it():
+    packet, _ = task('contracts'); raw = prose(packet)
+    invalid = copy.deepcopy(raw['findings'][0]); invalid['explanation'] = '原文提出维修费五百元，费用是否实际发生待核对。'
+    raw['findings'].append(invalid); calls = []
+    def handler(request):
+        calls.append(json.loads(request.content))
+        if len(calls) == 2: raw['findings'][1]['explanation'] = '原文提出维修费500元，费用是否实际发生待核对。'
+        return deepseek_response(json.dumps(raw, ensure_ascii=False))
+    class Provider(QwenProvider):
+        async def _review_candidate(self, task, packet, candidate, measured_usage):
+            assert len(candidate.findings) == 2
+            assert '500元' in candidate.findings[1].explanation
+            return candidate
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            result = await Provider(api_key='fixture', client=client, content_review_enabled=True).analyze_materials(packet)
+            assert '省略' not in result.summary
+    asyncio.run(run())
+    assert len(calls) == 2
+
+
 @pytest.mark.parametrize('bad', ['应退9999元。','保证胜诉，应退9999元。','根据虚构押金法，应退9999元。'])
 def test_provider_does_not_turn_entirely_unverified_output_into_success(bad):
     async def run():
@@ -153,6 +174,23 @@ def test_trusted_statute_is_hydrated_only_from_packet():
     assert result['sources'][0]['findings'][0]['statutes']==[law]
 
 
+def test_excess_finding_citations_report_actionable_limit_without_echoing_content():
+    from pathlib import Path
+    from app.retrieval.schema import load_seed_bundle
+    laws = [
+        {'ref': f'{s.law_short}.{s.article_no}', **json.loads(s.model_dump_json())}
+        for s in load_seed_bundle(Path('data/seed_statutes.yaml')).statutes[:4]
+    ]
+    fields = ('ref', 'law_name', 'article_no', 'content', 'source_url', 'effective_date')
+    packet, _ = prepare_material_analysis(source(), task='contracts', statutes=[
+        {k: s[k] for k in fields} for s in laws])
+    raw = prose(packet)
+    raw['findings'][0]['statute_refs'] = [s['ref'] for s in laws]
+    with pytest.raises(ProviderOutputError) as exc:
+        validate_material_analysis(json.dumps(raw, ensure_ascii=False), packet)
+    assert str(exc.value) == '单项法条引用超过3条，请保留直接支持该项分析的依据后重新生成完整稿件'
+
+
 @pytest.mark.parametrize('text',['根据《虚构押金管理法》第九十九条，对方应提供扣款依据。','根据虚构押金管理法，对方应提供扣款依据。','民法典规定应退还押金。',
     '依据虚构押金条例规定，对方应提供扣款依据。','依据消费者权益保护法规定，请保留付款记录。',
     '按照虚构押金条例的要求，对方应提供扣款依据。'])
@@ -187,6 +225,25 @@ def test_qwen_sends_one_structured_request_and_preserves_usage_on_rejection():
     asyncio.run(run())
 
 
+def test_material_retry_uses_its_own_schema_not_crosscheck_labels():
+    async def run():
+        original, _ = task()
+        calls = []
+        def respond(req):
+            body = json.loads(req.content); calls.append(body)
+            raw = prose(original)
+            if len(calls) == 1:
+                raw['findings'][0]['paragraph'] = 999
+            elif '单份线索应为gap' in body['messages'][-1]['content']:
+                raw['findings'][0]['kind'] = 'gap'
+            return deepseek_response(json.dumps(raw, ensure_ascii=False))
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+            result = await QwenProvider(api_key='fixture', model='fixture', client=client).analyze_materials(original)
+        assert result.findings[0].kind == 'dispute'
+        assert len(calls) == 2
+    asyncio.run(run())
+
+
 class AnalysisProvider(FakeProvider):
     name='qwen';model='fixture-material-analysis'
     calls=[]
@@ -206,6 +263,16 @@ def test_ai_api_uses_current_provider_and_never_mutates_consultation(tmp_path,ki
         assert len(provider.calls)==1 and provider.calls[0].focus=='核对押金扣款依据'
         assert 'no-store' in response.headers['cache-control']
         assert client.get('/api/sessions').json()['sessions']==[]
+
+
+def test_material_api_passes_maintained_core_law_text_to_provider(tmp_path):
+    pipeline, _ = make_pipeline(tmp_path); provider=AnalysisProvider();provider.calls=[];pipeline.provider=provider
+    with TestClient(create_app(pipeline.settings,pipeline=pipeline)) as client:
+        response=client.post('/api/tools/contracts/analyze',json={'text':TEXT,'focus':'核对民法典第五百八十五条'})
+    assert response.status_code==200
+    assert [s.ref for s in provider.calls[0].statutes] == ['民法典.第五百八十五条']
+    assert '违约金' in provider.calls[0].statutes[0].content
+    assert '未向AI提供法条' not in response.json().get('law_notice','')
 
 
 def test_offline_never_silently_falls_back_to_rule_review(tmp_path):

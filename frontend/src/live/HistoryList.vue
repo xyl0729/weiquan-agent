@@ -155,7 +155,7 @@ function restoreAutoTitle(item: SessionSummary) {
 }
 
 function statusLabel(status?: string): string {
-  if (status === 'ready') return '方案已就绪';
+  if (status === 'ready') return '方案已生成';
   if (status === 'need_more_facts') return '需补充事实';
   if (status === 'escalate') return '建议找专业人士';
   return '';

@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Callable, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
-from typing import Protocol
+from typing import Literal, Protocol
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -23,6 +25,16 @@ from app.limits.quota import (
 
 BEIJING = ZoneInfo("Asia/Shanghai")
 STALE_AFTER = timedelta(minutes=5)
+active_token_quota: ContextVar[tuple['QuotaService', str] | None] = ContextVar('token_quota', default=None)
+
+
+@contextmanager
+def token_quota_scope(service: 'QuotaService', user_id: str | None):
+    token = active_token_quota.set((service, user_id) if user_id is not None else None)
+    try:
+        yield
+    finally:
+        active_token_quota.reset(token)
 
 
 class QuotaStore(Protocol):
@@ -34,6 +46,8 @@ class QuotaStore(Protocol):
         logical_call_id: str,
         buckets: Sequence[QuotaBucketSpec],
         now: datetime,
+        amount: int = 1,
+        unit: Literal['calls', 'tokens'] = 'calls',
     ) -> QuotaReservation: ...
 
     def transition(
@@ -42,6 +56,7 @@ class QuotaStore(Protocol):
         *,
         target: str,
         now: datetime,
+        amount: int | None = None,
     ) -> QuotaReservation: ...
 
     def get_reservation(
@@ -50,6 +65,8 @@ class QuotaStore(Protocol):
     ) -> QuotaReservation: ...
 
     def bucket_count(self, spec: QuotaBucketSpec) -> int: ...
+
+    def bucket_usage(self, spec: QuotaBucketSpec) -> tuple[int, int]: ...
 
     def recover_stale(
         self,
@@ -75,6 +92,8 @@ class InMemoryQuotaStore:
         logical_call_id: str,
         buckets: Sequence[QuotaBucketSpec],
         now: datetime,
+        amount: int = 1,
+        unit: Literal['calls', 'tokens'] = 'calls',
     ) -> QuotaReservation:
         current = _utc(now)
         logical_key = (kind, subject_id, logical_call_id)
@@ -84,7 +103,7 @@ class InMemoryQuotaStore:
             if existing_id is not None:
                 return self._reservations[existing_id]
             for spec in ordered:
-                if self._counts.get(spec.key, 0) >= spec.limit:
+                if self._counts.get(spec.key, 0) + amount > spec.limit:
                     raise QuotaExceededError(spec.exceeded_code)
             reservation = QuotaReservation(
                 id=str(uuid4()),
@@ -92,6 +111,7 @@ class InMemoryQuotaStore:
                 subject_id=subject_id,
                 logical_call_id=logical_call_id,
                 status="reserved",
+                amount=amount, unit=unit,
                 bucket_keys=tuple(spec.key for spec in ordered),
                 created_at=current,
                 updated_at=current,
@@ -99,7 +119,7 @@ class InMemoryQuotaStore:
             self._reservations[reservation.id] = reservation
             self._logical[logical_key] = reservation.id
             for spec in ordered:
-                self._counts[spec.key] = self._counts.get(spec.key, 0) + 1
+                self._counts[spec.key] = self._counts.get(spec.key, 0) + amount
             return reservation
 
     def transition(
@@ -108,6 +128,7 @@ class InMemoryQuotaStore:
         *,
         target: str,
         now: datetime,
+        amount: int | None = None,
     ) -> QuotaReservation:
         if target not in {"succeeded", "refunded"}:
             raise ValueError("配额预留目标状态无效")
@@ -116,14 +137,11 @@ class InMemoryQuotaStore:
             existing = self._reservations[reservation_id]
             if existing.status != "reserved":
                 return existing
-            if target == "refunded":
-                for key in existing.bucket_keys:
-                    self._counts[key] = max(
-                        0,
-                        self._counts.get(key, 0) - 1,
-                    )
+            settled = 0 if target == 'refunded' else existing.amount if amount is None else amount
+            for key in existing.bucket_keys:
+                self._counts[key] += settled - existing.amount
             changed = existing.model_copy(
-                update={"status": target, "updated_at": current}
+                update={"status": target, "updated_at": current, "amount": settled}
             )
             self._reservations[reservation_id] = changed
             return changed
@@ -139,6 +157,12 @@ class InMemoryQuotaStore:
         with self._lock:
             return self._counts.get(spec.key, 0)
 
+    def bucket_usage(self, spec: QuotaBucketSpec) -> tuple[int, int]:
+        with self._lock:
+            reserved = sum(r.amount for r in self._reservations.values()
+                if r.status == 'reserved' and spec.key in r.bucket_keys)
+            return self._counts.get(spec.key, 0), reserved
+
     def recover_stale(
         self,
         *,
@@ -153,6 +177,7 @@ class InMemoryQuotaStore:
                 for reservation in self._reservations.values()
                 if (
                     reservation.status == "reserved"
+                    and reservation.unit == 'calls'
                     and reservation.created_at < stale_cutoff
                 )
             ][:limit]
@@ -177,6 +202,8 @@ class PostgresQuotaStore:
         logical_call_id: str,
         buckets: Sequence[QuotaBucketSpec],
         now: datetime,
+        amount: int = 1,
+        unit: Literal['calls', 'tokens'] = 'calls',
     ) -> QuotaReservation:
         from app.db.tables import (
             quota_buckets,
@@ -254,7 +281,7 @@ class PostgresQuotaStore:
             }
             for spec in ordered:
                 row = by_key[spec.key]
-                if int(row["used_count"]) >= spec.limit:
+                if int(row["used_count"]) + amount > spec.limit:
                     raise QuotaExceededError(spec.exceeded_code)
 
             inserted = connection.execute(
@@ -265,6 +292,7 @@ class PostgresQuotaStore:
                     subject_id=subject_id,
                     logical_call_id=logical_call_id,
                     status="reserved",
+                    amount=amount, unit=unit,
                     created_at=current,
                     updated_at=current,
                 )
@@ -297,7 +325,7 @@ class PostgresQuotaStore:
                     update(quota_buckets)
                     .where(quota_buckets.c.id == row["id"])
                     .values(
-                        used_count=quota_buckets.c.used_count + 1,
+                        used_count=quota_buckets.c.used_count + amount,
                         limit_count=spec.limit,
                         resets_at=spec.resets_at,
                         updated_at=current,
@@ -315,6 +343,7 @@ class PostgresQuotaStore:
                 subject_id=subject_id,
                 logical_call_id=logical_call_id,
                 status="reserved",
+                amount=amount, unit=unit,
                 bucket_keys=tuple(spec.key for spec in ordered),
                 created_at=current,
                 updated_at=current,
@@ -326,6 +355,7 @@ class PostgresQuotaStore:
         *,
         target: str,
         now: datetime,
+        amount: int | None = None,
     ) -> QuotaReservation:
         if target not in {"succeeded", "refunded"}:
             raise ValueError("配额预留目标状态无效")
@@ -362,24 +392,19 @@ class PostgresQuotaStore:
                 )
                 .with_for_update()
             ).mappings().all()
-            if target == "refunded":
-                for bucket in linked:
-                    connection.execute(
-                        update(quota_buckets)
-                        .where(quota_buckets.c.id == bucket["id"])
-                        .values(
-                            used_count=quota_buckets.c.used_count - 1,
-                            updated_at=current,
-                        )
-                    )
+            settled = 0 if target == 'refunded' else row['amount'] if amount is None else amount
+            for bucket in linked:
+                connection.execute(update(quota_buckets).where(quota_buckets.c.id == bucket['id']).values(
+                    used_count=quota_buckets.c.used_count + settled - row['amount'], updated_at=current))
             connection.execute(
                 update(quota_reservations)
                 .where(quota_reservations.c.id == reservation_id)
-                .values(status=target, updated_at=current)
+                .values(status=target, updated_at=current, amount=settled)
             )
             values = dict(row)
             values["status"] = target
             values["updated_at"] = current
+            values['amount'] = settled
             return self._reservation_from_values(values, linked)
 
     def get_reservation(
@@ -409,6 +434,22 @@ class PostgresQuotaStore:
             ).scalar_one_or_none()
         return int(value or 0)
 
+    def bucket_usage(self, spec: QuotaBucketSpec) -> tuple[int, int]:
+        from sqlalchemy import case, func
+        from app.db.tables import quota_buckets, quota_reservations, quota_reservation_buckets
+        with self._engine.connect() as connection:
+            row = connection.execute(select(quota_buckets.c.used_count,
+                func.sum(case((quota_reservations.c.status == 'reserved', quota_reservations.c.amount), else_=0)))
+                .select_from(quota_buckets)
+                .outerjoin(quota_reservation_buckets, quota_buckets.c.id == quota_reservation_buckets.c.bucket_id)
+                .outerjoin(quota_reservations, quota_reservation_buckets.c.reservation_id == quota_reservations.c.id)
+                .where(
+                    quota_buckets.c.bucket_type == spec.bucket_type,
+                    quota_buckets.c.subject_key == spec.subject_key,
+                    quota_buckets.c.period_key == spec.period_key)
+                .group_by(quota_buckets.c.id)).first()
+            return (int(row[0]), int(row[1] or 0)) if row else (0, 0)
+
     def recover_stale(
         self,
         *,
@@ -423,6 +464,7 @@ class PostgresQuotaStore:
                 select(quota_reservations.c.id)
                 .where(
                     quota_reservations.c.status == "reserved",
+                    quota_reservations.c.unit == 'calls',
                     quota_reservations.c.created_at < _utc(cutoff),
                 )
                 .order_by(quota_reservations.c.created_at)
@@ -483,6 +525,7 @@ class PostgresQuotaStore:
             subject_id=str(values["subject_id"]),
             logical_call_id=str(values["logical_call_id"]),
             status=str(values["status"]),
+            amount=int(values['amount']), unit=values['unit'],
             bucket_keys=tuple(
                 (
                     str(dict(row)["bucket_type"]),
@@ -503,16 +546,14 @@ class QuotaService:
         *,
         trial_total_limit: int = 5,
         trial_global_daily_limit: int = 50,
-        registered_daily_limit: int = 10,
-        registered_monthly_limit: int = 50,
+        registered_daily_token_limit: int = 100000,
         stale_after: timedelta = STALE_AFTER,
         now: Callable[[], datetime] | None = None,
     ) -> None:
         limits = (
             trial_total_limit,
             trial_global_daily_limit,
-            registered_daily_limit,
-            registered_monthly_limit,
+            registered_daily_token_limit,
         )
         if any(limit < 1 for limit in limits):
             raise ValueError("配额上限必须大于零")
@@ -521,8 +562,7 @@ class QuotaService:
         self.store = store
         self.trial_total_limit = trial_total_limit
         self.trial_global_daily_limit = trial_global_daily_limit
-        self.registered_daily_limit = registered_daily_limit
-        self.registered_monthly_limit = registered_monthly_limit
+        self.registered_daily_token_limit = registered_daily_token_limit
         self.stale_after = stale_after
         self._now = now or (lambda: datetime.now(UTC))
 
@@ -541,20 +581,24 @@ class QuotaService:
             now=current,
         )
 
-    def reserve_registered(
+    def reserve_tokens(
         self,
         *,
         user_id: str,
-        logical_call_id: str,
+        tokens: int,
     ) -> QuotaReservation:
         current = _utc(self._now())
         return self.store.reserve(
             kind="registered",
             subject_id=user_id,
-            logical_call_id=logical_call_id,
-            buckets=self._registered_specs(user_id, current),
+            logical_call_id=str(uuid4()),
+            buckets=[self._registered_spec(user_id, current)],
             now=current,
+            amount=tokens, unit='tokens',
         )
+
+    def settle_tokens(self, reservation_id: str, tokens: int) -> QuotaReservation:
+        return self.store.transition(reservation_id, target='succeeded', amount=tokens, now=_utc(self._now()))
 
     def succeed(self, reservation_id: str) -> QuotaReservation:
         return self.store.transition(
@@ -598,18 +642,14 @@ class QuotaService:
         user_id: str,
     ) -> RegisteredQuotaStatus:
         current = _utc(self._now())
-        daily, monthly = self._registered_specs(user_id, current)
+        daily = self._registered_spec(user_id, current)
+        occupied, reserved = self.store.bucket_usage(daily)
         return RegisteredQuotaStatus(
-            remaining_daily=max(
-                0,
-                daily.limit - self.store.bucket_count(daily),
-            ),
-            remaining_monthly=max(
-                0,
-                monthly.limit - self.store.bucket_count(monthly),
-            ),
+            daily_token_limit=daily.limit,
+            used_tokens=max(0, occupied - reserved),
+            reserved_tokens=reserved,
+            remaining_tokens=max(0, daily.limit - occupied),
             day_resets_at=daily.resets_at,
-            month_resets_at=monthly.resets_at,
         )
 
     def _trial_specs(
@@ -636,31 +676,20 @@ class QuotaService:
             ),
         )
 
-    def _registered_specs(
+    def _registered_spec(
         self,
         user_id: str,
         now: datetime,
-    ) -> tuple[QuotaBucketSpec, QuotaBucketSpec]:
+    ) -> QuotaBucketSpec:
         day_key, day_reset = _beijing_day(now)
-        month_key, month_reset = _beijing_month(now)
-        return (
-            QuotaBucketSpec(
-                bucket_type="registered_day",
+        return QuotaBucketSpec(
+                bucket_type="registered_token_day",
                 subject_key=user_id,
                 period_key=day_key,
-                limit=self.registered_daily_limit,
-                exceeded_code="registered_daily_quota_exceeded",
+                limit=self.registered_daily_token_limit,
+                exceeded_code="daily_token_quota_exceeded",
                 resets_at=day_reset,
-            ),
-            QuotaBucketSpec(
-                bucket_type="registered_month",
-                subject_key=user_id,
-                period_key=month_key,
-                limit=self.registered_monthly_limit,
-                exceeded_code="registered_monthly_quota_exceeded",
-                resets_at=month_reset,
-            ),
-        )
+            )
 
 
 class QuotaCallController:
@@ -695,10 +724,7 @@ class QuotaCallController:
                 logical_call_id=self._logical_call_id,
             )
         else:
-            self._reservation = self._service.reserve_registered(
-                user_id=self._subject_id,
-                logical_call_id=self._logical_call_id,
-            )
+            raise ValueError('注册用户必须使用平台调用 token 配额')
         return self._reservation
 
     def succeed(self) -> None:
@@ -729,21 +755,6 @@ def _beijing_day(now: datetime) -> tuple[str, datetime]:
         tzinfo=BEIJING,
     ).astimezone(UTC)
     return local.date().isoformat(), reset
-
-
-def _beijing_month(now: datetime) -> tuple[str, datetime]:
-    local = _utc(now).astimezone(BEIJING)
-    if local.month == 12:
-        next_year, next_month = local.year + 1, 1
-    else:
-        next_year, next_month = local.year, local.month + 1
-    reset = datetime(
-        next_year,
-        next_month,
-        1,
-        tzinfo=BEIJING,
-    ).astimezone(UTC)
-    return f"{local.year:04d}-{local.month:02d}", reset
 
 
 def _or_all(predicates: Sequence[object]) -> object:

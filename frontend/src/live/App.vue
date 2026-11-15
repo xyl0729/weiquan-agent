@@ -24,7 +24,7 @@ import ScenarioGrid, { type ScenarioItem } from '@/components/business/ScenarioG
 import UserMessage from '@/components/business/UserMessage.vue';
 import LiveFeedback from './LiveFeedback.vue';
 import LiveProgress from './LiveProgress.vue';
-import { quotaLabel, safeMessage, sendBlockReason } from './presentation';
+import { requiresSubmissionRecovery, quotaLabel, safeMessage, sendBlockReason } from './presentation';
 import { attachmentFileError, createAttachmentPoller } from './attachments';
 import { consumeResetFragment } from './auth';
 import { openRecoveredSession } from './history';
@@ -34,12 +34,18 @@ import {
   shouldSubmitComposer,
 } from './composerKeyboard';
 import {
+  resolveActivePendingQuestions,
+  resolveQuestionAnswerHint,
   resolveActivePendingQuestion,
   resolveComposerPlaceholder,
+  detectQuestionQuickType,
+  composeQuickAnswers,
+  applyQuickAnswerToDraft,
 } from './followupQuestion';
+import { resolveVerdictLabel } from '@/utils/labels';
 import ToolsWorkspace, { type ToolType } from '@/components/tools/ToolsWorkspace.vue';
 import { ArrowLeft, FileText, PanelRightClose, PanelRightOpen, BookOpen, FileCheck, FileEdit, MessageSquare, Briefcase, Sparkles, GitCompare, Handshake } from 'lucide-vue-next';
-import { isMaterialsGroup, isCommunicationGroup, isDocumentsGroup } from '@/utils/workspace-groups';
+import { isMaterialsGroup, isCommunicationGroup, isDocumentsGroup, isPracticalSkill } from '@/utils/workspace-groups';
 import { sharedMaterialStore } from '@/utils/shared-material';
 import { createCustomModelManager } from '@/composables/useCustomModel';
 import { usePanelWidths } from '@/composables/usePanelWidths';
@@ -95,6 +101,7 @@ const composer = ref<HTMLTextAreaElement>();
 const fileInput = ref<HTMLInputElement>();
 const pendingMessage = ref('');
 const recoveryNeeded = ref(false);
+const historyChecked = ref(false);
 const regenerating = ref(false);
 const isComposerFocused = ref(false);
 const compositionTracker = createCompositionTracker();
@@ -120,6 +127,13 @@ const letterModalOpen = ref(false);
 const workbenchModalOpen = ref(false);
 const overviewModalOpen = ref(false);
 
+const activeFollowupQuestions = computed(() =>
+  resolveActivePendingQuestions({
+    turns: turns.value,
+    busy: busy.value,
+  })
+);
+
 const activeFollowupQuestion = computed(() =>
   resolveActivePendingQuestion({
     turns: turns.value,
@@ -128,8 +142,52 @@ const activeFollowupQuestion = computed(() =>
 );
 
 const followupPlaceholder = computed(() =>
-  resolveComposerPlaceholder(activeFollowupQuestion.value)
+  resolveComposerPlaceholder(activeFollowupQuestions.value)
 );
+
+const quickAnswers = ref<Record<number, string>>({});
+const quickAmountValues = ref<Record<number, string>>({});
+const previousComposed = ref('');
+
+function clearQuickAnswers() {
+  quickAnswers.value = {};
+  quickAmountValues.value = {};
+  previousComposed.value = '';
+}
+
+function updateQuickDraft() {
+  const newComposed = composeQuickAnswers(activeFollowupQuestions.value, quickAnswers.value);
+  draft.value = applyQuickAnswerToDraft(draft.value, newComposed, previousComposed.value);
+  previousComposed.value = newComposed;
+}
+
+function onSelectQuickBoolean(index: number, value: string) {
+  if (locked.value) return;
+  if (quickAnswers.value[index] === value) {
+    delete quickAnswers.value[index];
+  } else {
+    quickAnswers.value[index] = value;
+  }
+  updateQuickDraft();
+}
+
+function onQuickAmountInput(index: number, rawValue: string) {
+  if (locked.value) return;
+  quickAmountValues.value[index] = rawValue;
+  const trimmed = rawValue.trim();
+  if (trimmed) {
+    quickAnswers.value[index] = `${trimmed}元`;
+  } else {
+    delete quickAnswers.value[index];
+  }
+  updateQuickDraft();
+}
+
+watch(sessionId, () => {
+  clearQuickAnswers();
+});
+
+
 
 function openOverviewModal() {
   if (locked.value || !initialized.value) return;
@@ -202,6 +260,13 @@ const currentUserId = computed(() => account.value?.user?.id ?? null);
 const maxLength = session.maxMessageLength;
 const draftLength = computed(() => Array.from(draft.value).length);
 const quotaText = computed(() => quotaLabel(identity.value, quota.value));
+watch([identity, quota], ([kind, current], _previous, onCleanup) => {
+  if (kind !== 'account' || !current || 'remaining_total' in current) return;
+  const resetsAt = Date.parse(current.day_resets_at);
+  if (!Number.isFinite(resetsAt)) return;
+  const timer = window.setTimeout(() => void session.refreshQuota(), Math.max(1000, resetsAt - Date.now() + 10));
+  onCleanup(() => window.clearTimeout(timer));
+});
 const hasConversation = computed(() => Boolean(turns.value.length || busy.value));
 const panels = usePanelWidths({ hasConversation: () => hasConversation.value });
 const hasUnconfirmedAttachments = computed(() => attachments.value.some(item => item.status !== 'confirmed'));
@@ -212,7 +277,10 @@ const caseTitle = computed(() => {
   const current = sessions.value.find(sessionItem => sessionItem.session_id === sessionId.value);
   if (current?.title && current.title.trim()) return current.title;
   if (latestResponse.value?.turn_kind === 'emergency_guidance') return '紧急避险指引';
-  if (latestPlan.value?.verdict?.label) return latestPlan.value.verdict.label;
+  if (latestPlan.value?.verdict) {
+    const vLabel = resolveVerdictLabel(latestPlan.value.verdict);
+    if (vLabel) return vLabel;
+  }
   const firstTurn = turns.value[0];
   if (firstTurn?.user_message) {
     const raw = firstTurn.user_message.trim().replace(/\s+/g, ' ');
@@ -245,15 +313,15 @@ const caseStageText = computed(() => {
     return '需补充事实';
   }
   const targetResponse = latestResponse.value || latestPlan.value;
-  if (!targetResponse) return '方案已就绪';
+  if (!targetResponse) return '方案已生成';
   if (targetResponse.turn_kind === 'emergency_guidance') return '优先确保安全';
   if (targetResponse.turn_kind === 'unverified_guidance' || targetResponse.turn_kind === 'fact_collection') {
     return '需补充事实';
   }
-  if (targetResponse.status === 'ready') return '方案已就绪';
+  if (targetResponse.status === 'ready') return '方案已生成';
   if (targetResponse.status === 'need_more_facts') return '需补充事实';
   if (targetResponse.status === 'escalate') return '建议找专业人士';
-  return '方案已就绪';
+  return '方案已生成';
 });
 
 const caseStageVariant = computed(() => {
@@ -331,10 +399,13 @@ watch(
     if (confirmation.value?.kind === 'leave-tool') {
       confirmation.value = null;
     }
+    recoveryNeeded.value = false;
+    historyChecked.value = false;
   }
 );
 
 onBeforeUnmount(() => {
+  document.removeEventListener('visibilitychange', refreshExpiredQuota);
   panels.destroy();
   poller.stop();
   resetSecret.value = '';
@@ -343,6 +414,7 @@ onBeforeUnmount(() => {
 });
 
 onMounted(async () => {
+  document.addEventListener('visibilitychange', refreshExpiredQuota);
   resetSecret.value = consumeResetFragment(window.location, window.history);
   void customModel.loadConfig();
   void platformModels.loadProviders();
@@ -350,13 +422,25 @@ onMounted(async () => {
   if (resetSecret.value && initialized.value && identity.value !== 'local') authOpen.value = true;
 });
 
+function refreshExpiredQuota() {
+  const current = quota.value;
+  if (document.visibilityState === 'visible' && identity.value === 'account'
+    && (!current || ('day_resets_at' in current && Date.parse(current.day_resets_at) <= Date.now()))) {
+    void session.refreshQuota();
+  }
+}
+
+let lastPerformError: unknown = null;
+
 async function perform(task: () => Promise<unknown>, fallback?: string): Promise<boolean> {
   error.value = '';
   notice.value = '';
   try {
     await task();
+    lastPerformError = null;
     return true;
   } catch (cause) {
+    lastPerformError = cause;
     error.value = safeMessage(cause, fallback);
     return false;
   }
@@ -652,7 +736,20 @@ function onCloseLetterModal() {
   letterModalOpen.value = false;
 }
 
+function onOpenWorkbenchFromTools(): void {
+  if (locked.value) return;
+  if (canUseHistory.value && Boolean(sessionId.value)) {
+    workbenchModalOpen.value = true;
+  }
+}
+
 function onRecoverVersionFromWorkbench(version: { title: string; body: string; kind?: string }) {
+  if (locked.value) return;
+  if (currentView.value === 'tools' && activeTool.value !== 'documents' && toolsWorkspaceRef.value?.isDirty()) {
+    workbenchModalOpen.value = false;
+    notice.value = '当前工具有未保存内容，请先保存或下载，再切换到文书起草恢复编辑。';
+    return;
+  }
   workbenchModalOpen.value = false;
   currentView.value = 'tools';
   activeTool.value = 'documents';
@@ -664,18 +761,31 @@ function onRecoverVersionFromWorkbench(version: { title: string; body: string; k
 async function onFactsSubmit(updates: Record<string, string | number | boolean | null>) {
   if (locked.value) return;
   localBusy.value = true;
+  let saveSuccess = false;
+  // 输入框里有未发送的草稿或材料时不自动发送，避免覆盖草稿、误发材料。
+  const keepComposer = Boolean(draft.value.trim() || attachments.value.length);
   try {
     await caseManager.saveFactUpdates(updates);
     factsModalOpen.value = false;
+    saveSuccess = true;
     if (caseManager.factsError.value) {
       notice.value = '案件事实已保存，但刷新事实列表失败，可稍后点击「核对事实」重试。';
+    } else if (keepComposer) {
+      notice.value = '案件事实已更新；输入框里的草稿和材料已保留，发送后将按新案情分析。';
     } else {
-    notice.value = caseManager.factsError.value || '案件事实已更新并记录；下次发送时再按新案情分析。';
+      notice.value = '案件事实已更新并记录；正在重新分析…';
     }
   } catch (cause: any) {
     error.value = safeMessage(cause, '保存案件事实失败，请核对后重试。');
   } finally {
     localBusy.value = false;
+  }
+
+  if (saveSuccess && !keepComposer) {
+    await nextTick();
+    if (!busy.value && !locked.value) {
+      void send('请按我刚确认的案情重新分析');
+    }
   }
 }
 
@@ -709,7 +819,10 @@ function switchView(target: 'consultation' | 'tools') {
 function switchTool(targetTool: ToolType) {
   if (locked.value) return;
   if (currentView.value === 'tools' && activeTool.value === targetTool) return;
-  if (currentView.value === 'tools' && toolsWorkspaceRef.value?.isDirty()) {
+  if (
+    currentView.value === 'tools' &&
+    toolsWorkspaceRef.value?.isDirty()
+  ) {
     confirmation.value = {
       kind: 'leave-tool',
       targetTool,
@@ -758,6 +871,7 @@ async function openSession(id: string) {
     currentView.value = 'consultation';
   }
   if (locked.value) return;
+  clearQuickAnswers();
   factsModalOpen.value = false;
   caseManager.resetFacts();
   actionsModalOpen.value = false;
@@ -776,21 +890,48 @@ async function openSession(id: string) {
       notice.value = '已加载历史记录，未收到回复时的草稿仍保留。请核实内容是否已处理，避免重复发送。';
       recoveryNeeded.value = false;
     }
+    historyChecked.value = false;
     await jumpToTurn(turns.value.at(-1)?.turn_id);
   }
 }
 
 async function checkHistory() {
   if (locked.value) return;
+  historyChecked.value = false;
   if (sessionId.value) {
     await openSession(sessionId.value);
   } else {
+    const currentIdentity = identity.value;
     await refreshHistory();
     drawer.value = 'history';
+    if (
+      !historyError.value &&
+      identity.value === currentIdentity &&
+      !sessionId.value &&
+      recoveryNeeded.value
+    ) {
+      historyChecked.value = true;
+    }
   }
 }
 
+function resumeEditingUnsubmitted() {
+  if (
+    locked.value ||
+    !recoveryNeeded.value ||
+    !canUseHistory.value ||
+    Boolean(sessionId.value) ||
+    !historyChecked.value
+  ) {
+    return;
+  }
+  recoveryNeeded.value = false;
+  historyChecked.value = false;
+  notice.value = '已确认未提交并解除发送锁定，草稿与材料已保留，可继续编辑。';
+}
+
 function performNewCase() {
+  clearQuickAnswers();
   session.newCase();
   toolsGeneration.value++;
   sharedMaterialStore.clear();
@@ -799,6 +940,7 @@ function performNewCase() {
   notice.value = '';
   dismissedPollingNotice.value = '';
   recoveryNeeded.value = false;
+  historyChecked.value = false;
   reviewModalOpen.value = false;
   drawer.value = null;
   void nextTick(() => composer.value?.focus());
@@ -858,7 +1000,13 @@ async function confirmAction() {
         notice.value = '当前工具材料超出上限（12000字）或格式无效，未保留为上次材料，已清除旧材料缓存。';
       }
     }
-    toolsWorkspaceRef.value?.resetActiveTool();
+    const isPracticalToPractical =
+      action.targetView === 'tools' &&
+      isPracticalSkill(activeTool.value) &&
+      isPracticalSkill(action.targetTool);
+    if (!isPracticalToPractical) {
+      toolsWorkspaceRef.value?.resetActiveTool();
+    }
     if (action.targetView === 'consultation') {
       currentView.value = 'consultation';
     } else if (action.targetTool) {
@@ -876,6 +1024,7 @@ async function confirmAction() {
     return;
   }
   if (action.kind === 'logout') {
+    clearQuickAnswers();
     sharedMaterialStore.clear();
     poller.stop();
     customModel.clearSecrets();
@@ -898,10 +1047,15 @@ async function confirmAction() {
   }
 }
 
-async function send() {
+async function send(messageOverride?: string | Event) {
+  if (typeof messageOverride === 'string') {
+    draft.value = messageOverride;
+  }
   if (blockReason.value) return;
+  clearQuickAnswers();
   pendingMessage.value = draft.value.trim();
   recoveryNeeded.value = false;
+  historyChecked.value = false;
   const snapshot = customModel.getSnapshot();
   const providerId = snapshot ? null : platformModels.selectedProviderId.value;
   const ok = await perform(
@@ -915,7 +1069,10 @@ async function send() {
       notice.value = '本次服务受限或未完成材料绑定，已保留未绑定材料与草稿，可手动再次发送。';
     }
   } else {
-    recoveryNeeded.value = true;
+    if (requiresSubmissionRecovery(lastPerformError)) {
+      recoveryNeeded.value = true;
+      historyChecked.value = false;
+    }
   }
 }
 
@@ -997,6 +1154,7 @@ async function regenerate() {
   if (locked.value || account.value?.privacy_acceptance_required) return;
   regenerating.value = true;
   recoveryNeeded.value = false;
+  historyChecked.value = false;
   const snapshot = customModel.getSnapshot();
   const providerId = snapshot ? null : platformModels.selectedProviderId.value;
   const ok = await perform(() => regenerateLatest(session, { custom_provider: snapshot, provider_id: providerId }), '重新生成未完成，请先查看历史记录。');
@@ -1007,7 +1165,8 @@ async function regenerate() {
       notice.value = '自动生成仍未完成，已保留本轮规则方案。';
     }
   } else {
-    recoveryNeeded.value = true;
+    recoveryNeeded.value = requiresSubmissionRecovery(lastPerformError);
+    historyChecked.value = false;
   }
 }
 </script>
@@ -1252,6 +1411,7 @@ async function regenerate() {
           :identity="identity"
           :user-id="account?.user?.id ?? null"
           :current-session-id="sessionId"
+          :current-session-title="caseTitle"
           :active-model-label="customModel.isCustomActive.value ? customModel.shortLabel.value : platformModels.shortLabel.value"
           :is-custom-model="customModel.isCustomActive.value"
           :custom-model-snapshot="customModel.getSnapshot()"
@@ -1261,6 +1421,8 @@ async function regenerate() {
           @back-to-consultation="onBackToConsultation"
           @login-request="openAuth"
           @quota-update="onQuotaUpdate"
+          @quota-refresh="session.refreshQuota"
+          @open-workbench="onOpenWorkbenchFromTools"
         />
 
         <template v-else>
@@ -1297,6 +1459,15 @@ async function regenerate() {
               @click="requestNew"
             >
               另开咨询
+            </button>
+            <button
+              v-if="canUseHistory && !sessionId && historyChecked"
+              type="button"
+              class="live-button live-button-sm"
+              :disabled="locked"
+              @click="resumeEditingUnsubmitted"
+            >
+              已核对未提交，继续编辑
             </button>
           </div>
         </div>
@@ -1352,7 +1523,7 @@ async function regenerate() {
           <section class="live-home">
             <h1>先把事情说清楚</h1>
             <p class="live-home-intro">
-              说说遇到了什么。先理清关键事实，再给出维权步骤、证据清单与发函参考。
+              直接说遇到了什么，不用写完整，也不用懂法律；缺少的信息可以在后面补充。
             </p>
           </section>
 
@@ -1544,6 +1715,7 @@ async function regenerate() {
                   :answered="index < turns.length - 1"
                   :can-regenerate="index === turns.length - 1 && canUseHistory && eligibleForRegeneration(turn.response)"
                   :busy="locked"
+                  :questions-in-dock="index === turns.length - 1 && activeFollowupQuestions.length > 0"
                   @regenerate="regenerate"
                   @new-case="requestNew"
                   @jump-latest="jumpToTurn(turns.at(-1)?.turn_id)"
@@ -1590,9 +1762,9 @@ async function regenerate() {
                 </div>
               </section>
 
-              <!-- Target 1: Active single pending question banner in composer dock -->
+              <!-- Target 1: Active pending questions banner in composer dock -->
               <div
-                v-if="activeFollowupQuestion"
+                v-if="activeFollowupQuestions.length > 0"
                 id="live-pending-question-dock"
                 class="live-pending-question-dock"
                 data-testid="live-pending-question"
@@ -1600,10 +1772,71 @@ async function regenerate() {
                 aria-label="当前待答问题"
               >
                 <div class="live-pending-question-header">
-                  <span class="live-pending-question-badge">当前待确认事实</span>
-                  <span class="live-pending-question-tip">可直接回复“2000”、“没有”等，无需重复格式</span>
+                  <span class="live-pending-question-badge">待补充信息</span>
+                  <span class="live-pending-question-tip">{{ resolveQuestionAnswerHint(activeFollowupQuestions) }}</span>
                 </div>
-                <p class="live-pending-question-text">{{ activeFollowupQuestion }}</p>
+                <ol class="live-pending-question-list">
+                  <li
+                    v-for="(question, index) in activeFollowupQuestions"
+                    :key="index"
+                    class="live-pending-question-item"
+                  >
+                    <div class="live-pending-question-main">
+                      <span class="live-pending-question-num">{{ index + 1 }}.</span>
+                      <span class="live-pending-question-text">{{ question }}</span>
+                    </div>
+                    <div
+                      v-if="detectQuestionQuickType(question) !== 'none'"
+                      class="live-pending-question-actions"
+                    >
+                      <template v-if="detectQuestionQuickType(question) === 'boolean'">
+                        <button
+                          type="button"
+                          class="live-quick-btn"
+                          :class="{ 'is-active': quickAnswers[index] === '是' }"
+                          :disabled="locked"
+                          @click="onSelectQuickBoolean(index, '是')"
+                        >
+                          是
+                        </button>
+                        <button
+                          type="button"
+                          class="live-quick-btn"
+                          :class="{ 'is-active': quickAnswers[index] === '否' }"
+                          :disabled="locked"
+                          @click="onSelectQuickBoolean(index, '否')"
+                        >
+                          否
+                        </button>
+                        <button
+                          type="button"
+                          class="live-quick-btn"
+                          :class="{ 'is-active': quickAnswers[index] === '不确定' }"
+                          :disabled="locked"
+                          @click="onSelectQuickBoolean(index, '不确定')"
+                        >
+                          不确定
+                        </button>
+                      </template>
+                      <template v-else-if="detectQuestionQuickType(question) === 'amount'">
+                        <div class="live-quick-amount-wrap">
+                          <input
+                            type="number"
+                            class="live-quick-amount-input"
+                            :value="quickAmountValues[index] || ''"
+                            placeholder="金额"
+                            min="0"
+                            step="any"
+                            aria-label="快捷金额输入"
+                            :disabled="locked"
+                            @input="onQuickAmountInput(index, ($event.target as HTMLInputElement).value)"
+                          />
+                          <span class="live-quick-amount-suffix">元</span>
+                        </div>
+                      </template>
+                    </div>
+                  </li>
+                </ol>
               </div>
 
               <form
@@ -1837,7 +2070,12 @@ async function regenerate() {
         本页的咨询、附件与历史列表会清空。已保存的记录可在下次登录后查看。
       </p>
       <p v-else-if="confirmation.kind === 'leave-tool'">
-        当前工具中有未保存的输入内容或审阅结果，离开后这些内容将被清空。确定要离开吗？
+        <template v-if="confirmation.targetView === 'tools' && isPracticalSkill(activeTool) && isPracticalSkill(confirmation.targetTool)">
+          材料和关注点会保留，当前未保存的分析结果将清除，请先保存或下载。
+        </template>
+        <template v-else>
+          当前工具中有未保存的输入内容或审阅结果，离开后这些内容将被清空。您可点击「取消并去保存」使用工具栏的「保存到本咨询」或「下载/复制」保留。确定要离开吗？
+        </template>
       </p>
       <p v-else>
         未发送的草稿与材料将从当前咨询移除。已有咨询记录不会删除。
@@ -1851,7 +2089,7 @@ async function regenerate() {
           data-initial-focus
           @click="confirmation = null"
         >
-          取消
+          {{ confirmation.kind === 'leave-tool' ? '取消并去保存' : '取消' }}
         </button>
         <button
           type="button"
@@ -2020,6 +2258,7 @@ async function regenerate() {
       :session="session"
       :can-use-workbench="canUseHistory && Boolean(sessionId)"
       :workbench-disabled="locked"
+      :initial-tab="currentView === 'tools' ? 'versions' : 'evidence'"
       @close="workbenchModalOpen = false"
       @login-request="workbenchModalOpen = false; openAuth()"
       @recover-version="onRecoverVersionFromWorkbench"

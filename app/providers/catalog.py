@@ -16,7 +16,8 @@ from app.execution.bounded import BoundedExecutor
 from app.providers.base import LLMProvider
 from app.providers.deepseek import DeepSeekProvider
 from app.providers.fake import FakeProvider
-from app.providers.qwen import QwenProvider
+from app.providers.qwen import QwenProvider, QWEN_PLATFORM_MODELS
+from app.providers.zhipu import ZhipuProvider
 
 if TYPE_CHECKING:
     from app.health.service import ProviderHealthService
@@ -77,16 +78,31 @@ class ProviderCatalog:
             ),
             offline=False,
             is_default=(
-                (settings.deployment_mode == "production" and settings.llm_provider != "qwen")
+                (settings.deployment_mode == "production" and settings.llm_provider not in {"qwen", "qwen_flash", "qwen_glm", "qwen_kimi", "zhipu"})
                 or settings.llm_provider == "deepseek"
             ),
         )
-        qwen = ProviderCatalogEntry(id="qwen", display_name="Qwen3.8-27B", model=settings.qwen_model,
+        qwen_name = {"qwen3.8-27b": "Qwen3.8-27B", "qwen3.8-max": "Qwen3.8-Max"}.get(settings.qwen_model, settings.qwen_model)
+        qwen = ProviderCatalogEntry(id="qwen", display_name=qwen_name, model=settings.qwen_model,
             available=settings.qwen_api_key is not None,
             unavailable_reason=None if settings.qwen_api_key is not None else "服务端尚未配置 Qwen",
             offline=False, is_default=settings.llm_provider == "qwen")
+        platform_models = []
+        if settings.qwen_api_key is not None or settings.llm_provider in QWEN_PLATFORM_MODELS:
+            platform_models = [ProviderCatalogEntry(
+                id=provider_id, display_name=f"{model} (千问平台)", model=model,
+                available=settings.qwen_api_key is not None,
+                unavailable_reason=None if settings.qwen_api_key is not None else "服务端尚未配置千问平台",
+                offline=False, is_default=settings.llm_provider == provider_id,
+            ) for provider_id, model in QWEN_PLATFORM_MODELS.items()]
+        zhipu = []
+        if settings.zhipu_api_key is not None or settings.llm_provider == 'zhipu':
+            zhipu = [ProviderCatalogEntry(id='zhipu', display_name='智谱 GLM-4.7-Flash',
+                model='glm-4.7-flash', available=settings.zhipu_api_key is not None,
+                unavailable_reason=None if settings.zhipu_api_key is not None else '服务端尚未配置智谱',
+                offline=False, is_default=settings.llm_provider == 'zhipu')]
         if settings.deployment_mode == "production":
-            return cls([deepseek, qwen])
+            return cls([deepseek, qwen, *platform_models, *zhipu])
         return cls(
             [
                 ProviderCatalogEntry(
@@ -99,6 +115,8 @@ class ProviderCatalog:
                 ),
                 deepseek,
                 qwen,
+                *platform_models,
+                *zhipu,
             ]
         )
 
@@ -160,12 +178,25 @@ class ProviderResolver:
                 client=client,
                 executor=executor,
                 health_service=health_service,
+                content_review_enabled=True,
             )
         if settings.qwen_api_key is not None:
             providers["qwen"] = QwenProvider(api_key=settings.qwen_api_key, model=settings.qwen_model,
                 base_url=settings.qwen_base_url, timeout_seconds=settings.llm_timeout_seconds,
                 total_timeout_seconds=settings.llm_total_timeout_seconds, client=client,
-                executor=executor, health_service=health_service)
+                executor=executor, health_service=health_service, content_review_enabled=True)
+        if settings.qwen_api_key is not None:
+            for provider_id, model in QWEN_PLATFORM_MODELS.items():
+                providers[provider_id] = QwenProvider(
+                    api_key=settings.qwen_api_key, model=model,
+                    base_url=settings.qwen_base_url, timeout_seconds=settings.llm_timeout_seconds,
+                    total_timeout_seconds=settings.llm_total_timeout_seconds, client=client,
+                    executor=executor, health_service=health_service, content_review_enabled=True)
+        if settings.zhipu_api_key is not None:
+            providers['zhipu'] = ZhipuProvider(api_key=settings.zhipu_api_key,
+                timeout_seconds=settings.llm_timeout_seconds,
+                total_timeout_seconds=settings.llm_total_timeout_seconds, client=client,
+                executor=executor, health_service=health_service, content_review_enabled=True)
         return cls(catalog, providers)
 
     def resolve(self, provider_id: str | None = None) -> LLMProvider:

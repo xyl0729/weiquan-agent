@@ -612,3 +612,266 @@ test('PracticalSkillTool and MaterialCrosscheckTool: pure text does not await lo
   assert.match(practicalContent, /thisApplyEpoch\s*!==\s*applyEpoch\s*\|\|\s*thisSourceGen\s*!==\s*sourceGen/);
   assert.match(crosscheckContent, /thisApplyEpoch\s*!==\s*applyEpoch\s*\|\|\s*thisSourceGen\s*!==\s*sourceGen/);
 });
+
+test('MaterialReviewTool: applyReusedMaterial exact attachment subset and order, duplicate rejection, and fallback', async () => {
+  let tool;
+  const app = createSSRApp({
+    setup() {
+      tool = MaterialReviewTool.setup(
+        { generation: 1, identity: 'account', userId: 'user-1', sessionId: 's-1' },
+        { emit: () => {}, expose: () => {} }
+      );
+      return () => null;
+    },
+  });
+  await renderToString(app);
+
+  const attA = { id: 'att-a', original_name: 'A.pdf', status: 'confirmed', confirmed_text: 'Text A' };
+  const attB = { id: 'att-b', original_name: 'B.pdf', status: 'confirmed', confirmed_text: 'Text B' };
+  const attC = { id: 'att-c', original_name: 'C.pdf', status: 'confirmed', confirmed_text: 'Text C' };
+
+  // 1. Initial state: 3 confirmed attachments, old result present
+  tool.mode.value = 'upload';
+  tool.materialAttachments.value = [attA, attB, attC];
+  tool.reviewResult.value = { analysis_mode: 'rule', model: 'rule', source_count: 3 };
+
+  // Reuse subset: only A (1 of 3)
+  tool.applyReusedMaterial({
+    sources: [{ attachmentId: 'att-a', name: 'A.pdf', text: 'Text A' }],
+  });
+
+  // Must form exact subset of 1 attachment and invalidate old result
+  assert.equal(tool.materialAttachments.value.length, 1);
+  assert.deepEqual(tool.materialAttachments.value.map((a) => a.id), ['att-a']);
+  const rawSources1 = tool.getRawSources();
+  assert.deepEqual(rawSources1.map((s) => s.attachmentId), ['att-a']);
+  assert.equal(tool.reviewResult.value, null);
+
+  // 2. Reuse subset: 2 of 3 with custom order (C, B)
+  tool.materialAttachments.value = [attA, attB, attC];
+  tool.applyReusedMaterial({
+    sources: [
+      { attachmentId: 'att-c', name: 'C.pdf', text: 'Text C' },
+      { attachmentId: 'att-b', name: 'B.pdf', text: 'Text B' },
+    ],
+  });
+  assert.deepEqual(tool.materialAttachments.value.map((a) => a.id), ['att-c', 'att-b']);
+  assert.deepEqual(tool.getRawSources().map((s) => s.attachmentId), ['att-c', 'att-b']);
+
+  // 3. Reuse all 3 reordered (B, C, A)
+  tool.materialAttachments.value = [attA, attB, attC];
+  tool.applyReusedMaterial({
+    sources: [
+      { attachmentId: 'att-b', name: 'B.pdf', text: 'Text B' },
+      { attachmentId: 'att-c', name: 'C.pdf', text: 'Text C' },
+      { attachmentId: 'att-a', name: 'A.pdf', text: 'Text A' },
+    ],
+  });
+  assert.deepEqual(tool.materialAttachments.value.map((a) => a.id), ['att-b', 'att-c', 'att-a']);
+  assert.deepEqual(tool.getRawSources().map((s) => s.attachmentId), ['att-b', 'att-c', 'att-a']);
+
+  // 4. Duplicate attachmentId rejection: keeps current input, does not import duplicate
+  tool.materialAttachments.value = [attA, attB, attC];
+  const oldResult = { analysis_mode: 'rule', model: 'rule', source_count: 3 };
+  tool.reviewResult.value = oldResult;
+  tool.error.value = '';
+  tool.applyReusedMaterial({
+    sources: [
+      { attachmentId: 'att-a', name: 'A.pdf', text: 'Text A' },
+      { attachmentId: 'att-a', name: 'A-dup.pdf', text: 'Text A' },
+    ],
+  });
+  assert.equal(tool.materialAttachments.value.length, 3);
+  assert.deepEqual(tool.materialAttachments.value.map((a) => a.id), ['att-a', 'att-b', 'att-c']);
+  assert.deepEqual(tool.reviewResult.value, oldResult);
+  assert.ok(tool.error.value);
+
+  // 5. Unconfirmed/invalid ID with text falls back to safe text path
+  tool.materialAttachments.value = [attA, attB, attC];
+  tool.pastedText.value = '';
+  tool.applyReusedMaterial({
+    sources: [
+      { attachmentId: 'unknown-id', name: '未知材料', text: '安全文本回退内容' },
+    ],
+  });
+  assert.equal(tool.mode.value, 'paste');
+  assert.equal(tool.pastedText.value, '安全文本回退内容');
+  assert.equal(tool.notice.value, '已沿用上次材料。');
+
+  // 6. Unconfirmed/invalid ID without text preserves old input
+  tool.mode.value = 'upload';
+  tool.materialAttachments.value = [attA];
+  tool.error.value = '';
+  tool.applyReusedMaterial({
+    sources: [{ attachmentId: 'unknown-id' }],
+  });
+  assert.equal(tool.mode.value, 'upload');
+  assert.equal(tool.materialAttachments.value.length, 1);
+  assert.ok(tool.error.value);
+});
+
+test('ToolsWorkspace: save explanation compact banner conditionally rendered only for savable tools', async () => {
+  // Non-savable tools: skills, laws, comparison
+  const nonSavableTools = ['skills', 'laws', 'comparison'];
+  for (const t of nonSavableTools) {
+    const app = createSSRApp(ToolsWorkspace, {
+      activeTool: t,
+      generation: 1,
+      identity: 'account',
+      currentSessionId: 's-123',
+      currentSessionTitle: '劳动仲裁咨询',
+    });
+    const html = await renderToString(app);
+    assert.doesNotMatch(html, /tools-save-banner/);
+    assert.doesNotMatch(html, /查看已保存文书与分析/);
+  }
+
+  // Savable tools: materials, crosscheck, documents, timeline, issues, evidence-gaps, reply-analysis, negotiation
+  const savableTools = [
+    'materials',
+    'crosscheck',
+    'documents',
+    'timeline',
+    'issues',
+    'evidence-gaps',
+    'reply-analysis',
+    'negotiation',
+  ];
+  for (const t of savableTools) {
+    const app = createSSRApp(ToolsWorkspace, {
+      activeTool: t,
+      generation: 1,
+      identity: 'account',
+      currentSessionId: 's-123',
+      currentSessionTitle: '劳动仲裁咨询',
+    });
+    const html = await renderToString(app);
+    assert.match(html, /tools-save-banner/);
+    assert.match(html, /保存位置：本咨询「<span class="save-banner-title"[^>]*>劳动仲裁咨询<\/span>」/);
+    assert.match(html, /查看已保存文书与分析/);
+  }
+});
+
+test('ToolsWorkspace: save explanation states with/without session and unauthorized identity', async () => {
+  // 1. Without session: prompt to download before switching
+  const noSessionApp = createSSRApp(ToolsWorkspace, {
+    activeTool: 'documents',
+    generation: 1,
+    identity: 'account',
+    currentSessionId: null,
+  });
+  const noSessionHtml = await renderToString(noSessionApp);
+  assert.match(noSessionHtml, /当前未关联咨询。可以先生成并复制或下载/);
+  assert.match(noSessionHtml, /请先复制或下载未保存的内容，再返回咨询/);
+  assert.doesNotMatch(noSessionHtml, /查看已保存文书与分析/);
+
+  // 2. With session + supported identity (account or local)
+  const accountApp = createSSRApp(ToolsWorkspace, {
+    activeTool: 'documents',
+    generation: 1,
+    identity: 'account',
+    currentSessionId: 'session-456',
+    currentSessionTitle: '押金纠纷维权',
+  });
+  const accountHtml = await renderToString(accountApp);
+  assert.match(accountHtml, /保存位置：本咨询「<span class="save-banner-title"[^>]*>押金纠纷维权<\/span>」/);
+  assert.match(accountHtml, /<button[^>]*class="save-banner-action-btn"[^>]*>[\s\S]*?查看已保存文书与分析[\s\S]*?<\/button>/);
+
+  const localApp = createSSRApp(ToolsWorkspace, {
+    activeTool: 'materials',
+    generation: 1,
+    identity: 'local',
+    currentSessionId: 'session-456',
+    currentSessionTitle: '押金纠纷维权',
+  });
+  const localHtml = await renderToString(localApp);
+  assert.match(localHtml, /保存位置：本咨询「<span class="save-banner-title"[^>]*>押金纠纷维权<\/span>」/);
+  assert.match(localHtml, /查看已保存文书与分析/);
+
+  // 3. With session + unsupported identity (guest)
+  const guestApp = createSSRApp(ToolsWorkspace, {
+    activeTool: 'documents',
+    generation: 1,
+    identity: 'guest',
+    currentSessionId: 'session-456',
+    currentSessionTitle: '押金纠纷维权',
+  });
+  const guestHtml = await renderToString(guestApp);
+  assert.match(guestHtml, /当前身份不支持保存到咨询。请先登录账号后保存，或直接复制\/下载当前结果。/);
+  assert.doesNotMatch(guestHtml, /查看已保存文书与分析/);
+});
+
+test('ToolsWorkspace: HTML escaping in title and UUID leak prevention', async () => {
+  // 1. HTML escaping test
+  const xssApp = createSSRApp(ToolsWorkspace, {
+    activeTool: 'documents',
+    generation: 1,
+    identity: 'account',
+    currentSessionId: 's-1',
+    currentSessionTitle: '<b onclick="alert(1)">恶意标题</b>',
+  });
+  const xssHtml = await renderToString(xssApp);
+  assert.match(xssHtml, /&lt;b onclick=&quot;alert\(1\)&quot;&gt;恶意标题&lt;\/b&gt;/);
+  assert.doesNotMatch(xssHtml, /<b onclick=/);
+
+  // 2. Raw UUID hiding test
+  const rawUuid = 'e9e8f47c-2b23-4217-bf9e-8ca9e20a2345';
+  const uuidApp = createSSRApp(ToolsWorkspace, {
+    activeTool: 'documents',
+    generation: 1,
+    identity: 'account',
+    currentSessionId: rawUuid,
+    currentSessionTitle: rawUuid,
+  });
+  const uuidHtml = await renderToString(uuidApp);
+  assert.match(uuidHtml, /保存位置：本咨询「<span class="save-banner-title"[^>]*>当前咨询<\/span>」/);
+  assert.doesNotMatch(uuidHtml, new RegExp(rawUuid));
+});
+
+test('ToolsWorkspace emit and App.vue wiring: open-workbench does not reset tools or change currentView', async () => {
+  // 1. Verify ToolsWorkspace emits open-workbench
+  const emittedEvents = [];
+  const app = createSSRApp({
+    setup() {
+      return () => h(ToolsWorkspace, {
+        activeTool: 'documents',
+        generation: 1,
+        identity: 'account',
+        currentSessionId: 's-100',
+        currentSessionTitle: '劳动仲裁',
+        onOpenWorkbench: () => {
+          emittedEvents.push('open-workbench');
+        },
+      });
+    },
+  });
+  const renderedHtml = await renderToString(app);
+  assert.match(renderedHtml, /查看已保存文书与分析/);
+
+  // 2. Verify App.vue wiring contract:
+  // onOpenWorkbenchFromTools only triggers when canUseHistory && sessionId
+  // does not alter currentView, does not call resetAllTools or resetActiveTool
+  const appSource = await readFile(new URL('../src/live/App.vue', import.meta.url), 'utf8');
+
+  // ToolsWorkspace has open-workbench listener wired to onOpenWorkbenchFromTools
+  assert.match(appSource, /@open-workbench="onOpenWorkbenchFromTools"/);
+
+  // onOpenWorkbenchFromTools checks canUseHistory.value && Boolean(sessionId.value)
+  assert.match(
+    appSource,
+    /function onOpenWorkbenchFromTools\(\):\s*void\s*\{[\s\S]*?canUseHistory\.value\s*&&\s*Boolean\(sessionId\.value\)[\s\S]*?workbenchModalOpen\.value\s*=\s*true;[\s\S]*?\}/
+  );
+
+  // Ensure onOpenWorkbenchFromTools does NOT reset tools or change currentView
+  const fnMatch = appSource.match(/function onOpenWorkbenchFromTools\(\):[\s\S]*?\}/);
+  assert.ok(fnMatch);
+  assert.doesNotMatch(fnMatch[0], /reset/);
+  assert.doesNotMatch(fnMatch[0], /currentView/);
+  assert.doesNotMatch(fnMatch[0], /clear/);
+
+  // CaseWorkbenchModal receives initial-tab based on currentView === 'tools'
+  assert.match(
+    appSource,
+    /:initial-tab="currentView === 'tools' \? 'versions' : 'evidence'"/
+  );
+});

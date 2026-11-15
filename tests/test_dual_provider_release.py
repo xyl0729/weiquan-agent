@@ -92,7 +92,7 @@ def test_production_api_exposes_both_available_choices_with_one_default(tmp_path
         response = client.get('/api/providers')
     assert response.status_code == 200
     entries = response.json()['providers']
-    assert {p['id'] for p in entries} == {'deepseek', 'qwen'}
+    assert {p['id'] for p in entries} == {'deepseek', 'qwen', 'qwen_flash', 'qwen_glm', 'qwen_kimi'}
     assert all(p['available'] for p in entries)
     assert [p['id'] for p in entries if p['is_default']] == [default]
     assert 'synthetic-qwen-key' not in response.text

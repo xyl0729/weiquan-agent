@@ -17,7 +17,7 @@
 
 【初步判断】
 {{ plan.summary }}
-规则代码：{{ plan.verdict.code }}
+
 
 【法条原文引用】
 {% for citation in plan.citations %}
@@ -25,6 +25,8 @@
 {{ citation.content }}
 生效日期：{{ citation.effective_date }}
 来源：{{ citation.source_url }}
+{% if citation.applicability_notice %}适用条件：{{ citation.applicability_notice }}
+{% endif %}
 {% endfor %}
 
 【行动步骤】

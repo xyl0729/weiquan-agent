@@ -70,8 +70,12 @@ def test_parentheses_and_colons_do_not_hide_new_money(text):
 
 @pytest.mark.parametrize('connector', ['但','而是','却意味着'])
 def test_a_denial_does_not_qualify_a_later_unconditional_liability(connector):
-    with pytest.raises(ProviderOutputError):
-        validated(source(),direct_reply=f'朋友的承诺不代表你同意赔偿{connector}你必须承担赔偿责任。')
+    from app.agent.grounding import build_local_answer, merge_grounded_answer
+    value = source()
+    claim = f'朋友的承诺不代表你同意赔偿{connector}你必须承担赔偿责任。'
+    result = merge_grounded_answer(value, build_local_answer(value), validated(value, direct_reply=claim))
+    assert claim not in result.direct_reply
+    assert '你必须承担赔偿责任' not in result.direct_reply
 
 
 def test_a_counterparty_demand_is_not_an_assertion_that_the_user_accepted():

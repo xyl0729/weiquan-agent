@@ -18,6 +18,8 @@ import {
   type SharedMaterialSource,
 } from '@/utils/shared-material';
 import DocumentComparisonResults from './DocumentComparisonResults.vue';
+import { createToolWorkbenchSave } from '@/composables/useToolWorkbenchSave';
+import { formatComparisonReportAsText } from '@/api/document-comparison';
 import {
   GitCompare,
   RotateCcw,
@@ -94,6 +96,25 @@ const clearModalOpen = ref(false);
 // Session attachments
 const sessionAttachments = ref<AttachmentReview[]>([]);
 const loadingAttachments = ref(false);
+const workbenchSave = createToolWorkbenchSave({
+  identity: () => props.identity,
+  userId: () => props.userId,
+  sessionId: () => props.sessionId,
+  generation: () => props.generation,
+});
+
+function formatToolError(err: any, fallbackMessage: string): string {
+  const msg = err?.userMessage || err?.message || '';
+  if (
+    err?.name === 'TimeoutError' ||
+    /timeout|timed out|超时/i.test(msg) ||
+    err?.code === 'ECONNABORTED'
+  ) {
+    return '请求超时，请检查网络后重试。用户输入已保留。';
+  }
+  return msg || fallbackMessage;
+}
+
 
 let activeAbortController: AbortController | null = null;
 let requestSeq = 0;
@@ -120,6 +141,24 @@ const afterStats = computed(() => {
 });
 
 // Dirty protection covers hidden mode inputs as well
+const currentFingerprint = computed(() => {
+  return JSON.stringify({
+    beforeName: beforeName.value,
+    beforeMode: beforeMode.value,
+    beforeText: beforeText.value,
+    beforeAttachmentId: beforeAttachmentId.value,
+    afterName: afterName.value,
+    afterMode: afterMode.value,
+    afterText: afterText.value,
+    afterAttachmentId: afterAttachmentId.value,
+    hasResult: Boolean(result.value),
+  });
+});
+
+const isSavedClean = computed(() => {
+  return workbenchSave.isSavedAndClean(currentFingerprint.value);
+});
+
 const isDirty = computed(() => {
   const hasBeforeText = beforeText.value.length > 0;
   const hasAfterText = afterText.value.length > 0;
@@ -131,7 +170,7 @@ const isDirty = computed(() => {
   const hasAfterAttachment = Boolean(afterAttachmentId.value);
   const hasResult = result.value !== null;
 
-  return (
+  const hasContent = (
     hasBeforeText ||
     hasAfterText ||
     hasCustomBeforeName ||
@@ -140,6 +179,11 @@ const isDirty = computed(() => {
     hasAfterAttachment ||
     hasResult
   );
+  if (!hasContent) return false;
+  if (workbenchSave.isSavedAndClean(currentFingerprint.value)) {
+    return false;
+  }
+  return true;
 });
 
 watch(
@@ -384,6 +428,36 @@ function getRawSources(): SharedMaterialSource[] {
   return sources;
 }
 
+async function onSaveToCase() {
+  if (workbenchSave.busy.value || !result.value) return;
+  error.value = '';
+  notice.value = '';
+
+  const rawTitle = `文书比对报告: ${beforeName.value || '前版'} vs ${afterName.value || '后版'}`;
+  const title = rawTitle.slice(0, 80);
+  const lines: string[] = [];
+  lines.push('【文书版本比对报告】');
+  lines.push(`【比对对象】${beforeName.value} vs ${afterName.value}`);
+  lines.push(`【前版来源】${beforeMode.value === 'text' ? '输入文本' : '案件附件'}`);
+  lines.push(`【后版来源】${afterMode.value === 'text' ? '输入文本' : '案件附件'}`);
+  lines.push('【免责提示】本报告由文档逐行比对生成，仅供版本差异梳理参考，不构成已确认事实，不会自动作为事实发送。');
+  lines.push('');
+  lines.push(formatComparisonReportAsText(result.value));
+
+  const body = lines.join('\n');
+  const res = await workbenchSave.saveWorkbenchVersion({
+    title,
+    body,
+    fingerprint: currentFingerprint.value,
+  });
+
+  if (res.ok) {
+    notice.value = workbenchSave.notice.value;
+  } else if (res.error) {
+    error.value = res.error;
+  }
+}
+
 async function loadSessionAttachments() {
   const thisGen = ++attachmentLoadGen;
   const targetSid = props.sessionId;
@@ -540,8 +614,7 @@ async function startComparison() {
     ) {
       // Inputs are intentionally preserved on error
       result.value = null;
-      error.value =
-        err?.userMessage || err?.message || '文书比对执行失败，请稍后重试。';
+      error.value = formatToolError(err, '文书比对执行失败，请稍后重试。');
     }
   } finally {
     if (!isUnmounted && thisSeq === requestSeq) {
@@ -651,6 +724,8 @@ defineExpose({
   result,
   canSubmit,
   loadSessionAttachments,
+  workbenchSave,
+  onSaveToCase,
 });
 </script>
 
@@ -666,8 +741,11 @@ defineExpose({
       :result="result"
       :before-name="beforeName"
       :after-name="afterName"
+      :save-busy="workbenchSave.busy.value"
+      :is-saved="isSavedClean"
       @back-to-edit="backToEdit"
       @request-reset="requestClear"
+      @save-to-case="onSaveToCase"
     />
 
     <!-- Input Form View -->

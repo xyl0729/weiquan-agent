@@ -446,7 +446,10 @@ test('8. Safe UUID filename and download adapter formatting', async () => {
   // Test copyBody
   const copiedOk = await draft.copyBody();
   assert.equal(copiedOk, true);
-  assert.equal(copiedText, validSavedLetterResponse.draft.body);
+  assert.ok(copiedText.startsWith(validSavedLetterResponse.draft.body));
+  assert.match(copiedText, /核对交接照片/);
+  assert.match(copiedText, /不代表事实已核实或律师审查通过/);
+  assert.match(copiedText, /12348/);
 
   // Test downloadTxt
   draft.downloadTxt();

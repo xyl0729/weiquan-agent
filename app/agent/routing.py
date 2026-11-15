@@ -14,6 +14,7 @@ from app.agent.models import (
 )
 from app.agent.progression import classify_turn_intent
 from app.playbooks.registry import PlaybookRegistry
+from app.retrieval.expansion import has_non_housing_deposit
 
 
 FORMAL_TOPIC_IDS = (
@@ -117,6 +118,8 @@ class TopicDefinition:
         }
 
     def match_score(self, message: str) -> int:
+        if self.id == 'deposit_deduction' and has_non_housing_deposit(message):
+            return 0
         normalized = _normalize_alias(message)
         best_score = 0
         for group in self.routing_signals:
@@ -914,13 +917,19 @@ class ScenarioRouter:
         message: str,
         previous_topic_id: str | None = None,
         contextual_formal_topic_id: str | None = None,
+        case_context: str = "",
     ) -> RoutedExtraction:
         risk_flags = self.safety_gate.detect(
             message,
             extraction.risk_flags,
         )
         candidate = self._candidate(extraction.candidate_topic_id)
+        non_housing_deposit = has_non_housing_deposit(case_context + '\n' + message)
+        if candidate is not None and candidate.id == 'deposit_deduction' and non_housing_deposit:
+            candidate = None
         explicit = self.registry.infer_from_text(message)
+        if explicit is not None and explicit.id == 'deposit_deduction' and non_housing_deposit:
+            explicit = None
         property_only = describes_only_property_damage(message)
         if property_only:
             if candidate is not None and (candidate.id == 'personal_injury' or (

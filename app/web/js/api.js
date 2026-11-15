@@ -591,8 +591,7 @@ async function responseError(response) {
     trial_identity_limit_exceeded: "当前设备暂时无法领取新的试用次数。",
     trial_quota_exceeded: "5 次试用已经用完，注册后可继续使用。",
     trial_daily_capacity_exceeded: "今日匿名试用名额已用完，请明天再试。",
-    registered_daily_quota_exceeded: "今日 10 次咨询额度已经用完。",
-    registered_monthly_quota_exceeded: "本月 50 次咨询额度已经用完。",
+    daily_token_quota_exceeded: "今日剩余 token 不足以完成下一步模型调用，请在北京时间零点重置后继续。",
     new_work_paused:
       "当前暂停新的咨询和附件上传，请稍后再试。",
     service_capacity_full: "当前咨询排队已满，请稍后再试。",
@@ -940,18 +939,13 @@ function validateTrialQuota(value) {
 
 function validateRegisteredQuota(value) {
   const quota = expectObject(value);
-  if (
-    !Number.isInteger(quota.remaining_daily) ||
-    quota.remaining_daily < 0 ||
-    quota.remaining_daily > 10 ||
-    !Number.isInteger(quota.remaining_monthly) ||
-    quota.remaining_monthly < 0 ||
-    quota.remaining_monthly > 50
-  ) {
+  if (!['daily_token_limit', 'used_tokens', 'reserved_tokens', 'remaining_tokens'].every(
+    key => Number.isSafeInteger(quota[key]) && quota[key] >= 0
+  ) || quota.daily_token_limit < 1 || quota.remaining_tokens !== Math.max(0,
+    quota.daily_token_limit - quota.used_tokens - quota.reserved_tokens)) {
     throw invalidResponseError();
   }
   expectString(quota.day_resets_at);
-  expectString(quota.month_resets_at);
   return quota;
 }
 

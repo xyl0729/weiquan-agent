@@ -192,7 +192,11 @@ test('App.vue wires composition events, shortcut handler, blur cleanup, and upda
 test('App.vue send() is strictly guarded by blockReason before sending', async () => {
   const appVue = await readFile(new URL('../src/live/App.vue', import.meta.url), 'utf8');
 
-  assert.match(appVue, /async function send\(\)\s*\{[\s\S]*?if\s*\(\s*blockReason\.value\s*\)\s*return;/, 'send must abort when blockReason exists');
+  assert.match(
+    appVue,
+    /async function send\([^)]*\)\s*\{[\s\S]*?if\s*\(\s*blockReason\.value\s*\)\s*return;[\s\S]*?await\s+perform\s*\(\s*\(\)\s*=>\s*session\.send/,
+    'send must abort when blockReason exists and protect sending via perform'
+  );
 
   assert.match(appVue, /recoveryNeeded\.value/, 'blockReason checks recoveryNeeded');
   assert.match(appVue, /sendBlockReason/, 'blockReason invokes sendBlockReason');

@@ -107,8 +107,8 @@ def api(tmp_path):
     client = TestClient(app)
     owner, headers = register_login(client, mailer, "owner@example.com")
     _, quota = initialize_trial_dependencies(app)
-    reservation = quota.reserve_registered(user_id=owner, logical_call_id=str(uuid4()))
-    quota.succeed(reservation.id)
+    reservation = quota.reserve_tokens(user_id=owner, tokens=1200)
+    quota.settle_tokens(reservation.id, 1200)
     initial = run(pipeline.consult(message=MESSAGE, jurisdiction="CN", owner_id=owner))
     assert initial.degraded
     with store.transaction(immediate=True) as connection:
@@ -238,10 +238,8 @@ def test_api_and_history_hide_snapshot_and_usage_is_accounted_without_new_quota(
     before = api.store.list_turns(api.initial.session_id, owner_id=api.owner)[0]
     original_history = api.client.get(api.history_url)
     assert original_history.status_code == 200, original_history.text
-    # Exhaust real daily quota: regeneration costs provider tokens, not a new consultation.
-    while api.quota.registered_status(api.owner).remaining_daily:
-        reservation = api.quota.reserve_registered(user_id=api.owner, logical_call_id=str(uuid4()))
-        api.quota.succeed(reservation.id)
+    # This fixture provider does not make HTTP calls; actual regeneration charging
+    # is covered by the shared platform transport quota tests.
     quota_before = api.quota.registered_status(api.owner).model_dump(mode="json")
     quota = guard_no_quota_writes(api, monkeypatch)
     controls = ProviderUsageControls(enabled=True, provider=api.provider.name,
@@ -255,7 +253,7 @@ def test_api_and_history_hide_snapshot_and_usage_is_accounted_without_new_quota(
     history = api.client.get(api.history_url)
     assert history.status_code == 200, history.text
     assert body["turn_id"] == api.initial.turn_id and body["degraded"] is False
-    assert body["quota"] == quota_before and body["quota"]["remaining_daily"] == 0
+    assert body["quota"] == quota_before and body["quota"]["used_tokens"] == 1200
     assert len(history.json()["turns"]) == 1
     public_history = history.json()["turns"][0]["response"]
     for field in ("usage", "reply", "plan", "guidance", "degraded"):

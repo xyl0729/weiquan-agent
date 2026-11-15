@@ -337,7 +337,7 @@ quota_buckets = Table(
         name="limit_count_positive",
     ),
     CheckConstraint(
-        "used_count <= limit_count",
+        "bucket_type = 'registered_token_day' OR used_count <= limit_count",
         name="used_not_above_limit",
     ),
     UniqueConstraint(
@@ -361,6 +361,8 @@ quota_reservations = Table(
     Column("subject_id", String(100), nullable=False),
     Column("logical_call_id", String(100), nullable=False),
     Column("status", String(20), nullable=False),
+    Column("unit", String(10), nullable=False, server_default=text("'calls'")),
+    Column("amount", Integer, nullable=False, server_default=text("1")),
     Column("created_at", DateTime(timezone=True), nullable=False),
     Column("updated_at", DateTime(timezone=True), nullable=False),
     CheckConstraint(

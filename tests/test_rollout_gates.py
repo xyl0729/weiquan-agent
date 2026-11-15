@@ -70,6 +70,7 @@ def _service(
     *,
     rollout_stage: str,
     capacity: int = 100,
+    invited_limit: int = 10,
     now: Any = None,
 ) -> tuple[
     AuthService,
@@ -93,7 +94,7 @@ def _service(
         rate_limit_secret=b"r" * 32,
         now=now or (lambda: NOW),
         rollout_stage=rollout_stage,  # type: ignore[arg-type]
-        invited_user_limit=10,
+        invited_user_limit=invited_limit,
     )
     return service, store, mailer, captcha
 
@@ -206,6 +207,36 @@ def test_public_stage_uses_the_global_registration_capacity() -> None:
     assert store.capacity_used(now=NOW) == 2
     assert len(mailer.verification) == 2
     assert len(captcha.calls) == 3
+
+
+def test_invited_batches_retain_existing_accounts_and_enforce_the_new_total() -> None:
+    settings = Settings(_env_file=None, invited_user_limit=1001, registration_capacity_limit=1001)
+    assert settings.rollout_stage == 'internal'
+    assert not settings.public_launch_approved
+    service, store, _, _ = _service(rollout_stage='invited', capacity=4, invited_limit=1001)
+    service.invited_user_limit = 2
+    first = [service.invite_user(email=f'batch-{i}@example.com', password=PASSWORD,
+        privacy_version='2026-08-10', privacy_accepted=True) for i in range(2)]
+    with pytest.raises(RegistrationCapacityError):
+        service.invite_user(email='next@example.com', password=PASSWORD,
+            privacy_version='2026-08-10', privacy_accepted=True)
+    service.invited_user_limit = 4
+    for i in range(2, 4):
+        service.invite_user(email=f'batch-{i}@example.com', password=PASSWORD,
+            privacy_version='2026-08-10', privacy_accepted=True)
+    assert store.capacity_used(now=NOW) == 4
+    assert all(store.get_user_by_id(item.user.id) == item.user for item in first)
+    with pytest.raises(RegistrationClosedError):
+        _register(service, 'public@example.com')
+    with pytest.raises(RegistrationCapacityError):
+        service.invite_user(email='overflow@example.com', password=PASSWORD,
+            privacy_version='2026-08-10', privacy_accepted=True)
+
+
+@pytest.mark.parametrize('field', ['invited_user_limit', 'registration_capacity_limit'])
+def test_staged_capacity_rejects_above_the_thousand_user_trial(field):
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, **{field: 1002})
 
 
 def _production_values(tmp_path: Path) -> dict[str, object]:

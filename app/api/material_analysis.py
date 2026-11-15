@@ -1,6 +1,5 @@
 """Explicit AI material calls with existing privacy, budget and usage policy."""
 from typing import Literal
-from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Request
 from pydantic import field_validator, model_validator
@@ -19,7 +18,7 @@ from app.config import Settings
 from app.deps import get_active_settings, get_attachment_service, get_consultation_pipeline, get_quota_service, request_client_ip
 from app.health.system import require_new_work_capacity
 from app.limits.rate_limit import DailyRateLimiter
-from app.limits.reservations import QuotaCallController, QuotaService
+from app.limits.reservations import QuotaService, token_quota_scope
 from app.limits.usage import UsageTracker
 from app.providers.material_analysis import AnalysisStatute
 from app.retrieval.consultation import retrieve_expanded_statutes
@@ -32,7 +31,7 @@ router = APIRouter(prefix='/api/tools', tags=['tools'])
 
 class MaterialAnalysisRequest(MaterialReviewRequest):
     focus: str = Field(default='', max_length=500, strict=True)
-    provider_id: Literal['fake','deepseek','qwen'] | None = None
+    provider_id: Literal['fake','deepseek','qwen','qwen_flash','qwen_glm','qwen_kimi','zhipu'] | None = None
     custom_provider: CustomProviderRequest | None = None
 
     @field_validator('focus')
@@ -61,7 +60,8 @@ async def _analyze(task, payload, request, principal, settings, pipeline, auth, 
     query = payload.focus+'\n'+'\n'.join(s['text'] for s in sources)
     law_unavailable = False
     try:
-        laws = retrieve_expanded_statutes(settings.law_library_database_path, query, limit=6)
+        laws = retrieve_expanded_statutes(settings.law_library_database_path, query, limit=6,
+            require_machine_verification=settings.law_library_db_path is not None)
     except DataIntegrityError:
         # No unverifiable text is supplied to the model; factual review remains usable.
         laws = []
@@ -73,7 +73,6 @@ async def _analyze(task, payload, request, principal, settings, pipeline, auth, 
         f'material-analysis:{principal.user_id}')
     controls = pipeline.regeneration_usage_controls(provider) if custom is None else None
     client_id = request_client_ip(request)
-    call = QuotaCallController(quota, kind='registered', subject_id=principal.user_id, logical_call_id=str(uuid4())) if isinstance(principal, RegisteredPrincipal) and custom is None else None
     usage_recorded = False
 
     def record_usage(usage):
@@ -86,9 +85,8 @@ async def _analyze(task, payload, request, principal, settings, pipeline, auth, 
     try:
         if controls is not None:
             controls.before_call(client_id)
-        if call is not None:
-            call.reserve()
-        composition = await provider.analyze_materials(packet)
+        with token_quota_scope(quota, principal.user_id if isinstance(principal, RegisteredPrincipal) and custom is None else None):
+            composition = await provider.analyze_materials(packet)
         usage = record_usage(composition.usage)
         usage_recorded = True
         result = build_analysis_response(local, composition, packet)
@@ -97,12 +95,8 @@ async def _analyze(task, payload, request, principal, settings, pipeline, auth, 
         result.update(provider_id=provider.name, model=provider.model, usage=usage.model_dump(), quota=None)
         if isinstance(principal, RegisteredPrincipal):
             result['quota'] = quota.registered_status(principal.user_id).model_dump()
-        if call is not None:
-            call.succeed()
         return result
     except BaseException as exc:
-        if call is not None:
-            call.refund()
         measured = getattr(exc, 'usage', None)
         if not usage_recorded and isinstance(measured, UsageInfo):
             record_usage(measured)

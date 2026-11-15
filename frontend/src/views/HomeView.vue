@@ -136,7 +136,7 @@ const handleAccountClick = () => {
               </div>
 
               <div class="info-right">
-                <span class="quota-note">试用剩余 3 次 · 登录后每天 10 次</span>
+                <span class="quota-note">登录后按每日 token 额度使用</span>
                 <button
                   type="button"
                   class="login-text-link"

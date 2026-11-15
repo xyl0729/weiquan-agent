@@ -17,6 +17,12 @@ slots:
         - time_limit
         - objection
         - other
+      value_labels:
+        eligibility: [适用条件, 小额诉讼适用条件]
+        excluded_case: [排除情形, 排除案件]
+        time_limit: [审理时限, 审理期限]
+        objection: [程序异议]
+        other: [其他]
       ask: 需要核对的是小额诉讼适用条件、排除案件、审理期限，还是程序异议？
   optional:
     - name: claim_amount

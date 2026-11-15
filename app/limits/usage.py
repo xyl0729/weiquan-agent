@@ -46,6 +46,7 @@ class UsagePricer:
                 + usage.output_tokens * self.output_per_million
             ) / 1_000_000
         return UsageInfo(
+            accounting_complete=usage.accounting_complete,
             input_tokens=usage.input_tokens,
             output_tokens=usage.output_tokens,
             total_tokens=usage.total_tokens,

@@ -26,6 +26,7 @@ export function createCaseManager(
   const isSearching = ref(false);
   const searchError = ref('');
   const metadataBusy = ref(false);
+  const historyRequestVersion = session.historyRequestVersion ?? ref(0);
 
   // Facts state
   const facts = ref<SessionFactsResponse | null>(null);
@@ -99,17 +100,18 @@ export function createCaseManager(
 
     isSearching.value = true;
     searchError.value = '';
+    const historyVersion = ++historyRequestVersion.value;
 
     try {
       const res = await client.listSessions({
         q: q.trim() || undefined,
         archived: archivedFilter.value,
       });
-      if (isSearchContextValid(ctx)) {
+      if (isSearchContextValid(ctx) && historyVersion === historyRequestVersion.value) {
         session.sessions.value = res.sessions;
       }
     } catch (err: any) {
-      if (isSearchContextValid(ctx)) {
+      if (isSearchContextValid(ctx) && historyVersion === historyRequestVersion.value) {
         searchError.value = err?.userMessage || err?.message || '搜索会话失败，请重试。';
       }
     } finally {

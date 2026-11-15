@@ -21,6 +21,27 @@ def load_document() -> dict[str, object]:
     return document
 
 
+def test_enum_labels_cover_current_values_without_ambiguous_bindings():
+    registry = PlaybookRegistry.from_directory(PROJECT_ROOT / 'app' / 'playbooks')
+    for book in registry.playbooks:
+        for slot in book.slots.all:
+            if slot.type == 'enum':
+                assert set(slot.value_labels) == set(slot.values)
+                labels = [label for values in slot.value_labels.values() for label in values]
+                assert len(labels) == len(set(labels))
+
+
+@pytest.mark.parametrize('labels', [
+    {'not_a_value': ['程序异议']},
+    {'objection': []},
+    {'objection': ['程序异议'], 'other': ['程序异议']},
+])
+def test_invalid_enum_labels_cannot_create_unknown_or_ambiguous_values(labels):
+    from app.playbooks.schema import SlotDefinition
+    with pytest.raises(ValidationError):
+        SlotDefinition(name='issue_type', type='enum', values=['objection', 'other'], value_labels=labels)
+
+
 def test_registry_loads_formal_playbook_and_skips_development_demo() -> None:
     registry = PlaybookRegistry.from_directory(
         PROJECT_ROOT / "app" / "playbooks"

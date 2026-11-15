@@ -4,29 +4,45 @@ import type { ProviderItem, ProviderListResponse } from '@/api/types';
 
 export function getProviderShortLabel(provider: ProviderItem | null): string {
   if (!provider) return '平台默认';
-  if (provider.id === 'qwen') return 'Qwen3.8-27B';
-  if (provider.id === 'deepseek') return 'DeepSeek';
-  if (provider.id === 'fake') return '离线演示';
-  if (provider.model) {
-    if (provider.model === 'qwen3.8-27b') return 'Qwen3.8-27B';
-    if (provider.model.includes('/')) return provider.model.split('/').pop() || provider.model;
-    return provider.model;
+  if (provider.id === 'deepseek') return provider.display_name || 'DeepSeek';
+  if (provider.id === 'fake' || provider.offline) return provider.display_name || '离线演示';
+
+  const rawModel = (provider.model || '').trim();
+  const lowerModel = rawModel.toLowerCase();
+
+  if (lowerModel === 'qwen3.8-max') {
+    return 'Qwen3.8-Max';
   }
-  return provider.display_name || provider.id;
+  if (lowerModel === 'qwen3.8-27b') {
+    return 'Qwen3.8-27B';
+  }
+  if (rawModel) {
+    return rawModel;
+  }
+  // 缺型号不得伪造27B或Max
+  if (provider.display_name && !/(?:27b|max)/i.test(provider.display_name)) {
+    return provider.display_name;
+  }
+  return provider.id === 'qwen' ? '通义千问' : (provider.display_name || provider.id);
 }
 
 export function getProviderDescription(provider: ProviderItem): string {
   if (!provider.available) {
     return provider.unavailable_reason || '服务未配置，暂不可用';
   }
+  if (provider.id === 'fake' || provider.offline) {
+    return '本地离线模拟 · 演示体验';
+  }
   if (provider.id === 'deepseek') {
     return '平台默认法务模型 · 消耗平台咨询额度';
   }
-  if (provider.id === 'qwen') {
-    return '通义千问 27B · 适合深度分析与推演';
-  }
-  if (provider.id === 'fake' || provider.offline) {
-    return '本地离线模拟 · 演示体验';
+  if (
+    provider.id === 'qwen' ||
+    provider.id === 'qwen_flash' ||
+    provider.id === 'qwen_glm' ||
+    provider.id === 'qwen_kimi'
+  ) {
+    return `千问平台接入 · 实际模型：${getProviderShortLabel(provider)} · 消耗平台咨询额度`;
   }
   return `${provider.model} · 消耗平台咨询额度`;
 }

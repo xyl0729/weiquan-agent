@@ -13,6 +13,46 @@ def actions(client, sid):
     return response.json()
 
 
+def test_source_application_conditions_survive_public_saved_and_exported_answer(case):
+    from app.cases.export import literal
+    from app.providers.content_review import build_review_packet
+    from app.agent.grounding import build_local_answer
+    client, pipeline, store, _ = case
+    response = client.post('/api/consult', json={'message':'押金2000元，房东扣300元，说是正常损耗，合同没有约定可以扣款。请分析。'})
+    assert response.status_code == 200, response.text
+    result = response.json()
+    citation = next(c for c in result['citations'] if c['ref']=='住房租赁条例.第十条')
+    assert citation['basis_scope'] == 'general'
+    assert '城镇国有土地' in citation['applicability_notice']
+    assert citation['applicability_notice'] in result['plan']['rendered_text']
+    saved = store.list_turns(result['session_id'])[-1].response
+    assert saved['citations'] == result['citations']
+    exported = client.get(f"/api/sessions/{result['session_id']}/export").json()['content']
+    assert literal(citation['applicability_notice']) in exported
+    packet = pipeline.provider.composition_packet_calls[-1]
+    source = next(c for c in packet.verified_statutes if c.statute_id==citation['ref'])
+    assert source.applicability_notice == citation['applicability_notice']
+    review = build_review_packet('consultation', packet, build_local_answer(packet))
+    assert any(s.role=='limitation' and s.text==source.applicability_notice for s in review.sources)
+
+
+def test_general_guidance_export_keeps_actual_body_message_and_conditions(case):
+    client, _, store, _ = case
+    response = client.post('/api/consult', json={'message':'保洁服务有划痕争议，先要求提供作业记录。'})
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data['guidance'] and not data['plan']
+    before = deepcopy(store.list_turns(data['session_id']))
+    exported = client.get(f"/api/sessions/{data['session_id']}/export").json()['content']
+    from app.cases.export import literal
+    assert literal(data['guidance']['direct_answer']) in exported
+    assert literal(data['guidance']['communication_guide']['message']) in exported
+    for condition in data['limitations']:
+        assert literal(condition) in exported
+    assert '法律专业人员复核' in exported
+    assert store.list_turns(data['session_id']) == before
+
+
 def save_payload(info, **updates):
     row = info['actions'][0]
     return dict(expected_latest_turn_id=info['latest_turn_id'],

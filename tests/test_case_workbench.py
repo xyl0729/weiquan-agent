@@ -6,6 +6,151 @@ import pytest
 from tests.test_case_management import case
 
 
+def saved_packet(case, message, **updates):
+    from app.agent.models import CoverageResult
+    _, pipeline, store, sid = case
+    turns = store.list_turns(sid)
+    args = dict(message=message, turns=turns, facts=store.require_session(sid).facts,
+                coverage=CoverageResult.model_validate(turns[-1].response['coverage']),
+                actions=['保留完整沟通记录'], evidence=['保存原始材料'], limitations=[])
+    return pipeline._build_grounding_packet(**(args | updates))
+
+
+def save_version(case, title='取回物品沟通稿', body='请回复取回时间和地点。'):
+    client, _, _, sid = case
+    info = read(client, sid)
+    result = client.post(f'/api/sessions/{sid}/workbench/versions', json=dict(
+        expected_latest_turn_id=info['latest_turn_id'], expected_revision=info['revision'],
+        title=title, body=body))
+    assert result.status_code == 200, result.text
+    return result.json()['versions'][-1]
+
+
+def test_message_version_metadata_roundtrips_without_wrapping_body_or_changing_facts(case):
+    client, _, store, sid = case
+    before = deepcopy(store.require_session(sid).facts)
+    info = read(client, sid)
+    body = '请发完整报告。请告知发送时间。'
+    metadata = dict(output_format='communication', notice='来源尚待核实。', missing_fields=['发送时间'])
+    result = client.post(f'/api/sessions/{sid}/workbench/versions', json=dict(
+        expected_latest_turn_id=info['latest_turn_id'], expected_revision=info['revision'],
+        title='沟通消息', body=body, metadata=metadata))
+    assert result.status_code == 200, result.text
+    version = read(client, sid)['versions'][-1]
+    assert version['body'] == body
+    assert version['metadata'] == metadata
+    assert store.require_session(sid).facts == before
+    old = save_version(case, title='沟通消息', body='【起草方式】只是原文，不是类型。')
+    assert old.get('metadata') is None
+    assert read(client, sid)['versions'][0] == version
+
+
+def test_saved_message_context_keeps_usage_conditions_separate_from_body_and_facts(case):
+    client, _, store, sid = case
+    before = deepcopy(store.require_session(sid).facts)
+    info = read(client, sid)
+    body = '请发完整报告。请告知发送时间。'
+    metadata = dict(output_format='communication', notice='仅为草稿，未经过法律专业人员复核。',
+                    missing_fields=['核对报告来源', '发送时间'])
+    result = client.post(f'/api/sessions/{sid}/workbench/versions', json=dict(
+        expected_latest_turn_id=info['latest_turn_id'], expected_revision=info['revision'],
+        title='沟通消息', body=body, metadata=metadata))
+    assert result.status_code == 200, result.text
+    source = saved_packet(case, '根据已保存的沟通消息继续修改')
+    draft = source.model_dump(mode='json')['saved_drafts'][0]
+    assert draft['body'] == body
+    assert draft['output_format'] == 'communication'
+    assert draft['notice'] == '仅为草稿，未经过法律专业人员复核。'
+    assert draft['missing_fields'] == ['核对报告来源', '发送时间']
+    assert source.confirmed_facts == before == store.require_session(sid).facts
+
+
+def test_handoff_keeps_message_usage_conditions_without_mutating_saved_body(case):
+    client, _, _, sid = case
+    info = read(client, sid)
+    body = '请发完整报告。请告知发送时间。'
+    result = client.post(f'/api/sessions/{sid}/workbench/versions', json=dict(
+        expected_latest_turn_id=info['latest_turn_id'], expected_revision=info['revision'],
+        title='沟通消息', body=body, metadata=dict(output_format='communication',
+            notice='未经过法律专业人员复核。报告联系人13812345678。', missing_fields=['核对报告来源'])))
+    assert result.status_code == 200, result.text
+    output = client.get(f'/api/sessions/{sid}/handoff').json()['content']
+    assert body in output
+    assert '未经过法律专业人员复核' in output
+    assert '核对报告来源' in output
+    assert '仅为来源与使用条件，不是已确认事实或专业审查结论' in output
+    assert '13812345678' not in output
+    assert '[手机号已隐藏]' in output
+    assert read(client, sid)['versions'][-1]['body'] == body
+
+
+@pytest.mark.parametrize('metadata', [
+    {'output_format': 'approved'}, {'notice': 123}, {'missing_fields': [123]},
+    {'missing_fields': ['待补'] * 51}, {'notice': '长' * 8001}, {'professional_approved': True},
+])
+def test_version_metadata_rejects_invalid_or_unbounded_usage_conditions(metadata):
+    from app.cases.workbench_schemas import VersionSave
+    from pydantic import ValidationError
+    with pytest.raises(ValidationError):
+        VersionSave(expected_latest_turn_id=uuid4(), expected_revision=0,
+                    title='草稿', body='正文', metadata=metadata)
+
+
+def test_explicit_saved_draft_reference_reads_owned_case_without_changing_facts(case):
+    _, _, store, sid = case
+    version = save_version(case)
+    before = deepcopy(store.require_session(sid).facts)
+    source = saved_packet(case, '根据工作台已保存的沟通稿继续修改')
+    assert len(source.saved_drafts) == 1
+    assert str(source.saved_drafts[0].version_id) == version['id']
+    assert source.saved_drafts[0].body == version['body']
+    assert source.confirmed_facts == before == store.require_session(sid).facts
+
+
+def test_saved_context_is_bounded_and_not_added_to_unrelated_or_emergency_answers(case):
+    from app.agent.models import CoverageResult
+    for index in range(4):
+        save_version(case, title=f'沟通稿{index}', body='长稿内容' * 600)
+    source = saved_packet(case, '把已保存的稿件改短一点')
+    assert len(source.saved_drafts) == 3
+    assert [x.title for x in source.saved_drafts] == ['沟通稿3', '沟通稿2', '沟通稿1']
+    assert all(len(x.body) <= 1500 and x.truncated for x in source.saved_drafts)
+    assert saved_packet(case, '现在需要什么材料').saved_drafts == []
+    emergency = CoverageResult(mode='emergency_guidance', topic_id='personal_injury',
+                               topic_label='人身安全', notice='先确保安全', risk_flags=['immediate_danger'])
+    assert saved_packet(case, '工作台已保存的稿件', coverage=emergency).saved_drafts == []
+
+
+def test_saved_draft_from_another_case_or_previous_topic_is_not_included(case):
+    _, pipeline, store, sid = case
+    save_version(case)
+    other = store.create_session(owner_id=store.require_session(sid).owner_id)
+    turns = store.list_turns(sid)
+    # Even the same owner must be scoped by session, not just account.
+    different_case = turns[-1].model_copy(update={'session_id': other.id})
+    assert saved_packet(case, '根据已保存的稿件修改', turns=[different_case]).saved_drafts == []
+    different_owner = turns[-1].model_copy(update={'owner_id': str(uuid4())})
+    assert saved_packet(case, '根据已保存的稿件修改', turns=[different_owner]).saved_drafts == []
+    different_topic = turns[-1].model_copy(update={'response': {
+        **turns[-1].response, 'coverage': {'mode': 'unverified_guidance',
+            'topic_id': 'service_contract', 'topic_label': '服务纠纷', 'notice': '一般指导'}}})
+    assert saved_packet(case, '根据已保存的稿件修改', turns=[different_topic]).saved_drafts == []
+
+
+def test_unknown_saved_case_reference_survives_library_query_history_isolation(case, tmp_path, monkeypatch):
+    from app.agent.models import CoverageResult
+    _, pipeline, store, sid = case
+    save_version(case)
+    pipeline.settings = pipeline.settings.model_copy(update={'law_library_db_path': tmp_path / 'library.db'})
+    monkeypatch.setattr('app.retrieval.consultation.retrieve_expanded_statutes', lambda *a, **kw: [])
+    coverage = CoverageResult(mode='unverified_guidance', topic_id='unknown',
+                              topic_label='待确认纠纷', notice='一般指导')
+    turn = store.list_turns(sid)[-1]
+    turn = turn.model_copy(update={'response': {**turn.response, 'coverage': coverage.model_dump()}})
+    source = saved_packet(case, '根据已保存的稿件改短一点', coverage=coverage, turns=[turn])
+    assert len(source.saved_drafts) == 1
+
+
 def read(client, sid):
     response = client.get(f'/api/sessions/{sid}/workbench')
     assert response.status_code == 200, response.text

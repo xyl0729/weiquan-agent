@@ -56,6 +56,7 @@ class UsageInfo(BaseModel):
     output_tokens: int = Field(default=0, ge=0)
     total_tokens: int = Field(default=0, ge=0)
     estimated_cost_usd: float | None = Field(default=None, ge=0)
+    accounting_complete: bool = True
 
     @model_validator(mode="after")
     def fill_or_check_total(self) -> "UsageInfo":
@@ -290,12 +291,10 @@ class ExtractionResult(BaseModel):
         if len(normalized_facts) != len(set(normalized_facts)):
             raise ValueError("facts_to_verify 不得重复")
         if self.turn_intent == "question":
-            if self.explicit_question is None or self.bounded_answer is None:
-                raise ValueError("问题轮次必须包含问题摘录和直接回答")
+            if self.explicit_question is None:
+                raise ValueError("问题轮次必须包含问题摘录")
         elif self.explicit_question is not None:
             raise ValueError("非问题轮次不得伪造明确问题")
-        if self.turn_intent == "stated_goal" and self.bounded_answer is None:
-            raise ValueError("陈述诉求时必须直接回应当前诉求")
         if self.bounded_answer is None and self.facts_to_verify:
             raise ValueError("没有回答时不得单独生成待核对事实")
         return self

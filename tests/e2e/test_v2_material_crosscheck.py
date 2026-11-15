@@ -167,7 +167,7 @@ def test_switching_input_mode_does_not_hide_unsaved_material(crosscheck_qwen, lo
             page.get_by_role('tab', name='切换到技能中心', exact=True).click()
         dialog = page.get_by_role('dialog', name='离开当前工具？', exact=True)
         expect(dialog).to_be_visible()
-        dialog.get_by_role('button', name='取消', exact=True).click()
+        dialog.get_by_role('button', name='取消并去保存', exact=True).click()
         tool.get_by_role('tab', name='文本卡片录入 (2–3份)', exact=True).click()
         expect(tool.get_by_label('第 1 份材料正文', exact=True)).to_have_value(SOURCES[0]['text'])
     finally:

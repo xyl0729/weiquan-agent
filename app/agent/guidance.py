@@ -11,6 +11,8 @@ from app.agent.models import (
     RiskFlag,
 )
 from app.agent.routing import FALLBACK_TOPIC_LABEL, is_unknown_fact_placeholder, describes_only_property_damage
+from app.agent.fact_assertions import asserted_text, information_only_request, communication_material_request
+from app.agent.short_answers import DISPOSAL_CONSENT_QUESTION
 from app.retrieval.expansion import infer_topic
 
 
@@ -230,12 +232,13 @@ _PROFILES: dict[str, _GuidanceProfile] = {
         question="当前最需要先确定的是孩子安排、生活费用，还是财产保全？",
     ),
     "service_contract": _GuidanceProfile(
-        recipient="服务提供方、平台客服或合同履行负责人",
-        channels=("平台正式客服工单", "电子邮件或书面投诉渠道"),
+        recipient="与你约定服务的对方或门店负责人",
+        channels=("双方原先联系的微信、短信等可留痕方式", "如通过平台下单，可在订单售后内同步提交"),
         objective="核对服务约定、已履行内容和明确后续处理安排",
         evidence=(
-            "保存订单、合同、付款记录和服务页面说明",
-            "整理承诺内容、实际履行、差异和历次沟通",
+            "订单、合同及付款记录用于核对服务提供方、内容、费用约定及实际支付情况；没有的列为待取得",
+            "服务承诺、实际履行及完整沟通用于逐项核对差异；涉及损失时另列项目及报价或支出凭证，不把服务费直接当赔偿额",
+            "物品或服务现场的照片、视频用于记录现状和争议部位；有作业前记录可对照，没有的不补造，不凭现状单独认定成因",
         ),
         actions=(
             "把未履行或不一致的项目逐项列出，并附对应材料",
@@ -245,19 +248,19 @@ _PROFILES: dict[str, _GuidanceProfile] = {
         question="你希望对方优先完成服务、重新处理，还是核对退款？",
     ),
     "logistics_travel_food": _GuidanceProfile(
-        recipient="承运、旅行或食品服务方的投诉处理负责人",
+        recipient="本次服务的提供方或其投诉处理负责人",
         channels=("订单内售后或投诉入口", "官方客服工单或电子邮件"),
         objective="登记订单问题，并明确核查、材料和处理时间",
         evidence=(
-            "保存订单、包装、商品或现场状态的完整影像",
-            "保存支付记录、检测或就医材料以及全部客服记录",
+            "保存订单、合同和宣传中关于服务内容的约定，以及实际履行情况的原始记录",
+            "保存现有支付凭证、费用明细和完整沟通记录；未取得的材料列为待补充",
         ),
         actions=(
-            "涉及身体不适时先就医，并保留剩余物品和购买信息",
+            "逐项对照承诺与实际履行的差异，明确希望对方说明或处理的事项",
             "通过订单对应的正式入口登记问题并取得受理编号",
         ),
-        escalation=("出现人身健康风险或重大损失时，向主管机构咨询",),
-        question="当前是否有人身体不适，或物品仍需立即保全？",
+        escalation=("协商未解决时，携带现有记录向相应主管机构或消费者组织咨询",),
+        question="约定与实际履行有哪些差异，你目前希望如何处理？",
     ),
     "game_account_dispute": _GuidanceProfile(
         recipient="游戏平台账号安全、封禁申诉或投诉处理负责人",
@@ -354,12 +357,13 @@ class GuidanceBuilder:
         *,
         facts: dict[str, Any],
         message: str = "",
+        case_context: str = "",
     ) -> GuidanceResult:
         if coverage.mode == "formal":
             raise ValueError("正式覆盖应由 Playbook 构建方案")
-        profile = _select_profile(coverage, message)
+        profile = _select_profile(coverage, case_context + '\n' + message)
         if coverage.topic_id in {'service_contract', 'property_neighbor'} or describes_only_property_damage(message):
-            context = message + ' ' + str(facts.get('counterparty', ''))
+            context = str(facts.get('counterparty') or message)
             if re.search(r'朋友|同学|邻居|亲戚|家人', context) and not re.search(r'平台|订单|客服|店家|商家|门店|公司|物业|业委会|公共区域', context):
                 profile = replace(profile,
                     recipient='与你作出约定的对方',
@@ -373,8 +377,32 @@ class GuidanceBuilder:
                     question='双方原先如何约定，对方是否实际拒绝交接或提供了损失依据？')
         if coverage.mode == "emergency_guidance":
             return self._emergency(coverage, profile, facts)
-        context = message + ' ' + str(facts.get('harm', '')) + ' ' + str(facts.get('counterparty', ''))
-        repair = coverage.topic_id == 'service_contract' and re.search(r'送修|维修|修理|修好|零件', context)
+        request = _render_fact(facts.get('request'))
+        if request:
+            profile = replace(profile, objective=request)
+        if request and information_only_request(message + '；' + request):
+            profile = replace(profile, objective=request,
+                recipient='掌握本次所需材料的对方或相关经办人',
+                channels=('双方原先使用的可留痕联系渠道',),
+                escalation=('对方不回应时，先核对负责提供材料的联系人及预计回复时间',),
+                actions=('通过原联系渠道索取本轮要求的原始记录及说明，保存完整回复',
+                         '材料未取得或内容不清时，列明仍缺的材料及问题；收到后再决定后续处理'),
+                evidence=tuple(dict.fromkeys((*profile.evidence[:4],
+                    '保留与本次材料请求有关的现有原件、完整沟通及对方回复；没有的材料列为待取得，不补造记录'))))
+            return self._unverified(coverage, profile, facts, message=message).model_copy(update={'next_question': None})
+        if coverage.topic_id == 'service_contract' and request:
+            profile = replace(profile,
+                objective=request,
+                actions=(
+                    f'通过原先的联系方式提出诉求：“{request}”，请对方说明办理方式、预计时间和需要核对的条件，并保存完整沟通记录',
+                    '对方若提出付款、签字等条件，先核对原先约定、具体费用和条款含义，再决定是否接受',
+                ))
+        context = case_context + '\n' + message + ' ' + str(facts.get('harm', '')) + ' ' + str(facts.get('counterparty', ''))
+        repair = (
+            coverage.topic_id == 'service_contract' and re.search(r'送修|维修|修理|修好|零件', context)
+        ) or (
+            coverage.topic_id == 'unknown' and re.search(r'送.{0,8}(?:修|维修)|送修|维修方|维修店|修理店|修(?!改|订|正|饰)[^。；;，,\n]{1,8}的[^。；;，,\n]{0,8}零件', context)
+        )
         if repair:
             request = str(facts.get('request') or '').strip()
             profile = replace(profile,
@@ -384,12 +412,53 @@ class GuidanceBuilder:
                 evidence=('保存送修单、维修协议、报价、授权确认和付款记录，区分报修与同意更换零件',
                           '保存维修方关于故障、旧零件去向和处理方案的完整原始回复；记录现有物品状态，不补造过去记录'),
                 actions=('要求维修方书面说明检测结果、已实施的维修、更换零件清单及授权依据，确认送修物品的当前状态',
-                         '对已称丢弃的旧零件，要求说明处理时间、原因和记录，并保留相关聊天；尚存物品及零件请先保留，避免继续拆改造成取证困难',
+                         '如涉及旧零件更换或处置，要求说明处理时间、原因和记录，并保留相关聊天；尚存物品及零件请先保留，避免继续拆改造成取证困难',
                          '按当前诉求核对能否继续修复及预计完成安排；若无法修复或拒绝处理，再对照协议核对费用、物品交还和争议解决方式，不把维修费直接当成损失金额'),
                 question=('对方有没有说明还能否修好，以及预计何时完成？' if not re.search(r'修不好|不能修|无法修', message)
                           else '协议对修不好时的费用处理和物品交还有没有约定？'))
-            return self._unverified(coverage, profile, facts).model_copy(update={'next_question': profile.question})
-        return self._unverified(coverage, profile, facts)
+            clause_context = case_context + '\n' + str(facts.get('evidence_status', '')) + '\n' + message
+            has_consent_clause = False
+            for statement in asserted_text(clause_context).split('；'):
+                if has_consent_clause and re.search(r'(?:协议|合同).{0,4}(?:没写|没有写|没约定|没有约定)(?:这个|这条|这一条|这一点)', statement):
+                    has_consent_clause = False
+                if re.search(r'协议|合同|约定', statement) and re.search(r'同意.{0,12}(?:废弃|丢弃|扔)|(?:废弃|丢弃|扔).{0,12}同意', statement):
+                    has_consent_clause = not bool(re.search(r'(?:没有|没|未|不)(?:明确)?(?:约定|写|规定)|不需要.{0,4}同意', statement))
+            if has_consent_clause:
+                consent = None
+                for statement in asserted_text(case_context + '\n' + message, include_uncertainty=True).split('；'):
+                    if re.match(r'\s*(?:但是|但|不过)?(?:我|本人)(?:现在|也)?(?:不确定|不记得|记不清|不清楚).*同意', statement):
+                        consent = None
+                        continue
+                    choice = re.match(r'\s*(?:但是|但|不过)?(?:我|本人)(?:并|从来|后来|已经|确实)?(?P<negative>没有|没|未)?同意(?P<object>.*)', statement)
+                    if re.search(r'的话|以后|之后|再|才|等到', statement):
+                        continue
+                    if choice and (not choice['object'].strip('过了 ') or
+                                   (re.search(r'废弃|丢弃|扔', choice['object']) and re.search(r'零件|旧件', choice['object']))):
+                        consent = choice['negative'] is None
+                    elif re.fullmatch(r'\s*未经我同意\s*', statement) or (
+                        re.match(r'\s*未经我同意', statement) and re.search(r'零件|旧件', statement) and re.search(r'废弃|丢弃|扔', statement)
+                    ):
+                        consent = False
+                no_consent = consent is False
+                profile = replace(profile,
+                    actions=(
+                        ('将你所述“未经我同意”的异议书面告知维修方，要求回应零件去向、能否找回，以及无法找回时提出的处理方案，不先认定责任或损失金额' if no_consent else
+                         '保存你所述需要同意才能废弃零件的协议原文和完整上下文，请维修方指出本次处理对应的授权记录，核对是否有你的实际确认'),
+                        ('保存协议原文和对方称已丢弃零件的完整回复，要求说明处理时间、经手人和处置记录，提出可核对的补救方案' if no_consent else
+                         '核对这次丢弃前是否曾作出同意，包括聊天、签字或其他授权；如没有同意，书面提出异议并要求说明零件去向及补救方案'),
+                        '分别确认现有送修物品的交还或继续修复安排，以及旧零件争议的处理，不把维修费直接当成赔偿数额',
+                    ),
+                    question=('对方对你的异议怎样回复，现有送修物品能否交还或继续修复？' if no_consent else
+                              '对方有没有说明还能否修好，以及现有送修物品的交还安排？' if consent is True else
+                              DISPOSAL_CONSENT_QUESTION),
+                )
+                if no_consent and re.search(r'找不回|无法找回|不能找回', context):
+                    profile = replace(profile, actions=(
+                        '针对对方所称零件已无法找回，将你所述“未经我同意”的异议书面告知维修方，要求提供处置记录并提出修复、替代或其他补救方案，不先认定责任或损失金额',
+                        *profile.actions[1:],
+                    ))
+            return self._unverified(coverage, profile, facts, message=message).model_copy(update={'next_question': profile.question})
+        return self._unverified(coverage, profile, facts, message=message)
 
     def build_unverified_stage(
         self,
@@ -500,15 +569,20 @@ class GuidanceBuilder:
         coverage: CoverageResult,
         profile: _GuidanceProfile,
         facts: dict[str, Any],
+        *, message: str = '',
     ) -> GuidanceResult:
+        guide = _communication_guide(coverage, profile, facts)
+        letter_request = communication_material_request(message)
+        if letter_request and not information_only_request(message):
+            guide = guide.model_copy(update={
+                'objective': letter_request,
+                'message': f'请就本轮请求提供安排：{letter_request}。请说明负责提供材料的联系人和预计回复时间。',
+                'escalation': ['对方不回应时，先核对负责提供材料的联系人及预计回复时间。'],
+            })
         return GuidanceResult(
             evidence_now=list(profile.evidence),
             actions=list(profile.actions),
-            communication_guide=_communication_guide(
-                coverage,
-                profile,
-                facts,
-            ),
+            communication_guide=guide,
             limitations=[
                 "当前提供的是该类问题的一般处理建议，具体责任和适用规则"
                 "仍需结合事实与证据进一步核对。",
@@ -588,6 +662,15 @@ def _communication_guide(
             "请确认收到，并以书面方式告知处理联系人、预计时间和"
             "下一步安排。"
         )
+        if not emergency and coverage.topic_id == 'service_contract':
+            message = (
+                f'我现在希望：{stated_request}。请说明具体办理方式、预计时间和需要我核对的条件。'
+            )
+            if re.search(r'拿回|取回|领回|接回|拿走|归还|交还', stated_request):
+                message = (
+                    f'我现在希望：{stated_request}。请告诉我什么时候、在哪里可以取回，'
+                    '以及办理时有哪些条件需要先核对。'
+                )
     else:
         # 没有明确诉求时，objective 本身就是「请对方确认收到并告知安排」，
         # 再加固定尾句会在同一段里重复两次，因此只保留一句。

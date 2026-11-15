@@ -40,7 +40,7 @@ def test_docker_image_is_pinned_non_root_and_runtime_ready() -> None:
     assert "ARG PIP_DEFAULT_TIMEOUT=120" in source
     assert "ARG PIP_RETRIES=10" in source
     assert '"pip==26.2.1"' in source
-    assert '"setuptools==83.0.0"' in source
+    assert '"setuptools==84.2.1"' in source
     assert "useradd" in source
     assert "USER 10001:10001" in source
     assert 'CMD ["python", "-m", "uvicorn"' in source

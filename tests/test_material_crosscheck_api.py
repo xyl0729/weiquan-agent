@@ -86,7 +86,7 @@ def test_validation_does_not_spend_attempt_and_material_tools_share_budget(tmp_p
         assert client.post('/api/tools/materials/analyze', json={'text': SOURCES[0]['text']}).status_code == 429
 
 
-def test_failed_paid_call_refunds_quota_but_accounts_measured_usage(tmp_path):
+def test_fake_failure_preserves_usage_telemetry_without_http_quota(tmp_path):
     class Failing(CrossCheckProvider):
         async def crosscheck_materials(self, packet, **kwargs):
             exc = ProviderOutputError(); exc.usage = UsageInfo(input_tokens=8, output_tokens=9)
@@ -96,7 +96,7 @@ def test_failed_paid_call_refunds_quota_but_accounts_measured_usage(tmp_path):
     with TestClient(registered_app(pipeline, quota=quota)) as client:
         response = client.post('/api/tools/materials/crosscheck', json=BODY)
         assert response.status_code == 503
-    assert quota.registered_status('fixture-analysis-user').remaining_daily == 10
+    assert quota.registered_status('fixture-analysis-user').remaining_tokens == 100000
     usage = store.get_usage(day=datetime.now(UTC).date(), client_hash=hash_client_identifier('0.0.0.0'), provider='qwen')
     assert usage.total_tokens == 17
 

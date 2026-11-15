@@ -2,22 +2,30 @@
 import { ref } from "vue";
 import type { CommunicationGuide } from "@/api/types";
 import BaseButton from "@/components/common/BaseButton.vue";
+import DocumentExportReview from "@/components/common/DocumentExportReview.vue";
+import { useDocumentExportReview } from "@/composables/useDocumentExportReview";
 import { useToast } from "@/composables/useToast";
-import { Copy, Check, TriangleAlert } from "lucide-vue-next";
+import { Copy, Check } from "lucide-vue-next";
 
 interface Props {
   guide: CommunicationGuide;
   sectionNumber?: string;
+  sourceText?: string;
 }
 
 const props = withDefaults(defineProps<Props>(), {
   sectionNumber: "三",
+  sourceText: "",
 });
 
 const { showToast } = useToast();
 const copied = ref(false);
+const exportReview = useDocumentExportReview(() => [props.guide, props.sourceText], () => ({
+  title: '沟通文字', body: props.guide.message, requiredBeforeSend: props.guide.required_before_send,
+}), 'communication');
 
 const handleCopy = async () => {
+  if (!exportReview.requireConfirmation()) return;
   try {
     if (navigator?.clipboard?.writeText) {
       await navigator.clipboard.writeText(props.guide.message);
@@ -38,7 +46,7 @@ const handleCopy = async () => {
   <div class="letter-card-wrap">
     <!-- Header with Copy button on right -->
     <div class="letter-header-row">
-      <h4 class="letter-title">{{ sectionNumber }}、可以直接发给对方的文字</h4>
+      <h4 class="letter-title">{{ sectionNumber }}、核对后发送的文字</h4>
       <BaseButton
         variant="primary"
         size="sm"
@@ -73,21 +81,20 @@ const handleCopy = async () => {
       </div>
     </dl>
 
-    <!-- Required before send warning line (small text, no large block) -->
-    <div
-      v-if="guide.required_before_send && guide.required_before_send.length > 0"
-      class="before-send-line"
-    >
-      <TriangleAlert :size="14" class="warning-icon" />
-      <span class="warning-text">
-        发送前需确认：{{ guide.required_before_send.join("；") }}
-      </span>
-    </div>
-
     <!-- Sunken pre-line message box -->
     <div class="message-box">
       <pre class="message-text">{{ guide.message }}</pre>
     </div>
+    <DocumentExportReview
+      mode="communication"
+      title="沟通文字"
+      :body="guide.message"
+      :source-text="sourceText"
+      :required-before-send="guide.required_before_send"
+      :checks="exportReview.checks"
+      :message="exportReview.message.value"
+      @change="exportReview.setCheck"
+    />
 
     <!-- Side-by-side lists: After Sending & Escalation -->
     <div
@@ -162,25 +169,6 @@ const handleCopy = async () => {
   font-size: var(--text-base);
   color: var(--color-text);
   line-height: var(--leading-normal);
-}
-
-.before-send-line {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-1);
-  color: var(--color-status-need);
-  font-size: var(--text-xs);
-  line-height: var(--leading-normal);
-  margin-bottom: var(--space-2);
-}
-
-.warning-icon {
-  flex-shrink: 0;
-  transform: translateY(2px);
-}
-
-.warning-text {
-  font-weight: var(--weight-medium);
 }
 
 .message-box {

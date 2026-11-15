@@ -27,6 +27,11 @@ SAFE_LOG_FIELDS = frozenset(
         "reservation_id",
         "quota_status",
         "ocr_pages",
+        "max_output_tokens",
+        "finish_reason",
+        "content_status",
+        "reasoning_tokens",
+        "text_tokens",
     }
 )
 
@@ -44,7 +49,12 @@ _INTEGER_FIELDS = {
     "output_tokens",
     "total_tokens",
     "ocr_pages",
+    "max_output_tokens",
+    "reasoning_tokens",
+    "text_tokens",
 }
+_PROVIDER_OPTIONAL_FIELDS = frozenset({'input_tokens', 'output_tokens', 'total_tokens',
+    'max_output_tokens', 'reasoning_tokens', 'text_tokens', 'finish_reason'})
 
 
 class SafeJsonFormatter(logging.Formatter):
@@ -55,7 +65,7 @@ class SafeJsonFormatter(logging.Formatter):
         payload: dict[str, Any] = {"event": event}
         for field in SAFE_LOG_FIELDS - {"event"}:
             value = _safe_value(field, record.__dict__.get(field))
-            if value is not None:
+            if value is not None or (event == 'provider.response' and field in _PROVIDER_OPTIONAL_FIELDS):
                 payload[field] = value
         return json.dumps(
             payload,
@@ -137,6 +147,10 @@ def _safe_value(field: str, value: object) -> object | None:
         return value if _ROUTE_PATTERN.fullmatch(value) else None
     if field == "method":
         return value if _METHOD_PATTERN.fullmatch(value) else None
+    if field == 'finish_reason':
+        return value if value in {'stop', 'length', 'content_filter', 'tool_calls', 'function_call'} else None
+    if field == 'content_status':
+        return value if value in {'empty', 'nonempty', 'missing', 'invalid'} else None
     if field in {"category", "provider", "model", "quota_status"}:
         return value if _SAFE_TOKEN_PATTERN.fullmatch(value) else None
     if field == "reservation_id":

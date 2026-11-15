@@ -20,6 +20,15 @@ slots:
         - damages
         - penalty_adjustment
         - other
+      value_labels:
+        contract_nature: [合同性质]
+        quality_problem: [质量问题]
+        owner_termination: [定作人解除]
+        full_performance: [全面履行]
+        delayed_termination: [迟延履行解除]
+        damages: [损失赔偿]
+        penalty_adjustment: [违约金调整]
+        other: [其他]
       ask: 争议主要是合同性质、装修质量、完工前解除、未全面履行、严重延期、损失赔偿，还是违约金调整？
   optional:
     - name: contract_amount

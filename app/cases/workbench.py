@@ -107,6 +107,14 @@ class WorkbenchService:
         lines += ['', '## 用户保存的文书版本（原始保存稿，须核对其是否符合当前案情）', '']
         for item in state['versions']:
             lines += [f"### {literal(item['title'])}", f"来源轮次：{item['source_turn_id']} · 保存时间：{item['created_at']}", literal(item['body']), '']
+            metadata = item.get('metadata') or {}
+            if metadata:
+                lines.append('保存稿提示（仅为来源与使用条件，不是已确认事实或专业审查结论）：')
+                if metadata.get('notice'):
+                    lines.append(literal(metadata['notice']))
+                if metadata.get('missing_fields'):
+                    lines.append('待补信息：' + literal('；'.join(metadata['missing_fields'])))
+                lines.append('')
         notice = '本包不含材料原件或未发送材料。自动脱敏仅识别部分手机号、身份证号和邮箱，请另外检查姓名、地址、账号及其他敏感内容。'
         content = '\n'.join(lines)
         counts = {key: len(pattern.findall(content)) for key, pattern in PRIVATE_PATTERNS.items()}

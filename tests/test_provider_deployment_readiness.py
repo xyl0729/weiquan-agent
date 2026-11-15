@@ -31,8 +31,9 @@ def test_production_report_keeps_both_providers_and_qwen_default_secret_free(tmp
     report = build_report(settings, required_providers=("deepseek", "qwen"))
     assert report["ready"] is True
     assert report["default_provider_id"] == "qwen"
-    assert [(p["id"], p["available"], p["is_default"]) for p in report["providers"]] == [
-        ("deepseek", True, False), ("qwen", True, True)]
+    assert {p['id'] for p in report['providers']} == {'deepseek', 'qwen', 'qwen_flash', 'qwen_glm', 'qwen_kimi'}
+    assert all(p['available'] for p in report['providers'])
+    assert [p['id'] for p in report['providers'] if p['is_default']] == ['qwen']
     assert report["providers"][1]["model"] == "qwen3.8-27b"
     encoded = json.dumps(report)
     for secret in ("qwen-secret-sentinel", "deepseek-secret-value", "database-secret",

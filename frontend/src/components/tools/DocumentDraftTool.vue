@@ -11,15 +11,21 @@ import {
   type DocumentTone,
   type DocumentPreviewResponse,
   type DocumentGenerateResponse,
+  type DocumentUse,
 } from '@/api/tools';
 import {
   getDocumentSeed,
   getWorkbench,
   createWorkbenchVersion,
+  formatVersionUsageConditions,
   type DocumentSeedResponse,
+  type DocumentVersionMetadata,
 } from '@/api/workbench';
 import type { CustomProviderRequest, ProviderItem, Quota } from '@/api/types';
 import Modal from '@/live/Modal.vue';
+import DocumentExportReview from '@/components/common/DocumentExportReview.vue';
+import { useDocumentExportReview, DOCUMENT_EXPORT_REVIEW_NOTICE } from '@/composables/useDocumentExportReview';
+import { createToolWorkbenchSave } from '@/composables/useToolWorkbenchSave';
 import ReuseMaterialButton from './ReuseMaterialButton.vue';
 import {
   sharedMaterialStore,
@@ -33,6 +39,7 @@ import {
   Copy,
   Download,
   AlertCircle,
+  Check,
   CheckCircle2,
   Loader2,
   FileQuestion,
@@ -71,15 +78,19 @@ const emit = defineEmits<{
   'dirty-change': [isDirty: boolean];
   'login-request': [];
   'quota-update': [quota: Quota];
+  'quota-refresh': [];
 }>();
 
 const selectedKind = ref<DocumentKind>('refund_request');
 const selectedTone = ref<DocumentTone>('plain');
+const selectedUse = ref<DocumentUse | null>(null);
+const appliedUse = ref<DocumentUse | null>(null);
 
 const form = reactive({
   facts: '',
   sender: '',
   recipient: '',
+  counterparty: '',
   subject: '',
   request: '',
   amount: '',
@@ -92,12 +103,24 @@ const loadingAction = ref<'template' | 'ai' | null>(null);
 const error = ref('');
 const notice = ref('');
 const previewResult = ref<DocumentPreviewResponse | DocumentGenerateResponse | null>(null);
-const generationMode = ref<'template' | 'ai'>('template');
+const generationMode = ref<'template' | 'ai' | 'historical'>('template');
 const aiMetadata = ref<{ provider_id: string; model: string; total_tokens: number } | null>(null);
 
 const editedTitle = ref('');
 const editedBody = ref('');
 const copySuccess = ref(false);
+const exportMode = computed(() => previewResult.value?.output_format === 'communication' ? 'communication' : 'document');
+const exportUsageConditions = computed(() => formatVersionUsageConditions({
+  notice: previewResult.value?.notice, missing_fields: previewResult.value?.missing_fields,
+}));
+const exportReview = useDocumentExportReview(() => [
+  editedTitle.value, editedBody.value, { ...form }, previewResult.value, generationMode.value,
+  props.generation, props.identity, props.userId, props.sessionId,
+], () => ({ title: editedTitle.value, body: editedBody.value, missingFields: previewResult.value?.missing_fields }), () => exportMode.value);
+const exportSourceText = computed(() => {
+  if (generationMode.value === 'historical') return '';
+  return [form.facts, form.request ? `填写的诉求：${form.request}` : '', form.amount ? `填写的金额：${form.amount}` : '', form.deadline ? `填写的期限：${form.deadline}` : ''].filter(Boolean).join('\n');
+});
 
 const unsavedModalOpen = ref(false);
 const pendingDiscardAction = ref<(() => void) | null>(null);
@@ -114,7 +137,7 @@ const saveVersionBusy = ref(false);
 // Version recover confirmation state
 const recoverModalOpen = ref(false);
 const exportWordBusy = ref(false);
-const pendingRecoverVersion = ref<{ title: string; body: string; kind?: string } | null>(null);
+const pendingRecoverVersion = ref<{ title: string; body: string; kind?: string; metadata?: DocumentVersionMetadata | null } | null>(null);
 
 let activeAbortController: AbortController | null = null;
 let draftGen = 0;
@@ -140,16 +163,101 @@ const hasPreviewEdits = computed(() => {
   );
 });
 
+const recipientLabel = computed(() => {
+  switch (selectedUse.value) {
+    case 'negotiation':
+      return '交涉收件方';
+    case 'complaint':
+      return '投诉接收部门';
+    case 'statement':
+      return '说明接收方';
+    default:
+      return '相对人 / 收件人姓名或主体名称';
+  }
+});
+
+const recipientPlaceholder = computed(() => {
+  switch (selectedUse.value) {
+    case 'negotiation':
+      return '如：某某公司 / 房东 / 对方负责人';
+    case 'complaint':
+      return '如：12315 / 消费者协会 / 市场监督管理局 / 行业平台';
+    case 'statement':
+      return '如：调解机构 / 司法局 / 留档备查（选填）';
+    default:
+      return '如：某某租赁有限公司 / 李四';
+  }
+});
+
+const senderLabel = computed(() => {
+  switch (selectedUse.value) {
+    case 'complaint':
+      return '投诉人姓名或主体名称';
+    case 'statement':
+      return '说明人姓名或主体名称';
+    default:
+      return '申请人 / 发件人姓名或名称';
+  }
+});
+
+const requestLabel = computed(() => {
+  switch (selectedUse.value) {
+    case 'negotiation':
+      return '希望对方处理什么（选填）';
+    case 'complaint':
+      return '投诉请求（选填）';
+    case 'statement':
+      return '补充说明或请求（选填）';
+    default:
+      return '具体诉求或希望解决的方式（选填）';
+  }
+});
+
+const requestPlaceholder = computed(() => {
+  switch (selectedUse.value) {
+    case 'negotiation':
+      return '选填。例如：退还未消费部分或赔偿损失；若已在事情经过中写明诉求可留空，未明确的由成稿提示补充…';
+    case 'complaint':
+      return '选填。例如：依法调查核实，责令退款并纠正违规行为；若已在事情经过中写明诉求可留空…';
+    case 'statement':
+      return '选填。例如：陈述客观事实经过，请求协助调解或明确争议事实…';
+    default:
+      return templateInfo.value.requestPlaceholder;
+  }
+});
+
+const showCounterparty = computed(() => {
+  return selectedUse.value === 'complaint';
+});
+
+const appliedUseLabel = computed(() => {
+  switch (appliedUse.value) {
+    case 'negotiation':
+      return '向对方交涉';
+    case 'complaint':
+      return '向平台或部门投诉';
+    case 'statement':
+      return '陈述情况或留档';
+    default:
+      return '';
+  }
+});
+
 const isDirty = computed(() => {
+  if (isSavedClean.value) {
+    return false;
+  }
   const hasFormContent = Boolean(
     form.facts.trim() ||
     form.sender.trim() ||
     form.recipient.trim() ||
+    form.counterparty.trim() ||
     form.subject.trim() ||
     form.request.trim() ||
     form.amount.trim() ||
     form.deadline.trim() ||
-    form.date.trim()
+    form.date.trim() ||
+    selectedUse.value !== null
   );
   return hasFormContent || previewResult.value !== null || hasPreviewEdits.value;
 });
@@ -205,7 +313,7 @@ function selectKind(kind: DocumentKind) {
     activeAbortController = null;
   }
   draftGen++;
-  if (previewResult.value && hasPreviewEdits.value) {
+  if (previewResult.value && !isSavedClean.value) {
     pendingDiscardAction.value = () => {
       wordExportEpoch++;
       exportWordBusy.value = false;
@@ -226,13 +334,58 @@ function selectKind(kind: DocumentKind) {
     editedBody.value = '';
     generationMode.value = 'template';
     aiMetadata.value = null;
+    appliedUse.value = null;
+  }
+}
+
+function selectUse(use: DocumentUse) {
+  if (loading.value) {
+    if (activeAbortController) {
+      activeAbortController.abort();
+      activeAbortController = null;
+    }
+    draftGen++;
+    loading.value = false;
+    loadingAction.value = null;
+  }
+  if (use === selectedUse.value) return;
+  wordExportEpoch++;
+  exportWordBusy.value = false;
+  if (activeAbortController) {
+    activeAbortController.abort();
+    activeAbortController = null;
+  }
+  draftGen++;
+  if (previewResult.value && !isSavedClean.value) {
+    pendingDiscardAction.value = () => {
+      wordExportEpoch++;
+      exportWordBusy.value = false;
+      selectedUse.value = use;
+      previewResult.value = null;
+      editedTitle.value = '';
+      editedBody.value = '';
+      generationMode.value = 'template';
+      aiMetadata.value = null;
+      appliedUse.value = null;
+    };
+    unsavedModalOpen.value = true;
+    return;
+  }
+  selectedUse.value = use;
+  if (previewResult.value) {
+    previewResult.value = null;
+    editedTitle.value = '';
+    editedBody.value = '';
+    generationMode.value = 'template';
+    aiMetadata.value = null;
+    appliedUse.value = null;
   }
 }
 
 function handleBackToForm() {
   wordExportEpoch++;
   exportWordBusy.value = false;
-  if (previewResult.value && hasPreviewEdits.value) {
+  if (previewResult.value && !isSavedClean.value) {
     pendingDiscardAction.value = () => {
       wordExportEpoch++;
       exportWordBusy.value = false;
@@ -250,6 +403,7 @@ function handleBackToForm() {
   editedBody.value = '';
   generationMode.value = 'template';
   aiMetadata.value = null;
+  appliedUse.value = null;
 }
 
 function explicitUserReset() {
@@ -258,7 +412,7 @@ function explicitUserReset() {
 }
 
 function requestReset() {
-  if (previewResult.value && hasPreviewEdits.value) {
+  if (previewResult.value && !isSavedClean.value) {
     pendingDiscardAction.value = () => {
       explicitUserReset();
     };
@@ -368,6 +522,10 @@ async function generateAiDraft() {
     emit('login-request');
     return;
   }
+  if (!selectedUse.value) {
+    error.value = '请先选择文书实际用途（向对方交涉/向平台或部门投诉/陈述情况或留档）后再进行AI起草。';
+    return;
+  }
   if (!form.facts.trim()) {
     error.value = '事实经过为必填项。';
     return;
@@ -379,6 +537,11 @@ async function generateAiDraft() {
 
   if (form.request.trim().length > 2000) {
     error.value = '具体诉求最多 2,000 字，请适当精简。';
+    return;
+  }
+
+  if (selectedUse.value === 'complaint' && form.counterparty.trim().length > 120) {
+    error.value = '被投诉对象最多 120 字，请适当精简。';
     return;
   }
 
@@ -415,6 +578,8 @@ async function generateAiDraft() {
     const res = await generateDocument(
       {
         kind: selectedKind.value,
+        document_use: selectedUse.value,
+        counterparty: selectedUse.value === 'complaint' && form.counterparty.trim() ? form.counterparty.trim() : undefined,
         facts: form.facts.trim(),
         sender: form.sender.trim() || undefined,
         recipient: form.recipient.trim() || undefined,
@@ -438,6 +603,7 @@ async function generateAiDraft() {
     ) {
       previewResult.value = res;
       generationMode.value = 'ai';
+      appliedUse.value = selectedUse.value;
       aiMetadata.value = {
         provider_id: res.provider_id,
         model: res.model,
@@ -461,10 +627,19 @@ async function generateAiDraft() {
       props.identity === currentIdentity &&
       props.userId === currentUserId
     ) {
+      emit('quota-refresh');
       if (err?.status === 401) {
         emit('login-request');
       }
-      error.value = err?.userMessage || err?.message || 'AI文书起草失败，请稍后重试。';
+      if (err?.code === 'content_review_required' || err?.code === 'content_review_unavailable') {
+        error.value = err.userMessage;
+      } else if (err?.code === 'provider_timeout' || err?.status === 504) {
+        error.value = 'AI文书起草请求超时，请点击重试（输入内容已完整保留，非配置问题）。';
+      } else if (err?.code === 'provider_invalid_output' || err?.userMessage?.includes('无法解析')) {
+        error.value = 'AI文书生成未通过格式校验，本次未生成草稿。输入已完整保留，请点击重试。';
+      } else {
+        error.value = err?.userMessage || err?.message || 'AI文书起草失败，请稍后重试。';
+      }
     }
   } finally {
     if (thisGen === draftGen) {
@@ -476,11 +651,14 @@ async function generateAiDraft() {
 }
 
 async function onCopy() {
-  const fullText = formatDocumentAsText(editedTitle.value, editedBody.value);
+  if (!exportReview.requireConfirmation()) { error.value = exportReview.message.value; return; }
+  error.value = '';
+  const fullText = exportMode.value === 'communication' ? editedBody.value
+    : `${formatDocumentAsText(editedTitle.value, editedBody.value)}\n\n${exportUsageConditions.value}\n\n${DOCUMENT_EXPORT_REVIEW_NOTICE}`;
   const ok = await copyTextToClipboard(fullText);
   if (ok) {
     copySuccess.value = true;
-    notice.value = '文书草稿已复制到剪贴板。';
+    notice.value = exportMode.value === 'communication' ? '消息已复制，请核对后发送。' : '文书草稿已复制到剪贴板。';
     setTimeout(() => {
       copySuccess.value = false;
     }, 2500);
@@ -490,19 +668,23 @@ async function onCopy() {
 }
 
 function onDownload() {
+  if (!exportReview.requireConfirmation()) { error.value = exportReview.message.value; return; }
+  error.value = '';
   const filename = generateSafeDownloadFilename('legal-document');
-  const fullText = formatDocumentAsText(editedTitle.value, editedBody.value);
+  const fullText = `${formatDocumentAsText(editedTitle.value, editedBody.value)}\n\n${exportUsageConditions.value}\n\n${DOCUMENT_EXPORT_REVIEW_NOTICE}`;
   downloadTextFile(filename, fullText);
   notice.value = `文书草稿已成功下载为 ${filename}。`;
 }
 
 async function onDownloadDocx() {
+  if (!exportReview.requireConfirmation()) { error.value = exportReview.message.value; return; }
   if (exportWordBusy.value) {
     return;
   }
 
   const snapshotTitle = editedTitle.value;
   const snapshotBody = editedBody.value;
+  const snapshotUsageConditions = exportUsageConditions.value;
   const snapshotGen = props.generation;
   const snapshotIdentity = props.identity;
   const snapshotUserId = props.userId;
@@ -526,7 +708,11 @@ async function onDownloadDocx() {
       props.generation === snapshotGen &&
       props.identity === snapshotIdentity &&
       props.userId === snapshotUserId &&
-      props.sessionId === snapshotSid
+      props.sessionId === snapshotSid &&
+      editedTitle.value === snapshotTitle &&
+      editedBody.value === snapshotBody &&
+      exportUsageConditions.value === snapshotUsageConditions &&
+      exportReview.confirmed.value
     );
   };
 
@@ -537,7 +723,7 @@ async function onDownloadDocx() {
       return;
     }
 
-    const filename = downloadDocumentDocx(snapshotTitle, snapshotBody);
+    const filename = downloadDocumentDocx(snapshotTitle, `${snapshotBody}\n\n${snapshotUsageConditions}\n\n${DOCUMENT_EXPORT_REVIEW_NOTICE}`);
     notice.value = `文书草稿已成功下载为 ${filename}。`;
   } catch (err: any) {
     if (isExportActive()) {
@@ -621,106 +807,71 @@ function applySeed() {
   notice.value = '已预填案件事实，请核对并按需修改后点击起草。';
 }
 
+// Unified workbench save composable
+const workbenchSave = createToolWorkbenchSave({
+  sessionId: () => props.sessionId,
+  identity: () => props.identity,
+  userId: () => props.userId,
+  generation: () => props.generation,
+  onLoginRequest: () => emit('login-request'),
+});
+
+const currentFingerprint = computed(() => {
+  if (!previewResult.value) return '';
+  return `${editedTitle.value.trim()}:::${editedBody.value.trim()}:::${generationMode.value}:::${appliedUse.value || ''}:::${exportMode.value}:::${exportUsageConditions.value}`;
+});
+
+const isSavedClean = computed(() => {
+  return workbenchSave.isSavedAndClean(currentFingerprint.value);
+});
+
 // Save version to case workbench
 async function onSaveVersionToCase() {
-  if (!props.sessionId) {
-    error.value = '当前未处于具体案件中，无法保存至工作台。';
-    return;
+  const title = editedTitle.value.trim() || '文书草稿';
+  const trimmedBody = editedBody.value.trim();
+  let fullBody = '';
+  const metadata: DocumentVersionMetadata = {
+    output_format: exportMode.value,
+    notice: previewResult.value?.notice || '',
+    missing_fields: [...(previewResult.value?.missing_fields || [])],
+  };
+
+  if (exportMode.value === 'communication') {
+    fullBody = trimmedBody;
+    if (generationMode.value !== 'historical') {
+      metadata.notice = `【起草方式】${generationMode.value === 'ai' ? `AI智能起草（模型: ${aiMetadata.value?.model || props.activeModelLabel || '在线模型'}）` : '免费固定模板起草'}\n${metadata.notice}`;
+    }
+  } else if (generationMode.value === 'historical') {
+    // Preserve historical provenance; do NOT wrap saved metadata repeatedly or mislabel as new AI/template
+    if (/^【起草方式】/m.test(trimmedBody)) {
+      fullBody = trimmedBody;
+    } else {
+      const histNotice = '【起草方式】历史文书版本载入与编辑\n【提示】本草稿来自历史已保存版本，保留原有历史记录，未重新通过AI或模板起草。';
+      fullBody = `${histNotice}\n---\n\n${trimmedBody}`;
+    }
+  } else {
+    const noticeText = previewResult.value?.notice ? `【说明】${previewResult.value.notice}\n` : '';
+    const modeNotice = generationMode.value === 'ai'
+      ? `【起草方式】AI智能起草（模型: ${aiMetadata.value?.model || props.activeModelLabel || '在线模型'}）\n【提示】本草稿由AI根据输入事实起草，仅供参考，不作为已确认案件事实。`
+      : `【起草方式】免费固定模板起草\n【提示】依据通用法律文书模板生成，请核对案件事实与诉求。`;
+    fullBody = `${modeNotice}\n${noticeText}---\n\n${trimmedBody}`;
   }
-  const snapshotTitle = editedTitle.value.trim();
-  const snapshotBody = editedBody.value;
-  if (!snapshotTitle || !snapshotBody.trim()) {
-    error.value = '文书标题与正文不可为空。';
-    return;
-  }
 
-  if (activeSaveVersionController) {
-    activeSaveVersionController.abort();
-    activeSaveVersionController = null;
-  }
-
-  const thisEpoch = ++saveVersionEpoch;
-  const snapshotSid = props.sessionId;
-  const snapshotIdentity = props.identity;
-  const snapshotUserId = props.userId;
-  const snapshotGen = props.generation;
-
-  const controller = new AbortController();
-  activeSaveVersionController = controller;
-
-  saveVersionBusy.value = true;
-  error.value = '';
-  notice.value = '';
-
-  try {
-    const wb = await getWorkbench(snapshotSid, controller.signal);
-    if (
-      thisEpoch !== saveVersionEpoch ||
-      controller.signal.aborted ||
-      props.sessionId !== snapshotSid ||
-      props.identity !== snapshotIdentity ||
-      props.userId !== snapshotUserId ||
-      props.generation !== snapshotGen
-    ) {
-      return;
-    }
-
-    await createWorkbenchVersion(
-      snapshotSid,
-      {
-        expected_latest_turn_id: wb.latest_turn_id,
-        expected_revision: wb.revision,
-        title: snapshotTitle,
-        body: snapshotBody,
-      },
-      controller.signal
-    );
-
-    if (
-      thisEpoch !== saveVersionEpoch ||
-      controller.signal.aborted ||
-      props.sessionId !== snapshotSid ||
-      props.identity !== snapshotIdentity ||
-      props.userId !== snapshotUserId ||
-      props.generation !== snapshotGen
-    ) {
-      return;
-    }
-
-    notice.value = '文书版本已成功保存至当前案件工作台（最多保留20个不可变版本）。';
-  } catch (err: any) {
-    if (err?.name === 'AbortError' || controller.signal.aborted) {
-      return;
-    }
-    if (
-      thisEpoch === saveVersionEpoch &&
-      props.sessionId === snapshotSid &&
-      props.identity === snapshotIdentity &&
-      props.userId === snapshotUserId &&
-      props.generation === snapshotGen
-    ) {
-      if (err?.code === 'version_limit' || (err?.status === 422 && err?.code === 'version_limit')) {
-        error.value = '已达当前案件文书版本上限（最多 20 条），无法继续保存新版本。';
-      } else if (err?.code === 'workbench_size_limit') {
-        error.value = '超出案件工作台存储容量限制。';
-      } else if (err?.code === 'evidence_attachment_scope') {
-        error.value = '证据附件超出当前案件范围。';
-      } else if (err?.code === 'consultation_conflict' || err?.status === 409) {
-        error.value = '案件状态在别处已更新，版本保存冲突，请先在办理工作台中同步。';
-      } else {
-        error.value = err?.userMessage || err?.message || '保存文书版本失败。';
-      }
-    }
-  } finally {
-    if (thisEpoch === saveVersionEpoch) {
-      saveVersionBusy.value = false;
-      activeSaveVersionController = null;
-    }
+  const ok = await workbenchSave.saveToolVersion({
+    title,
+    body: fullBody,
+    metadata,
+    fingerprint: currentFingerprint.value,
+    isUserTitle: true,
+  });
+  if (ok) {
+    notice.value = workbenchSave.saveNotice.value;
+  } else if (workbenchSave.saveError.value) {
+    error.value = workbenchSave.saveError.value;
   }
 }
 
-// Recover historical version into editing
-function recoverVersion(version: { title: string; body: string; kind?: string }) {
+function recoverVersion(version: { title: string; body: string; kind?: string; metadata?: DocumentVersionMetadata | null }) {
   if (isDirty.value) {
     pendingRecoverVersion.value = version;
     recoverModalOpen.value = true;
@@ -729,7 +880,7 @@ function recoverVersion(version: { title: string; body: string; kind?: string })
   }
 }
 
-function applyRecover(version: { title: string; body: string; kind?: string }) {
+function applyRecover(version: { title: string; body: string; kind?: string; metadata?: DocumentVersionMetadata | null }) {
   wordExportEpoch++;
   exportWordBusy.value = false;
   const recoveredKind: DocumentKind =
@@ -741,12 +892,15 @@ function applyRecover(version: { title: string; body: string; kind?: string }) {
     kind: recoveredKind,
     title: version.title,
     body: version.body,
-    missing_fields: [],
-    notice: `已载入历史文书版本「${version.title}」。`,
+    output_format: version.metadata?.output_format || 'document',
+    missing_fields: [...(version.metadata?.missing_fields || [])],
+    notice: version.metadata?.notice || `已载入历史文书版本「${version.title}」。`,
   };
   editedTitle.value = version.title;
   editedBody.value = version.body;
-  generationMode.value = 'template';
+  generationMode.value = 'historical';
+  aiMetadata.value = null;
+  appliedUse.value = null;
   notice.value = `已载入历史文书版本「${version.title}」。`;
   recoverModalOpen.value = false;
   pendingRecoverVersion.value = null;
@@ -809,11 +963,14 @@ function reset() {
   form.facts = '';
   form.sender = '';
   form.recipient = '';
+  form.counterparty = '';
   form.subject = '';
   form.request = '';
   form.amount = '';
   form.deadline = '';
   form.date = '';
+  selectedUse.value = null;
+  appliedUse.value = null;
   previewResult.value = null;
   generationMode.value = 'template';
   aiMetadata.value = null;
@@ -828,6 +985,7 @@ function reset() {
   seedData.value = null;
   seedError.value = '';
   saveVersionBusy.value = false;
+  workbenchSave.resetSaveState();
   recoverModalOpen.value = false;
   pendingRecoverVersion.value = null;
 }
@@ -879,32 +1037,42 @@ defineExpose({
   hasExistingContent,
   applyReusedMaterial,
   recoverVersion,
+  selectedUse,
+  selectUse,
+  recipientLabel,
+  requestLabel,
+  showCounterparty,
+  form,
+  previewResult,
+  generationMode,
+  editedTitle,
+  editedBody,
+  exportReview,
+  onCopy,
+  onDownload,
+  onDownloadDocx,
+  generateAiDraft,
+  handleBackToForm,
+  unsavedModalOpen,
+  confirmDiscard,
+  cancelDiscard,
+  hasPreviewEdits,
+  error,
+  notice,
 });
 </script>
 
 <template>
   <div class="document-draft-tool" role="region" aria-label="文书起草工作区">
-    <header class="tool-intro-header">
+    <header v-if="!previewResult" class="tool-intro-header">
       <div class="tool-title-row">
         <FileEdit :size="20" class="tool-title-icon" aria-hidden="true" />
         <h2 class="tool-main-title">文书起草</h2>
       </div>
       <p class="tool-main-desc">
-        填写事实要点，可选选用本地免费模板或当前配置的AI模型辅助起草个人维权文书草稿。
+        说明事情经过和实际诉求，起草一份可修改的文书。
       </p>
     </header>
-
-    <!-- Compact Notice Hint with Folded Details -->
-    <div class="draft-short-hint" role="note">
-      <Info :size="14" class="hint-icon" aria-hidden="true" />
-      <span class="hint-text">本工具不擅自保存文书数据，生成后请及时下载保存或保存版本至案件。</span>
-      <details class="draft-disclaimer-details">
-        <summary class="disclaimer-summary">说明与声明</summary>
-        <div class="disclaimer-body">
-          <p>文书数据不保存在无授权缓存中，仅保存在当前页面内存。刷新将重置，您可将成稿作为不可变快照存入办理工作台（上限20条）或下载至本地。本草稿不具有律师函或司法裁判文书效力。</p>
-        </div>
-      </details>
-    </div>
 
     <!-- Login Required Prompt -->
     <div v-if="!isAuthenticated" class="auth-required-card" role="region" aria-label="需要登录">
@@ -925,6 +1093,50 @@ defineExpose({
     <template v-else>
       <!-- Mode View A: Form Element Filling -->
       <div v-if="!previewResult" class="draft-form-view">
+        <!-- Purpose Selector Bar (向对方交涉 / 向平台或部门投诉 / 陈述情况或留档) -->
+        <div class="purpose-selector-bar" role="radiogroup" aria-label="选择文书实际用途">
+          <div class="purpose-bar-header">
+            <span class="purpose-bar-title required-label">这份文书用来做什么</span>
+          </div>
+          <div class="purpose-pill-group">
+            <button
+              type="button"
+              role="radio"
+              class="purpose-pill-btn"
+              :class="{ 'is-selected': selectedUse === 'negotiation' }"
+              :aria-checked="selectedUse === 'negotiation'"
+              :disabled="loading"
+              @click="selectUse('negotiation')"
+            >
+              <span class="pill-name">向对方交涉</span>
+            </button>
+
+            <button
+              type="button"
+              role="radio"
+              class="purpose-pill-btn"
+              :class="{ 'is-selected': selectedUse === 'complaint' }"
+              :aria-checked="selectedUse === 'complaint'"
+              :disabled="loading"
+              @click="selectUse('complaint')"
+            >
+              <span class="pill-name">向平台或部门投诉</span>
+            </button>
+
+            <button
+              type="button"
+              role="radio"
+              class="purpose-pill-btn"
+              :class="{ 'is-selected': selectedUse === 'statement' }"
+              :aria-checked="selectedUse === 'statement'"
+              :disabled="loading"
+              @click="selectUse('statement')"
+            >
+              <span class="pill-name">陈述情况或留档</span>
+            </button>
+          </div>
+        </div>
+
         <!-- Compact Template Selector Pills -->
         <div class="template-selector-bar" role="radiogroup" aria-label="选择文书种类模板">
           <button
@@ -982,7 +1194,7 @@ defineExpose({
           <div class="form-field full-field">
             <div class="field-header-row">
               <label for="draft-facts" class="field-label required-label">
-                事实经过（必填，客观陈述主要经过与关键争议）
+                事情经过
               </label>
               <div class="field-header-actions">
                 <ReuseMaterialButton
@@ -1004,7 +1216,7 @@ defineExpose({
                   @click="openSeedModal"
                 >
                   <FileDown :size="13" aria-hidden="true" />
-                  <span>从当前案件预填事实</span>
+                  <span>填入案件事实</span>
                 </button>
                 <span class="char-count" :class="{ 'is-limit': form.facts.length > 4000 }">
                   {{ form.facts.length }} / 4,000 字
@@ -1014,10 +1226,10 @@ defineExpose({
             <textarea
               id="draft-facts"
               v-model="form.facts"
-              rows="5"
+              rows="6"
               class="base-textarea"
               maxlength="4000"
-              placeholder="例如：本人于2026年3月1日与对方签订租房合同并交纳押金3000元。合同于9月30日正常到期，房屋已验收合格无损坏，但对方至今以各种借口拒绝退还押金，现要求全额退款…（可在事情经过中直接写明诉求，未明确的由生成结果提示补充）"
+              placeholder="例如：租房合同已到期，已交押金3000元。房东迟迟未退，双方对房屋是否有损坏存在争议。只写已知情况，不确定的请注明。"
               :disabled="loading"
             ></textarea>
           </div>
@@ -1030,9 +1242,9 @@ defineExpose({
                   for="draft-request"
                   class="field-label"
                 >
-                  具体诉求或希望解决的方式（选填）
+                  {{ requestLabel }}
                 </label>
-                <span class="field-sub-hint">可在事情经过中直接写明诉求，未明确的由起草结果提示补充</span>
+                <span class="field-sub-hint">已在事情经过中写明，可留空</span>
               </div>
               <span class="char-count">{{ form.request.length }} / 2,000 字</span>
             </div>
@@ -1042,19 +1254,19 @@ defineExpose({
               rows="2"
               class="base-textarea"
               maxlength="2000"
-              :placeholder="templateInfo.requestPlaceholder"
+              :placeholder="requestPlaceholder"
               :disabled="loading"
             ></textarea>
           </div>
 
           <!-- Folded Optional Elements Details -->
           <details class="extra-elements-details">
-            <summary class="extra-elements-summary">补充文书要素（可选）</summary>
+            <summary class="extra-elements-summary">更多设置：语气、补充信息、固定模板</summary>
             <div class="extra-elements-body">
               <!-- Dual Parties: Sender & Recipient -->
               <div class="form-row-2">
                 <div class="form-field">
-                  <label for="draft-sender" class="field-label">申请人 / 发件人姓名或名称</label>
+                  <label for="draft-sender" class="field-label">{{ senderLabel }}</label>
                   <input
                     id="draft-sender"
                     v-model="form.sender"
@@ -1067,17 +1279,34 @@ defineExpose({
                 </div>
 
                 <div class="form-field">
-                  <label for="draft-recipient" class="field-label">相对人 / 收件人姓名或主体名称</label>
+                  <label for="draft-recipient" class="field-label">{{ recipientLabel }}</label>
                   <input
                     id="draft-recipient"
                     v-model="form.recipient"
                     type="text"
                     maxlength="120"
                     class="base-input"
-                    placeholder="如：某某租赁有限公司 / 李四"
+                    :placeholder="recipientPlaceholder"
                     :disabled="loading"
                   />
                 </div>
+              </div>
+
+              <!-- Counterparty (shown for complaint: 被投诉对象) -->
+              <div v-if="showCounterparty" class="form-field full-field counterparty-field">
+                <div class="field-label-row">
+                  <label for="draft-counterparty" class="field-label">被投诉对象</label>
+                  <span class="field-sub-hint">侵权或涉事商家/单位（选填，成稿将提示补充；请勿写成投诉接收部门）</span>
+                </div>
+                <input
+                  id="draft-counterparty"
+                  v-model="form.counterparty"
+                  type="text"
+                  maxlength="120"
+                  class="base-input"
+                  placeholder="如：某某租赁有限公司 / 涉事经营者"
+                  :disabled="loading"
+                />
               </div>
 
               <!-- Subject & Amount -->
@@ -1239,15 +1468,41 @@ defineExpose({
               <span>AI 智能起草</span>
             </span>
             <span class="ai-status-model">模型：{{ aiMetadata?.model || activeModelLabel }}</span>
+            <span v-if="appliedUseLabel" class="ai-status-purpose">用途：{{ appliedUseLabel }}</span>
           </div>
-          <span class="ai-status-disclaimer">· AI起草内容仅供参考，请核对法律事实后再行使用</span>
+          <span class="ai-status-disclaimer">· AI根据事实起草，仅供参考，不作为已确认法律事实</span>
+        </div>
+        <div v-else-if="generationMode === 'historical'" class="template-mode-status-bar" role="status">
+          <div class="template-status-left">
+            <span class="template-status-badge">
+              <FileText :size="12" aria-hidden="true" />
+              <span>历史文书版本</span>
+            </span>
+            <span class="template-status-info">已载入历史文书版本（保留原有起草记录与说明，未重新调用AI或模板）</span>
+          </div>
+          <span class="template-status-disclaimer">· 历史内容仅供参考，请核对案件事实与诉求</span>
+        </div>
+        <div v-else class="template-mode-status-bar" role="status">
+          <div class="template-status-left">
+            <span class="template-status-badge">
+              <FileText :size="12" aria-hidden="true" />
+              <span>免费固定模板</span>
+            </span>
+            <span class="template-status-info">依据通用法律文书模板生成（非AI智能起草）</span>
+          </div>
+          <span class="template-status-disclaimer">· 模板内容仅供参考，请核对案件事实与诉求</span>
+        </div>
+
+        <div class="draft-short-hint" role="note">
+          <Info :size="14" class="hint-icon" aria-hidden="true" />
+          <span class="hint-text">{{ previewResult.notice }} 请对照原始输入核对事实、请求、日期和金额，核对后再发送或使用。</span>
         </div>
 
         <!-- Collapsed Raw Facts Source Comparison (AI mode only, outside final body) -->
         <details v-if="generationMode === 'ai' && form.facts.trim()" class="source-comparison-details">
           <summary class="source-comparison-summary">核对原始事实陈述（点击展开）</summary>
           <div class="source-comparison-body">
-            <div class="source-comparison-hint">提示：以下为输入的事实要点原稿，AI 仅对表达格式与结构进行规范起草，未替换原始事实。</div>
+            <div class="source-comparison-hint">提示：以下为输入的事实要点原稿，请对照原始输入核对事实、请求、日期和金额。</div>
             <div class="source-facts-content">{{ form.facts }}</div>
           </div>
         </details>
@@ -1274,6 +1529,17 @@ defineExpose({
         </div>
 
         <!-- Editable Preview Box -->
+        <DocumentExportReview
+          :mode="exportMode"
+          :title="editedTitle"
+          :body="editedBody"
+          :source-text="exportSourceText"
+          :missing-fields="previewResult.missing_fields"
+          :checks="exportReview.checks"
+          :requested="exportReview.requested.value"
+          :message="exportReview.message.value"
+          @change="exportReview.setCheck"
+        />
         <div class="preview-editor-box">
           <div class="editor-header-bar">
             <div class="editor-title-wrap">
@@ -1299,16 +1565,16 @@ defineExpose({
 
               <!-- Save Version to Current Case -->
               <button
-                v-if="sessionId"
                 type="button"
                 class="live-button live-button-sm save-version-btn"
-                :disabled="saveVersionBusy"
-                title="将当前文书作为不可变快照存入办理工作台（上限20条）"
+                :disabled="workbenchSave.saveBusy.value || isSavedClean"
+                title="保存到本咨询已保存文书与分析，最多20份"
                 @click="onSaveVersionToCase"
               >
-                <Loader2 v-if="saveVersionBusy" :size="13" class="btn-spinner" aria-hidden="true" />
+                <Loader2 v-if="workbenchSave.saveBusy.value" :size="13" class="btn-spinner" aria-hidden="true" />
+                <Check v-else-if="isSavedClean" :size="13" aria-hidden="true" />
                 <BookmarkPlus v-else :size="13" aria-hidden="true" />
-                <span>保存版本至案件</span>
+                <span>{{ workbenchSave.saveBusy.value ? '正在保存…' : (isSavedClean ? '已保存到本咨询' : '保存到本咨询') }}</span>
               </button>
 
               <button
@@ -1354,14 +1620,11 @@ defineExpose({
             ></textarea>
           </div>
 
-          <div class="editor-footer-hint">
-            <span>提示：文书可下载或点击「保存版本至案件」存档至工作台。请在核对无误后使用。</span>
-          </div>
         </div>
       </div>
 
       <!-- Action Notices & Errors -->
-      <div v-if="notice" class="live-notice feedback-banner" role="status">
+      <div v-if="notice && notice !== previewResult?.notice" class="live-notice feedback-banner" role="status">
         <CheckCircle2 :size="15" aria-hidden="true" />
         <span>{{ notice }}</span>
       </div>
@@ -1370,6 +1633,13 @@ defineExpose({
         <AlertCircle :size="15" aria-hidden="true" />
         <span>{{ error }}</span>
       </div>
+      <details class="draft-disclaimer-details">
+        <summary class="disclaimer-summary">保存与使用说明</summary>
+        <div class="disclaimer-body">
+          <p>本工具不擅自保存文书数据。未保存的编辑仅保留在当前页面，刷新会丢失；可下载或保存到本咨询，最多20份。</p>
+          <p>草稿仅供参考，不作为已确认法律事实，请核对事实与诉求。本草稿不具有律师函或司法裁判文书效力。</p>
+        </div>
+      </details>
     </template>
 
     <!-- Seed Prefill Modal -->
@@ -1606,6 +1876,76 @@ defineExpose({
   font-size: var(--text-xs, 12px);
   color: var(--color-text-secondary);
   max-width: 320px;
+}
+
+.purpose-selector-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  background: var(--color-surface, #ffffff);
+  border: 1px solid var(--color-border, #e2e6ed);
+  border-radius: 8px;
+}
+
+.purpose-bar-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.purpose-bar-title {
+  font-size: var(--text-xs, 12px);
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.purpose-bar-tip {
+  font-size: 11px;
+  color: var(--color-text-tertiary, #64748b);
+}
+
+.purpose-pill-group {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.purpose-pill-btn {
+  padding: 6px 14px;
+  background: var(--color-surface, #ffffff);
+  border: 1px solid var(--color-border, #e2e6ed);
+  border-radius: 6px;
+  font-size: var(--text-xs, 12px);
+  font-weight: 500;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  transition: all var(--duration-fast, 150ms) ease;
+}
+
+.purpose-pill-btn:hover:not(:disabled) {
+  background: var(--color-surface-hover, #f1f4f9);
+  color: var(--color-text);
+}
+
+.purpose-pill-btn.is-selected {
+  background: var(--ink-50, #f2f6fa);
+  border-color: var(--ink-300, #93b3d5);
+  color: var(--ink-700, #1e3a5f);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+}
+
+.ai-status-purpose {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ink-700, #1e3a5f);
+  background: var(--ink-50, #f2f6fa);
+  padding: 1px 6px;
+  border-radius: 3px;
+  border: 1px solid var(--ink-200, #c5d5e6);
 }
 
 .template-selector-bar {
@@ -2140,4 +2480,47 @@ defineExpose({
     margin-left: 0;
   }
 }
+
+.template-mode-status-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  background-color: var(--color-surface-sunken, #f8fafc);
+  border: 1px solid var(--color-border, #e2e6ed);
+  border-radius: 6px;
+  font-size: var(--text-xs, 12px);
+  flex-wrap: wrap;
+}
+
+.template-status-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.template-status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  background-color: var(--color-surface, #ffffff);
+  border: 1px solid var(--color-border, #e2e6ed);
+  border-radius: 12px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+}
+
+.template-status-info {
+  color: var(--color-text-secondary);
+  font-size: 11px;
+}
+
+.template-status-disclaimer {
+  font-size: 11px;
+  color: var(--color-text-tertiary);
+}
+
 </style>

@@ -29,6 +29,38 @@ const emit = defineEmits<{
   'select-skill': [action: SkillAction];
 }>();
 
+interface QuickActionItem {
+  action: SkillAction;
+  name: string;
+  desc: string;
+  icon: typeof FileCheck;
+}
+
+const quickActions: QuickActionItem[] = [
+  {
+    action: 'materials',
+    name: '看懂手里的材料',
+    desc: '粘贴文字或上传PDF/图片，梳理线索和待核对事项',
+    icon: FileCheck,
+  },
+  {
+    action: 'negotiation',
+    name: '准备联系对方',
+    desc: '写事情经过和诉求，准备可编辑的沟通消息',
+    icon: Handshake,
+  },
+  {
+    action: 'documents',
+    name: '写一份文书',
+    desc: '写给谁、什么事、希望怎样处理，按用途起草',
+    icon: FileEdit,
+  },
+];
+
+function selectSkill(action: SkillAction) {
+  emit('select-skill', action);
+}
+
 const skills = ref<SkillItem[]>([...DEFAULT_SKILLS]);
 const loading = ref(false);
 const searchQuery = ref('');
@@ -116,9 +148,34 @@ onMounted(async () => {
         <h2 class="skills-main-title">技能中心</h2>
       </div>
       <p class="skills-subtitle">
-        按实务任务编排的独立法律技能。选择技能仅打开对应工作区表单，不自动发起收费调用。
+        选择你想做的事情，直接进入对应工具整理内容。打开工具不会自动发起分析或消耗额度，确认后再由你决定。
       </p>
     </header>
+
+    <!-- Quick Actions / 先选你要做的事 -->
+    <section class="quick-actions-section" aria-label="先选你要做的事">
+      <div class="quick-actions-header">
+        <h3 class="quick-actions-title">先选你要做的事</h3>
+      </div>
+      <div class="quick-actions-grid" role="group" aria-label="常用快捷入口">
+        <button
+          v-for="item in quickActions"
+          :key="item.action"
+          type="button"
+          class="quick-action-card"
+          :data-action="item.action"
+          @click="selectSkill(item.action)"
+        >
+          <span class="quick-action-icon-box">
+            <component :is="item.icon" :size="18" aria-hidden="true" />
+          </span>
+          <span class="quick-action-body">
+            <span class="quick-action-name">{{ item.name }}</span>
+            <span class="quick-action-desc">{{ item.desc }}</span>
+          </span>
+        </button>
+      </div>
+    </section>
 
     <!-- Search & Filter Controls -->
     <div class="skills-filter-bar">
@@ -262,6 +319,95 @@ onMounted(async () => {
   font-size: var(--text-sm, 13px);
   color: var(--color-text-secondary, #64748b);
   line-height: var(--leading-normal, 1.5);
+}
+
+.quick-actions-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.quick-actions-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.quick-actions-title {
+  margin: 0;
+  font-size: var(--text-sm, 13px);
+  font-weight: 600;
+  color: var(--color-text, #0f172a);
+}
+
+.quick-actions-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.quick-action-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  background: var(--color-surface, #ffffff);
+  border: 1px solid var(--color-border, #e2e8f0);
+  border-radius: 8px;
+  padding: 12px;
+  text-align: left;
+  cursor: pointer;
+  color: inherit;
+  font: inherit;
+  transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+}
+
+.quick-action-card:hover {
+  border-color: #cbd5e1;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05);
+  transform: translateY(-1px);
+}
+
+.quick-action-card:focus-visible {
+  outline: 2px solid var(--color-primary, #2563eb);
+  outline-offset: 2px;
+}
+
+.quick-action-icon-box {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 6px;
+  background: #eff6ff;
+  color: var(--color-primary, #2563eb);
+  flex-shrink: 0;
+}
+
+.quick-action-body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.quick-action-name {
+  font-size: var(--text-sm, 13px);
+  font-weight: 600;
+  color: var(--color-text, #0f172a);
+  line-height: 1.3;
+}
+
+.quick-action-desc {
+  font-size: var(--text-xs, 12px);
+  color: var(--color-text-secondary, #64748b);
+  line-height: 1.4;
+}
+
+@media (max-width: 768px) {
+  .quick-actions-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 .skills-filter-bar {

@@ -3,7 +3,7 @@ import { after, before, beforeEach, test } from 'node:test';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
-import { createSSRApp, h } from 'vue';
+import { createSSRApp, h, reactive, nextTick } from 'vue';
 import { renderToString } from 'vue/server-renderer';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -14,6 +14,7 @@ let practicalSkillsApi;
 let PracticalSkillTool;
 let PracticalSkillResults;
 let ToolsWorkspace;
+let App;
 const originalFetch = globalThis.fetch;
 
 before(async () => {
@@ -26,6 +27,7 @@ before(async () => {
   PracticalSkillTool = (await server.ssrLoadModule('/src/components/tools/PracticalSkillTool.vue')).default;
   PracticalSkillResults = (await server.ssrLoadModule('/src/components/tools/PracticalSkillResults.vue')).default;
   ToolsWorkspace = (await server.ssrLoadModule('/src/components/tools/ToolsWorkspace.vue')).default;
+  App = (await server.ssrLoadModule('/src/live/App.vue')).default;
 });
 
 after(async () => {
@@ -1106,4 +1108,136 @@ test('ToolsWorkspace: supports timeline, issues, evidence-gaps, reply-analysis w
 
   // Should render the compact tab for '时间线'
   assert.match(html, /时间线/);
+});
+
+test('PracticalSkillTool: switching skill preserves user inputs (cards, attachments, focus) while clearing previous result', () => {
+  const reactiveProps = reactive({
+    skillId: 'timeline',
+    generation: 1,
+    identity: 'account',
+    userId: 'u-1',
+    sessionId: '11111111-1111-4111-8111-111111111111',
+    selectedProviderId: 'qwen',
+  });
+  let tool;
+  const app = createSSRApp({
+    setup() {
+      tool = PracticalSkillTool.setup(reactiveProps, { emit: () => {}, expose: () => {} });
+      return () => null;
+    },
+  });
+  renderToString(app);
+  tool.cards.value[0].text = '关键合同条款与转账记录';
+  tool.focusText.value = '重点梳理签约时间';
+  tool.result.value = { ...baseResult };
+
+  reactiveProps.skillId = 'issues';
+
+  assert.equal(tool.cards.value[0].text, '关键合同条款与转账记录', 'cards text must be preserved on skill change');
+  assert.equal(tool.focusText.value, '重点梳理签约时间', 'focusText must be preserved on skill change');
+  assert.equal(tool.result.value, null, 'previous result must be cleared on skill change');
+
+  // Case session switch must reset
+  reactiveProps.sessionId = '22222222-2222-4222-8222-222222222222';
+  assert.equal(tool.cards.value[0].text, '', 'case session change must reset cards');
+  assert.equal(tool.focusText.value, '', 'case session change must reset focusText');
+});
+
+test('App practical skill switching confirms result loss, preserves inputs, and resets other contexts', async () => {
+  // Keep the SSR setup scope alive until all reactive transitions finish.
+  await renderToString(createSSRApp({
+    async setup() {
+      const state = App.setup({}, { emit: () => {}, expose: () => {} });
+      const props = reactive({ skillId: 'timeline', generation: 1, identity: 'account',
+        userId: 'u-1', sessionId: '11111111-1111-4111-8111-111111111111', selectedProviderId: 'qwen' });
+      const tool = PracticalSkillTool.setup(props, { emit: () => {}, expose: () => {} });
+      state.toolsWorkspaceRef.value = {
+        isDirty: () => tool.isDirty.value,
+        resetActiveTool: () => tool.reset(),
+        resetAllTools: () => tool.reset(),
+        getActiveToolRawSources: () => tool.getRawSources(),
+      };
+      state.currentView.value = 'tools';
+      state.activeTool.value = 'timeline';
+      tool.cards.value[0].text = 'Original evidence';
+      tool.focusText.value = 'Original focus';
+      tool.result.value = { ...baseResult };
+
+      state.switchTool('issues');
+      assert.equal(state.confirmation.value?.kind, 'leave-tool');
+      assert.equal(state.confirmation.value?.targetTool, 'issues');
+      assert.equal(state.activeTool.value, 'timeline');
+      const html = await renderToString(createSSRApp({ ...App, setup: () => state }));
+      assert.match(html, /材料和关注点会保留/);
+      state.confirmation.value = null;
+      assert.equal(tool.cards.value[0].text, 'Original evidence');
+      assert.equal(tool.focusText.value, 'Original focus');
+      assert.notEqual(tool.result.value, null);
+
+      state.switchTool('issues');
+      await state.confirmAction();
+      assert.equal(state.confirmation.value, null);
+      assert.equal(state.activeTool.value, 'issues');
+      props.skillId = state.activeTool.value;
+      assert.equal(tool.cards.value[0].text, 'Original evidence');
+      assert.equal(tool.focusText.value, 'Original focus');
+      assert.equal(tool.result.value, null);
+
+      state.switchTool('materials');
+      assert.equal(state.confirmation.value?.kind, 'leave-tool');
+      await state.confirmAction();
+      assert.equal(state.activeTool.value, 'materials');
+      assert.equal(tool.cards.value[0].text, '');
+      tool.cards.value[0].text = 'Another case';
+      tool.focusText.value = 'Another focus';
+      state.performNewCase();
+      assert.equal(tool.cards.value[0].text, '');
+      assert.equal(tool.focusText.value, '');
+      assert.equal(tool.isDirty.value, false);
+      return () => null;
+    },
+  }));
+});
+
+test('App saved-version viewing preserves tool drafts and recovery cannot discard another dirty tool', async () => {
+  let failure;
+  await renderToString(createSSRApp({
+    async setup() {
+      try {
+      const state = App.setup({}, { emit: () => {}, expose: () => {} });
+      state.identity.value = 'local';
+      state.sessionId.value = '11111111-1111-4111-8111-111111111111';
+      state.currentView.value = 'tools';
+      state.activeTool.value = 'negotiation';
+      let resets = 0;
+      let recovered = null;
+      state.toolsWorkspaceRef.value = {
+        isDirty: () => true,
+        resetActiveTool: () => { resets++; },
+        recoverDocumentVersion: version => { recovered = version; },
+      };
+      state.draft.value = 'Unsent consultation draft';
+      state.onOpenWorkbenchFromTools();
+      assert.equal(state.workbenchModalOpen.value, true);
+      assert.equal(state.activeTool.value, 'negotiation');
+      const version = { title: 'Saved draft', body: 'Saved text' };
+      state.onRecoverVersionFromWorkbench(version);
+      await nextTick();
+      assert.equal(state.activeTool.value, 'negotiation');
+      assert.equal(recovered, null);
+      assert.equal(resets, 0);
+      assert.equal(state.draft.value, 'Unsent consultation draft');
+      assert.match(state.notice.value, /未保存/);
+
+      state.activeTool.value = 'documents';
+      state.onRecoverVersionFromWorkbench(version);
+      await nextTick();
+      assert.equal(recovered, version);
+      } catch (cause) {
+        failure = cause;
+      }
+      return () => null;
+    },
+  }));
+  if (failure) throw failure;
 });

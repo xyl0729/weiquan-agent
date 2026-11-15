@@ -22,6 +22,7 @@ from fastapi.responses import StreamingResponse
 from app.agent.errors import SafeApplicationError
 from app.api.errors import safe_error_detail, safe_error_status
 from app.api.schemas import ConsultResponse
+from app.observability.request_context import current_request_id
 
 
 ProgressCallback = Callable[[str], None]
@@ -72,11 +73,14 @@ def consult_event_stream(
     runner: ConsultRunner,
     *,
     heartbeat_seconds: float = _HEARTBEAT_SECONDS,
+    provider_budget_seconds: float = 60.0,
 ) -> StreamingResponse:
     return StreamingResponse(
         consult_events(runner, heartbeat_seconds=heartbeat_seconds),
         media_type="text/event-stream",
-        headers=STREAM_HEADERS,
+        headers={**STREAM_HEADERS, 'X-Consult-Timeout-Ms': str(
+            max(75000, min(255000, int((provider_budget_seconds + 15) * 1000)))
+        )},
     )
 
 
@@ -107,7 +111,8 @@ async def consult_events(
             status = safe_error_status(exc)
             _log_error(status, exc.code)
             queue.put_nowait(
-                ("error", _error_payload(status, exc.code, exc.safe_message))
+                ("error", _error_payload(status, exc.code, exc.safe_message,
+                                         getattr(exc, 'review_issues', None)))
             )
         except Exception:
             _log_error(500, _FAILED[0])
@@ -154,8 +159,8 @@ def _stage_payload(step: int) -> dict[str, Any]:
     }
 
 
-def _error_payload(status: int, code: str, message: str) -> dict[str, Any]:
-    return {"status": status, **safe_error_detail(code, message)}
+def _error_payload(status: int, code: str, message: str, review_issues=None) -> dict[str, Any]:
+    return {"status": status, **safe_error_detail(code, message, review_issues)}
 
 
 def _frame(event: str, data: dict[str, Any]) -> str:
@@ -166,5 +171,5 @@ def _frame(event: str, data: dict[str, Any]) -> str:
 def _log_error(status: int, code: str) -> None:
     _logger.warning(
         "consult_stream.error",
-        extra={"status_code": status, "category": code},
+        extra={"status_code": status, "category": code, "request_id": current_request_id()},
     )

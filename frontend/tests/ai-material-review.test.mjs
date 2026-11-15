@@ -118,10 +118,8 @@ const sampleValidMaterialAnalysisResponse = {
     total_tokens: 770,
   },
   quota: {
-    remaining_daily: 9,
-    remaining_monthly: 45,
+    daily_token_limit: 100000, used_tokens: 10000, reserved_tokens: 0, remaining_tokens: 90000,
     day_resets_at: '2026-10-27T00:00:00Z',
-    month_resets_at: '2026-11-01T00:00:00Z',
   },
 };
 

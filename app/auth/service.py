@@ -109,8 +109,8 @@ class AuthService:
             raise ValueError("邮箱验证码密钥不能短于 32 字节")
         if rollout_stage not in {"internal", "invited", "public"}:
             raise ValueError("发布阶段无效")
-        if not 1 <= invited_user_limit <= 10:
-            raise ValueError("观察期账号上限必须在 1 至 10 之间")
+        if not 1 <= invited_user_limit <= 1001:
+            raise ValueError("观察期账号上限必须在 1 至 1001 之间（含管理员）")
         for name, duration in {
             "session_ttl": session_ttl,
             "token_ttl": token_ttl,

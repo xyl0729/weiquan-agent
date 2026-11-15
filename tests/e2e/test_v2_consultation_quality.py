@@ -38,7 +38,11 @@ def test_short_replies_follow_current_question_without_rewriting_draft(local_ful
         field=page.locator('#live-message');field.fill('我也可以继续描述其他事实，不需要固定格式。')
         expect(field).to_have_value('我也可以继续描述其他事实，不需要固定格式。')
         assert len(posts)==1
-        send(page,'2000',2);current_question(page,'房东准备扣减或拒绝返还多少元？')
+        # 补上押金总额后先给出有条件的方案，不再逐项卡住追问。
+        send(page,'2000',2)
+        expect(page.locator('.live-response')).to_have_count(2,timeout=15000)
+        expect(page.locator('.live-response').last).to_have_attribute('data-status','ready')
+        expect(page.locator('#live-pending-question-dock')).to_have_count(0)
         send(page,'500元',3)
         expect(page.locator('.live-response').last).to_have_attribute('data-status','ready')
         dock=page.locator('#live-composer-dock')

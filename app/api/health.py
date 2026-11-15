@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
 from app.config import Settings
+from app.providers.qwen import QWEN_PLATFORM_MODELS
 from app.db.session import SessionStore
 from app.deps import (
     get_active_settings,
@@ -81,7 +82,8 @@ def health(
     if settings.llm_provider == "fake":
         checks["provider"] = "offline"
     else:
-        checks["provider"] = health_service.status(settings.llm_provider).status
+        provider = "qwen" if settings.llm_provider in QWEN_PLATFORM_MODELS else settings.llm_provider
+        checks["provider"] = health_service.status(provider).status
 
     pipeline = getattr(
         request.app.state,

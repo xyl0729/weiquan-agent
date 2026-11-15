@@ -331,17 +331,31 @@ def build_communication_guide(
     ]
     facts_text = "；".join(fact_items)
     facts_line = f"具体情况如下：{facts_text}。\n" if facts_text else ""
+    request_text = profile.request_text
+    objective = profile.objective
+    if playbook.id == "training_refund" and evaluation.facts.get("penalty_disputed") is True:
+        objective = "提出违约金扣费异议，要求核对履约和扣费依据"
+        quality_text = (
+            "我对授课质量与招生宣传、课程约定是否相符及违约金扣费提出异议。"
+            if evaluation.facts.get("issue_type") == "service_quality" else
+            "我对违约金扣费提出异议。"
+        )
+        request_text = (
+            quality_text + "请核对约定课程与实际履行情况，说明退费方案，"
+            "并提供扣费的合同依据、条款提示说明记录、计算方式和对应损失材料。"
+            "本次提出退费及扣费异议不表示我承认违约责任或接受该扣费。"
+        )
     message = (
         f"您好，关于{playbook.name}，我希望与您书面核对并协商处理。\n"
         f"{facts_line}"
-        f"{profile.request_text}\n"
+        f"{request_text}\n"
         "请书面确认收到，并告知处理人、处理方案和预计回复时间。谢谢。"
     )
     return CommunicationGuide(
         recipient=profile.recipient,
         channels=list(profile.channels),
         when_to_send=profile.when_to_send,
-        objective=profile.objective,
+        objective=objective,
         message=message,
         after_sending=list(profile.after_sending),
         escalation=list(profile.escalation),

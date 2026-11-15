@@ -15,6 +15,7 @@ import {
   copyTextToClipboard,
 } from '@/api/tools';
 import { getSession } from '@/api/http.js';
+import { DOCUMENT_EXPORT_REVIEW_NOTICE } from '@/composables/useDocumentExportReview';
 import type { AttachmentReview } from '@/api/account-types';
 import type { CustomProviderRequest, ProviderItem, Quota } from '@/api/types';
 import Modal from '@/live/Modal.vue';
@@ -39,7 +40,9 @@ import {
   ArrowLeft,
   Info,
   Check,
+  FolderPlus,
 } from 'lucide-vue-next';
+import { createToolWorkbenchSave } from '@/composables/useToolWorkbenchSave';
 
 interface CardInput {
   id: string;
@@ -74,6 +77,7 @@ const emit = defineEmits<{
   'dirty-change': [isDirty: boolean];
   'login-request': [];
   'quota-update': [quota: Quota];
+  'quota-refresh': [];
   'back-to-skills': [];
 }>();
 
@@ -98,6 +102,25 @@ const copiedSuggestionKey = ref<string | null>(null);
 const sessionAttachments = ref<AttachmentReview[]>([]);
 const loadingAttachments = ref(false);
 const selectedAttachmentIds = ref<string[]>([]);
+const workbenchSave = createToolWorkbenchSave({
+  identity: () => props.identity,
+  userId: () => props.userId,
+  sessionId: () => props.sessionId,
+  generation: () => props.generation,
+});
+
+function formatToolError(err: any, fallbackMessage: string): string {
+  const msg = err?.userMessage || err?.message || '';
+  if (err?.code === 'content_review_required' || err?.code === 'content_review_unavailable') return msg || fallbackMessage;
+  if (
+    err?.name === 'TimeoutError' ||
+    /timeout|timed out|超时/i.test(msg) ||
+    err?.code === 'ECONNABORTED'
+  ) {
+    return '请求超时，请检查网络后重试。用户输入已保留。';
+  }
+  return msg || fallbackMessage;
+}
 
 let activeAbortController: AbortController | null = null;
 let crosscheckGen = 0;
@@ -130,8 +153,33 @@ const displayModelLabel = computed(() => {
   if (props.selectedProviderId === 'deepseek') {
     return 'DeepSeek';
   }
+  if (props.selectedProviderId === 'zhipu') {
+    return props.activeProvider?.display_name || '智谱 (glm-4.7-flash)';
+  }
+  if (props.selectedProviderId === 'qwen_flash') {
+    return props.activeProvider?.display_name || 'qwen3.8-flash (千问平台)';
+  }
+  if (props.selectedProviderId === 'qwen_glm') {
+    return props.activeProvider?.display_name || 'glm-5.3 (千问平台)';
+  }
+  if (props.selectedProviderId === 'qwen_kimi') {
+    return props.activeProvider?.display_name || 'kimi-k3 (千问平台)';
+  }
   return props.activeModelLabel || '在线模型';
 });
+
+function getReportModelLabel(res: CrosscheckResponse | null | undefined): string {
+  if (!res) return displayModelLabel.value;
+  if (res.model) {
+    const trimmedModel = res.model.trim();
+    const trimmedProvider = res.provider_id ? res.provider_id.trim() : '';
+    if (trimmedProvider && !trimmedModel.includes(`(${trimmedProvider})`)) {
+      return `${trimmedModel} (${trimmedProvider})`;
+    }
+    return trimmedModel;
+  }
+  return displayModelLabel.value;
+}
 
 const confirmedCaseAttachments = computed(() => {
   return sessionAttachments.value.filter(
@@ -147,6 +195,33 @@ const totalParas = computed(() => {
   return cards.value.reduce((acc, c) => acc + countParagraphs(c.text), 0);
 });
 
+const currentFingerprint = computed(() => {
+  return JSON.stringify({
+    mode: mode.value,
+    cards: cards.value.map((c) => ({ name: c.name, text: c.text })),
+    selectedAttachmentIds: selectedAttachmentIds.value,
+    focus: focusText.value,
+    result: result.value
+      ? {
+          analysis_mode: result.value.analysis_mode,
+          source_count: result.value.source_count,
+          summary: result.value.summary,
+          issues: result.value.issues,
+          next_steps: result.value.next_steps,
+          partial: result.value.partial,
+          omitted_count: result.value.omitted_count,
+          notice: result.value.notice,
+          provider_id: result.value.provider_id,
+          model: result.value.model,
+        }
+      : null,
+  });
+});
+
+const isSavedClean = computed(() => {
+  return workbenchSave.isSavedAndClean(currentFingerprint.value);
+});
+
 const isDirty = computed(() => {
   const hasText = cards.value.some((c) => c.text.trim().length > 0);
   const hasCustomName = cards.value.some(
@@ -156,7 +231,12 @@ const isDirty = computed(() => {
   const hasFocus = focusText.value.trim().length > 0;
   const hasResult = result.value !== null;
 
-  return hasText || hasCustomName || hasAttachments || hasFocus || hasResult;
+  const hasContent = hasText || hasCustomName || hasAttachments || hasFocus || hasResult;
+  if (!hasContent) return false;
+  if (workbenchSave.isSavedAndClean(currentFingerprint.value)) {
+    return false;
+  }
+  return true;
 });
 
 const canSubmit = computed(() => {
@@ -564,14 +644,50 @@ async function startCrosscheck() {
       props.customModelSnapshot?.data_processing_accepted === currentCustomSnapshot?.data_processing_accepted &&
       props.customModelSnapshot?.reasoning_enabled === currentReasoning
     ) {
-      result.value = null;
-      error.value = err?.userMessage || err?.message || '交叉核对执行失败，请稍后重试。';
+      emit('quota-refresh');
+      if (err?.code !== 'content_review_required' && err?.code !== 'content_review_unavailable') result.value = null;
+      error.value = formatToolError(err, '交叉核对执行失败，请稍后重试。');
     }
   } finally {
     if (!isUnmounted && thisGen === crosscheckGen) {
       busy.value = false;
       activeAbortController = null;
     }
+  }
+}
+
+async function onSaveToConsultation() {
+  if (workbenchSave.busy.value || !result.value) return;
+  error.value = '';
+  notice.value = '';
+
+  const title = `多材料交叉核对报告 (${result.value.source_count}份材料)`;
+  const lines: string[] = [];
+  lines.push('【多材料交叉核对报告】');
+  lines.push(`【比对材料数】${result.value.source_count} 份`);
+  lines.push(`【核对模式】${mode.value === 'cards' ? '文本卡片录入' : '案件确认材料'}`);
+  lines.push(`【使用模型】${getReportModelLabel(result.value)}`);
+  if (focusText.value.trim()) {
+    lines.push(`【核对关注点】${focusText.value.trim()}`);
+  }
+  if (result.value.partial) {
+    lines.push(`【部分结果提示】已自动省略 ${result.value.omitted_count} 项次要核验点，分析报告不完整。`);
+  }
+  lines.push('【免责提示】本报告由AI核对生成，仅供线索梳理参考，不构成已确认事实，不会自动作为事实发送。');
+  lines.push('');
+  lines.push(formatCrosscheckAsText(result.value));
+
+  const body = lines.join('\n');
+  const res = await workbenchSave.saveWorkbenchVersion({
+    title,
+    body,
+    fingerprint: currentFingerprint.value,
+  });
+
+  if (res.ok) {
+    notice.value = workbenchSave.notice.value;
+  } else if (res.error) {
+    error.value = res.error;
   }
 }
 
@@ -596,7 +712,7 @@ async function onCopyReport() {
 
   let ok = false;
   try {
-    ok = await copyTextToClipboard(content);
+    ok = await copyTextToClipboard(`${content}\n\n${DOCUMENT_EXPORT_REVIEW_NOTICE}`);
   } catch {
     ok = false;
   }
@@ -727,6 +843,8 @@ onBeforeUnmount(() => {
 
 defineExpose({
   isDirty: () => isDirty.value,
+  isSavedClean,
+  currentFingerprint,
   reset,
   getRawSources,
   hasExistingContent,
@@ -749,6 +867,8 @@ defineExpose({
   copiedSuggestionKey,
   canSubmit,
   isFakeModel,
+  workbenchSave,
+  onSaveToConsultation,
 });
 </script>
 
@@ -1041,6 +1161,17 @@ defineExpose({
         <div class="results-actions">
           <button
             type="button"
+            class="live-button live-button-sm save-to-case-btn"
+            :disabled="workbenchSave.busy.value || isSavedClean"
+            @click="onSaveToConsultation"
+          >
+            <Check v-if="isSavedClean" :size="13" aria-hidden="true" />
+            <FolderPlus v-else :size="13" aria-hidden="true" />
+            <span>{{ workbenchSave.busy.value ? '保存中…' : (isSavedClean ? '已保存到本咨询' : '保存到本咨询') }}</span>
+          </button>
+
+          <button
+            type="button"
             class="live-button live-button-sm copy-btn"
             @click="onCopyReport"
           >
@@ -1150,7 +1281,7 @@ defineExpose({
 
       <!-- Next Steps -->
       <div v-if="result.next_steps && result.next_steps.length > 0" class="next-steps-card">
-        <h4 class="next-steps-heading">后续核对步骤与办理建议</h4>
+        <h4 class="next-steps-heading">后续核对步骤与维权建议</h4>
         <ol class="next-steps-list">
           <li v-for="(step, sIdx) in result.next_steps" :key="sIdx" class="next-step-item">
             {{ step }}
@@ -1160,7 +1291,7 @@ defineExpose({
 
       <!-- Metadata & Usage Footer -->
       <footer class="results-meta-footer">
-        <span>核对模型：{{ result.model || displayModelLabel }}</span>
+        <span>核对模型：{{ getReportModelLabel(result) }}</span>
         <span v-if="result.usage && result.usage.total_tokens">
           Token 消耗：输入 {{ result.usage.input_tokens }} / 输出 {{ result.usage.output_tokens }} / 合计 {{ result.usage.total_tokens }}
         </span>
@@ -1671,6 +1802,7 @@ defineExpose({
 .results-actions {
   display: flex;
   gap: 8px;
+  flex-wrap: wrap;
 }
 
 .partial-report-banner {

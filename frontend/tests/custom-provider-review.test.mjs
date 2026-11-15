@@ -1,13 +1,98 @@
 import assert from 'node:assert/strict';
 import { before, after, test } from 'node:test';
 import { createServer } from 'vite';
-import { createSSRApp } from 'vue';
+import { createSSRApp, nextTick } from 'vue';
 import { renderToString } from 'vue/server-renderer';
 import { readFile } from 'node:fs/promises';
 
 let server;
+const originalFetch = globalThis.fetch;
 before(async () => { server = await createServer({ server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom' }); });
-after(async () => { await server?.close(); });
+after(async () => { globalThis.fetch = originalFetch; await server?.close(); });
+
+test('content review failures retain consultation input, attachments and the previous turn', async () => {
+  const { createConsultation } = await server.ssrLoadModule('/src/composables/useConsultation.ts');
+  const { responseError } = await server.ssrLoadModule('/src/api/http.js');
+  const fixture = JSON.parse(await readFile(new URL('../src/preview/fixtures/initial_plan.json', import.meta.url), 'utf8')).response;
+  for (const [code, status] of [['content_review_required', 422], ['content_review_unavailable', 503]]) {
+    const failure = await responseError(Response.json({ detail: { code } }, { status }));
+    const session = createConsultation({
+      getRuntimeConfig: async () => ({ identity_mode: 'local_full_test' }),
+      getPrivacyPolicy: async () => ({ version: 'v1', text: 'privacy' }),
+      listSessions: async () => ({ sessions: [] }), clearCsrfToken() {},
+      consultStream: async () => { throw failure; },
+      regenerateTurn: async () => { throw failure; },
+    });
+    await session.initialize();
+    session.sessionId.value = fixture.session_id;
+    session.turns.value = [{ turn_id: fixture.turn_id, user_message: '此前问题', response: { ...fixture, degraded: true, regeneration_available: true } }];
+    session.attachments.value = [{ id: 'material-one', status: 'confirmed', confirmed_text: '保留原材料' }];
+    session.draft.value = '本次待核对内容';
+    const previous = JSON.stringify(session.turns.value);
+    await assert.rejects(session.send(), error => error.code === code);
+    assert.equal(session.draft.value, '本次待核对内容');
+    assert.equal(session.attachments.value[0].confirmed_text, '保留原材料');
+    assert.equal(JSON.stringify(session.turns.value), previous);
+    await assert.rejects(session.regenerateLatest(), error => error.code === code);
+    assert.equal(JSON.stringify(session.turns.value), previous);
+    assert.equal(session.busy.value, false);
+  }
+});
+
+test('content review tool errors retain old drafts and do not interpret excerpt text as a transport failure', async () => {
+  const tools = [
+    ['/src/components/tools/DocumentDraftTool.vue', 'generateAiDraft', 'previewResult'],
+    ['/src/components/tools/MaterialReviewTool.vue', 'startReview', 'reviewResult'],
+    ['/src/components/tools/MaterialReviewTool.vue', 'startContractReview', 'contractReviewResult'],
+    ['/src/components/tools/MaterialCrosscheckTool.vue', 'startCrosscheck', 'result'],
+    ['/src/components/tools/PracticalSkillTool.vue', 'startAnalysis', 'result'],
+  ];
+  for (const [path, action, resultKey] of tools) {
+    const component = (await server.ssrLoadModule(path)).default;
+    for (const [code, status] of [['content_review_required', 422], ['content_review_unavailable', 503]]) {
+      let state;
+      await renderToString(createSSRApp({ setup() {
+        state = component.setup({ generation: 1, identity: 'account', userId: 'u1', sessionId: 's1', selectedProviderId: 'qwen', isCustomModel: false, skillId: 'timeline' }, { emit() {}, expose() {} });
+        return () => null;
+      } }));
+      if (state.form) {
+        state.selectUse('negotiation');
+        state.form.facts = '对方声称操作超时，尚未核对。';
+        state.editedBody.value = '旧正文仍可使用';
+      } else if (state.pastedText) {
+        state.pastedText.value = '对方声称操作超时，尚未核对。';
+        state.reviewMethod.value = 'ai';
+      } else {
+        state.cards.value = [{ id: 'one', name: '合同', text: '原材料一' }, { id: 'two', name: '回复', text: '原材料二' }];
+      }
+      await nextTick();
+      const old = { kind: 'refund_request', title: '旧版本', body: '旧正文仍可使用', missing_fields: [], notice: '旧草稿提示' };
+      state[resultKey].value = old;
+      state.notice.value = '此前已完成';
+      const previous = JSON.stringify(state[resultKey].value);
+      const input = JSON.stringify(state.form || state.pastedText?.value || state.cards.value);
+      let calls = 0;
+      globalThis.fetch = async () => { calls++; return Response.json({ detail: { code, message: 'SECRET MODEL COMMENT', review_issues: [{ category: 'unsupported_fact', excerpt: '对方声称操作超时、无法解析，<script>alert("原文")</script>。', question: 'SECRET QUESTION' }] } }, { status }); };
+      await state[action]();
+      assert.equal(calls, 1, `${path} must reach the real API parser`);
+      assert.equal(JSON.stringify(state[resultKey].value), previous, `${path} keeps the old result`);
+      assert.equal(JSON.stringify(state.form || state.pastedText?.value || state.cards.value), input);
+      assert.match(state.error.value, /内容核对未完成/);
+      assert.match(state.error.value, /本次未生成新结果/);
+      assert.match(state.error.value, /对方声称操作超时/);
+      assert.doesNotMatch(state.error.value, /SECRET|请求超时，请检查网络/);
+      assert.equal(state.notice.value, '');
+      if (state.editedBody) {
+        assert.equal(state.editedBody.value, '旧正文仍可使用');
+        const html = await renderToString(createSSRApp({ ...component, setup: () => state }, { generation: 1, identity: 'account', userId: 'u1' }));
+        assert.match(html, /&lt;script&gt;/);
+        assert.doesNotMatch(html, /<script>|SECRET/);
+        assert.match(html, /旧正文仍可使用/);
+        assert.match(html, /class="[^\"]*copy-btn"/);
+      }
+    }
+  }
+});
 
 test('positive usage from a custom provider receives the same bounded participation disclosure', async () => {
   const { generationDisclosure } = await server.ssrLoadModule('/src/live/generationDisclosure.ts');

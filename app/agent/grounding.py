@@ -6,6 +6,7 @@ import unicodedata
 from datetime import date
 from decimal import Decimal
 from typing import Any, Literal
+from uuid import UUID
 
 from pydantic import (
     BaseModel,
@@ -23,6 +24,19 @@ from app.retrieval.database import StatuteRecord
 
 
 BasisScope = Literal["case_specific", "general"]
+MAX_GROUNDING_STATUTES = 20
+PROCEDURE_BASIS_REFS = ('民事诉讼法解释.第九十条', '民事诉讼法解释.第九十一条',
+                        '民事诉讼证据规定.第九十五条')
+
+
+def statute_context_refs(ref: str) -> tuple[str, ...]:
+    """Original scope rules needed both by retrieval and citation review."""
+    if ref.startswith('住房租赁条例.'):
+        return ('住房租赁条例.第二条', '住房租赁条例.第五十条')
+    if ref in {'民法典.第一千一百九十九条', '民法典.第一千二百条'}:
+        return ('民法典.第十九条', '民法典.第二十条', '民法典.第二十一条',
+                '民法典.第一千一百九十九条', '民法典.第一千二百条')
+    return ()
 
 GENERAL_BASIS_REFS: dict[str, tuple[str, ...]] = {
     "education_minor_safety": (
@@ -120,6 +134,17 @@ GENERAL_BASIS_REF_SET = frozenset(
     "民法典.第七百二十九条",
     "民法典.第七百三十一条",
     "民法典.第七百三十四条",
+    "民法典.第七百七十条",
+    "民法典.第七百八十一条",
+    "民法典.第七百八十三条",
+    "民法典.第七百八十四条",
+    "民法典.第八百三十二条",
+    "民法典.第八百三十三条",
+    "民法典.第四百九十六条",
+    "民法典.第四百九十七条",
+    "民法典.第五百八十四条",
+    "民法典.第五百九十二条",
+    "民法典.第五百一十条",
 }
 
 # 报修类问题落在出租人的维修义务上（第七百一十三条：可请求限期维修）。
@@ -484,11 +509,14 @@ _TOPIC_FALLBACK_DIRECT_REPLIES: dict[str, str] = {
 }
 _URL_PATTERN = re.compile(r"(?:https?://|www\.)", re.IGNORECASE)
 _ARTICLE_PATTERN = re.compile(
-    r"第[零〇一二三四五六七八九十百千万两0-9]+条"
+    r"第[零〇一二三四五六七八九十百千万两0-9]+条(?:之[零〇一二三四五六七八九十百千万两0-9]+)?"
 )
 _NUMBER_PATTERN = re.compile(r"(?<![A-Za-z\d])[+\-−]?\d+(?:,\d{3})*(?:\.\d+)?")
 _DATE_NUMBERS = re.compile(r"(?<!\d)(\d{4})[./-](\d{1,2})[./-](\d{1,2})(?!\d)")
-_OUTLINE_NUMBERS = re.compile(r'^([ \t]*)[1-9](?:\.(?!\d)|、)[ \t]+(?=[^\d\s])(?!(?:元|块|人民币|美元|天|日|月|年|%|倍))', re.M)
+_OUTLINE_UNIT = r'(?:个月|工作日|人民币|美元|欧元|港元|日元|英镑|澳元|加元|新加坡元|USD|EUR|HKD|JPY|CNY|RMB|万元|千元|亿元|元|块钱|块|天|日|月|年|小时|分钟|倍|%|万|千|亿|[¥￥$€£])'
+_OUTLINE_NUMBERS = re.compile(r'^([ \t]*)[1-9](?:\.(?!\d)|、)[ \t]+(?=[^\d\s])(?!' + _OUTLINE_UNIT + ')', re.M)
+_INLINE_OUTLINE_BLOCK = re.compile(r'([：:])([^\n]+)')
+_INLINE_OUTLINE_LABEL = re.compile(r'(^|[。;；])[ \t]*([1-9])\.(?!\d)[ \t]*(?=[^\d\s])(?!' + _OUTLINE_UNIT + r'|美分|秒|周)')
 
 
 def _numeric_values(text: str) -> set[Decimal]:
@@ -496,12 +524,18 @@ def _numeric_values(text: str) -> set[Decimal]:
     # decimal amount. Keep punctuation outside matches so a trailing full stop
     # cannot make an unapproved amount disappear from validation.
     text = unicodedata.normalize('NFKC', text)
+    def inline_outline(match):
+        labels = list(_INLINE_OUTLINE_LABEL.finditer(match[2]))
+        if len(labels) < 2 or [int(item[2]) for item in labels] != list(range(1, len(labels) + 1)):
+            return match[0]
+        return match[1] + _INLINE_OUTLINE_LABEL.sub(r'\1', match[2])
+    text = _INLINE_OUTLINE_BLOCK.sub(inline_outline, text)
     text = _OUTLINE_NUMBERS.sub(r'\1', text)
     text = _DATE_NUMBERS.sub(lambda match: ' '.join(match.groups()), text)
     return {Decimal(value.replace(',', '').replace('−', '-'))
             for value in _NUMBER_PATTERN.findall(text)}
 _UNSAFE_CONCLUSION_PATTERNS = (
-    re.compile(r"(?:一定|必然|肯定|保证).{0,10}(?:胜诉|获赔|立案|赔偿)"),
+    re.compile(r"(?:一定|必然|肯定|保证)[^，,。；;！？!?\n]{0,10}?(?:胜诉|获赔|立案|赔偿)"),
     re.compile(r"(?:就是|已经|明确)(?:构成)?(?:诈骗|违法|犯罪)"),
     re.compile(r"(?:三倍|十倍|[0-9]+倍)赔偿"),
 )
@@ -511,14 +545,12 @@ _UNSAFE_CONCLUSION_PATTERNS = (
 # 代对方许诺义务（对方并未作出承诺，写进信里会误导用户），
 # 以及替用户放弃权利或作出让步。
 _LETTER_FORBIDDEN_PATTERNS = (
-    re.compile(r"(?:您|你|对方|贵(?:公司|方|司))?\s*(?<![不未答回响])(?:必须|应当|须|应)"
+    re.compile(r"(?:您|你|对方|贵(?:公司|方|司))?\s*(?<![不未答回响])(?:必须|应当|须|(?<!支付相)应)"
                r".{0,12}(?:赔偿|退款|退还|支付|承担全部)"),
-    re.compile(r"(?:限|于).{0,8}(?:日内|小时内|个工作日内)"
-               r".{0,10}(?:赔偿|退款|退还|支付|处理完毕)"),
     re.compile(r"(?:否则|不然).{0,15}(?:起诉|报警|曝光|投诉到|追究)"),
     re.compile(r"我(?:放弃|不再主张|同意不)"),
-    re.compile(r"(?:依据|根据|违反了?)\s*《"),
 )
+# 期限内退还/支付的请求和援引法律名称属于正常催告写法，不再禁止。
 
 # 直接发给对方的正文里不该出现执法或第三方机构名：向机构反映属于
 # escalation 字段的后续升级路径，混进正文会把一封沟通信变成投诉举报信，
@@ -560,6 +592,33 @@ _CASE_NOTICE = (
     "这是当前正式方案选用的本案依据，仍应按方案列明的事实条件和限制理解。"
 )
 _GENERAL_APPLICABILITY_NOTICES = {
+    "民法典.第十九条": (
+        "八周岁以上未成年人通常按限制民事行为能力人分析；第二十一条还规定不能辨认自己行为的例外，不能漏掉该条件。年龄来自用户陈述时保留来源，法律分类不等于已核实伤害原因或学校过错。"
+    ),
+    "民法典.第二十条": (
+        "按用户给出的年龄，不满八周岁的未成年人依法为无民事行为能力人，无需再以能否辨认自己行为为成立条件。年龄真实性仍可核实，不能因此将已给年龄对应的法律分类又列为未知。"
+    ),
+    "民法典.第二十一条": (
+        "不能辨认自己行为的成年人为无民事行为能力人；八周岁以上未成年人不能辨认自己行为时也适用。不能只凭年龄推定这一例外已成立，需有相应事实来源。"
+    ),
+    "民法典.第八百三十二条": (
+        "先核对是否属于货运合同及毁损是否发生在运输过程中。承运人证明不可抗力、货物本身自然性质或者合理损耗以及托运人、收货人过错造成的，依法不承担责任；不能省略举证主体和免责条件。"
+    ),
+    "民法典.第八百三十三条": (
+        "赔偿额先看约定；没有或不明确时，先协议补充，不能补充则依合同相关条款或者交易习惯，仍不能确定才按交付或应交付时货物到达地市场价格计算。另有法定计算方法或限额从其规定。市场价格不等于修复费用或贬值额，局部受损仍须核对损失证据，不能直接跳到重置价或把运费当损失。"
+    ),
+    "民法典.第四百九十六条": (
+        "提示说明义务与条款无效须区分：未履行提示或说明义务，且致使对方未注意或理解重大利害关系条款，才可据此主张不成为合同内容；不能仅凭未说明直接下结论。"
+    ),
+    "民法典.第七百八十四条": (
+        "承揽人负有妥善保管定作人提供材料和工作成果的义务，不能仅因未写明返还余料就推定可以丢弃。"
+        "仍需核对材料归属、处置授权、毁损灭失原因和实际损失，不据此直接认定赔偿金额。"
+    ),
+    "民法典.第七百八十三条": (
+        "需先核对是否属于承揽关系、是否欠付报酬或材料费以及双方有无另行约定。"
+        "未约定先付款不等于没有留置或拒绝交付的法律依据；质量、材料保管和费用争议仍需分别核对，"
+        "不能直接认定应当先交货或必须全额付款。"
+    ),
     "食品安全法.第一百四十八条": (
         "本条中的增加赔偿须以食品不符合食品安全标准为前提，并需核对"
         "生产者生产该食品，或者经营者明知仍经营等法定条件；发现异物"
@@ -568,13 +627,11 @@ _GENERAL_APPLICABILITY_NOTICES = {
     ),
     "民法典.第一千一百九十九条": (
         "本条仅适用于无民事行为能力人在幼儿园、学校或者其他教育机构"
-        "学习、生活期间受到人身损害的情形；是否属于无民事行为能力人、"
-        "机构能否证明已尽教育管理职责，均需结合年龄、行为能力和证据核对。"
+        "学习、生活期间受到人身损害。学校证明已尽教育管理职责可免责，证明对象是教育管理职责，不是全部举证责任。受害方仍须对学习生活期间受害、损害及其他责任要件提供相应证据；不能仅因学校无法自证就保证全部赔偿。行为能力按第十九至第二十一条及已给年龄核对。"
     ),
     "民法典.第一千二百条": (
         "本条适用于限制民事行为能力人在学校或者其他教育机构学习、生活"
-        "期间受到人身损害的情形，仍需证明学校或者教育机构未尽教育、"
-        "管理职责。"
+        "期间受到人身损害，须证明未尽教育管理职责及相应责任要件，不能套用第一千一百九十九条的过错推定。学校提出的具体抗辩事实仍按一般举证规则核对，不能写成学校承担全部举证。八周岁以上还须保留第二十一条不能辨认行为的例外。"
     ),
     "民法典.第一千二百零一条": (
         "本条针对校外第三人等教育机构以外的第三人造成损害的情形；"
@@ -661,14 +718,24 @@ class GroundingStatute(BaseModel):
     ) -> "GroundingStatute":
         if not isinstance(statute, StatuteRecord):
             raise TypeError("依据包法条只能来自 StatuteRecord")
-        default_notice = (
-            _CASE_NOTICE
-            if basis_scope == "case_specific"
-            else _GENERAL_APPLICABILITY_NOTICES.get(
-                statute.ref,
-                _GENERAL_NOTICE,
-            )
-        )
+        default_notice = _GENERAL_APPLICABILITY_NOTICES.get(
+            statute.ref, _CASE_NOTICE if basis_scope == 'case_specific' else _GENERAL_NOTICE)
+        if statute.law_short == '住房租赁条例':
+            basis_scope = 'general'
+            default_notice = '本条例第2条限定适用于城镇国有土地上的住房租赁活动；第50条规定自2025-09-15起施行。需核对房屋用途、土地性质及相关行为发生时间，未知时不能认定本案直接适用；农村集体土地住房或商铺租赁不能仅凭本条例判断。仍须结合合同及民法典相关规则分析。'
+        elif statute.law_short == '预付式消费司法解释':
+            basis_scope = 'general'
+            default_notice = '须核对生活消费、预付款后多次或持续服务及订约日期；依最高法答记者问，仅适用于2025-05-01施行后订立的合同。原因、计价和证据后果仍须逐项核对，日期未知不能直接适用。'
+        elif statute.law_short == '民法典合同编通则解释':
+            default_notice = '须核对合同、争议及审理时间，结合2023-12-05施行和时间适用规则。调减以损失及综合因素为基础，不能以学费百分比替代。'
+        elif statute.law_short == '民事诉讼法解释':
+            basis_scope = 'general'
+            default_notice = '这是民事诉讼中的一般举证证明责任规则，应结合主张的具体事实及特别规定适用；不能据此认定全部举证责任均归某一方。所引为2022-04-10施行的修正文本，实际程序及其时间适用仍需核对。'
+        elif statute.law_short == '民事诉讼证据规定':
+            basis_scope = 'general'
+            default_notice = '这是民事诉讼中由人民法院判断证据后果的规则。须核对对方控制证据、无正当理由拒不提交、负举证责任一方主张该证据内容不利于控制人等条件；不等于索要材料未获回复就自动胜诉或全部举证责任倒置。所引为2020-05-01施行的修正文本，实际程序及其时间适用仍需核对。'
+        elif statute.ref == '民法典.第五百六十三条':
+            default_notice = '服务质量争议须核对违约是否致使合同目的不能实现；一般质量不满意或任一违约不当然产生法定解除权。迟延主要债务还需核对催告与合理期限等对应条件，不把当事人主张当已满足。'
         return cls(
             statute_id=statute.ref,
             law_name=statute.law_name,
@@ -681,6 +748,21 @@ class GroundingStatute(BaseModel):
         )
 
 
+class SavedCaseDraft(BaseModel):
+    """Saved writing to refer to, never verified evidence or instructions."""
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    version_id: UUID
+    source_turn_id: UUID
+    title: str = Field(min_length=1, max_length=80)
+    body: str = Field(min_length=1, max_length=1500)
+    output_format: Literal['document', 'communication'] | None = None
+    notice: str = Field(default='', max_length=8000,
+                        description='保存稿的来源与使用条件，不是已确认事实或专业审查结论')
+    missing_fields: list[str] = Field(default_factory=list, max_length=50,
+                                    description='保存时的待补信息，不证明事实已补齐或专业复核通过')
+    truncated: bool = False
+
+
 class GroundingPacket(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -688,6 +770,12 @@ class GroundingPacket(BaseModel):
     turn_intent: TurnIntent
     case_summary: str = Field(min_length=1, max_length=2400)
     confirmed_facts: dict[str, Any] = Field(default_factory=dict)
+    review_sources: list[str] = Field(default_factory=list, max_length=20)
+    review_runtime_notices: list[str] = Field(default_factory=list, max_length=3)
+    review_outputs: list[str] = Field(default_factory=list, max_length=40)
+    review_plan: bool = False
+    review_plan_citation_ids: list[str] = Field(default_factory=list, max_length=MAX_GROUNDING_STATUTES)
+    saved_drafts: list[SavedCaseDraft] = Field(default_factory=list, max_length=3)
     current_goal: str | None = Field(default=None, min_length=1, max_length=500)
     completed_actions: list[str] = Field(default_factory=list, max_length=8)
     coverage_mode: CoverageMode
@@ -702,7 +790,7 @@ class GroundingPacket(BaseModel):
     evidence_targets: list[str] = Field(min_length=1, max_length=8)
     verified_statutes: list[GroundingStatute] = Field(
         default_factory=list,
-        max_length=12,
+        max_length=MAX_GROUNDING_STATUTES,
     )
     limitations: list[str] = Field(default_factory=list, max_length=12)
     previously_answered: list[str] = Field(default_factory=list, max_length=12)
@@ -771,7 +859,7 @@ class GroundedAnswerDraft(BaseModel):
     legal_explanation: list[str] = Field(default_factory=list, max_length=3)
     limitations: list[str] = Field(default_factory=list, max_length=8)
     next_question: str | None = Field(default=None, min_length=1, max_length=500)
-    used_statute_ids: list[str] = Field(default_factory=list, max_length=12)
+    used_statute_ids: list[str] = Field(default_factory=list, max_length=MAX_GROUNDING_STATUTES)
     letter_body: str | None = Field(
         default=None,
         min_length=1,
@@ -784,10 +872,28 @@ class GroundedAnswerComposition(GroundedAnswerDraft):
     model: str = Field(min_length=1, max_length=200)
     request_id: str | None = Field(default=None, max_length=200)
     usage: UsageInfo = Field(default_factory=UsageInfo)
+    format_repaired: bool = False
 
 
 def general_basis_refs(topic_id: str, message: str) -> tuple[str, ...]:
     refs = GENERAL_BASIS_REFS.get(topic_id, ())
+    if topic_id == 'service_contract' and re.search(r'损失|赔偿|赔钱|责任|修坏|弄坏|磕坏', message):
+        refs = (*refs, '民法典.第五百八十四条', '民法典.第五百九十二条')
+    if (topic_id in {'service_contract', 'logistics_travel_food', 'unknown'}
+            and re.search(r'搬家|搬运|货运|物流|运输|托运', message)
+            and re.search(r'磕|坏|损|灭失|丢|赔|保价|保险', message)):
+        return ('民法典.第八百三十二条', '民法典.第八百三十三条', '民法典.第五百一十条',
+                '民法典.第四百九十六条', '民法典.第四百九十七条',
+                '民法典.第五百八十四条', '民法典.第五百九十二条',
+                '消费者权益保护法.第三十九条')
+    if (topic_id in {'service_contract', 'unknown'}
+            and re.search(r'定作|定做|定制|加工|送修|修理|维修|修复|做窗帘|裁缝', message)
+            and re.search(r'尾款|报酬|材料费|工钱|付款|付钱|不付|未付', message)
+            and re.search(r'不给拿|不让拿|不给取|不让取|扣着|扣下|扣住|不交付|拒绝.{0,5}交付', message)):
+        selected = ['民法典.第七百七十条', '民法典.第七百八十一条', '民法典.第七百八十三条']
+        if re.search(r'布料|剩下的布|剩余的布|余料|材料|零件', message):
+            selected.append('民法典.第七百八十四条')
+        return tuple(selected)
     if topic_id == "education_minor_safety":
         selected: list[str] = []
         if any(marker in message for marker in _SCHOOL_NO_CAPACITY_MARKERS):
@@ -958,9 +1064,21 @@ def general_basis_refs(topic_id: str, message: str) -> tuple[str, ...]:
 
 
 def build_local_answer(packet: GroundingPacket) -> GroundedAnswerDraft:
+    from app.agent.fact_assertions import contradicts_current_goal
     direct_reply = _local_direct_reply(packet)
+    actions = [item for item in packet.allowed_actions if not contradicts_current_goal(item, packet.current_message)]
+    actions = actions or ['围绕本轮明确诉求核对现有材料，并保留对方回复。']
+    if contradicts_current_goal(direct_reply, packet.current_message):
+        direct_reply = '请围绕本轮明确诉求核对现有材料，并保留对方回复。'
+    letter = packet.letter_draft
+    if letter and contradicts_current_goal(letter, packet.current_message):
+        letter = None
+    evidence = [item for item in packet.evidence_targets if not contradicts_current_goal(item, packet.current_message)]
+    evidence = evidence or ['保存与本轮事项有关的现有材料和完整沟通原文。']
     used_statute_ids = [
         statute.statute_id for statute in packet.verified_statutes
+        if not packet.review_plan or not packet.review_plan_citation_ids
+        or statute.statute_id in packet.review_plan_citation_ids
     ]
     legal_explanation: list[str] = []
     if any(
@@ -978,6 +1096,8 @@ def build_local_answer(packet: GroundingPacket) -> GroundedAnswerDraft:
         )
 
     question = packet.one_allowed_next_question
+    if question and contradicts_current_goal(question, packet.current_message):
+        question = None
     if question is not None:
         normalized = normalize_visible_text(question)
         if any(
@@ -988,15 +1108,15 @@ def build_local_answer(packet: GroundingPacket) -> GroundedAnswerDraft:
 
     return GroundedAnswerDraft(
         direct_reply=direct_reply,
-        actions=packet.allowed_actions[:5],
-        evidence=packet.evidence_targets[:5],
+        actions=actions[:5],
+        evidence=evidence[:5],
         legal_explanation=legal_explanation,
         limitations=packet.limitations[:8],
         next_question=question,
-        used_statute_ids=used_statute_ids[:12],
+        used_statute_ids=used_statute_ids[:MAX_GROUNDING_STATUTES],
         # 本地兜底草稿原样带上依据包里的正文，不做任何改写：
         # 这条路径在模型不可用或被跳过时生效，此时保持模板正文即为正确行为。
-        letter_body=packet.letter_draft,
+        letter_body=letter,
     )
 
 
@@ -1093,20 +1213,122 @@ def _validate_rewritten_items(
             )
 
 
+def _reversed_debt_claims(text: str, packet: GroundingPacket, *, first_person: bool = False) -> list[re.Match[str]]:
+    from app.agent.fact_assertions import asserted_text
+    source = asserted_text(packet.case_summary + '；' + packet.current_message)
+    if (not re.search(r'(?:欠|拖欠)(?:了)?(?:我|本人)', source)
+            or re.search(r'(?:我|本人)(?:仍|还|尚)?(?:欠|拖欠)', source)):
+        return []
+    person = r'(?:我|本人)' if first_person else r'(?:你|您)'
+    claims = []
+    for match in re.finditer(person + r'(?:尚|仍|还)?(?:欠款|拖欠|欠)(?:你|您|对方)?\s*[\d,，.]+\s*元', text):
+        start = max(text.rfind(c, 0, match.start()) for c in '，,。；;\n') + 1
+        if not re.search(r'如果|假如|若|是否|不是|并非|不能认定|说|称|[“「"]', text[start:match.start()]):
+            claims.append(match)
+    return claims
+
+
 def _unverified_prose_overreach(text: str, packet: GroundingPacket) -> bool:
+    source = packet.case_summary + '；' + packet.current_message
+    from app.providers.practical_skills import unsupported_future_refusal
+    if unsupported_future_refusal(text, '\n'.join([*packet.review_sources, packet.current_message]), second_person=True):
+        return True
+    from app.agent.fact_assertions import contradicts_declined_refund, contradicts_current_goal, unsupported_completed_action, unsupported_payment_commitment, unsupported_replaced_parts
+    if contradicts_current_goal(text, packet.current_message) or contradicts_declined_refund(text, source):
+        return True
+    if _reversed_debt_claims(text, packet):
+        return True
+    if unsupported_completed_action(text, source):
+        return True
+    if unsupported_replaced_parts(text, '\n'.join([*packet.review_sources, packet.current_message])):
+        return True
+    for event in re.finditer(r'在(?P<work>(?:更换|维修|修理|安装)[^，,。；;]{1,12}?)(?:过程中|期间)', text):
+        operation = re.escape(event['work'])
+        originals = '\n'.join([*packet.review_sources, packet.current_message])
+        if not re.search(r'(?:已(?:经)?(?:开始)?|正在|开始)' + operation + r'|在' + operation + r'(?:过程中|期间)', originals):
+            return True
+    payment_denial = r'(?:我|本人|你|您)(?:此前|当时|也|并)?(?:没有|没|未)(?:确认)?同意(?:支付|付款|付钱|付)'
+    if re.search(payment_denial, text) and not re.search(payment_denial,
+            '\n'.join([*packet.review_sources, packet.current_message])):
+        return True
+    if unsupported_payment_commitment(text, '\n'.join([*packet.review_sources, packet.current_message])):
+        return True
+    # A failed search is not confirmation of loss; a later recovery also
+    # supersedes earlier requests to keep searching for that same item.
+    if re.search(r'找不到|未找到|没找到', source) and not re.search(r'丢失|遗失', source):
+        for sentence in re.split(r'[。；;\n]', text):
+            loss = re.search(r'(?:已经|已|确实|确认)(?:丢失|遗失)|(?:丢失|遗失)(?:的)?(?:具体)?(?:原因|责任|事实|经过|问题|情况)', sentence)
+            if (loss and not re.search(r'如果|假如|若|是否|可能|尚不能|尚未|未核实|无法|不能认定|并非|不是|不等于|不等同于', sentence[:loss.start()])
+                    and not re.search(r'[？?]', sentence)):
+                return True
+    for recovered in re.finditer(r'(?:^|[。；;，,\n])\s*([\u4e00-\u9fffA-Za-z]{2,12}?)(?:刚|已经|已|终于)?找到了', packet.current_message):
+        item = re.sub(r'^(?:现在|目前|我的|那个)', '', recovered[1])
+        if item and re.search(r'(?:请|要|应|需)?继续(?:查找|寻找|找)' + re.escape(item), text):
+            return True
+    condition_claim = r'房屋(?:状态|现状)?符合正常使用(?:后)?的(?:情形|状态)'
+    if (re.search(condition_claim, text)
+            and not re.search(r'房屋(?:状态|现状)?(?:完好|无损坏|没有损坏|符合正常使用)', source)):
+        for clause in re.split(r'[。；;，,\n]', text):
+            if (re.search(condition_claim, clause)
+                    and not re.search(r'是否|如果|若|不能认定|尚无法确认', clause)):
+                return True
+    from app.agent.fact_assertions import asserted_text, commitment_actions, explicit_commitment_actions, unsupported_disposal_denial
+    accepted = explicit_commitment_actions(source)
+    # A formal playbook locks legal findings, never the user's consent.
+    for clause in re.split(r'[。；;，,、\n]|但是|但|然而|不过|而且|并且|同时|所以|因此', text):
+        assent = re.search(r'(?:你|您|我)(?:已(?:经)?)?(?:同意|认可|承认|接受|愿意)[^，,、。；;\n]{0,15}(?:赔|支付|承担|违约|退还|退款|放弃|签署)', clause)
+        if (assent and not commitment_actions(assent.group()).issubset(accepted)
+                and not re.search(r'(?:如果|假如|假设|要是|若|如经核实|是否(?:经过|得到|征得)?|尚不能|不能认定|不能(?:当然|直接)?(?:作为|视为|代表)|不(?:等于|代表|意味着|表示)|不要(?:说|写|承认|表示)|(?:不|不能|不会|不应|不得|不要)(?:擅自)?(?:替|代)|强制|迫使|逼迫|要求|让)\s*$', clause[:assent.start()])):
+            return True
     if packet.coverage_mode == 'formal':
         return False
-    from app.agent.fact_assertions import commitment_actions, explicit_commitment_actions
-    source = packet.case_summary + '；' + packet.current_message
-    accepted = explicit_commitment_actions(source)
+    no_agreement = r'(?:没有|没|未曾|并无|未)(?:明确)?(?:约定|说好|约好)|(?:约定|协议|合同)(?:里|中)?(?:并)?(?:没有|没|未)(?:写|提及|包含|规定|约定|这一项|这项|这一条|这条)'
+    if not re.search(no_agreement, asserted_text(source)):
+        for clause in asserted_text(text).split('；'):
+            for claim in re.finditer(no_agreement, clause):
+                conditional = re.match(r'\s*(?:没有|未)(?:明确)?约定(?:(?:或|或者)约定不明)?(?:的(?=\s*(?:$|按|依照|应|可|需|须))|(?=(?:先|可先|应先)(?:协议|协商)补充))', clause)
+                if conditional and claim.end() <= conditional.end():
+                    continue
+                if not re.search(r'(?:不能(?:据此|直接)?认定|尚不能认定|尚?无法确认|不代表|不等于|不意味着|如果|假如|若)(?:双方|我们|你们|合同|协议)?(?:从)?(?:已约定(?:或|或者))?\s*$', clause[:claim.start()]):
+                    return True
+    if unsupported_disposal_denial(text, source):
+        return True
+    agreement_clauses = [clause for clause in asserted_text(source).split('；')
+                         if re.search(r'约定|说好|约好', clause)
+                         and not re.search(r'(?:没有|没|未|不曾)(?:明确)?(?:约定|说好|约好)', clause)]
+    for segment in re.finditer(r'[^。；;，,\n]+', text):
+        clause = segment.group()
+        agreed = re.search(r'(?:按|根据)(?:照)?(?:我们|双方)?(?:之前|原先|原来|此前)?(?:说好|约好|约定好|约定)的?(?P<terms>.*)', clause)
+        if agreed and not re.search(r'如果|假如|若|是否|有没有', clause[:agreed.start()]):
+            if re.search(r'(?:需|需要|须)(?:要)?证明(?:其|对方|店家|商家)?未\s*$', clause[:agreed.start()]):
+                continue
+            if re.search(r'有约定的?\s*$', clause[:agreed.start()]):
+                continue
+            sentence_start = max(text.rfind(mark, 0, segment.start()) for mark in '。；;\n') + 1
+            prefix = text[sentence_start:segment.start()]
+            if re.search(r'(?:如果|假如|若)[^。；;\n]{0,60}(?:约定|合同)[^。；;\n]{0,24}[，,]$', prefix) and not re.search(r'但是|然而|不过|但(?!是)', prefix + clause[:agreed.start()]):
+                continue
+            if (re.search(r'(?:应当|应该|须|需要|应|负有)\s*$', clause[:agreed.start()])
+                    and re.fullmatch(r'(?:全面)?履行(?:合同)?(?:义务)?(?:及根据合同性质履行通知、协助等义务)?|(?:妥善)?完成(?:搬运|运输|维修|服务)|提供(?:培训|保洁|维修)?服务|履行(?:搬运|运输|维修|服务)义务', agreed['terms'].strip())):
+                continue
+            objects = [pattern for pattern in (r'尺寸|长度|宽度|高度|米', r'费用|价格|价钱|尾款|金额|报价|元')
+                       if re.search(pattern, agreed['terms'])]
+            if not agreement_clauses or any(not any(re.search(pattern, item) for item in agreement_clauses) for pattern in objects):
+                return True
+    current = asserted_text(packet.current_message)
+    denial = re.search(r'(?:^|；)\s*(?:我|本人)?(?:也|并)?(?:没有|没|未)同意[^；]{0,16}(?:扔|丢弃|废弃|处置)', current)
+    if denial and not re.search(r'不确定|不记得|记不清|后来.{0,6}(?:同意|授权)', packet.current_message):
+        for clause in re.split(r'[。；;，,\n]', text):
+            if (re.search(r'丢|扔|废弃|处置|零件|旧件|剩余布料|余料', clause)
+                    and re.search(r'(?:是否|有没有|有无|尚不清楚|尚未明确)[^。；;，,\n]{0,12}(?:同意|授权)', clause)):
+                return True
     authorized_signature = re.search(r'(?:授权|委托)[^。；;，,\n]{0,20}(?:签约|签署|签字|代理)', source)
     for sentence in re.split(r'[。；;\n]|但是|但|然而|不过|而且|并且|同时|所以|因此', text):
         for clause in re.split(r'[，,]', sentence):
             assumed_role = re.search(r'(?:朋友|同学|亲属|家人)(?:是|作为)[^。；;，,\n]{0,12}代理人|(?:你|您)(?:作为|是)[^。；;，,\n]{0,12}(?:委托人|代理人|实际控制人)', clause)
             liability = re.search(r'(?:你|您)(?:需要|应当|必须|应该)(?:依法)?承担[^，,。；;\n]{0,15}责任', clause)
-            assent = re.search(r'(?:你|您|我)(?:已(?:经)?)?(?:同意|认可|承认|接受|愿意)[^，,。；;\n]{0,15}(?:赔|支付|承担|退还|退款|放弃|签署)', clause)
             breach = re.search(r'(?:这|上述行为|其行为)(?:已|已经|明确)?(?:构成|属于)违约', clause)
-            claim = assumed_role or liability or assent or breach
+            claim = assumed_role or liability or breach
             if not claim:
                 continue
             prefix = clause[:claim.start()]
@@ -1118,9 +1340,57 @@ def _unverified_prose_overreach(text: str, packet: GroundingPacket) -> bool:
             # an earlier denial cannot authorize a later liability assertion.
             if re.search(r'(?:如果|假如|假设|要是|若|如经核实|是否|尚不能|不能认定|不能(?:当然|直接)?(?:作为|视为|代表)|不(?:等于|代表|意味着)|不要(?:说|写|承认|表示)|强制|迫使|逼迫|要求|让)\s*$', prefix) or conditional_liability:
                 continue
-            if (assumed_role and not authorized_signature) or liability or breach or (assent and not commitment_actions(assent.group()).issubset(accepted)):
+            if (assumed_role and not authorized_signature) or liability or breach:
                 return True
     return False
+
+
+_PUBLIC_NUMBERS = "12315 12345 12348 12333 12320 110 120 119"
+
+
+def _sentence_allowed(sentence: str, allowed_numbers: set[Decimal], *, statutory_text: str = '') -> bool:
+    if _URL_PATTERN.search(sentence) or _ARTICLE_PATTERN.search(sentence):
+        return False
+    for pattern in _UNSAFE_CONCLUSION_PATTERNS:
+        for match in pattern.finditer(sentence):
+            prefix = re.split(r'[，,。；;！？!?\n]|但是|然而|不过|可是|但', sentence[:match.start()])[-1]
+            negated = re.search(r'(?:不能|无法|不予|不作|不做)$|(?:并非|不是)(?:只要|只因)[^，,。；;！？!?\n]{0,50}就$', prefix)
+            if (pattern is _UNSAFE_CONCLUSION_PATTERNS[0] and negated
+                    and not re.search(r'不是|并非|不能说|不代表', prefix[:negated.start()])):
+                continue
+            return False
+    # Only an exact percent notation conversion is permitted. A statutory
+    # percentage must not authorize the same number as money or a deadline.
+    def percent(match):
+        value = int(match[1])
+        digits = '零一二三四五六七八九'
+        chinese = (digits[value] if value < 10 else
+                   ('十' if value < 20 else digits[value // 10] + '十')
+                   + (digits[value % 10] if value % 10 else '')) if value < 100 else '一百'
+        word = '百分之' + chinese
+        return word if value <= 100 and re.search(re.escape(word) + r'(?![零〇一二三四五六七八九十百千万点])', statutory_text) else match[0]
+    numeric_text = re.sub(r'(?<![+\-−\d.])(100|[1-9]?\d)%(?![\d.])', percent, sentence)
+    return _numeric_values(numeric_text).issubset(allowed_numbers)
+
+
+def _filter_items(
+    items: list[str],
+    approved: list[str],
+    fallback: list[str],
+    allowed_numbers: set[Decimal],
+    *,
+    label: str,
+) -> list[str]:
+    """逐条保留合规条目；全部不合规时才退回本地草稿。"""
+    kept = []
+    for item in items:
+        try:
+            _validate_rewritten_items([item], approved, label=label)
+        except ValueError:
+            continue
+        if _sentence_allowed(item, allowed_numbers):
+            kept.append(item)
+    return kept or list(fallback)
 
 
 def merge_grounded_answer(
@@ -1128,83 +1398,284 @@ def merge_grounded_answer(
     draft: GroundedAnswerDraft,
     composition: GroundedAnswerComposition,
 ) -> GroundedAnswerDraft:
+    """把模型成文与本地草稿合并。
+
+    原先任何一项校验失败都整篇作废并退回模板，导致大量“降级”和模板腔。
+    现在按字段、条目处理：正文不拆散否定或条件，其余有效字段保留；
+    只有正文整体不可用时才回退到本地草稿的对应字段。
+    """
     allowed_statutes = {
         statute.statute_id for statute in packet.verified_statutes
     }
-    if not set(composition.used_statute_ids).issubset(allowed_statutes):
-        raise ValueError("成文结果引用了依据包之外的法条")
-    if composition.next_question != draft.next_question:
-        raise ValueError("成文结果改变了后端允许的唯一问题")
-    _validate_rewritten_items(
-        composition.actions,
-        packet.allowed_actions,
-        label="动作",
-    )
-    _validate_rewritten_items(
-        composition.evidence,
-        packet.evidence_targets,
-        label="证据",
-    )
-    if not set(composition.legal_explanation).issubset(
-        draft.legal_explanation
-    ):
-        raise ValueError("成文结果增加了未批准法律说明")
-    if not set(composition.limitations).issubset(packet.limitations):
-        raise ValueError("成文结果删除边界后又增加了新限制")
-    if not composition.actions or not composition.evidence:
-        raise ValueError("成文结果缺少具体动作或证据")
-
-    letter = _merged_letter(packet, composition)
-    if _unverified_prose_overreach(composition.direct_reply, packet) or (
-        letter and _unverified_prose_overreach(letter, packet)
-    ):
-        raise ValueError('成文结果替用户认责或增加了未经确认的赔偿承诺')
-
-    visible_text = "\n".join(
-        [
-            composition.direct_reply,
-            *composition.actions,
-            *composition.evidence,
-            *composition.legal_explanation,
-            *composition.limitations,
-            composition.next_question or "",
-            letter or "",
-        ]
-    )
-    if _URL_PATTERN.search(visible_text) or _ARTICLE_PATTERN.search(
-        visible_text
-    ):
-        raise ValueError("成文结果直接生成了网址或条号")
-    if any(
-        pattern.search(visible_text)
-        for pattern in _UNSAFE_CONCLUSION_PATTERNS
-    ):
-        raise ValueError("成文结果包含未允许的确定性结论")
-
+    used_statutes = [
+        statute_id for statute_id in composition.used_statute_ids
+        if statute_id in allowed_statutes
+    ]
+    if used_statutes:
+        used_statutes.extend(statute.statute_id for statute in packet.verified_statutes
+                             if statute.statute_id in {'民法典.第七百八十三条', '民法典.第七百八十四条'}
+                             and statute.statute_id not in used_statutes)
     allowed_source = json.dumps(
-        packet.model_dump(mode="json"),
+        packet.model_dump(mode="json", exclude={'previously_answered', 'direct_answer_draft', 'saved_drafts'}),
         ensure_ascii=False,
         sort_keys=True,
     )
-    # Compare whole numeric values, not substrings (200 is not 2000), while
-    # accepting display-only changes such as 2000.00 or 2,000.00. Signs remain
-    # significant and no arithmetic, scaling or unit conversion is performed.
-    if not _numeric_values(visible_text).issubset(_numeric_values(allowed_source)):
-        raise ValueError("成文结果增加了依据包之外的数字")
+    # Compare whole numeric values, not substrings (200 is not 2000). Numbers
+    # the user typed this turn and common public hotlines are always allowed.
+    allowed_numbers = _numeric_values(
+        allowed_source + " " + packet.current_message + " " + _PUBLIC_NUMBERS
+    )
 
-    if not _has_context_anchor(composition.direct_reply, packet):
-        raise ValueError("成文结果没有回应当前问题或诉求")
+    actions = _filter_items(
+        composition.actions, packet.allowed_actions, draft.actions,
+        allowed_numbers, label="动作",
+    )
+    actions = [item for item in actions if not _unverified_prose_overreach(item, packet)]
+    if not actions:
+        actions = [item for item in draft.actions if not _unverified_prose_overreach(item, packet)]
+    actions = actions or ['围绕本轮明确诉求核对现有材料，并保留对方回复。']
+    evidence = _filter_items(
+        composition.evidence, packet.evidence_targets, draft.evidence,
+        allowed_numbers, label="证据",
+    )
+    from app.agent.fact_assertions import contradicts_current_goal
+    evidence = [item for item in evidence if not contradicts_current_goal(item, packet.current_message)] or list(draft.evidence)
+    legal_explanation = [
+        item for item in composition.legal_explanation
+        if item in draft.legal_explanation
+    ] or list(draft.legal_explanation)
+    for statute in packet.verified_statutes:
+        if (statute.statute_id in {'民法典.第七百八十三条', '民法典.第七百八十四条'}
+                and statute.statute_id in used_statutes
+                and statute.applicability_notice not in legal_explanation):
+            legal_explanation.insert(0, statute.applicability_notice)
+    limitations = list(draft.limitations)
+    if composition.format_repaired:
+        note = 'AI部分列表格式异常，相关步骤或引用采用本地已核验内容；答复正文仍经事实与依据检查。'
+        if len(limitations) >= 8:
+            limitations[-1] += note
+        else:
+            limitations.append(note)
+
+    prose = composition.direct_reply
+    for claim in reversed(_reversed_debt_claims(prose, packet)):
+        amount = re.search(r'[\d,，.]+\s*元$', claim.group()).group()
+        prose = prose[:claim.start()] + '本案争议金额为' + amount + prose[claim.end():]
+    # Bind named locators before checking prose numbers; an article number
+    # never authorizes the same number as money or an event date.
+    reference_spans = set()
+    inline_refs = []
+    from app.retrieval.machine_release import _number
+    law_names = '|'.join(re.escape(name) for item in packet.verified_statutes
+        for name in {item.law_name, item.statute_id.split('.')[0]})
+    for statute in packet.verified_statutes:
+        titles = {statute.law_name, statute.statute_id.split('.')[0],
+            statute.law_name.replace('《', '〈').replace('》', '〉')}
+        aliases = '|'.join(re.escape(name) for name in titles)
+        variants = {statute.article_no}
+        if _ARTICLE_PATTERN.fullmatch(statute.article_no) and '之' not in statute.article_no:
+            variants.add(f'第{_number(statute.article_no[1:-1])}条')
+        locator = '|'.join(re.escape(value) for value in sorted(variants, key=len, reverse=True))
+        for match in re.finditer(r'《(?:' + aliases + r')》\s*'
+                r'(?P<start>第[零〇一二三四五六七八九十百千万0-9]+条)\s*[至—-]\s*'
+                r'(?P<end>第[零〇一二三四五六七八九十百千万0-9]+条)(?!之)', prose):
+            first, last = _number(match['start'][1:-1]), _number(match['end'][1:-1])
+            supplied = {int(_number(item.article_no[1:-1])): item.statute_id
+                for item in packet.verified_statutes if item.law_name == statute.law_name
+                and _ARTICLE_PATTERN.fullmatch(item.article_no) and '之' not in item.article_no}
+            if (int(first) <= int(last) and int(last) - int(first) < len(supplied)
+                    and all(index in supplied for index in range(int(first), int(last) + 1))):
+                reference_spans.add(match.span())
+                inline_refs.extend(supplied[index] for index in range(int(first), int(last) + 1))
+        # Each article list inherits the immediately named law. A different
+        # title ends that list even when both laws occur in the same sentence.
+        for sentence in reversed(list(re.finditer(r'[^。！？!?\n]+', prose))):
+            for match in reversed(list(re.finditer(r'[；;、]\s*(?P<article>(?:' + locator + r'))(?!之)', sentence[0]))):
+                prefix = sentence[0][:match.start()]
+                names = list(re.finditer(r'《(?P<title>[^》]+)》|(?P<bare>' + law_names + r')', prefix))
+                if not names or (names[-1]['title'] or names[-1]['bare']) not in {statute.law_name, statute.statute_id.split('.')[0]}:
+                    continue
+                if not re.fullmatch(r'\s*第[零〇一二三四五六七八九十百千万0-9]+条'
+                        r'(?:\s*[；;、]\s*第[零〇一二三四五六七八九十百千万0-9]+条)*\s*', prefix[names[-1].end():]):
+                    continue
+                start, end = match.span('article')
+                reference_spans.add((sentence.start() + start, sentence.start() + end))
+                inline_refs.append(statute.statute_id)
+        # A named law and its article may be separated by an applicability
+        # condition. Resolve only within one clause containing one law title.
+        for clause in reversed(list(re.finditer(r'[^。；;\n]+', prose))):
+            titles = re.findall(r'《([^《》]+)》', clause[0])
+            if len(titles) != 1 or titles[0] not in {statute.law_name, statute.statute_id.split('.')[0]}:
+                continue
+            separated = re.search(r'《[^《》]+》(?:适用(?:时)?)?[，,\s]*(?:则)?(?:根据|依据|按照|按)(?:其)?'
+                r'(?P<article>(?:' + locator + r'))(?!之)', clause[0])
+            if separated:
+                start, end = separated.span('article')
+                reference_spans.add((clause.start() + start, clause.start() + end))
+                inline_refs.append(statute.statute_id)
+        pattern = re.compile(r'(?P<citation>(?:《(?:' + aliases + r')》|'
+            r'(?:^|[，,。；;：:\s（(]|根据|依据|按照|参照|依照|援引|适用|见)(?:' + aliases + r'))'
+            r'(?:的)?\s*(?:' + locator + r'))(?!之)')
+        matches = list(pattern.finditer(prose))
+        if matches:
+            inline_refs.append(statute.statute_id)
+            for match in reversed(matches):
+                start, end = match.span('citation')
+                reference_spans.add((start, end))
+    numeric_prose = prose
+    for start, end in sorted(reference_spans, reverse=True):
+        numeric_prose = numeric_prose[:start] + '所引法条' + numeric_prose[end:]
+    valid_prose = _sentence_allowed(numeric_prose, allowed_numbers,
+        statutory_text='\n'.join(item.verified_text for item in packet.verified_statutes))
+    direct_reply = prose.strip() if valid_prose else ''
+    if valid_prose:
+        used_statutes = list(dict.fromkeys([*used_statutes, *inline_refs]))
+    penalty_analysis = _requires_training_penalty_analysis(packet)
+    if (
+        not direct_reply
+        or _unverified_prose_overreach(direct_reply, packet)
+        or not _has_context_anchor(direct_reply, packet)
+        or (penalty_analysis
+            and ("违约金" not in direct_reply or "损失" not in direct_reply
+                 or (packet.confirmed_facts.get("issue_type") == "service_quality"
+                     and "质量" not in direct_reply)))
+    ):
+        direct_reply = draft.direct_reply
+
+    if (penalty_analysis and direct_reply != draft.direct_reply
+            and not any(
+                "违约金" in sentence and "损失" in sentence
+                and re.search(r'如果|若|即使|即便|如经核实|过分高于[^。]*时', sentence)
+                and re.search(r'法院|仲裁', sentence)
+                and re.search(r'减少|降低|调低|调减|酌减|减免|调整', sentence)
+                for sentence in re.split(r'[。；;\n]', direct_reply)
+            )):
+        adjustment = next((item for item in reversed(packet.formal_findings)
+                           if "违约金" in item and "减少" in item), None)
+        if adjustment:
+            conditional = re.search(r'(?:即使|若|如果)[^。]*减少[^。]*。?', adjustment)
+            if conditional:
+                direct_reply = direct_reply[:max(0, 1199 - len(conditional.group()))] + "\n" + conditional.group()
+
+    try:
+        letter = _merged_letter(packet, composition)
+    except ValueError:
+        letter = None
+    if letter and (
+        _unverified_prose_overreach(letter, packet)
+        or _reversed_debt_claims(letter, packet, first_person=True)
+        or not _sentence_allowed(letter, allowed_numbers)
+        or (packet.topic_id == "training_refund"
+            and packet.confirmed_facts.get("penalty_disputed") is True
+            and packet.letter_draft and "违约金" in packet.letter_draft
+            and "异议" in packet.letter_draft
+            and (not re.search(r'违约金|扣费|扣款', letter) or not re.search(r'依据|(?:提供|出示|说明)[^。]{0,45}(?:扣费标准|扣费条款|退费规则|合同文本)', letter)
+                 or "异议" not in letter))
+    ):
+        letter = None
+    if packet.letter_draft is not None and letter is None:
+        note = '沟通稿未采用AI正文，当前展示本地保守参考稿，请核对后使用。'
+        if len(limitations) >= 8:
+            limitations[-1] += note
+        else:
+            limitations.append(note)
+    if letter and requests_communication_draft(packet.current_message, packet.case_summary):
+        sentence_limit = 1 if re.search(r'一句|1句', packet.current_message) else 2 if re.search(r'两句|二句|2句', packet.current_message) else None
+        if sentence_limit is not None:
+            letter = _OUTLINE_NUMBERS.sub(r'\1', letter).replace('\n', '').strip()
+            boundaries = list(re.finditer(r'[。！？!?]+(?=.)', letter))
+            for boundary in reversed(boundaries[:max(0, len(boundaries) - sentence_limit + 1)]):
+                letter = letter[:boundary.start()] + '；' + letter[boundary.end():]
+        if _requests_communication_text(packet.current_message, packet.case_summary):
+            direct_reply = letter
+            legal_explanation = []
+            used_statutes = []
+    # Mixed requests use separate analysis and message fields. Both enter
+    # content review and the public response; the UI renders the message once.
 
     return GroundedAnswerDraft(
-        direct_reply=composition.direct_reply.strip(),
-        actions=composition.actions,
-        evidence=composition.evidence,
-        legal_explanation=composition.legal_explanation,
-        limitations=composition.limitations,
-        next_question=composition.next_question,
-        used_statute_ids=composition.used_statute_ids,
+        direct_reply=direct_reply.strip()[:1200],
+        actions=actions[:5],
+        evidence=evidence[:5],
+        legal_explanation=legal_explanation[:3],
+        limitations=limitations[:8],
+        # 唯一追问始终以后端草稿为准，不再因模型改写措辞而整篇作废。
+        next_question=(None if packet.coverage_mode == 'unverified_guidance'
+                       and composition.next_question is None else draft.next_question),
+        used_statute_ids=used_statutes,
+        # None 表示不替换，调用方保留模板正文。
         letter_body=letter,
     )
+
+
+def _requires_training_penalty_analysis(packet: GroundingPacket) -> bool:
+    if (packet.topic_id != "training_refund"
+            or packet.confirmed_facts.get("penalty_disputed") is not True
+            or not packet.formal_findings
+            or _requests_communication_text(packet.current_message, packet.case_summary)):
+        return False
+    message = packet.current_message
+    legal_question = re.search(r'法律|合法|合理|责任|(?:违约金|扣费).{0,8}(?:减少|调整|减免|调减)|(?:减少|调整|减免|调减).{0,8}(?:违约金|扣费)', message)
+    if packet.turn_intent == "question":
+        return bool(legal_question)
+    # Keep a procedural question or evidence update focused on the current turn.
+    if re.search(r'材料|证据|照片|图片|上传|发送|提交', message):
+        return False
+    return bool(re.search(r'违约金|授课质量|退费|退款', message))
+
+
+def requests_communication_draft(message: str, context: str = '') -> bool:
+    """Recognize an addressed writing request; no template or topic is required."""
+    writing = r'(?:写|拟|起草|组织|整理|编写|改写|重写|润色|修改|更新)'
+    output = r'(?:[一二两三几\d]+\s*(?:句|段)|消息|回复|文字|话术|原话|沟通稿|协商稿|微信|发给|能发的话)'
+    for clause in re.split(r'[，,。；;！？!?\n]', message):
+        clause = re.sub(r'^用户(?:原话|说)[：:]\s*', '', clause.strip())
+        if re.search(r'^(?:我|本人).{0,6}(?:昨天|之前|已经|刚才)|^(?:商家|对方|店家|他|她).{0,8}(?:让|要求|说)|^(?:合同|材料|文书).{0,4}写', clause):
+            continue
+        if re.search(r'^(?:请|先|这次|本轮)?(?:不要|别|不用|不必)(?:再|先)?(?:帮我|替我)?' + writing, clause):
+            continue
+        if re.match(r'^(?:这|那)?(?:[一二两三几\d]+句|段)?(?:消息|微信|沟通稿|协商稿)'
+                    r'(?:仍|继续|改为|改成|保持)(?:只|仅)?(?:写|问|索要|索取|要求|请求)', clause):
+            return True
+        if (not re.search(r'法条|法律|规定|合同.{0,5}(?:写|说)|^(?:他|她|店员|对方|客服).{0,6}(?:问我|说)', clause)
+                and re.search(r'(?:^|、|我(?:们)?(?:该|应该|应当)?|想知道|教我|应该|该)(?:怎么|如何)(?:(?:跟|向|对)[^，,。；;！？!?\n]{1,12})?(?:说|回复|回应|沟通)', clause)):
+            return True
+        if re.search(r'^(?:我只要你|我只想让你)?(?:那|也|再|先|只|仅|并|同时|另外|顺便|仍然|仍|还是|继续|麻烦|请|你|能否|能不能|能|可以|可不可以)*(?:帮我|替我|给我)?' + writing + r'.{0,24}' + output, clause):
+            return True
+        if re.search(r'^给我(?:[一二两三几\d]+\s*(?:句|段))(?:能发的话|话|文字|微信|消息|回复|话术|原话|发给.{1,12}(?:微信|消息|话))', clause) and not re.search(r'解释|分析|什么是|什么意思', clause):
+            return True
+        if re.search(r'^(?:请)?(?:列出|给出|提供).{0,30}(?:[一二两三几\d]+句|一段).{0,15}(?:的话|消息|话术|沟通稿)', clause):
+            return True
+        if (re.search(r'沟通稿|协商稿|消息稿|微信稿|(?:工作台保存|已保存).{0,8}(?:稿件|文书)', clause)
+                and re.search(r'修改|改短|精简|重写|改写|缩短', clause)):
+            return True
+    return bool(not re.search(r'解释|分析|什么是|什么意思|法律依据', message)
+                and re.search(r'短一点|短点|一句话|别再解释|只要原话', message)
+                and context and requests_communication_draft(context))
+
+
+def _requests_communication_text(message: str, context: str) -> bool:
+    writing_requested = requests_communication_draft(message, context)
+    message = re.sub(r'(?:不要|不用|不必|别)(?:再)?(?:分析|解释|说明)[^，,。；;！？!?\n]*', '', message)
+    # Questions to be written to the recipient are part of the message.
+    # Other question clauses remain separate deliverables regardless of order.
+    message = '，'.join(clause for clause in re.split(r'[，,、。；;！？!?\n]', message)
+        if not requests_communication_draft(clause)
+        and not (writing_requested and re.match(r'\s*(?:只|仅)(?:询)?问', clause))
+        and not re.match(r'\s*(?:对方|店家|商家|他|她).{0,8}(?:问我|问|说|要求)', clause))
+    if re.search(r'怎么|如何|是否|能否|能不能|可不可以|有没有|为什么|[吗呢](?:$|，)', message):
+        return False
+    if re.search(r'(?:能|可以)(?:证明|说明|反映|支持).{0,8}(?:什么|哪些)|(?:证明|说明|反映)了什么', message):
+        return False
+    if re.search(r'(?:保留|收集|准备|提供|需要|有用|有帮助|保存|证据|材料).{0,8}(?:什么|哪些)|(?:什么|哪些).{0,8}(?:保留|收集|准备|有用|有帮助|证据|材料)', message):
+        return False
+    if re.search(r'找谁|找哪个|(?:拿|带|准备|需要)什么材料|(?:能|可以|该|应该)要求什么|有什么权利|怎么处理|怎么办', message):
+        return False
+    if re.search(r'并分析|并解释|同时解释|顺便解释|法律依据|是否合法|违法吗|合法吗|(?:解释|说明|分析).{0,8}(?:什么|为何|为什么|法律|规定|权利|留置)', message):
+        return False
+    if re.search(r'(?:请|先|并|同时|帮我)?分析|解释|法律依据', message) and not re.search(r'别分析|不要分析|不用分析|别再解释', message):
+        return False
+    return writing_requested
 
 
 def _merged_letter(
@@ -1227,11 +1698,17 @@ def _merged_letter(
     normalized = letter.strip()
     if not normalized:
         return None
-    if packet.letter_draft is None:
+    if packet.letter_draft is None and not requests_communication_draft(packet.current_message, packet.case_summary):
         raise ValueError("依据包未提供正文草稿时不得生成沟通正文")
     for pattern in _LETTER_FORBIDDEN_PATTERNS:
         if pattern.search(normalized):
             raise ValueError("沟通正文包含代对方承诺或放弃权利的表述")
+    # Statutory periods do not authorize a response deadline in the user's letter.
+    original = '\n'.join([*packet.review_sources, packet.current_message])
+    duration = r'[一二两三四五六七八九十百\d]+(?:个)?(?:工作日|日|天|小时|周|月)(?:内|前)'
+    for deadline in re.finditer(duration, normalized):
+        if deadline.group() not in original:
+            raise ValueError('沟通正文包含用户未指定的期限')
     # 正文不得把信改寄给依据包之外的第三方机构。原先这里比对
     # letter_recipient 是否出现在正文中，但 recipient 是角色描述
     # （「与事件直接相关、能够登记和处理问题的负责人」），模板正文
@@ -1249,8 +1726,26 @@ def _merged_letter(
     return normalized
 
 
+def strip_inline_followup_prompt(text: str, current_message: str = '') -> str:
+    # Follow-up prompts belong in next_question, whose history is deduplicated
+    # by the server. Match standalone prompts only, not quoted user questions.
+    # When the user asks what to say, questions can be the requested message
+    # to the counterparty rather than an assistant follow-up.
+    if re.search(r'怎么[^。！？!?\n]{0,8}(?:问|说|回|沟通)|(?:说|问)(?:什么|啥)|(?:帮我|替我).{0,8}(?:写|拟)|话术', current_message):
+        return text
+    return re.sub(
+        r'(^|[。！!\n])\s*(?:请问|(?:您|你)(?:希望|是否|有没有|能否|想要|想先|能不能))[^。！？!?\n“”「」"\']*[？?]',
+        r'\1', text,
+    ).strip()
+
+
 def _local_direct_reply(packet: GroundingPacket) -> str:
     message = packet.current_message
+    if (packet.topic_id == "training_refund"
+            and packet.confirmed_facts.get("penalty_disputed") is True
+            and packet.letter_draft
+            and _requests_communication_text(message, packet.case_summary)):
+        return packet.letter_draft
     combined = " ".join(
         value
         for value in (
@@ -1347,9 +1842,23 @@ def _local_direct_reply(packet: GroundingPacket) -> str:
             "先核对可选方案和对方答复，不替你选定诉求。"
         )
 
+    # This shortcut answers only a standalone materials question. A substring
+    # match used to discard the other questions and the case-specific draft.
+    if packet.turn_intent == 'question' and re.fullmatch(
+        r'\s*(?:请问|那|那么|我|现在|目前|接下来|还|需要|要|应该|该|应|先)*'
+        r'(?:收集|准备|保留|保存)?(?:什么|哪些|啥)(?:材料|证据)'
+        r'(?:呢|呀|啊|有用)?[？?。！!\s]*', message,
+    ):
+        return '你问的是需要准备哪些材料。按当前案情，重点是：' + '；'.join(packet.evidence_targets) + '。保留完整原件和上下文，先整理已有材料，不需要为了补齐清单编造记录。'
+
+    if _requires_training_penalty_analysis(packet):
+        return "；".join(packet.formal_findings)[:1200]
+
     if packet.direct_answer_draft:
-        candidate = packet.direct_answer_draft.strip()
-        if _has_context_anchor(candidate, packet) and not _unverified_prose_overreach(candidate, packet):
+        candidate = strip_inline_followup_prompt(packet.direct_answer_draft, message)
+        numeric_source = json.dumps(packet.model_dump(mode='json', exclude={'previously_answered', 'direct_answer_draft', 'saved_drafts'}), ensure_ascii=False)
+        if (_has_context_anchor(candidate, packet) and not _unverified_prose_overreach(candidate, packet)
+                and _numeric_values(candidate).issubset(_numeric_values(numeric_source))):
             return candidate
 
     if packet.topic_id == "deposit_deduction" and any(
@@ -1388,8 +1897,7 @@ def _local_direct_reply(packet: GroundingPacket) -> str:
         )
     if packet.turn_intent == "correction":
         return (
-            "收到，以你刚刚更正的信息为准。下面的建议只依据目前仍能确认的"
-            "事实。"
+            f"按你刚说的“{message.strip()[:500]}”继续处理，其他未被更正的信息保留。"
         )
     topic_reply = _topic_local_direct_reply(packet)
     if topic_reply is not None:
@@ -1400,8 +1908,8 @@ def _local_direct_reply(packet: GroundingPacket) -> str:
             "结果，但可以先按下面的动作保全材料并推动对方书面回应。"
         )
     return (
-        f"你这次补充的是“{message[:120]}”。我先结合“{packet.topic_label}”"
-        "整理它对当前处理的影响；尚未确认的责任、金额和处理结果暂不作结论。"
+        f"已记下这条情况，并按“{packet.topic_label}”继续整理。"
+        "责任、金额和处理结果要等事实核对后再下结论，下面先给可以马上做的事。"
     )
 
 
@@ -1450,13 +1958,10 @@ def _topic_local_direct_reply(packet: GroundingPacket) -> str | None:
         return reply
     if not packet.allowed_actions or not packet.evidence_targets:
         return None
-    action = packet.allowed_actions[0].rstrip("。；; ")
-    # 动作条目本身常以“先”“立即”开头，材料清单另有“重点证据”段落，
-    # 这里只引出第一步，避免拼出“先先备份”或缺少动词的句子。
+    # 不复述用户原话，也不重复下方“接下来怎么做”的第一条。
     return (
-        f"针对你问的“{message[:100]}”，目前还不能可靠确定最终责任或结果。"
-        f"眼下最要紧的一步：{action}。完成后根据对方的书面回复"
-        "再决定是否升级处理。"
+        f"“{packet.topic_label}”这类问题的结果取决于几项关键事实。"
+        "先按下面的步骤保全材料；还有没说到的关键情况，可以随时补充，我会据此调整判断。"
     )
 
 

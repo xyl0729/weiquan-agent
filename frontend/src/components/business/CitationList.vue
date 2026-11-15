@@ -23,13 +23,6 @@ const generalCitations = computed(() =>
   props.citations.filter((c) => c.basis_scope === "general")
 );
 
-// General applicability notice from the first general citation
-const generalNotice = computed(() => {
-  const firstWithNotice = generalCitations.value.find(
-    (c) => !!c.applicability_notice
-  );
-  return firstWithNotice?.applicability_notice || "";
-});
 </script>
 
 <template>
@@ -61,6 +54,9 @@ const generalNotice = computed(() => {
           </summary>
 
           <div class="citation-body">
+            <p v-if="citation.applicability_notice" class="general-notice-text">
+              适用条件：{{ citation.applicability_notice }}
+            </p>
             <blockquote class="citation-serif-content">
               {{ citation.content }}
             </blockquote>
@@ -99,6 +95,9 @@ const generalNotice = computed(() => {
           </summary>
 
           <div class="citation-body">
+            <p v-if="citation.applicability_notice" class="general-notice-text">
+              适用条件：{{ citation.applicability_notice }}
+            </p>
             <blockquote class="citation-serif-content">
               {{ citation.content }}
             </blockquote>
@@ -117,9 +116,6 @@ const generalNotice = computed(() => {
           </div>
         </details>
 
-        <p v-if="generalNotice" class="general-notice-text">
-          {{ generalNotice }}
-        </p>
       </div>
     </div>
   </div>

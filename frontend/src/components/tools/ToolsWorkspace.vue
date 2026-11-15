@@ -48,11 +48,13 @@ const props = withDefaults(
     selectedProviderId?: string | null;
     activeProvider?: ProviderItem | null;
     currentSessionId?: string | null;
+    currentSessionTitle?: string;
   }>(),
   {
     activeTool: 'skills',
     userId: null,
     currentSessionId: null,
+    currentSessionTitle: '',
     activeModelLabel: '平台默认 (DeepSeek)',
     isCustomModel: false,
     customModelSnapshot: null,
@@ -66,7 +68,36 @@ const emit = defineEmits<{
   'back-to-consultation': [];
   'login-request': [];
   'quota-update': [quota: Quota];
+  'quota-refresh': [];
+  'open-workbench': [];
 }>();
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const isSavableTool = computed(() => {
+  return (
+    props.activeTool === 'materials' ||
+    props.activeTool === 'crosscheck' ||
+    props.activeTool === 'documents' ||
+    props.activeTool === 'timeline' ||
+    props.activeTool === 'issues' ||
+    props.activeTool === 'evidence-gaps' ||
+    props.activeTool === 'reply-analysis' ||
+    props.activeTool === 'negotiation'
+  );
+});
+
+const isSupportedIdentity = computed(() => {
+  return props.identity === 'account' || props.identity === 'local';
+});
+
+const displaySessionTitle = computed(() => {
+  const raw = props.currentSessionTitle?.trim();
+  if (!raw || UUID_PATTERN.test(raw)) {
+    return '当前咨询';
+  }
+  return raw;
+});
 
 const materialToolRef = ref<InstanceType<typeof MaterialReviewTool> | null>(null);
 const documentToolRef = ref<InstanceType<typeof DocumentDraftTool> | null>(null);
@@ -474,6 +505,33 @@ defineExpose({
         class="tools-content-inner"
         :class="{ 'is-comparison': activeTool === 'comparison' }"
       >
+        <!-- Compact Save Context Explanation for Savable Tools -->
+        <div
+          v-if="isSavableTool"
+          class="tools-save-banner"
+          role="status"
+          aria-label="保存说明"
+        >
+          <div class="save-banner-content">
+            <template v-if="!currentSessionId">
+              <span class="save-banner-text">当前未关联咨询。可以先生成并复制或下载；如需保存到咨询，请先复制或下载未保存的内容，再返回咨询，发送消息建立咨询或选择历史记录后打开工具。</span>
+            </template>
+            <template v-else-if="isSupportedIdentity">
+              <span class="save-banner-text">保存位置：本咨询「<span class="save-banner-title">{{ displaySessionTitle }}</span>」</span>
+              <button
+                type="button"
+                class="save-banner-action-btn"
+                @click="emit('open-workbench')"
+              >
+                查看已保存文书与分析
+              </button>
+            </template>
+            <template v-else>
+              <span class="save-banner-text">当前身份不支持保存到咨询。请先登录账号后保存，或直接复制/下载当前结果。</span>
+            </template>
+          </div>
+        </div>
+
         <!-- Tool 0: Skills Center -->
         <SkillsCenter
           v-if="activeTool === 'skills'"
@@ -496,6 +554,7 @@ defineExpose({
           @back-to-skills="emit('select-tool', 'skills')"
           @login-request="emit('login-request')"
           @quota-update="emit('quota-update', $event)"
+          @quota-refresh="emit('quota-refresh')"
         />
 
         <!-- Tool 0.6: Practical Skills -->
@@ -515,6 +574,7 @@ defineExpose({
           @back-to-skills="emit('select-tool', 'skills')"
           @login-request="emit('login-request')"
           @quota-update="emit('quota-update', $event)"
+          @quota-refresh="emit('quota-refresh')"
         />
 
         <!-- Tool 0.7: Document Comparison -->
@@ -555,6 +615,7 @@ defineExpose({
           :active-provider="activeProvider"
           @login-request="emit('login-request')"
           @quota-update="emit('quota-update', $event)"
+          @quota-refresh="emit('quota-refresh')"
         />
 
         <!-- Tool 3: Document Drafting -->
@@ -572,6 +633,7 @@ defineExpose({
           :active-provider="activeProvider"
           @login-request="emit('login-request')"
           @quota-update="emit('quota-update', $event)"
+          @quota-refresh="emit('quota-refresh')"
         />
       </div>
     </main>
@@ -686,6 +748,61 @@ defineExpose({
 
 .tools-content-inner.is-comparison {
   max-width: 1100px;
+}
+
+.tools-save-banner {
+  margin-bottom: 16px;
+  padding: 8px 14px;
+  background-color: var(--color-surface-sunken, #f8fafc);
+  border: 1px solid var(--color-border, #e2e8f0);
+  border-radius: 8px;
+  font-size: var(--text-xs, 12px);
+  color: var(--color-text-secondary, #64748b);
+  line-height: 1.5;
+  box-sizing: border-box;
+  width: 100%;
+}
+
+.save-banner-content {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.save-banner-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.save-banner-title {
+  color: var(--color-text, #1e293b);
+  font-weight: 500;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.save-banner-action-btn {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  font-size: var(--text-xs, 12px);
+  font-weight: 500;
+  color: var(--color-primary, #2563eb);
+  background: var(--color-surface, #ffffff);
+  border: 1px solid var(--color-border, #cbd5e1);
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all var(--duration-fast, 150ms) ease;
+}
+
+.save-banner-action-btn:hover {
+  background-color: var(--color-surface-hover, #f1f5f9);
+  border-color: var(--color-primary, #2563eb);
 }
 
 @media (max-width: 640px) {

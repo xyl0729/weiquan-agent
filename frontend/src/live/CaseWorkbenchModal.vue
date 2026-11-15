@@ -3,6 +3,8 @@ import { computed, ref, onMounted, onBeforeUnmount, watch } from 'vue';
 import type { ConsultationState } from '@/composables/useConsultation';
 import { createCaseWorkbench, type DiffLine } from '@/composables/useCaseWorkbench';
 import { createWorkbenchTableExport } from '@/composables/useWorkbenchTableExport';
+import { DOCUMENT_EXPORT_REVIEW_NOTICE } from '@/composables/useDocumentExportReview';
+import { formatVersionUsageConditions } from '@/api/workbench';
 import type { DocumentVersionItem, ClaimRelation } from '@/api/workbench-types';
 import type { TurnAttachment } from '@/api/types';
 import Modal from './Modal.vue';
@@ -27,6 +29,9 @@ import {
   CheckSquare,
   Square,
   Eye,
+  Copy,
+  Check,
+  Info,
 } from 'lucide-vue-next';
 
 const props = withDefaults(
@@ -34,9 +39,11 @@ const props = withDefaults(
     session: ConsultationState;
     canUseWorkbench: boolean;
     workbenchDisabled?: boolean;
+    initialTab?: 'evidence' | 'versions';
   }>(),
   {
     workbenchDisabled: false,
+    initialTab: 'evidence',
   }
 );
 
@@ -105,6 +112,8 @@ const {
   discardEdits,
   resetAll,
 } = workbench;
+
+activeTab.value = props.initialTab;
 
 const tableExport = createWorkbenchTableExport(props.session, {
   workbenchData,
@@ -283,6 +292,58 @@ async function confirmRecoverVersion(action?: 'save' | 'discard') {
   clearRecoverConfirm();
   emit('close');
 }
+
+const versionViewMode = ref<'view' | 'diff'>('view');
+const viewingVersionId = ref<string | null>(null);
+const copyVersionSuccess = ref(false);
+
+const viewingVersion = computed<DocumentVersionItem | null>(() => {
+  if (viewingVersionId.value) {
+    return versions.value.find((v) => v.id === viewingVersionId.value) || null;
+  }
+  return versions.value[0] || null;
+});
+
+function openVersionView(v: DocumentVersionItem) {
+  viewingVersionId.value = v.id;
+  versionViewMode.value = 'view';
+}
+
+async function copyVersionText(version: DocumentVersionItem) {
+  try {
+    if (typeof navigator !== 'undefined' && navigator.clipboard) {
+      const text = version.body;
+      const conditions = formatVersionUsageConditions(version.metadata);
+      const fullText = version.metadata?.output_format === 'communication' ? text
+        : text.endsWith(DOCUMENT_EXPORT_REVIEW_NOTICE) && !conditions ? text
+        : [text, conditions, DOCUMENT_EXPORT_REVIEW_NOTICE].filter(Boolean).join('\n\n');
+      await navigator.clipboard.writeText(fullText);
+      copyVersionSuccess.value = true;
+      setTimeout(() => {
+        copyVersionSuccess.value = false;
+      }, 2000);
+    }
+  } catch {
+    // fallback
+  }
+}
+
+function downloadVersionText(v: DocumentVersionItem) {
+  if (typeof window === 'undefined' || !window.URL || !window.document) return;
+  const conditions = formatVersionUsageConditions(v.metadata);
+  const fullText = v.body.endsWith(DOCUMENT_EXPORT_REVIEW_NOTICE) && !conditions ? v.body
+    : [v.body, conditions, DOCUMENT_EXPORT_REVIEW_NOTICE].filter(Boolean).join('\n\n');
+  const blob = new Blob([fullText], { type: 'text/plain;charset=utf-8' });
+  const filename = `${v.title.replace(/[\\/:*?"<>|]/g, '_').slice(0, 30) || 'version'}.txt`;
+  const url = window.URL.createObjectURL(blob);
+  const a = window.document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  window.document.body.appendChild(a);
+  a.click();
+  window.document.body.removeChild(a);
+  window.URL.revokeObjectURL(url);
+}
 </script>
 
 <template>
@@ -399,7 +460,7 @@ async function confirmRecoverVersion(action?: 'save' | 'discard') {
               @click="handleTabChange('versions')"
             >
               <History :size="14" aria-hidden="true" />
-              <span>文书版本</span>
+              <span>已保存文书与分析</span>
               <span class="tab-count-pill">{{ versions.length }}/20</span>
             </button>
 
@@ -1032,27 +1093,28 @@ async function confirmRecoverVersion(action?: 'save' | 'discard') {
         </section>
 
         <!-- Tab 5: Document Versions -->
-        <section v-if="activeTab === 'versions'" class="tab-pane versions-pane" role="tabpanel" aria-label="文书版本与对比">
+        <section v-if="activeTab === 'versions'" class="tab-pane versions-pane" role="tabpanel" aria-label="已保存文书与分析">
           <div class="pane-intro-bar">
             <p class="pane-notice-text">
-              查看文书起草工具存入的不可变历史版本（最多20份），并可选择任意两份版本进行逐行比对。
+              查看文书起草与各实务分析工具保存的不可变历史版本（最多20份），可打开查看完整报告并下载/复制，或选择任意两份版本进行逐行比对。
             </p>
           </div>
 
           <div v-if="versions.length === 0" class="empty-list-box">
             <History :size="28" class="empty-icon" aria-hidden="true" />
-            <p>当前案件暂未保存任何文书快照。在文书起草工具中点击“保存版本至案件”可将当前草稿固化为不可变版本。</p>
+            <p>当前案件暂未保存任何文书或工具分析报告。在文书起草或各实务分析工具中点击“保存到本咨询”即可将当前结果固化为不可变版本。</p>
           </div>
 
           <div v-else class="versions-content-layout">
             <!-- Left: Versions List -->
             <div class="versions-summary-card">
-              <h4 class="sub-heading">历史版本列表（共 {{ versions.length }} 份）</h4>
+              <h4 class="sub-heading">历史版本与报告（共 {{ versions.length }} 份）</h4>
               <div class="versions-scroll-list">
                 <div
                   v-for="(v, vIdx) in versions"
                   :key="v.id"
                   class="version-row-card"
+                  :class="{ 'is-viewing': viewingVersion?.id === v.id }"
                 >
                   <div class="version-meta">
                     <span class="version-title-text">{{ v.title }}</span>
@@ -1061,15 +1123,24 @@ async function confirmRecoverVersion(action?: 'save' | 'discard') {
                   <div class="version-action-links">
                     <button
                       type="button"
+                      class="live-button live-button-xs view-version-btn"
+                      :class="{ 'is-active': viewingVersion?.id === v.id && versionViewMode === 'view' }"
+                      @click="openVersionView(v)"
+                    >
+                      <Eye :size="12" aria-hidden="true" />
+                      <span>查看报告</span>
+                    </button>
+                    <button
+                      type="button"
                       class="live-text-button action-link"
-                      @click="selectedVersionAId = v.id"
+                      @click="selectedVersionAId = v.id; versionViewMode = 'diff'"
                     >
                       设为基准(A)
                     </button>
                     <button
                       type="button"
                       class="live-text-button action-link"
-                      @click="selectedVersionBId = v.id"
+                      @click="selectedVersionBId = v.id; versionViewMode = 'diff'"
                     >
                       设为对比(B)
                     </button>
@@ -1086,52 +1157,131 @@ async function confirmRecoverVersion(action?: 'save' | 'discard') {
               </div>
             </div>
 
-            <!-- Right: Diff View -->
+            <!-- Right: Content View or Diff View -->
             <div class="version-compare-card">
-              <div class="compare-header-row">
-                <div class="compare-selector-group">
-                  <span class="compare-label">基准版本 A:</span>
-                  <select v-model="selectedVersionAId" class="base-select version-select" aria-label="基准文书版本">
-                    <option v-for="v in versions" :key="v.id" :value="v.id">
-                      {{ v.title }}
-                    </option>
-                  </select>
-                </div>
-
-                <div class="compare-selector-group">
-                  <span class="compare-label">对比版本 B:</span>
-                  <select v-model="selectedVersionBId" class="base-select version-select" aria-label="对比文书版本">
-                    <option v-for="v in versions" :key="v.id" :value="v.id">
-                      {{ v.title }}
-                    </option>
-                  </select>
+              <!-- Top Mode Toggle Bar -->
+              <div class="version-panel-mode-bar">
+                <div class="mode-toggle-group">
+                  <button
+                    type="button"
+                    class="live-button live-button-xs"
+                    :class="{ 'live-primary': versionViewMode === 'view' }"
+                    @click="versionViewMode = 'view'"
+                  >
+                    <FileText :size="12" aria-hidden="true" />
+                    <span>查看完整报告</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="live-button live-button-xs"
+                    :class="{ 'live-primary': versionViewMode === 'diff' }"
+                    @click="versionViewMode = 'diff'"
+                  >
+                    <GitCompare :size="12" aria-hidden="true" />
+                    <span>版本逐行比对</span>
+                  </button>
                 </div>
               </div>
 
-              <!-- Diff Result Viewer -->
-              <div class="diff-viewer-wrap">
-                <div v-if="!selectedVersionA || !selectedVersionB" class="empty-diff-hint">
-                  请选择两份文书版本进行逐行比对。
+              <!-- View Mode: Full Report Details -->
+              <div v-if="versionViewMode === 'view'" class="version-report-view">
+                <div v-if="!viewingVersion" class="empty-diff-hint">
+                  请在左侧列表中选择一份版本查看详情。
                 </div>
-                <div v-else-if="selectedVersionA.id === selectedVersionB.id" class="empty-diff-hint">
-                  两份选中的是同一版本，内容完全相同。
+                <div v-else class="version-detail-box">
+                  <div class="report-header-row">
+                    <div class="report-header-meta">
+                      <h4 class="report-version-title">{{ viewingVersion.title }}</h4>
+                      <span class="report-version-time">保存时间：{{ viewingVersion.created_at }}</span>
+                    </div>
+                    <div class="report-actions-row">
+                      <button
+                        type="button"
+                        class="live-button live-button-xs copy-report-btn"
+                        :class="{ 'is-success': copyVersionSuccess }"
+                        @click="copyVersionText(viewingVersion)"
+                      >
+                        <Check v-if="copyVersionSuccess" :size="12" aria-hidden="true" />
+                        <Copy v-else :size="12" aria-hidden="true" />
+                        <span>{{ copyVersionSuccess ? '已复制' : '复制全文' }}</span>
+                      </button>
+                      <button
+                        type="button"
+                        class="live-button live-button-xs download-report-btn"
+                        @click="downloadVersionText(viewingVersion)"
+                      >
+                        <Download :size="12" aria-hidden="true" />
+                        <span>下载 (TXT)</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <!-- Disclaimer note: Not confirmed facts, won't auto-send messages -->
+                  <div class="version-nonfact-notice" role="note">
+                    <Info :size="13" aria-hidden="true" />
+                    <span>【说明】本版本为工具生成的文书或实务分析快照，仅供维权参考，不作为已确认案件事实，亦不会向咨询自动发送消息。</span>
+                  </div>
+                  <div class="version-nonfact-notice" role="note">
+                    <Info :size="13" aria-hidden="true" />
+                    <span>{{ DOCUMENT_EXPORT_REVIEW_NOTICE }}</span>
+                  </div>
+                  <div v-if="formatVersionUsageConditions(viewingVersion.metadata)" class="version-nonfact-notice" role="note">
+                    <Info :size="13" aria-hidden="true" />
+                    <span>{{ formatVersionUsageConditions(viewingVersion.metadata) }}</span>
+                  </div>
+
+                  <!-- Body text container -->
+                  <pre class="version-body-text">{{ viewingVersion.body }}</pre>
                 </div>
-                <div v-else class="diff-lines-container">
-                  <div
-                    v-for="(diff, dIdx) in versionDiff"
-                    :key="dIdx"
-                    class="diff-line-row"
-                    :class="`diff-${diff.type}`"
-                  >
-                    <span class="diff-num-col">{{ diff.lineNumA || '' }}</span>
-                    <span class="diff-num-col">{{ diff.lineNumB || '' }}</span>
-                    <span class="diff-sign-col">
-                      {{ diff.type === 'added' ? '+' : (diff.type === 'removed' ? '-' : ' ') }}
-                    </span>
-                    <pre class="diff-text-col">{{ diff.text }}</pre>
+              </div>
+
+              <!-- Diff Mode -->
+              <template v-else>
+                <div class="compare-header-row">
+                  <div class="compare-selector-group">
+                    <span class="compare-label">基准版本 A:</span>
+                    <select v-model="selectedVersionAId" class="base-select version-select" aria-label="基准文书版本">
+                      <option v-for="v in versions" :key="v.id" :value="v.id">
+                        {{ v.title }}
+                      </option>
+                    </select>
+                  </div>
+
+                  <div class="compare-selector-group">
+                    <span class="compare-label">对比版本 B:</span>
+                    <select v-model="selectedVersionBId" class="base-select version-select" aria-label="对比文书版本">
+                      <option v-for="v in versions" :key="v.id" :value="v.id">
+                        {{ v.title }}
+                      </option>
+                    </select>
                   </div>
                 </div>
-              </div>
+
+                <!-- Diff Result Viewer -->
+                <div class="diff-viewer-wrap">
+                  <div v-if="!selectedVersionA || !selectedVersionB" class="empty-diff-hint">
+                    请选择两份文书版本进行逐行比对。
+                  </div>
+                  <div v-else-if="selectedVersionA.id === selectedVersionB.id" class="empty-diff-hint">
+                    两份选中为同一版本，内容完全相同。
+                  </div>
+                  <div v-else class="diff-lines-container">
+                    <div
+                      v-for="(diff, dIdx) in versionDiff"
+                      :key="dIdx"
+                      class="diff-line-row"
+                      :class="`diff-${diff.type}`"
+                    >
+                      <span class="diff-num-col">{{ diff.lineNumA || '' }}</span>
+                      <span class="diff-num-col">{{ diff.lineNumB || '' }}</span>
+                      <span class="diff-sign-col">
+                        {{ diff.type === 'added' ? '+' : (diff.type === 'removed' ? '-' : ' ') }}
+                      </span>
+                      <pre class="diff-text-col">{{ diff.text }}</pre>
+                    </div>
+                  </div>
+                </div>
+              </template>
             </div>
           </div>
         </section>
@@ -2222,4 +2372,97 @@ async function confirmRecoverVersion(action?: 'save' | 'discard') {
     width: 100%;
   }
 }
+
+/* Version Report View */
+.version-panel-mode-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--color-border, #e2e6ed);
+}
+
+.mode-toggle-group {
+  display: flex;
+  gap: 6px;
+}
+
+.version-report-view {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 480px;
+  overflow-y: auto;
+}
+
+.version-detail-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.report-header-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.report-header-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.report-version-title {
+  margin: 0;
+  font-size: var(--text-sm, 14px);
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.report-version-time {
+  font-size: 11px;
+  color: var(--color-text-tertiary);
+}
+
+.report-actions-row {
+  display: flex;
+  gap: 6px;
+}
+
+.version-nonfact-notice {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  background-color: var(--ink-50, #f2f6fa);
+  border: 1px solid var(--ink-200, #c5d5e6);
+  border-radius: 4px;
+  font-size: 11px;
+  color: var(--ink-700, #1e3a5f);
+}
+
+.version-body-text {
+  margin: 0;
+  padding: 10px 12px;
+  background-color: var(--color-surface-sunken, #f8fafc);
+  border: 1px solid var(--color-border, #e2e6ed);
+  border-radius: 4px;
+  font-family: inherit;
+  font-size: var(--text-xs, 12px);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 380px;
+  overflow-y: auto;
+  color: var(--color-text);
+}
+
+.version-row-card.is-viewing {
+  border-color: var(--color-primary);
+  background-color: var(--ink-50, #f2f6fa);
+}
+
 </style>

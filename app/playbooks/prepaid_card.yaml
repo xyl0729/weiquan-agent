@@ -19,6 +19,14 @@ slots:
         - unfair_term
         - dispute_channel
         - other
+      value_labels:
+        service_not_provided: [未提供服务]
+        missing_written_contract: [缺少书面合同]
+        closure: [机构停业]
+        business_risk: [经营风险]
+        unfair_term: [不公平格式条款]
+        dispute_channel: [争议解决途径]
+        other: [其他]
       ask: 争议主要是不按约定提供服务、未签书面合同、停业风险、概不退款条款，还是处理渠道问题？
   optional:
     - name: remaining_amount

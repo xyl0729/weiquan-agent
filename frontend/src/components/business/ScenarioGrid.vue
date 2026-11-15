@@ -100,7 +100,10 @@ const emit = defineEmits<{
 
 <template>
   <div class="scenario-grid-wrap">
-    <div class="scenario-grid-caption">常见咨询场景</div>
+    <div class="scenario-grid-caption">
+      <span>常见咨询场景</span>
+      <span class="scenario-grid-hint">点选后可修改，确认后再发送；也可以直接问其他事情。</span>
+    </div>
 
     <!-- Row-by-category semantic layout -->
     <div class="scenario-rows-container" :class="{ 'is-expanded': mobileExpanded }">
@@ -149,12 +152,22 @@ const emit = defineEmits<{
 }
 
 .scenario-grid-caption {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
   font-size: var(--text-xs);
   color: var(--color-text-secondary);
   font-weight: var(--weight-medium);
   letter-spacing: 0.02em;
   margin-bottom: 12px;
   text-align: left;
+}
+
+.scenario-grid-hint {
+  font-size: var(--text-xs);
+  color: var(--color-text-tertiary);
+  font-weight: var(--weight-regular);
 }
 
 .scenario-rows-container {

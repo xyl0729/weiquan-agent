@@ -15,7 +15,7 @@ const handleRetry = () => {
     <div class="banner-body">
       <FileClock :size="16" class="banner-icon" />
       <span class="degraded-text">
-        自动生成暂未完成，先展示规则整理的方案。
+        模型这次没有完整生成，以下为本地整理的基础建议
       </span>
     </div>
 
@@ -74,7 +74,6 @@ const handleRetry = () => {
   .degraded-banner {
     flex-direction: column;
     align-items: flex-start;
-    gap: var(--space-2);
   }
 
   .banner-action {

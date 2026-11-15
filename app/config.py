@@ -39,7 +39,8 @@ class Settings(BaseSettings):
     rollout_stage: Literal["internal", "invited", "public"] = "internal"
     new_work_enabled: bool = True
     public_launch_approved: bool = False
-    invited_user_limit: int = Field(default=10, ge=1, le=10)
+    # Account limits include the administrator: 1000 trial users plus one admin.
+    invited_user_limit: int = Field(default=10, ge=1, le=1001)
     database_url: SecretStr | None = None
     public_base_url: str | None = None
     cookie_name: str = "weiquan_session"
@@ -50,7 +51,7 @@ class Settings(BaseSettings):
     registration_capacity_limit: int = Field(
         default=100,
         ge=1,
-        le=100,
+        le=1001,
     )
     auth_session_ttl_seconds: int = Field(
         default=7 * 24 * 60 * 60,
@@ -111,8 +112,7 @@ class Settings(BaseSettings):
     )
     trial_total_quota: int = Field(default=5, ge=1, le=5)
     trial_global_daily_quota: int = Field(default=50, ge=1, le=50)
-    registered_daily_quota: int = Field(default=10, ge=1, le=10)
-    registered_monthly_quota: int = Field(default=50, ge=1, le=50)
+    registered_daily_token_quota: int = Field(default=100000, ge=1, le=10000000)
     quota_reservation_stale_seconds: int = Field(
         default=5 * 60,
         ge=60,
@@ -146,7 +146,7 @@ class Settings(BaseSettings):
     oss_bucket: str = ""
     deletion_manifest_recipient: str = ""
 
-    llm_provider: Literal["fake", "deepseek", "qwen"] = "fake"
+    llm_provider: Literal["fake", "deepseek", "qwen", "qwen_flash", "qwen_glm", "qwen_kimi", "zhipu"] = "fake"
     deepseek_api_key: SecretStr | None = None
     # 官方 API 名称；2026-10-17 对应 DeepSeek-V4.1-Flash-1017。
     deepseek_model: str = "deepseek-flash"
@@ -154,15 +154,15 @@ class Settings(BaseSettings):
     qwen_api_key: SecretStr | None = None
     qwen_model: str = "qwen3.8-27b"
     qwen_base_url: str = "https://maas.qianwenaiapi.com/compatible-mode/v1"
+    zhipu_api_key: SecretStr | None = None
     custom_llm_enabled: bool = True
     custom_llm_allowed_hosts: str = "api.deepseek.com,api.openai.com,maas.qianwenaiapi.com"
     llm_timeout_seconds: float = Field(default=45.0, gt=0, le=120)
-    # 每轮最多两次串行调用（抽取 + 成文），前端通过进度流展示等待过程，
-    # 因此整轮预算放宽到 60 秒，上限 90 秒（Nginx 读超时为 120 秒）。
+    # 本地审核链可能包含成文、审核、修稿和再次审核；生产仍受代理等待上限约束。
     llm_total_timeout_seconds: float = Field(
         default=60.0,
         gt=0,
-        le=90,
+        le=240,
     )
     llm_max_retries: int = Field(default=1, ge=0, le=3)
     deepseek_price_input_per_million: float | None = Field(
@@ -246,6 +246,7 @@ class Settings(BaseSettings):
         "server_api_key",
         "deepseek_api_key",
         "qwen_api_key",
+        "zhipu_api_key",
         "database_url",
         "session_secret",
         "ip_hmac_secret",
@@ -413,6 +414,12 @@ class Settings(BaseSettings):
         return value.strip()
 
     @model_validator(mode="after")
+    def validate_production_timeout(self) -> "Settings":
+        if self.deployment_mode == 'production' and self.llm_total_timeout_seconds > 90:
+            raise ValueError('生产总等待时间不得超过90秒；更长审核链须先配置代理和客户端')
+        return self
+
+    @model_validator(mode="after")
     def validate_spend_prices(self) -> "Settings":
         prices = (
             self.deepseek_price_input_per_million,
@@ -494,7 +501,7 @@ class Settings(BaseSettings):
 
         if not self.cookie_secure:
             invalid.add("COOKIE_SECURE")
-        if self.llm_provider not in {"deepseek", "qwen"}:
+        if self.llm_provider not in {"deepseek", "qwen", "qwen_flash", "qwen_glm", "qwen_kimi", "zhipu"}:
             invalid.add("LLM_PROVIDER")
         if self.key_mode != "server":
             invalid.add("KEY_MODE")
@@ -513,9 +520,15 @@ class Settings(BaseSettings):
         ):
             invalid.add("OSS_ENDPOINT")
 
+        model_key, model_secret = {
+            'qwen': ('QWEN_API_KEY', self.qwen_api_key),
+            'qwen_flash': ('QWEN_API_KEY', self.qwen_api_key),
+            'qwen_glm': ('QWEN_API_KEY', self.qwen_api_key),
+            'qwen_kimi': ('QWEN_API_KEY', self.qwen_api_key),
+            'zhipu': ('ZHIPU_API_KEY', self.zhipu_api_key),
+        }.get(self.llm_provider, ('DEEPSEEK_API_KEY', self.deepseek_api_key))
         required_secrets = {
-            ("QWEN_API_KEY" if self.llm_provider == "qwen" else "DEEPSEEK_API_KEY"):
-                (self.qwen_api_key if self.llm_provider == "qwen" else self.deepseek_api_key),
+            model_key: model_secret,
             "SESSION_SECRET": self.session_secret,
             "IP_HMAC_SECRET": self.ip_hmac_secret,
             "ALIYUN_ACCESS_KEY_ID": self.aliyun_access_key_id,

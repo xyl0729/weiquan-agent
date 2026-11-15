@@ -137,9 +137,14 @@ def evaluate_condition(
 def evaluate_playbook(
     playbook: Playbook,
     facts: dict[str, Any],
+    *,
+    allow_missing: bool = False,
 ) -> EvaluationResult:
+    """allow_missing=True 时缺失槽位不再报错：引用缺失槽位的规则一律视为
+    不命中，最终落到保守的默认规则，用于“信息不全也先给有条件方案”。"""
     validated = validate_facts(playbook, facts, apply_defaults=True)
-    if validated.missing_required:
+    missing = set(validated.missing_required)
+    if missing and not allow_missing:
         joined = ", ".join(validated.missing_required)
         raise ValueError(f"规则求值前仍缺少必填槽位: {joined}")
 
@@ -151,7 +156,7 @@ def evaluate_playbook(
             result = ConditionResult(matched=matched, inputs=[])
         elif selected is None:
             result = evaluate_condition(rule.when, validated.facts)  # type: ignore[arg-type]
-            matched = result.matched
+            matched = result.matched and not (missing & set(result.inputs))
         else:
             continue
 

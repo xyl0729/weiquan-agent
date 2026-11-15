@@ -4,6 +4,7 @@ import type {
   UpdateWorkbenchRequest,
   CreateVersionRequest,
   DocumentVersionItem,
+  DocumentVersionMetadata,
   DocumentSeedResponse,
   HandoffResponse,
   ReminderCalendarResponse,
@@ -176,6 +177,21 @@ export function validateClaimItem(val: unknown, validEvidenceIds?: Set<string>):
   };
 }
 
+export function validateDocumentVersionMetadata(val: unknown): DocumentVersionMetadata | null | undefined {
+  if (val === undefined || val === null) return val;
+  if (!isObject(val) || Object.keys(val).some(key => !['output_format', 'notice', 'missing_fields'].includes(key))) throw invalidResponseError();
+  if (val.output_format !== undefined && val.output_format !== null && !['document', 'communication'].includes(val.output_format as string)) throw invalidResponseError();
+  if (val.notice !== undefined && (typeof val.notice !== 'string' || val.notice.length > 8000)) throw invalidResponseError();
+  if (val.missing_fields !== undefined && (!Array.isArray(val.missing_fields) || val.missing_fields.length > 50
+    || val.missing_fields.some(item => typeof item !== 'string' || !item.trim() || item.length > 160))) throw invalidResponseError();
+  return val as DocumentVersionMetadata;
+}
+
+export function formatVersionUsageConditions(metadata?: DocumentVersionMetadata | null): string {
+  return [metadata?.notice ? `使用说明：${metadata.notice}` : '',
+    metadata?.missing_fields?.length ? `待补信息：${metadata.missing_fields.join('；')}` : ''].filter(Boolean).join('\n');
+}
+
 export function validateDocumentVersionItem(val: unknown): DocumentVersionItem {
   if (!isObject(val)) throw invalidResponseError();
   if (typeof val.id !== 'string' || !UUID_PATTERN.test(val.id)) throw invalidResponseError();
@@ -185,10 +201,12 @@ export function validateDocumentVersionItem(val: unknown): DocumentVersionItem {
     throw invalidResponseError();
   }
   if (typeof val.created_at !== 'string' || !val.created_at.trim()) throw invalidResponseError();
+  const metadata = validateDocumentVersionMetadata(val.metadata);
   return {
     id: val.id,
     title: val.title,
     body: val.body,
+    ...(metadata ? { metadata } : {}),
     source_turn_id: val.source_turn_id,
     created_at: val.created_at,
   };
@@ -482,6 +500,9 @@ export async function createWorkbenchVersion(
   if (typeof payload.body !== 'string' || !payload.body.trim() || payload.body.length > 12000) {
     throw invalidRequestError('版本正文必须为1至12000字。');
   }
+  let metadata: DocumentVersionMetadata | null | undefined;
+  try { metadata = validateDocumentVersionMetadata(payload.metadata); }
+  catch { throw invalidRequestError('版本使用提示或输出格式无效。'); }
 
   return requestWorkbenchJson(
     `/api/sessions/${encodeURIComponent(sessionId)}/workbench/versions`,
@@ -492,6 +513,7 @@ export async function createWorkbenchVersion(
         expected_revision: payload.expected_revision,
         title: payload.title.trim(),
         body: payload.body.replace(/\r\n/g, '\n').replace(/\r/g, '\n'),
+        ...(metadata ? { metadata } : {}),
       }),
     },
     (res: unknown) => {

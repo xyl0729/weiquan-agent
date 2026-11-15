@@ -48,11 +48,31 @@ class ReminderItem(TextRecord):
         raise ValueError('请填写1900至9998年的有效日期')
 
 
+class DocumentVersionMetadata(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    output_format: Literal['document', 'communication'] | None = None
+    notice: str = Field(default='', max_length=8000, strict=True)
+    missing_fields: list[str] = Field(default_factory=list, max_length=50)
+
+    @field_validator('notice')
+    @classmethod
+    def safe_notice(cls, value):
+        return clean_text(value)
+
+    @field_validator('missing_fields')
+    @classmethod
+    def safe_missing_fields(cls, values):
+        if any(not isinstance(value, str) or not value.strip() or len(value) > 160 for value in values):
+            raise ValueError('待补信息须为1至160字')
+        return [clean_text(value, multiline=False) for value in values]
+
+
 class DocumentVersion(BaseModel):
     model_config = ConfigDict(extra='forbid')
     id: UUID
     title: str = Field(min_length=1, max_length=80, strict=True)
     body: str = Field(min_length=1, max_length=12000, strict=True)
+    metadata: DocumentVersionMetadata | None = None
     source_turn_id: UUID
     created_at: datetime
 
@@ -131,6 +151,7 @@ class VersionSave(BaseModel):
     expected_revision: int = Field(ge=0, strict=True)
     title: str = Field(min_length=1, max_length=80, strict=True)
     body: str = Field(min_length=1, max_length=12000, strict=True)
+    metadata: DocumentVersionMetadata | None = None
 
     @field_validator('title', 'body')
     @classmethod

@@ -1,4 +1,5 @@
 ﻿import { safeFetch, responseError, ApiError } from './http.js';
+import { DOCUMENT_EXPORT_REVIEW_NOTICE } from '@/composables/useDocumentExportReview';
 import type {
   CustomProviderRequest,
   PlatformProviderId,
@@ -101,6 +102,8 @@ export type DocumentKind =
 
 export type DocumentTone = 'plain' | 'firm' | 'polite';
 
+export type DocumentUse = 'negotiation' | 'complaint' | 'statement';
+
 export interface DocumentPreviewRequest {
   kind: DocumentKind;
   facts: string;
@@ -119,12 +122,15 @@ export interface DocumentPreviewResponse {
   body: string;
   missing_fields: string[];
   notice: string;
+  output_format?: 'document' | 'communication';
 }
 
 export interface DocumentGenerateRequest extends DocumentPreviewRequest {
   tone?: DocumentTone;
   provider_id?: PlatformProviderId | string | null;
   custom_provider?: CustomProviderRequest | null;
+  document_use?: DocumentUse;
+  counterparty?: string;
 }
 
 export interface DocumentGenerateResponse extends DocumentPreviewResponse {
@@ -174,26 +180,19 @@ export function validateQuota(value: unknown): Quota | null {
     }
     return { remaining_total: q.remaining_total };
   }
-  if (
-    typeof q.remaining_daily !== 'number' ||
-    !Number.isInteger(q.remaining_daily) ||
-    q.remaining_daily < 0 ||
-    q.remaining_daily > 10 ||
-    typeof q.remaining_monthly !== 'number' ||
-    !Number.isInteger(q.remaining_monthly) ||
-    q.remaining_monthly < 0 ||
-    q.remaining_monthly > 50 ||
-    typeof q.day_resets_at !== 'string' ||
-    typeof q.month_resets_at !== 'string'
-  ) {
-    throw invalidResponseError();
-  }
-  return {
-    remaining_daily: q.remaining_daily,
-    remaining_monthly: q.remaining_monthly,
+  if (!['daily_token_limit', 'used_tokens', 'reserved_tokens', 'remaining_tokens'].every(
+    key => typeof q[key] === 'number' && Number.isSafeInteger(q[key]) && q[key] >= 0
+  ) || typeof q.day_resets_at !== 'string') throw invalidResponseError();
+  const quota = {
+    daily_token_limit: q.daily_token_limit as number,
+    used_tokens: q.used_tokens as number,
+    reserved_tokens: q.reserved_tokens as number,
+    remaining_tokens: q.remaining_tokens as number,
     day_resets_at: q.day_resets_at,
-    month_resets_at: q.month_resets_at,
   };
+  if (quota.daily_token_limit < 1 || quota.remaining_tokens !== Math.max(0,
+    quota.daily_token_limit - quota.used_tokens - quota.reserved_tokens)) throw invalidResponseError();
+  return quota;
 }
 
 export function validateLawSearchResponse(value: unknown): LawSearchResponse {
@@ -348,6 +347,7 @@ export function validateDocumentGenerateResponse(
   if (res.generation_mode !== 'ai') {
     throw invalidResponseError('AI文书起草返回的模式无效，已停止展示。');
   }
+  if (res.output_format !== undefined && res.output_format !== 'document' && res.output_format !== 'communication') throw invalidResponseError();
   if (typeof res.provider_id !== 'string') throw invalidResponseError();
   if (typeof res.model !== 'string') throw invalidResponseError();
   if (!isObject(res.usage)) throw invalidResponseError();
@@ -589,6 +589,29 @@ export async function generateDocument(
     tone: payload.tone || 'plain',
   };
 
+  if (payload.document_use !== undefined && payload.document_use !== null) {
+    if (!['negotiation', 'complaint', 'statement'].includes(payload.document_use)) {
+      throw invalidRequestError('不支持的文书用途。');
+    }
+    body.document_use = payload.document_use;
+  }
+
+  if (payload.counterparty !== undefined && payload.counterparty !== null && typeof payload.counterparty === 'string') {
+    const trimmed = payload.counterparty.trim();
+    if (trimmed.length > 120) {
+      throw invalidRequestError('被投诉对象最多120字。');
+    }
+    if (NEWLINE_REGEX.test(trimmed)) {
+      throw invalidRequestError('被投诉对象禁止换行。');
+    }
+    if (CONTROL_CHARS_REGEX.test(trimmed)) {
+      throw invalidRequestError('被投诉对象包含非法控制字符。');
+    }
+    if (trimmed.length > 0) {
+      body.counterparty = trimmed;
+    }
+  }
+
   if (hasCustomProvider) {
     const cp = payload.custom_provider!;
     if (!cp.base_url || !cp.model || !cp.api_key || !cp.data_processing_accepted) {
@@ -618,7 +641,8 @@ export function generateSafeDownloadFilename(prefix: string): string {
 }
 
 export function downloadTextFile(filename: string, content: string): void {
-  const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+  const fullText = content.endsWith(DOCUMENT_EXPORT_REVIEW_NOTICE) ? content : `${content}\n\n${DOCUMENT_EXPORT_REVIEW_NOTICE}`;
+  const blob = new Blob([fullText], { type: 'text/plain;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = url;

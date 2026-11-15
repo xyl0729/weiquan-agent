@@ -122,7 +122,9 @@ test('independent letter: historical copy/download is explicit and carries the h
   const {manager}=setup({getSessionLetter:async()=>historical},{downloadAdapter:b=>{downloads++;blob=b;},clipboardAdapter:async text=>{copied=text;return true;},uuidGenerator:()=> '../../unsafe.txt'});
   await manager.loadLetter(sid,plan);assert.equal(downloads,0);
   await assert.rejects(manager.saveLetter());manager.downloadTxt();await manager.copyBody();
-  assert.equal(downloads,1);assert.match(await blob.text(),/历史草稿.*新案情/);assert.equal(copied,'个人正文');
+  assert.equal(downloads,1);assert.match(await blob.text(),/历史草稿.*新案情/);
+  assert.ok(copied.startsWith('个人正文'));assert.match(copied,/历史草稿.*新案情/);
+  assert.match(copied,/不代表事实已核实或律师审查通过/);
 });
 
 test('independent letter: a clean draft refresh adopts another device update without inventing local edits',async()=>{

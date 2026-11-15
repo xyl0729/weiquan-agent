@@ -17,6 +17,7 @@ import {
   copyTextToClipboard,
 } from '@/api/tools';
 import NegotiationItemCard from './NegotiationItemCard.vue';
+import { DOCUMENT_EXPORT_REVIEW_NOTICE } from '@/composables/useDocumentExportReview';
 import {
   Sparkles,
   Download,
@@ -32,16 +33,28 @@ import {
   ShieldCheck,
   Info,
   ArrowLeft,
+  BookmarkPlus,
+  Loader2,
 } from 'lucide-vue-next';
 
-const props = defineProps<{
-  skillId: PracticalSkillId;
-  result: PracticalSkillResponse;
-}>();
+const props = withDefaults(
+  defineProps<{
+    skillId: PracticalSkillId;
+    result: PracticalSkillResponse;
+    saving?: boolean;
+    isSaved?: boolean;
+  }>(),
+  {
+    saving: false,
+    isSaved: false,
+  }
+);
 
 const emit = defineEmits<{
   'request-reset': [];
   'back-to-edit': [];
+  'save-to-case': [];
+  'draft-change': [drafts: Record<number, string>];
 }>();
 
 const copySuccessNotice = ref(false);
@@ -93,6 +106,7 @@ function onUpdateDraft(idx: number, text: string) {
     ...editedDrafts.value,
     [idx]: text,
   };
+  emit('draft-change', editedDrafts.value);
 }
 
 function onDownloadReport() {
@@ -109,7 +123,7 @@ async function onCopyReport() {
 
   let ok = false;
   try {
-    ok = await copyTextToClipboard(content);
+    ok = await copyTextToClipboard(`${content}\n\n${DOCUMENT_EXPORT_REVIEW_NOTICE}`);
   } catch {
     ok = false;
   }
@@ -197,7 +211,12 @@ function getCertaintyClass(certainty: string): string {
   }
 }
 
+function getFormattedReportText(): string {
+  return formatSkillAsText(props.result, editedDrafts.value);
+}
+
 defineExpose({
+  getFormattedReportText,
   clearTimers,
   onCopyReport,
   onCopyItemText,
@@ -238,6 +257,19 @@ defineExpose({
         >
           <ArrowLeft :size="14" aria-hidden="true" />
           <span>返回修改材料</span>
+        </button>
+
+        <button
+          type="button"
+          class="live-button live-button-sm save-version-btn"
+          :disabled="saving || isSaved"
+          title="将当前实务分析报告存入本咨询已保存文书与分析（上限20条）"
+          @click="emit('save-to-case')"
+        >
+          <Loader2 v-if="saving" :size="13" class="btn-spinner" aria-hidden="true" />
+          <Check v-else-if="isSaved" :size="13" aria-hidden="true" />
+          <BookmarkPlus v-else :size="13" aria-hidden="true" />
+          <span>{{ saving ? '正在保存…' : (isSaved ? '已保存到本咨询' : '保存到本咨询') }}</span>
         </button>
 
         <button

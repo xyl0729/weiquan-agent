@@ -39,6 +39,7 @@ def _changed(row, latest, payload, now, *, version):
         if len(current['versions']) >= 20:
             raise HTTPException(422, detail={'code': 'version_limit', 'message': '当前案件已保存20份版本，请另行下载保管'})
         current['versions'].append(dict(id=str(uuid4()), title=payload.title, body=payload.body,
+            metadata=payload.metadata.model_dump(mode='json') if payload.metadata else None,
             source_turn_id=latest, created_at=now.isoformat()))
     else:
         payload = WorkbenchSave.model_validate(payload.model_dump())

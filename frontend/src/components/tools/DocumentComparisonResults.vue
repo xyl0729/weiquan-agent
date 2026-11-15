@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import { DOCUMENT_EXPORT_REVIEW_NOTICE } from '@/composables/useDocumentExportReview';
 import {
   formatComparisonReportAsText,
   type DocumentComparisonResponse,
@@ -21,17 +22,21 @@ import {
   AlertTriangle,
   Info,
   GitCompare,
+  FolderPlus,
 } from 'lucide-vue-next';
 
 const props = defineProps<{
   result: DocumentComparisonResponse;
   beforeName: string;
   afterName: string;
+  saveBusy?: boolean;
+  isSaved?: boolean;
 }>();
 
 const emit = defineEmits<{
   'back-to-edit': [];
   'request-reset': [];
+  'save-to-case': [];
 }>();
 
 const diffOnly = ref(true);
@@ -134,7 +139,7 @@ async function onCopyReport() {
 
   let ok = false;
   try {
-    ok = await copyTextToClipboard(content);
+    ok = await copyTextToClipboard(`${content}\n\n${DOCUMENT_EXPORT_REVIEW_NOTICE}`);
   } catch {
     ok = false;
   }
@@ -221,6 +226,18 @@ function getHunkBadgeText(kind: ComparisonHunk['kind']): string {
       </div>
 
       <div class="toolbar-right">
+        <button
+          type="button"
+          class="live-button live-button-sm save-to-case-btn"
+          :disabled="saveBusy || isSaved"
+          aria-label="保存到本咨询"
+          @click="emit('save-to-case')"
+        >
+          <Check v-if="isSaved" :size="14" aria-hidden="true" />
+          <FolderPlus v-else :size="14" aria-hidden="true" />
+          <span>{{ saveBusy ? '保存中…' : (isSaved ? '已保存到本咨询' : '保存到本咨询') }}</span>
+        </button>
+
         <button
           type="button"
           class="live-button live-button-sm"

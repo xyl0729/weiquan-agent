@@ -272,8 +272,7 @@ def initialize_trial_dependencies(
         quota_store,
         trial_total_limit=settings.trial_total_quota,
         trial_global_daily_limit=settings.trial_global_daily_quota,
-        registered_daily_limit=settings.registered_daily_quota,
-        registered_monthly_limit=settings.registered_monthly_quota,
+        registered_daily_token_limit=settings.registered_daily_token_quota,
         stale_after=timedelta(
             seconds=settings.quota_reservation_stale_seconds
         ),

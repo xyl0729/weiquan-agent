@@ -189,7 +189,7 @@ def test_account_with_no_platform_quota_can_use_own_model_then_logout_clears_key
         def no_quota(route):
             response = route.fetch()
             data = response.json()
-            data['quota'].update(remaining_daily=0, remaining_monthly=0)
+            data['quota'].update(remaining_tokens=0, used_tokens=data['quota']['daily_token_limit'], reserved_tokens=0)
             route.fulfill(response=response, json=data)
         page.route('**/api/auth/me', no_quota)
         page.goto(public.BASE_URL)

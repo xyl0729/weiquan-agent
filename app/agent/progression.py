@@ -9,6 +9,7 @@ from difflib import SequenceMatcher
 from typing import Any, Literal
 
 from app.agent.models import TurnIntent
+from app.agent.fact_assertions import asserted_text
 from app.db.models import TurnRecord
 
 
@@ -83,18 +84,7 @@ _CONTINUATION_MESSAGES = frozenset(
         "往下",
     }
 )
-_NEW_CASE_PHRASES = (
-    "另外一件事",
-    "另一件事",
-    "还有一件事",
-    "再问一件事",
-    "换个问题",
-    "新的问题",
-    "新情况",
-)
 _CORRECTION_PHRASES = (
-    "不是",
-    "并不是",
     "不对",
     "说错了",
     "我说错了",
@@ -146,6 +136,8 @@ _COMPLETED_ACTION_RESULTS = (
     "被拒绝",
     "没回复",
     "没有回复",
+    "没收到回复",
+    "没有收到回复",
     "未回复",
     "不回复",
     "一直不回应",
@@ -166,7 +158,18 @@ _EMERGENCY_RESOLVED_PHRASES = (
 )
 _UNVERIFIED_JUMPS: tuple[tuple[int, tuple[str, ...]], ...] = (
     (
-        7,
+        6,
+        (
+            "明确拒绝",
+            "拒绝处理",
+            "被拒绝",
+            "不处理",
+            "驳回",
+        ),
+    ),
+    (5, ("没有回复", "没回复", "没收到回复", "没有收到回复", "未回复", "不回复", "一直不回应")),
+    (
+        4,
         (
             "已经投诉",
             "已投诉",
@@ -177,18 +180,6 @@ _UNVERIFIED_JUMPS: tuple[tuple[int, tuple[str, ...]], ...] = (
             "举报过",
         ),
     ),
-    (
-        6,
-        (
-            "明确拒绝",
-            "拒绝处理",
-            "被拒绝",
-            "不处理",
-            "驳回",
-            "不同意",
-        ),
-    ),
-    (5, ("没有回复", "没回复", "未回复", "不回复", "一直不回应")),
     (4, ("已经发送", "已发送", "已经联系", "已联系", "已经提交", "已提交")),
 )
 _STAGE_ANCHORS: dict[int, tuple[str, ...]] = {
@@ -289,33 +280,47 @@ def classify_turn_intent(message: str) -> TurnIntent:
     normalized = normalize_visible_text(message)
     if not normalized:
         return "new_fact"
-    if any(
-        normalize_visible_text(phrase) in normalized
-        for phrase in _NEW_CASE_PHRASES
-    ):
+    from app.agent.case_switch import explicit_new_question, explicit_separate_case
+    if explicit_separate_case(message):
+        return "new_case"
+    if explicit_new_question(message):
         return "new_case"
     if is_continuation_message(message):
         return "continue_case"
     has_correction = any(
         normalize_visible_text(phrase) in normalized
         for phrase in _CORRECTION_PHRASES
-    )
+    ) or bool(re.match(r'(?:并)?不是[^，,。]{0,20}[，,]?(?:而)?是', normalized))
     has_stated_goal = any(
         normalize_visible_text(phrase) in normalized
         for phrase in _GOAL_PHRASES
-    )
+    ) or bool(re.search(r'我(?:就|只)想(?:先)?(?:拿回|取回|要回|退还|退回|解除|继续|让|要求)', normalized))
     if has_stated_goal and not has_correction:
         return "stated_goal"
     if requires_direct_answer(message):
         return "question"
     if has_correction:
         return "correction"
-    if any(
-        normalize_visible_text(phrase) in normalized
-        for phrase in (*_COMPLETED_ACTION_MARKERS, *_COMPLETED_ACTION_RESULTS)
-    ):
+    if _completed_action_text(message):
         return "completed_action"
     return "new_fact"
+
+
+def _completed_action_text(message: str) -> str:
+    clauses = []
+    for clause in re.split(r"；|但是|不过|但", asserted_text(message)):
+        for phrase in (*_COMPLETED_ACTION_MARKERS, *_COMPLETED_ACTION_RESULTS):
+            for match in re.finditer(re.escape(phrase), clause):
+                prefix = clause[:match.start()]
+                if phrase == "已经" and re.match(r"(?:没有|不再|没|未|过去|过了|[一二两三四五六七八九十半几\d]+(?:个)?(?:天|日|周|星期|月|年|小时))", clause[match.end():]):
+                    continue
+                if not re.search(r"(?:没有|尚未|还没|不曾|没|未)[^，,；;。！？\n]{0,12}$", prefix):
+                    clauses.append(clause)
+                    break
+            else:
+                continue
+            break
+    return "；".join(clauses)
 
 
 def is_direct_question(message: str) -> bool:
@@ -326,7 +331,7 @@ def is_direct_question(message: str) -> bool:
         and (
             "?" in text
             or "？" in text
-            or any(word in normalized for word in _QUESTION_WORDS)
+            or any(word in re.sub(r"什么(?:都|也)", "", normalized) for word in _QUESTION_WORDS)
         )
     )
 
@@ -654,10 +659,15 @@ def requested_unverified_stage(
     intent = turn_intent or classify_turn_intent(message)
     if intent != "completed_action":
         return current_stage
-    normalized = normalize_visible_text(message)
+    completed_text = _completed_action_text(message)
+    if not completed_text:
+        return current_stage
+    if re.search(r"(?:对方|商家|平台)(?:已经|仍然|明确|还是|表示)*不同意", completed_text):
+        return max(current_stage, 6)
+    normalized = normalize_visible_text(completed_text)
     for stage, phrases in _UNVERIFIED_JUMPS:
         if any(normalize_visible_text(value) in normalized for value in phrases):
-            return max(current_stage + 1, stage)
+            return max(current_stage, stage)
     return min(UNVERIFIED_STAGE_COUNT, current_stage + 1)
 
 

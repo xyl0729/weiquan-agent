@@ -94,14 +94,14 @@ def test_owned_confirmed_material_works_and_foreign_or_pending_are_blocked(tmp_p
 
 
 @pytest.mark.parametrize('outcome,code,remaining', [('ok', 200, 9), ('error', 503, 10), ('unsafe', 503, 10)])
-def test_success_charges_once_and_failed_or_unaccepted_drafts_refund_quota(tmp_path, outcome, code, remaining):
+def test_fake_skill_outcomes_do_not_invent_upstream_token_charges(tmp_path, outcome, code, remaining):
     provider = NegotiationProvider(outcome); pipeline, _ = make_pipeline(tmp_path, provider=provider)
     quota = QuotaService(InMemoryQuotaStore())
     with TestClient(registered_app(pipeline, quota=quota)) as client:
         response = client.post('/api/skills/analyze', json=body())
         assert response.status_code == code, response.text
-    assert quota.registered_status('fixture-analysis-user').remaining_daily == remaining
-    assert len(quota.store._reservations) == 1
+    assert quota.registered_status('fixture-analysis-user').remaining_tokens == 100000
+    assert not quota.store._reservations  # Fake output has no upstream token charge.
 
 
 def test_privacy_and_offline_model_do_not_generate_a_fake_negotiation(tmp_path):

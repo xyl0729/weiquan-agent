@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
+import { resolveVerdictLabel } from "@/utils/labels";
 import type { ConsultResponse } from "@/api/types";
 import BaseButton from "@/components/common/BaseButton.vue";
 import { Plus } from "lucide-vue-next";
@@ -36,8 +37,9 @@ const topicText = computed(() => {
 // Conclusion text: reads from latestPlanResponse or fallback
 const conclusionText = computed(() => {
   const planResp = props.latestPlanResponse || props.consultResponse;
-  if (planResp.verdict?.label) {
-    return planResp.verdict.label;
+  if (planResp.verdict) {
+    const vLabel = resolveVerdictLabel(planResp.verdict);
+    if (vLabel) return vLabel;
   }
   if (props.consultResponse.turn_kind === "emergency_guidance") {
     return "紧急避险优先";

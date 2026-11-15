@@ -12,6 +12,8 @@ import { getSession } from '@/api/http.js';
 import type { AttachmentReview } from '@/api/account-types';
 import type { CustomProviderRequest, ProviderItem, Quota } from '@/api/types';
 import Modal from '@/live/Modal.vue';
+import { createToolWorkbenchSave } from '@/composables/useToolWorkbenchSave';
+import { formatSkillAsText } from '@/api/practical-skills';
 import PracticalSkillResults from './PracticalSkillResults.vue';
 import ReuseMaterialButton from './ReuseMaterialButton.vue';
 import {
@@ -130,6 +132,7 @@ const emit = defineEmits<{
   'dirty-change': [isDirty: boolean];
   'login-request': [];
   'quota-update': [quota: Quota];
+  'quota-refresh': [];
   'back-to-skills': [];
 }>();
 
@@ -142,6 +145,11 @@ const cards = ref<CardInput[]>(
     : [{ id: 'card-1', name: '材料1', text: '' }]
 );
 
+const practicalSkillResultsRef = ref<InstanceType<typeof PracticalSkillResults> | null>(null);
+const editedDraftsState = ref<Record<number, string>>({});
+function onDraftChange(drafts: Record<number, string>) {
+  editedDraftsState.value = { ...drafts };
+}
 const opponentCardId = ref<string | null>(null);
 const opponentAttachmentId = ref<string | null>(null);
 
@@ -163,6 +171,50 @@ let sourceGen = 0;
 let attachmentLoadGen = 0;
 let applyEpoch = 0;
 let isUnmounted = false;
+
+const workbenchSave = createToolWorkbenchSave({
+  sessionId: () => props.sessionId,
+  identity: () => props.identity,
+  userId: () => props.userId,
+  generation: () => props.generation,
+  onLoginRequest: () => emit('login-request'),
+});
+
+const currentFingerprint = computed(() => {
+  if (!result.value) return '';
+  const reportBody =
+    practicalSkillResultsRef.value?.getFormattedReportText() ||
+    formatSkillAsText(result.value, editedDraftsState.value);
+  const disclaimer = '\n\n【说明】本分析报告由AI辅助生成，仅供维权参考，不作为已确认案件事实。';
+  return `${props.skillId}:::${result.value.model}:::${reportBody}${disclaimer}`;
+});
+
+const isSavedClean = computed(() => {
+  return workbenchSave.isSavedAndClean(currentFingerprint.value);
+});
+
+async function onSaveToConsultation() {
+  if (!result.value) return;
+  const skillName = PRACTICAL_SKILL_NAMES[props.skillId] || '实务分析';
+  const focusPart = focusText.value.trim() ? ` - ${focusText.value.trim().slice(0, 20)}` : '';
+  const title = `[${skillName}]${focusPart}`.slice(0, 80);
+  const reportBody =
+    practicalSkillResultsRef.value?.getFormattedReportText() ||
+    formatSkillAsText(result.value, editedDraftsState.value);
+  const disclaimer = '\n\n【说明】本分析报告由AI辅助生成，仅供维权参考，不作为已确认案件事实。';
+  const fullBody = `${reportBody}${disclaimer}`;
+  const ok = await workbenchSave.saveToolVersion({
+    title,
+    body: fullBody,
+    fingerprint: currentFingerprint.value,
+  });
+  if (ok) {
+    notice.value = workbenchSave.saveNotice.value;
+  } else if (workbenchSave.saveError.value) {
+    error.value = workbenchSave.saveError.value;
+  }
+}
+
 
 const meta = computed(() => {
   return (
@@ -214,6 +266,18 @@ const displayModelLabel = computed(() => {
   if (props.selectedProviderId === 'deepseek') {
     return 'DeepSeek';
   }
+  if (props.selectedProviderId === 'zhipu') {
+    return props.activeProvider?.display_name || '智谱 (glm-4.7-flash)';
+  }
+  if (props.selectedProviderId === 'qwen_flash') {
+    return props.activeProvider?.display_name || 'qwen3.8-flash (千问平台)';
+  }
+  if (props.selectedProviderId === 'qwen_glm') {
+    return props.activeProvider?.display_name || 'glm-5.3 (千问平台)';
+  }
+  if (props.selectedProviderId === 'qwen_kimi') {
+    return props.activeProvider?.display_name || 'kimi-k3 (千问平台)';
+  }
   return props.activeModelLabel || '在线模型';
 });
 
@@ -232,6 +296,9 @@ const totalParas = computed(() => {
 });
 
 const isDirty = computed(() => {
+  if (isSavedClean.value) {
+    return false;
+  }
   const hasText = cards.value.some((c) => c.text.trim().length > 0);
   const hasCustomName = cards.value.some(
     (c, idx) => c.name.trim() !== `材料${idx + 1}` && c.name.trim().length > 0
@@ -423,6 +490,7 @@ async function loadSessionAttachments() {
 }
 
 function invalidateCurrentResult() {
+  editedDraftsState.value = {};
   sourceGen++;
   skillGen++;
   if (activeAbortController) {
@@ -436,6 +504,7 @@ function invalidateCurrentResult() {
 }
 
 function backToEdit() {
+  editedDraftsState.value = {};
   skillGen++;
   sourceGen++;
   if (activeAbortController) {
@@ -449,6 +518,7 @@ function backToEdit() {
 }
 
 function reset() {
+  workbenchSave.resetSaveState();
   invalidateCurrentResult();
   cards.value = [{ id: `card-${Date.now()}`, name: '材料1', text: '' }];
   selectedAttachmentIds.value = [];
@@ -746,9 +816,17 @@ async function startAnalysis() {
         currentCustomSnapshot?.data_processing_accepted &&
       props.customModelSnapshot?.reasoning_enabled === currentReasoning
     ) {
-      result.value = null;
-      error.value =
-        err?.userMessage || err?.message || '技能分析执行失败，请稍后重试。';
+      emit('quota-refresh');
+      if (err?.code !== 'content_review_required' && err?.code !== 'content_review_unavailable') result.value = null;
+      if (err?.code === 'content_review_required' || err?.code === 'content_review_unavailable') {
+        error.value = err.userMessage;
+      } else if (err?.code === 'provider_timeout' || err?.status === 504) {
+        error.value = '模型服务响应超时，请重试（输入内容已完整保留，非配置问题）。';
+      } else if (err?.code === 'provider_invalid_output' || err?.userMessage?.includes('无法解析')) {
+        error.value = 'AI分析未通过结构校验，本次未生成报告。输入已完整保留，请重试（非本地配置问题）。';
+      } else {
+        error.value = err?.userMessage || err?.message || '技能分析执行失败，请稍后重试。';
+      }
     }
   } finally {
     if (!isUnmounted && thisGen === skillGen) {
@@ -758,20 +836,32 @@ async function startAnalysis() {
   }
 }
 
-// Watchers for identity/generation/session/skill switches
+// Watchers for identity/generation/session switches
 watch(
   [
     () => props.generation,
     () => props.identity,
     () => props.userId,
     () => props.sessionId,
-    () => props.skillId,
   ],
   () => {
     reset();
     if (mode.value === 'attachments') {
       loadSessionAttachments();
     }
+  },
+  { flush: 'sync' }
+);
+
+// Watcher for skill switches: retain user input (cards/attachments/focus), clean old result
+watch(
+  () => props.skillId,
+  (newSkill, oldSkill) => {
+    if (newSkill === oldSkill) return;
+    workbenchSave.resetSaveState();
+    invalidateCurrentResult();
+    opponentCardId.value = null;
+    opponentAttachmentId.value = null;
   },
   { flush: 'sync' }
 );
@@ -905,6 +995,17 @@ defineExpose({
         <AlertCircle :size="14" aria-hidden="true" />
         <span>fake离线测试不支持AI实务技能，请在设置中切换为在线模型</span>
       </div>
+    </div>
+
+    <!-- Error / Notice Messages (Visible in both Form and Results view) -->
+    <div v-if="error" class="error-alert-box" role="alert">
+      <AlertCircle :size="16" class="alert-icon" aria-hidden="true" />
+      <span>{{ error }}</span>
+    </div>
+
+    <div v-if="notice" class="notice-alert-box" role="status">
+      <Info :size="16" class="alert-icon" aria-hidden="true" />
+      <span>{{ notice }}</span>
     </div>
 
     <!-- Main Form Section -->
@@ -1158,23 +1259,18 @@ defineExpose({
         </button>
       </div>
 
-      <!-- Error / Notice Messages -->
-      <div v-if="error" class="error-alert-box" role="alert">
-        <AlertCircle :size="16" class="alert-icon" aria-hidden="true" />
-        <span>{{ error }}</span>
-      </div>
-
-      <div v-if="notice" class="notice-alert-box" role="status">
-        <Info :size="16" class="alert-icon" aria-hidden="true" />
-        <span>{{ notice }}</span>
-      </div>
     </section>
 
     <!-- Results Section -->
     <PracticalSkillResults
       v-else
+      ref="practicalSkillResultsRef"
       :skill-id="skillId"
       :result="result"
+      :saving="workbenchSave.saveBusy.value"
+      :is-saved="isSavedClean"
+      @save-to-case="onSaveToConsultation"
+      @draft-change="onDraftChange"
       @request-reset="requestClear"
       @back-to-edit="backToEdit"
     />

@@ -39,12 +39,17 @@ class OpenAICompatibleProvider(DeepSeekProvider):
     def _prepare_request_payload(self, payload):
         body = dict(payload)
         body.pop("thinking", None)
-        body.pop("temperature", None)
+        if not (self._host == 'api.siliconflow.cn' and self.model == 'XingChenAGI/Xing4.0-29B'):
+            body.pop("temperature", None)
         maximum = min(body.pop("max_tokens", 8192), 8192)
         if self._host == "api.deepseek.com":
             body["thinking"] = {"type": "disabled"}
-        if self._host == "maas.qianwenaiapi.com" and self.model.startswith("qwen"):
+        if self._host == "maas.qianwenaiapi.com" and self.model.startswith(("qwen", "deepseek-v4", "kimi-k3")):
             body["enable_thinking"] = self._reasoning_enabled
+        if self._host == 'api.siliconflow.cn' and self.model == 'XingChenAGI/Xing4.0-29B':
+            body['enable_thinking'] = self._reasoning_enabled
+            if self._reasoning_enabled:
+                body['thinking_budget'] = 2048
         if self._host == "openrouter.ai":
             body["reasoning"] = {"enabled": self._reasoning_enabled}
             if self._reasoning_enabled:
@@ -57,8 +62,25 @@ class OpenAICompatibleProvider(DeepSeekProvider):
             body["max_tokens"] = maximum
         return body
 
+    def _json_response_format(self, schema, *, name):
+        if (self._host == 'api.siliconflow.cn' and self.model == 'XingChenAGI/Xing4.0-29B'
+                and name == 'document_draft'):
+            return {'type':'json_schema', 'json_schema':{'name':name, 'strict':True, 'schema':schema}}
+        if (self._host == 'openrouter.ai' and self.model == 'nvidia/nemotron-3.5-super-vl:free'
+                and name == 'case_continuation'):
+            return {'type':'json_schema', 'json_schema':{'name':name, 'strict':True, 'schema':schema}}
+        return super()._json_response_format(schema, name=name)
+
     @staticmethod
     def _raise_for_status(response):
+        if response.status_code in (402, 403, 429):
+            try:
+                body = response.json()
+            except ValueError:
+                body = None
+            error = body.get('error') if isinstance(body, dict) else None
+            if isinstance(error, dict) and error.get('code') == 'insufficient_quota':
+                raise ProviderError('provider_rejected', '当前模型可用额度已用尽，请选择仍有免费额度的模型；不会自动切换付费。')
         if 300 <= response.status_code < 400:
             raise ProviderError("provider_rejected", "接口发生重定向，请核对Base URL")
         if response.status_code in (401, 403):
@@ -67,8 +89,8 @@ class OpenAICompatibleProvider(DeepSeekProvider):
             raise ProviderError("provider_rate_limited", "接口触发限流，请稍后重试", retryable=True)
         return DeepSeekProvider._raise_for_status(response)
 
-    def _parse_response(self, response):
-        content, usage, request_id = DeepSeekProvider._parse_response(response)
+    def _parse_response(self, response, *, max_output_tokens=None):
+        content, usage, request_id = super()._parse_response(response, max_output_tokens=max_output_tokens)
         secret = self._api_key.get_secret_value() if self._api_key is not None else ""
         # Structured JSON can disguise a credential with unicode escapes. Check
         # decoded values before extraction/composition may store them as text.
@@ -105,6 +127,7 @@ def build_custom_provider(profile, settings: Settings, *, executor=None, client=
     if not settings.custom_llm_enabled:
         raise RequestInputError("当前服务未开放自有API")
     return OpenAICompatibleProvider(
+        content_review_enabled=True,
         api_key=profile.api_key, model=profile.model,
         base_url=validate_custom_base_url(profile.base_url, settings),
         reasoning_enabled=profile.reasoning_enabled,

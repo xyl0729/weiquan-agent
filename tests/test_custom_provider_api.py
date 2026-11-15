@@ -157,7 +157,7 @@ def test_registered_custom_consultation_does_not_charge_platform_quota(tmp_path,
     before = client.get("/api/auth/me").json()["quota"]
     def forbidden(*args, **kwargs):
         raise AssertionError("BYOK must not create platform-credit reservation")
-    monkeypatch.setattr("app.api.consult.QuotaCallController", forbidden)
+    monkeypatch.setattr("app.limits.reservations.QuotaService.reserve_tokens", forbidden)
     result = client.post("/api/consult", headers=headers, json={"message": MESSAGE, "custom_provider": PROFILE})
     assert result.status_code == 200 and result.json()["usage"]["provider"] == "custom"
     assert client.get("/api/auth/me").json()["quota"] == before

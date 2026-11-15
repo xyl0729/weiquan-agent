@@ -2,6 +2,8 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { LetterResponse, SavedLetter } from '@/api/types';
 import Modal from './Modal.vue';
+import DocumentExportReview from '@/components/common/DocumentExportReview.vue';
+import { useDocumentExportReview } from '@/composables/useDocumentExportReview';
 import {
   AlertCircle,
   AlertTriangle,
@@ -52,6 +54,16 @@ const confirmOverlayRef = ref<HTMLElement | null>(null);
 
 const savedDrafts = computed<SavedLetter[]>(() => props.letterData?.saved_drafts ?? []);
 const hasDraft = computed(() => Boolean(props.letterData?.draft));
+const exportReview = useDocumentExportReview(() => [
+  props.localTitle, props.localBody, props.letterData?.plan_turn_id,
+  props.letterData?.required_before_send, props.selectedPlanTurnId,
+], () => ({ title: props.localTitle, body: props.localBody, requiredBeforeSend: props.letterData?.required_before_send }));
+
+function requestExport(action: 'copyBody' | 'downloadTxt') {
+  if (!exportReview.requireConfirmation()) return;
+  if (action === 'copyBody') emit('copyBody');
+  else emit('downloadTxt');
+}
 
 const isSeed = computed(() => {
   const draft = props.letterData?.draft;
@@ -440,6 +452,16 @@ watch(
         <div v-else class="no-draft-placeholder" role="region" aria-label="未选择历史草稿">
           <p class="placeholder-tip">当前咨询方案已更新，请在上方选择需要查阅的历史文书草稿版本。</p>
         </div>
+        <DocumentExportReview
+          v-if="hasDraft"
+          :title="localTitle"
+          :body="localBody"
+          :required-before-send="letterData?.required_before_send"
+          :checks="exportReview.checks"
+          :requested="exportReview.requested.value"
+          :message="exportReview.message.value"
+          @change="exportReview.setCheck"
+        />
       </div>
 
       <!-- In-Modal Discard Confirmation Overlay (NEVER uses window.confirm) -->
@@ -527,7 +549,7 @@ watch(
             class="live-button copy-btn"
             :disabled="busy || loading || saving || !localBody.trim()"
             aria-label="复制正文"
-            @click="emit('copyBody')"
+            @click="requestExport('copyBody')"
           >
             <Copy :size="14" aria-hidden="true" />
             <span>复制正文</span>
@@ -540,7 +562,7 @@ watch(
             class="live-button download-btn"
             :disabled="busy || loading || saving || !localBody.trim()"
             aria-label="下载TXT"
-            @click="emit('downloadTxt')"
+            @click="requestExport('downloadTxt')"
           >
             <Download :size="14" aria-hidden="true" />
             <span>下载TXT</span>

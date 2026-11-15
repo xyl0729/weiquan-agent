@@ -10,11 +10,68 @@ from app.retrieval.machine_release import install_machine_bundle
 from tests.test_pipeline import make_pipeline
 
 
+@pytest.mark.parametrize('message', [
+    '家电维修服务约定：检测费80元，用户确认报价后方可维修。任何争议均不得退款。门店可不通知用户自行更换零件。本段为待签草稿。',
+    '摄影服务草稿写任何情况下不退款，店里可以自行变更项目，我还没签字，哪些条款需要核对？',
+])
+def test_colloquial_contract_terms_retrieve_core_format_clause_rules(message):
+    from app.retrieval.consultation import retrieve_expanded_statutes
+    laws = retrieve_expanded_statutes(Path('data/statutes.db'), message, limit=6, require_machine_verification=False)
+    assert any(l.ref in {'民法典.第四百九十六条', '民法典.第四百九十七条', '消费者权益保护法.第二十六条'} for l in laws)
+
+
+def test_maintained_core_corpus_is_usable_without_mislabeling_it_machine_verified(tmp_path):
+    from app.retrieval.consultation import retrieve_expanded_statutes
+    pipeline, _ = make_pipeline(tmp_path)
+    import shutil
+    path = tmp_path / 'maintained.db'
+    shutil.copyfile(pipeline.settings.statute_database_path, path)
+    records = retrieve_expanded_statutes(path, '民法典第五百八十五条', require_machine_verification=False)
+    assert records and records[0].ref == '民法典.第五百八十五条'
+    with pytest.raises(DataIntegrityError):
+        retrieve_expanded_statutes(path, '民法典第五百八十五条')
+    with sqlite3.connect(path) as c:
+        c.execute("UPDATE metadata SET value='true' WHERE key='placeholder_data'")
+    with pytest.raises(DataIntegrityError):
+        retrieve_expanded_statutes(path, '民法典第五百八十五条', require_machine_verification=False)
+
+
 @pytest.fixture(scope='module')
 def library(tmp_path_factory):
     output = tmp_path_factory.mktemp('consultation-library') / 'expanded.db'
     install_machine_bundle(Path('data/legal_library/2026-10-25'), output, as_of=date(2026, 10, 25))
     return output
+
+
+@pytest.mark.parametrize('message', [
+    '指出需要核对的条款、适用条件和待询问事项，不将草稿当已同意合同。\n家电维修服务约定：检测费80元，用户确认报价后方可维修。维修报价以书面报价单为准。任何争议均不得退款。门店可不通知用户自行更换零件。本段为待签草稿，用户尚未付款或签字。',
+    '摄影服务草稿写任何情况下不退款，店里可以自行变更项目，我还没签字，合同成立了吗？',
+    '微信约定翻译服务，没签字没盖章，但我交了译稿对方也收了，能说没有合同吗？',
+])
+@pytest.mark.parametrize('expanded', [False, True])
+def test_contract_form_and_formation_basis_reaches_six_article_packet(tmp_path, library, message, expanded):
+    from app.retrieval.consultation import retrieve_expanded_statutes
+    from app.retrieval.database import rebuild_database
+    from app.retrieval.schema import load_seed_bundle
+    path = library
+    if not expanded:
+        path = tmp_path / 'maintained.db'
+        rebuild_database(load_seed_bundle(Path('data/seed_statutes.yaml')), path)
+    laws = retrieve_expanded_statutes(path, message, limit=6, require_machine_verification=expanded)
+    refs = {law.ref for law in laws}
+    assert {'民法典.第四百六十九条', '民法典.第四百九十条'} <= refs, refs
+    if '不退款' in message or '不得退款' in message:
+        assert {'民法典.第四百九十六条', '民法典.第四百九十七条', '消费者权益保护法.第二十六条'} <= refs
+
+
+@pytest.mark.parametrize('message', [
+    '快递签收单没签字，包裹下落不明，只核对签收记录。',
+    '不问合同成立，也不讨论草稿，我只问个人信息保护法中保存期限和告知义务。',
+])
+def test_unrelated_signature_and_excluded_formation_do_not_add_contract_law(library, message):
+    from app.retrieval.consultation import retrieve_expanded_statutes
+    refs = {law.ref for law in retrieve_expanded_statutes(library, message, limit=6)}
+    assert not refs & {'民法典.第四百六十九条', '民法典.第四百九十条'}
 
 
 def test_explicit_new_article_is_sent_to_provider_and_public_citation(tmp_path, library):

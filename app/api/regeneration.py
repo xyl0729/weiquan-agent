@@ -15,7 +15,7 @@ from app.auth.service import AuthService
 from app.config import Settings
 from app.deps import get_active_settings, get_consultation_pipeline, get_quota_service, request_client_ip
 from app.health.system import require_new_work_capacity
-from app.limits.reservations import QuotaService
+from app.limits.reservations import QuotaService, token_quota_scope
 
 router = APIRouter(prefix="/api", tags=["consultation"])
 
@@ -37,9 +37,10 @@ async def regenerate(
         raise PrivacyRequiredError()
     custom_provider = resolve_custom_provider(profile.custom_provider if profile else None, request, settings)
     platform_provider = pipeline.platform_provider(profile.provider_id) if profile and profile.provider_id is not None else None
-    payload = await RegenerationService(pipeline).regenerate(str(session_id), str(turn_id),
-        owner_id=principal.user_id, client_identifier=request_client_ip(request),
-        provider_override=custom_provider if custom_provider is not None else platform_provider)
+    with token_quota_scope(quota, principal.user_id if isinstance(principal, RegisteredPrincipal) and custom_provider is None else None):
+        payload = await RegenerationService(pipeline).regenerate(str(session_id), str(turn_id),
+            owner_id=principal.user_id, client_identifier=request_client_ip(request),
+            provider_override=custom_provider if custom_provider is not None else platform_provider)
     payload["attachments"] = [attachment_turn_public(record).model_dump(mode="json")
         for record in pipeline.attachments.list_for_turn(str(turn_id), owner_id=principal.user_id)]
     if isinstance(principal, RegisteredPrincipal):

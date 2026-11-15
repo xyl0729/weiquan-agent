@@ -18,8 +18,10 @@ def validated(source, **updates):
 
 
 @pytest.mark.parametrize('field',['legal_explanation','limitations','used_statute_ids'])
-def test_null_optional_collections_are_empty_without_dropping_answer(field):
-    assert getattr(validated(packet(),**{field:None}),field)==[]
+def test_null_optional_collections_keep_server_owned_conditions(field):
+    source = packet()
+    expected = [] if field == 'used_statute_ids' else getattr(build_local_answer(source), field)
+    assert getattr(validated(source,**{field:None}),field)==expected
 
 
 def test_blank_question_is_none_only_when_backend_has_no_question():
@@ -35,8 +37,8 @@ def test_copied_legal_fields_accept_outer_whitespace_only():
                      limitations=[' \n'+s+'\n ' for s in source.limitations])
     assert result.legal_explanation==draft.legal_explanation
     assert result.limitations==source.limitations
-    with pytest.raises(ProviderOutputError):
-        validated(source,limitations=['法院保证全部胜诉。'])
+    merged=merge_grounded_answer(source,build_local_answer(source),validated(source,limitations=['法院保证全部胜诉。']))
+    assert '法院保证全部胜诉。' not in merged.limitations
 
 
 @pytest.mark.parametrize('value',['2000.00','2,000.00'])
@@ -48,8 +50,9 @@ def test_equivalent_numeric_display_is_not_a_new_amount(value):
 @pytest.mark.parametrize('value',['20000','200','-2000','2000.01'])
 def test_changed_numbers_or_substrings_remain_rejected(value):
     source=packet(current_message='押金2000元没有退，怎么办？',confirmed_facts={'deposit_amount':2000},verified_statutes=[])
-    with pytest.raises(ProviderOutputError):
-        validated(source,direct_reply=f'对于押金{value}元未退的情况，需要核对合同和对方回复。')
+    reply=f'对于押金{value}元未退的情况，需要核对合同和对方回复。'
+    merged=merge_grounded_answer(source,build_local_answer(source),validated(source,direct_reply=reply))
+    assert reply not in merged.direct_reply
 
 
 @pytest.mark.parametrize('suffix', [
@@ -57,8 +60,8 @@ def test_changed_numbers_or_substrings_remain_rejected(value):
 ])
 def test_punctuation_or_unicode_sign_cannot_hide_unapproved_numbers(suffix):
     source=packet(current_message='押金2000元没有退，怎么办？',confirmed_facts={'deposit_amount':2000},verified_statutes=[])
-    with pytest.raises(ProviderOutputError):
-        validated(source,direct_reply='对于押金未退的情况，需要核对合同和对方回复。'+suffix)
+    merged=merge_grounded_answer(source,build_local_answer(source),validated(source,direct_reply='对于押金未退的情况，需要核对合同和对方回复。'+suffix))
+    assert suffix.rstrip('。.') not in merged.direct_reply
 
 
 def test_date_separator_changes_preserve_known_values():

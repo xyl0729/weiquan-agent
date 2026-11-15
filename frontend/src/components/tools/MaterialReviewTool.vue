@@ -42,6 +42,7 @@ import {
 } from '@/utils/shared-material';
 import MaterialAnalysisResult from './MaterialAnalysisResult.vue';
 import { useMaterialWorkbenchImport } from '@/composables/materialWorkbenchImport';
+import { createToolWorkbenchSave } from '@/composables/useToolWorkbenchSave';
 import { attachmentFileError } from '@/live/attachments';
 import {
   FileCheck,
@@ -90,6 +91,7 @@ const emit = defineEmits<{
   'dirty-change': [isDirty: boolean];
   'login-request': [];
   'quota-update': [quota: Quota];
+  'quota-refresh': [];
 }>();
 
 const PROVIDER_INVALID_OUTPUT_MESSAGE =
@@ -117,7 +119,14 @@ const isOnlineModel = computed(() => {
     return true;
   }
   const pid = props.selectedProviderId || props.activeProvider?.id;
-  if (pid === 'qwen' || pid === 'deepseek') {
+  if (
+    pid === 'qwen' ||
+    pid === 'deepseek' ||
+    pid === 'zhipu' ||
+    pid === 'qwen_flash' ||
+    pid === 'qwen_glm' ||
+    pid === 'qwen_kimi'
+  ) {
     return true;
   }
   return false;
@@ -140,6 +149,38 @@ const showParagraphs = ref<Record<string, boolean>>({});
 const clearModalOpen = ref(false);
 const copiedSuggestionIndex = ref<string | null>(null);
 const importHelper = useMaterialWorkbenchImport();
+const materialWorkbenchSave = createToolWorkbenchSave({
+  identity: () => props.identity,
+  userId: () => props.userId,
+  sessionId: () => props.sessionId,
+  generation: () => props.generation,
+  onLoginRequest: () => emit('login-request'),
+});
+const contractWorkbenchSave = createToolWorkbenchSave({
+  identity: () => props.identity,
+  userId: () => props.userId,
+  sessionId: () => props.sessionId,
+  generation: () => props.generation,
+  onLoginRequest: () => emit('login-request'),
+});
+const workbenchSave = materialWorkbenchSave;
+
+function formatToolError(err: any, fallbackMessage: string): string {
+  const msg = err?.userMessage || err?.message || '';
+  if (err?.code === 'content_review_required' || err?.code === 'content_review_unavailable') return msg || fallbackMessage;
+  if (
+    err?.name === 'TimeoutError' ||
+    /timeout|timed out|超时/i.test(msg) ||
+    err?.code === 'ECONNABORTED'
+  ) {
+    return '请求超时，请检查网络后重试。用户输入已保留。';
+  }
+  if (isProviderInvalidOutput(err)) {
+    return PROVIDER_INVALID_OUTPUT_MESSAGE;
+  }
+  return msg || fallbackMessage;
+}
+
 const {
   isOpen: isImportOpen,
   busy: isImportBusy,
@@ -164,18 +205,147 @@ let globalActionGen = 0;
 const attachmentActionGens = new Map<string, number>();
 const activeTimers = new Set<any>();
 
+function isAiReviewResult(res: unknown): res is MaterialAnalysisResponse {
+  return typeof res === 'object' && res !== null && (res as any).analysis_mode === 'ai';
+}
+
+function isAiContractResult(res: unknown): res is ContractAnalysisResponse {
+  return typeof res === 'object' && res !== null && (res as any).analysis_mode === 'ai';
+}
+
 const isAuthenticated = computed(() => {
   return props.identity === 'account' || props.identity === 'local';
 });
 
+const materialFingerprint = computed(() => {
+  const res = reviewResult.value;
+  if (!res) return null;
+  if (isAiReviewResult(res)) {
+    return JSON.stringify({
+      kind: 'material',
+      mode: mode.value,
+      focus: focusText.value.trim(),
+      sourceText: mode.value === 'paste' ? pastedText.value.trim() : null,
+      attachments: mode.value === 'upload' ? materialAttachments.value.map((a) => `${a.id}:${a.status}`) : null,
+      isAi: true,
+      model: res.model,
+      providerId: res.provider_id,
+      notice: res.notice || null,
+      lawNotice: res.law_notice,
+      summary: res.summary,
+      findings: res.findings,
+      nextSteps: res.next_steps || null,
+      evidenceOutline: res.evidence_outline || null,
+      sources: res.sources || null,
+    });
+  }
+  return JSON.stringify({
+    kind: 'material',
+    mode: mode.value,
+    focus: focusText.value.trim(),
+    sourceText: mode.value === 'paste' ? pastedText.value.trim() : null,
+    attachments: mode.value === 'upload' ? materialAttachments.value.map((a) => `${a.id}:${a.status}`) : null,
+    isAi: false,
+    model: null,
+    providerId: null,
+    notice: res.notice || null,
+    lawNotice: null,
+    summary: null,
+    findings: null,
+    evidenceOutline: res.evidence_outline || null,
+    sources: res.sources || null,
+  });
+});
+
+const contractFingerprint = computed(() => {
+  const res = contractReviewResult.value;
+  if (!res) return null;
+  if (isAiContractResult(res)) {
+    return JSON.stringify({
+      kind: 'contract',
+      mode: mode.value,
+      focus: focusText.value.trim(),
+      sourceText: mode.value === 'paste' ? pastedText.value.trim() : null,
+      attachments: mode.value === 'upload' ? materialAttachments.value.map((a) => `${a.id}:${a.status}`) : null,
+      isAi: true,
+      model: res.model,
+      providerId: res.provider_id,
+      notice: res.notice || null,
+      lawNotice: res.law_notice,
+      summary: res.summary,
+      nextSteps: res.next_steps || null,
+      sources: res.sources || null,
+    });
+  }
+  return JSON.stringify({
+    kind: 'contract',
+    mode: mode.value,
+    focus: focusText.value.trim(),
+    sourceText: mode.value === 'paste' ? pastedText.value.trim() : null,
+    attachments: mode.value === 'upload' ? materialAttachments.value.map((a) => `${a.id}:${a.status}`) : null,
+    isAi: false,
+    model: null,
+    providerId: null,
+    notice: res.notice || null,
+    lawNotice: null,
+    summary: null,
+    sources: res.sources || null,
+  });
+});
+
+const isMaterialSavedClean = computed(() => {
+  if (!reviewResult.value || !materialFingerprint.value) return false;
+  return materialWorkbenchSave.isSavedAndClean(materialFingerprint.value);
+});
+
+const isContractSavedClean = computed(() => {
+  if (!contractReviewResult.value || !contractFingerprint.value) return false;
+  return contractWorkbenchSave.isSavedAndClean(contractFingerprint.value);
+});
+
+const currentFingerprint = computed(() => {
+  return materialFingerprint.value || contractFingerprint.value || JSON.stringify({
+    mode: mode.value,
+    pastedText: pastedText.value,
+    focusText: focusText.value,
+    reviewMethod: reviewMethod.value,
+    attachments: materialAttachments.value.map((a) => `${a.id}:${a.status}`),
+    hasReview: Boolean(reviewResult.value),
+    hasContract: Boolean(contractReviewResult.value),
+  });
+});
+
+const isSavedClean = computed(() => {
+  const hasMaterial = reviewResult.value !== null;
+  const hasContract = contractReviewResult.value !== null;
+  if (!hasMaterial && !hasContract) return false;
+  const matOk = !hasMaterial || isMaterialSavedClean.value;
+  const conOk = !hasContract || isContractSavedClean.value;
+  return matOk && conOk;
+});
+
 const isDirty = computed(() => {
-  return (
+  const hasContent =
     pastedText.value.trim().length > 0 ||
     materialAttachments.value.length > 0 ||
     focusText.value.trim().length > 0 ||
     reviewResult.value !== null ||
-    contractReviewResult.value !== null
-  );
+    contractReviewResult.value !== null;
+  if (!hasContent) return false;
+
+  const hasMaterial = reviewResult.value !== null;
+  const hasContract = contractReviewResult.value !== null;
+
+  if (hasMaterial || hasContract) {
+    const matOk = !hasMaterial || isMaterialSavedClean.value;
+    const conOk = !hasContract || isContractSavedClean.value;
+    if (matOk && conOk) {
+      return false;
+    }
+    return true;
+  }
+
+  return true;
 });
 
 const hasUnconfirmedUploads = computed(() => {
@@ -211,6 +381,18 @@ const displayModelLabel = computed(() => {
   }
   if (props.selectedProviderId === 'deepseek') {
     return 'DeepSeek';
+  }
+  if (props.selectedProviderId === 'zhipu') {
+    return props.activeProvider?.display_name || '智谱 (glm-4.7-flash)';
+  }
+  if (props.selectedProviderId === 'qwen_flash') {
+    return props.activeProvider?.display_name || 'qwen3.8-flash (千问平台)';
+  }
+  if (props.selectedProviderId === 'qwen_glm') {
+    return props.activeProvider?.display_name || 'glm-5.3 (千问平台)';
+  }
+  if (props.selectedProviderId === 'qwen_kimi') {
+    return props.activeProvider?.display_name || 'kimi-k3 (千问平台)';
   }
   return props.activeModelLabel || '未选择在线模型';
 });
@@ -261,6 +443,8 @@ function reset() {
   copiedSuggestionIndex.value = null;
   focusText.value = '';
   reviewMethod.value = isOnlineModel.value ? 'ai' : 'rule';
+  materialWorkbenchSave.resetSaveState();
+  contractWorkbenchSave.resetSaveState();
   invalidateCurrentReview(false);
 }
 
@@ -339,6 +523,12 @@ function applyReusedMaterial(snapshot: SharedMaterialSnapshot) {
     return;
   }
 
+  const attIds = snapshot.sources.map((s) => s.attachmentId).filter(Boolean);
+  if (new Set(attIds).size !== attIds.length) {
+    error.value = '附件列表不能包含重复附件。';
+    return;
+  }
+
   // 1. If all sources have attachmentId and match existing materialAttachments
   const allHaveAttachmentId = snapshot.sources.every((s) => Boolean(s.attachmentId));
   if (allHaveAttachmentId && materialAttachments.value.length > 0) {
@@ -351,6 +541,7 @@ function applyReusedMaterial(snapshot: SharedMaterialSnapshot) {
       invalidateCurrentReview(false);
       focusText.value = '';
       mode.value = 'upload';
+      materialAttachments.value = snapshot.sources.map((s) => confirmedMap.get(s.attachmentId!)!);
       notice.value = '已沿用确认附件。';
       error.value = '';
       return;
@@ -610,6 +801,8 @@ async function onRefreshAttachment(id: string) {
 async function startReview() {
   if (!canSubmit.value) return;
 
+  const previousReview = reviewResult.value;
+  const previousContract = contractReviewResult.value;
   // Clear previous reviewResult immediately before starting request
   invalidateCurrentReview(false);
 
@@ -716,11 +909,12 @@ async function startReview() {
       props.selectedProviderId === currentProviderId &&
       props.isCustomModel === currentCustom
     ) {
-      if (isProviderInvalidOutput(err)) {
-        error.value = PROVIDER_INVALID_OUTPUT_MESSAGE;
-      } else {
-        error.value = err?.userMessage || err?.message || '材料审阅失败，请稍后重试。';
+      emit('quota-refresh');
+      if (err?.code === 'content_review_required' || err?.code === 'content_review_unavailable') {
+        reviewResult.value = previousReview;
+        contractReviewResult.value = previousContract;
       }
+      error.value = formatToolError(err, '材料审阅失败，请稍后重试。');
     }
   } finally {
     if (thisGen === reviewGen) {
@@ -732,6 +926,9 @@ async function startReview() {
 
 async function startContractReview() {
   if (!canSubmit.value) return;
+
+  const previousReview = reviewResult.value;
+  const previousContract = contractReviewResult.value;
 
   importHelper.close();
 
@@ -843,11 +1040,12 @@ async function startContractReview() {
       props.selectedProviderId === currentProviderId &&
       props.isCustomModel === currentCustom
     ) {
-      if (isProviderInvalidOutput(err)) {
-        error.value = PROVIDER_INVALID_OUTPUT_MESSAGE;
-      } else {
-        error.value = err?.userMessage || err?.message || '合同风险审查失败，请稍后重试。';
+      emit('quota-refresh');
+      if (err?.code === 'content_review_required' || err?.code === 'content_review_unavailable') {
+        reviewResult.value = previousReview;
+        contractReviewResult.value = previousContract;
       }
+      error.value = formatToolError(err, '合同风险审查失败，请稍后重试。');
     }
   } finally {
     if (thisGen === contractGen) {
@@ -855,14 +1053,6 @@ async function startContractReview() {
       activeAbortController = null;
     }
   }
-}
-
-function isAiReviewResult(res: unknown): res is MaterialAnalysisResponse {
-  return typeof res === 'object' && res !== null && (res as any).analysis_mode === 'ai';
-}
-
-function isAiContractResult(res: unknown): res is ContractAnalysisResponse {
-  return typeof res === 'object' && res !== null && (res as any).analysis_mode === 'ai';
 }
 
 function onDownloadOutline() {
@@ -923,6 +1113,89 @@ function openImportModal() {
   });
 }
 
+async function onSaveToCase(kind: 'material' | 'contract') {
+  const saver = kind === 'material' ? materialWorkbenchSave : contractWorkbenchSave;
+  if (saver.busy.value) return;
+  error.value = '';
+  notice.value = '';
+
+  let title = '';
+  const lines: string[] = [];
+
+  if (kind === 'material') {
+    const res = reviewResult.value;
+    if (!res) return;
+    if (isAiReviewResult(res)) {
+      title = `AI材料审阅分析报告 (${res.source_count}份材料)`;
+      lines.push(`【${title}】`);
+      lines.push(`【材料来源】${mode.value === 'paste' ? '粘贴文本' : '上传附件'}`);
+      lines.push(`【审阅方式】${res.model} (${res.provider_id})`);
+      if (focusText.value.trim()) {
+        lines.push(`【关注点】${focusText.value.trim()}`);
+      }
+      lines.push('【免责提示】本报告由AI/规则工具生成，供案件线索梳理与分析参考，不构成已确认事实，不会自动作为事实发送。');
+      lines.push('');
+      lines.push(formatMaterialAnalysisAsText(res));
+    } else {
+      title = `材料证据梳理目录 (${res.source_count}份材料)`;
+      lines.push(`【${title}】`);
+      lines.push(`【材料来源】${mode.value === 'paste' ? '粘贴文本' : '上传附件'}`);
+      const methodText = reviewMethod.value === 'ai' ? displayModelLabel.value : '快速规则提取';
+      lines.push(`【审阅方式】${methodText}`);
+      if (focusText.value.trim()) {
+        lines.push(`【关注点】${focusText.value.trim()}`);
+      }
+      lines.push('【免责提示】本报告由AI/规则工具生成，供案件线索梳理与分析参考，不构成已确认事实，不会自动作为事实发送。');
+      lines.push('');
+      if (res.evidence_outline) {
+        lines.push(formatEvidenceOutlineAsText(res.evidence_outline, res.sources));
+      }
+    }
+  } else {
+    const res = contractReviewResult.value;
+    if (!res) return;
+    if (isAiContractResult(res)) {
+      title = 'AI合同风险审查意见';
+      lines.push(`【${title}】`);
+      lines.push(`【材料来源】${mode.value === 'paste' ? '粘贴文本' : '上传附件'}`);
+      lines.push(`【审阅方式】${res.model} (${res.provider_id})`);
+      if (focusText.value.trim()) {
+        lines.push(`【关注点】${focusText.value.trim()}`);
+      }
+      lines.push('【免责提示】本审查意见由AI/规则工具生成，供合同条款风险排查参考，不构成法定司法裁判或完整法律意见书，不会自动作为事实发送。');
+      lines.push('');
+      lines.push(formatContractAnalysisAsText(res));
+    } else {
+      title = '合同条款审查意见';
+      lines.push(`【${title}】`);
+      lines.push(`【材料来源】${mode.value === 'paste' ? '粘贴文本' : '上传附件'}`);
+      const methodText = reviewMethod.value === 'ai' ? displayModelLabel.value : '快速规则提取';
+      lines.push(`【审阅方式】${methodText}`);
+      if (focusText.value.trim()) {
+        lines.push(`【关注点】${focusText.value.trim()}`);
+      }
+      lines.push('【免责提示】本审查意见由AI/规则工具生成，供合同条款风险排查参考，不构成法定司法裁判或完整法律意见书，不会自动作为事实发送。');
+      lines.push('');
+      lines.push(formatContractReviewAsText(res));
+    }
+  }
+
+  const body = lines.join('\n');
+  const fingerprint = kind === 'material' ? materialFingerprint.value : contractFingerprint.value;
+
+  const res = await saver.saveWorkbenchVersion({
+    title,
+    body,
+    fingerprint: fingerprint ?? undefined,
+  });
+
+  if (res.ok) {
+    notice.value = saver.notice.value;
+  } else if (res.error) {
+    error.value = res.error;
+  }
+}
+
 async function onConfirmImport() {
   const thisSourceGen = sourceGen;
   const thisCompGen = props.generation;
@@ -961,6 +1234,15 @@ defineExpose({
   startReview,
   startContractReview,
   PROVIDER_INVALID_OUTPUT_MESSAGE,
+  workbenchSave,
+  materialWorkbenchSave,
+  contractWorkbenchSave,
+  isMaterialSavedClean,
+  isContractSavedClean,
+  isSavedClean,
+  materialFingerprint,
+  contractFingerprint,
+  onSaveToCase,
 });
 </script>
 
@@ -1236,9 +1518,12 @@ defineExpose({
           :has-active-case="hasActiveCase"
           :is-imported="isReviewImported"
           :is-import-busy="isImportBusy"
+          :save-busy="materialWorkbenchSave.busy.value"
+          :is-saved="isMaterialSavedClean"
           @open-import="openImportModal"
           @download-txt="onDownloadOutline"
           @copy-suggestion="onCopySuggestion"
+          @save-to-case="onSaveToCase('material')"
         />
 
         <!-- Rule Review Result (Legacy/Rule fallback) -->
@@ -1262,6 +1547,16 @@ defineExpose({
                 <FolderPlus v-if="!isReviewImported" :size="13" aria-hidden="true" />
                 <Check v-else :size="13" aria-hidden="true" />
                 <span>{{ isReviewImported ? '已导入当前案件' : '加入当前案件' }}</span>
+              </button>
+              <button
+                type="button"
+                class="live-button live-button-sm save-to-case-btn"
+                :disabled="materialWorkbenchSave.busy.value || isMaterialSavedClean"
+                @click="onSaveToCase('material')"
+              >
+                <Check v-if="isMaterialSavedClean" :size="13" aria-hidden="true" />
+                <FolderPlus v-else :size="13" aria-hidden="true" />
+                <span>{{ materialWorkbenchSave.busy.value ? '保存中…' : (isMaterialSavedClean ? '已保存到本咨询' : '保存到本咨询') }}</span>
               </button>
               <button
                 type="button"
@@ -1386,8 +1681,11 @@ defineExpose({
           v-if="isAiContractResult(contractReviewResult)"
           type="contract"
           :contract-result="contractReviewResult"
+          :save-busy="contractWorkbenchSave.busy.value"
+          :is-saved="isContractSavedClean"
           @download-txt="onDownloadContractReview"
           @copy-suggestion="onCopySuggestion"
+          @save-to-case="onSaveToCase('contract')"
         />
 
         <!-- Rule Contract Result (Legacy/Rule fallback) -->
@@ -1398,6 +1696,16 @@ defineExpose({
                 合同风险审查（共 {{ contractReviewResult.sources.reduce((acc: number, s: ContractReviewSource) => acc + (s.findings?.length || 0), 0) }} 处风险/疑问）
               </h3>
             </div>
+            <button
+              type="button"
+              class="live-button live-button-sm save-to-case-btn"
+              :disabled="contractWorkbenchSave.busy.value || isContractSavedClean"
+              @click="onSaveToCase('contract')"
+            >
+              <Check v-if="isContractSavedClean" :size="13" aria-hidden="true" />
+              <FolderPlus v-else :size="13" aria-hidden="true" />
+              <span>{{ contractWorkbenchSave.busy.value ? '保存中…' : (isContractSavedClean ? '已保存到本咨询' : '保存到本咨询') }}</span>
+            </button>
             <button
               type="button"
               class="live-button live-button-sm download-outline-btn"

@@ -90,6 +90,8 @@ class CaseExportService:
                 lines += [f"### {literal(citation['law_name'])} · {literal(citation['article_no'])}",
                           f"生效日期：{literal(citation['effective_date'])}",literal(citation['content']),
                           source_link(citation.get('source_url')),'']
+                if citation.get('applicability_notice'):
+                    lines.append(literal(citation['applicability_notice']))
             lines += ['## 本方案记录附带的材料目录','']
             for attachment in plan_record.attachments:
                 lines.append(f'- {literal(attachment.original_name)}（{attachment.page_count or 0}页）')
@@ -98,11 +100,30 @@ class CaseExportService:
             lines += ['', '## 适用限制','']
             lines += [f'- {literal(text)}' for text in dict.fromkeys([*(response.get('limitations') or []),*plan['limitations']])]
         else:
+            guidance = latest.response.get('guidance') or {}
+            if guidance:
+                lines += ['', '## 本轮一般指导（未形成正式方案）','',literal(guidance['direct_answer'])]
+                for heading, key in [('建议行动','actions'), ('建议保留的材料','evidence_now')]:
+                    lines += ['', f'## {heading}','']
+                    lines += [f'- {literal(text)}' for text in guidance.get(key, [])]
+                guide = guidance.get('communication_guide') or {}
+                if guide.get('message'):
+                    lines += ['', '## 可供核对的沟通文字','',literal(guide['message'])]
+                    lines += [f'- 发送前核对：{literal(text)}' for text in guide.get('required_before_send', [])]
+                for citation in latest.response.get('citations') or []:
+                    lines += ['', f"### {literal(citation['law_name'])} · {literal(citation['article_no'])}",
+                              f"生效日期：{literal(citation['effective_date'])}",literal(citation['content']),
+                              source_link(citation.get('source_url'))]
+                    if citation.get('applicability_notice'):
+                        lines.append(literal(citation['applicability_notice']))
+                lines += ['', '## 适用限制','']
+                lines += [f'- {literal(text)}' for text in dict.fromkeys([*(latest.response.get('limitations') or []), *guidance.get('limitations', [])])]
             reply = (latest.response.get('reply') or {}).get('text')
             if reply:
                 lines += ['', '## 本轮说明','',literal(reply)]
             lines += ['', '未导出旧方案的行动、办理记录和法律结论；需要继续分析时，请回到当前咨询补充问题。']
-        lines += ['', '材料说明：仅摘要和该方案记录附带的材料目录，不含材料原件、未发送材料或OCR全文。访问凭据、配置、审计与服务日志不在导出范围。','']
+        lines += ['', '本答复尚未经过法律专业人员复核。签署、和解、认责、放弃权利或诉讼提交前，请由律师结合完整材料审查；用户勾选或复制导出不代表专业审查通过。',
+                  '', '材料说明：仅摘要和该方案记录附带的材料目录，不含材料原件、未发送材料或OCR全文。访问凭据、配置、审计与服务日志不在导出范围。','']
         return CaseExportResponse(session_id=session_id,latest_turn_id=latest.id,
             plan_turn_id=progress.plan_turn_id,filename=f'weiquan-case-{session_id}.md',
             content='\n'.join(lines),generated_at=generated)

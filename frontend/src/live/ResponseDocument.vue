@@ -2,10 +2,13 @@
 import { computed, ref } from 'vue';
 import type { ConsultResponse } from '@/api/types';
 import { deduplicatePlanSummary } from '@/utils/format';
+import { resolveVerdictLabel } from '@/utils/labels';
 import { legalSource } from './presentation';
 import AttachmentReview from './AttachmentReview.vue';
 import GenerationDisclosure from './GenerationDisclosure.vue';
 import PlanDocument from '@/components/business/PlanDocument.vue';
+import DocumentExportReview from '@/components/common/DocumentExportReview.vue';
+import { useDocumentExportReview } from '@/composables/useDocumentExportReview';
 import BrandMark from '@/components/common/BrandMark.vue';
 import SafeMarkdownText from '@/components/common/SafeMarkdownText.vue';
 import { RefreshCw, FileClock, Phone } from 'lucide-vue-next';
@@ -16,8 +19,9 @@ const props = withDefaults(
     answered?: boolean;
     canRegenerate?: boolean;
     busy?: boolean;
+    questionsInDock?: boolean;
   }>(),
-  { answered: false, canRegenerate: false, busy: false }
+  { answered: false, canRegenerate: false, busy: false, questionsInDock: false }
 );
 
 const emit = defineEmits<{
@@ -33,8 +37,17 @@ const evidence = computed(() => plan.value?.evidence_now ?? guidance.value?.evid
 const actions = computed(() => plan.value?.actions ?? guidance.value?.actions ?? props.response.reply?.suggested_actions ?? []);
 const guide = computed(() => plan.value?.communication_guide ?? guidance.value?.communication_guide);
 const letter = computed(() => guide.value?.message ?? plan.value?.communication_text ?? '');
+const sourceFacts = computed(() => {
+  const facts = (props.response.case_facts ?? []).map(fact => `${fact.label}：${fact.value}`).join('\n');
+  return facts ? `咨询中整理的事实要点（并非原始证据，仍须核实）：\n${facts}` : '';
+});
+const exportReview = useDocumentExportReview(() => [props.response.turn_id, letter.value, sourceFacts.value, guide.value?.required_before_send], () => ({
+  title: '沟通文字', body: letter.value, requiredBeforeSend: guide.value?.required_before_send,
+}), 'communication');
 const questions = computed(() => [...new Set([...(props.response.questions ?? []), ...(guidance.value?.next_question ? [guidance.value.next_question] : [])])]);
 const limitations = computed(() => [...new Set([...(props.response.limitations ?? []), ...(plan.value?.limitations ?? []), ...(guidance.value?.limitations ?? [])])]);
+
+const displayVerdictLabel = computed(() => resolveVerdictLabel(props.response.verdict));
 
 const isEmergency = computed(() => props.response.turn_kind === 'emergency_guidance');
 
@@ -126,16 +139,32 @@ const actualModelBadge = computed(() => {
     if (model === 'recursive/flint-v1.0:free') return 'Flint/免费';
     if (model === 'nvidia/nemotron-3.5-super-vl:free') return 'Nemotron/免费';
     if (model === 'deepseek-flash') return 'DeepSeek (自有)';
+    if (model === 'qwen3.8-max') return 'Qwen3.8-Max (自有)';
     if (model === 'qwen3.8-27b') return 'Qwen3.8-27B (自有)';
     if (model === 'gpt-6.1-sol') return 'GPT-6.1 / 自有';
     return model ? `自有: ${model.length > 12 ? model.slice(0, 10) + '…' : model}` : '自有API';
   }
   if (
-    usage.provider === 'qwen' &&
+    (usage.provider === 'qwen' ||
+      usage.provider === 'zhipu' ||
+      usage.provider === 'qwen_flash' ||
+      usage.provider === 'qwen_glm' ||
+      usage.provider === 'qwen_kimi') &&
     Number.isFinite(usage.total_tokens) &&
     (usage.total_tokens ?? 0) > 0
   ) {
-    return 'Qwen3.8-27B';
+    const rawModel = (usage.model || '').trim();
+    const lowerModel = rawModel.toLowerCase();
+    if (lowerModel === 'qwen3.8-max') {
+      return 'Qwen3.8-Max';
+    }
+    if (lowerModel === 'qwen3.8-27b') {
+      return 'Qwen3.8-27B';
+    }
+    if (rawModel) {
+      return rawModel;
+    }
+    return '';
   }
   return '';
 });
@@ -150,14 +179,30 @@ const actualModelTitle = computed(() => {
     return `实际调用自有模型: ${usage.model || '自定义模型'}`;
   }
   if (
-    usage?.provider === 'qwen' &&
+    (usage?.provider === 'qwen' ||
+      usage?.provider === 'zhipu' ||
+      usage?.provider === 'qwen_flash' ||
+      usage?.provider === 'qwen_glm' ||
+      usage?.provider === 'qwen_kimi') &&
     Number.isFinite(usage.total_tokens) &&
     (usage.total_tokens ?? 0) > 0
   ) {
-    return `实际调用平台模型: ${usage.model || 'Qwen3.8-27B'}`;
+    const rawModel = (usage.model || '').trim();
+    return rawModel ? `实际调用平台模型: ${rawModel}` : '实际调用平台模型';
   }
   return '';
 });
+
+const KNOWN_PROVIDER_ERROR_CODES = new Set([
+  'provider_rate_limited',
+  'provider_rejected',
+  'provider_timeout',
+  'provider_unavailable',
+  'provider_busy',
+  'provider_invalid_output',
+  'provider_configuration',
+  'provider_network',
+]);
 
 const PROVIDER_ERROR_REASONS: Record<string, string> = {
   provider_rate_limited: '模型服务触发请求限流',
@@ -170,18 +215,44 @@ const PROVIDER_ERROR_REASONS: Record<string, string> = {
   provider_network: '模型服务网络连接异常',
 };
 
-const degradedNotice = computed(() => {
+const PROVIDER_HUMAN_MESSAGES: Record<string, string> = {
+  provider_invalid_output: 'AI返回内容未通过检查，本轮暂展示本地整理的参考内容。',
+  provider_timeout: '模型服务请求超时，请稍后手动重试。',
+  provider_busy: '模型服务当前繁忙，请稍后手动重试。',
+  provider_rate_limited: '模型服务触发请求限流，请稍后手动重试。',
+  provider_unavailable: '模型服务暂时不可用，请稍后手动重试。',
+  provider_network: '模型服务网络连接异常，请稍后手动重试。',
+  provider_rejected: '模型服务认证或访问被拒绝，请前往模型设置核对权限、额度或配置。',
+  provider_configuration: '模型服务配置或端点不正确，请前往模型设置核对配置、权限或额度。',
+};
+
+const safeErrorCode = computed(() => {
   const code = props.response.provider_error_code;
-  const baseNotice = 'AI本轮未生成成功，已展示规则整理的参考方案，事实记录仍可继续补充或重试。';
-  if (!code) {
-    return baseNotice;
+  return code && KNOWN_PROVIDER_ERROR_CODES.has(code) ? code : null;
+});
+
+const degradedNotice = computed(() => {
+  if (safeErrorCode.value) {
+    return PROVIDER_HUMAN_MESSAGES[safeErrorCode.value] ?? 'AI本轮未生成成功，本轮暂展示本地整理的参考内容。';
   }
-  const reason = PROVIDER_ERROR_REASONS[code] || '服务异常';
-  return `${baseNotice}（${reason} · ${code}）`;
+  return 'AI本轮未生成成功，本轮暂展示本地整理的参考内容。';
+});
+
+const degradedDetail = computed(() => {
+  if (safeErrorCode.value) {
+    const reason = PROVIDER_ERROR_REASONS[safeErrorCode.value] || '服务异常';
+    return `${reason} · ${safeErrorCode.value}`;
+  }
+  return '服务返回未归类异常';
+});
+
+const showRetryButton = computed(() => {
+  return Boolean(props.canRegenerate && props.response.regeneration_available !== false);
 });
 
 const copyStatus = ref('');
 async function copyLetter() {
+  if (!exportReview.requireConfirmation()) return;
   try {
     await navigator.clipboard.writeText(letter.value);
     copyStatus.value = '已复制正文。发送前请再次核对。';
@@ -210,19 +281,27 @@ async function copyLetter() {
     <!-- Consolidated Generation Disclosure (Preserving accurate disclosure while merging workflow hint) -->
     <GenerationDisclosure :response="response" :coverage-notice="response.coverage?.notice" />
 
-    <!-- Degraded notice banner (clean card with icon & retry button) -->
+    <!-- Degraded notice banner (clean card with icon, details & retry button) -->
     <div
       v-if="response.degraded"
       class="live-degraded"
       role="status"
-      :data-provider-error-code="response.provider_error_code || undefined"
+      :data-provider-error-code="safeErrorCode || undefined"
     >
-      <div class="live-degraded-body">
-        <FileClock :size="16" class="live-degraded-icon" aria-hidden="true" />
-        <p class="live-degraded-text">{{ degradedNotice }}</p>
+      <div class="live-degraded-main">
+        <div class="live-degraded-body">
+          <FileClock :size="16" class="live-degraded-icon" aria-hidden="true" />
+          <p class="live-degraded-text">{{ degradedNotice }}</p>
+        </div>
+        <details class="live-degraded-details">
+          <summary class="live-degraded-summary">查看错误详情</summary>
+          <div class="live-degraded-detail-content">
+            <p class="live-degraded-detail-text">{{ degradedDetail }}</p>
+          </div>
+        </details>
       </div>
       <button
-        v-if="canRegenerate"
+        v-if="showRetryButton"
         type="button"
         class="live-button live-button-sm live-degraded-btn"
         :disabled="busy"
@@ -231,7 +310,7 @@ async function copyLetter() {
         <RefreshCw :size="13" class="live-btn-icon" aria-hidden="true" />
         重新生成本轮回复
       </button>
-      <p v-else class="live-muted live-degraded-hint">保留本轮已有判断，继续前请核对事实与材料。</p>
+      <p v-else class="live-muted live-degraded-hint">可以在下方补充问题继续咨询；当前内容仅供整理参考。</p>
     </div>
 
     <!-- Case 1: Plan with verdict (Initial Plan or Plan Update) -->
@@ -249,16 +328,18 @@ async function copyLetter() {
         :evidence="evidence"
         :actions="actions"
         :communication-guide="guide"
+        :source-facts="sourceFacts"
         :citations="response.citations"
         :limitations="limitations"
       />
 
-      <section v-if="!guide && letter" class="live-document-section live-letter">
-        <div class="live-section-heading">
-          <h3>可以直接发给对方的文字</h3>
+      <section v-if="letter && !guide" class="live-document-section live-letter">
+        <header class="live-section-heading">
+          <h3>核对后发送的文字</h3>
           <button type="button" class="live-text-button" @click="copyLetter">复制正文</button>
-        </div>
+        </header>
         <p class="live-plain live-letter-text">{{ letter }}</p>
+        <DocumentExportReview mode="communication" title="沟通文字" :body="letter" :source-text="sourceFacts" :checks="exportReview.checks" :message="exportReview.message.value" @change="exportReview.setCheck" />
         <p v-if="copyStatus" role="status" class="live-copy-status">{{ copyStatus }}</p>
       </section>
     </template>
@@ -266,9 +347,9 @@ async function copyLetter() {
     <!-- Case 2: Emergency Guidance Turn -->
     <template v-else-if="isEmergency">
       <!-- Verdict header if present -->
-      <header v-if="response.verdict" class="live-verdict">
-        <h2>{{ response.verdict.label }}</h2>
-        <p v-if="response.verdict.key_point !== response.verdict.label" class="live-plain">{{ response.verdict.key_point }}</p>
+      <header v-if="response.verdict && displayVerdictLabel" class="live-verdict">
+        <h2>{{ displayVerdictLabel }}</h2>
+        <p v-if="response.verdict?.key_point && response.verdict.key_point !== displayVerdictLabel" class="live-plain">{{ response.verdict.key_point }}</p>
       </header>
 
       <p v-if="summary" class="live-plain live-summary">{{ summary }}</p>
@@ -310,18 +391,21 @@ async function copyLetter() {
 
           <section v-if="letter" class="live-document-section live-letter">
             <header class="live-section-heading">
-              <h3>可以直接发给对方的文字</h3>
+              <h3>核对后发送的文字</h3>
               <button type="button" class="live-text-button" @click="copyLetter">复制正文</button>
             </header>
-            <dl v-if="guide" class="live-facts">
-              <dt>发给</dt><dd>{{ guide.recipient }}</dd>
-              <dt>渠道</dt><dd>{{ guide.channels.join('、') }}</dd>
-              <dt>时机</dt><dd>{{ guide.when_to_send }}</dd>
-              <dt>目的</dt><dd>{{ guide.objective }}</dd>
-            </dl>
-            <p v-if="guide?.required_before_send?.length" class="live-warning">发送前请确认：{{ guide.required_before_send.join('；') }}</p>
             <p class="live-plain live-letter-text">{{ letter }}</p>
-            <p v-if="copyStatus" role="status" class="live-muted">{{ copyStatus }}</p>
+            <DocumentExportReview mode="communication" title="沟通文字" :body="letter" :source-text="sourceFacts" :required-before-send="guide?.required_before_send" :checks="exportReview.checks" :message="exportReview.message.value" @change="exportReview.setCheck" />
+            <p v-if="copyStatus" role="status" class="live-copy-status">{{ copyStatus }}</p>
+            <details v-if="guide" class="live-letter-guide">
+              <summary>发送说明</summary>
+              <dl class="live-facts">
+                <dt>发给</dt><dd>{{ guide.recipient }}</dd>
+                <dt>渠道</dt><dd>{{ guide.channels.join('、') }}</dd>
+                <dt>时机</dt><dd>{{ guide.when_to_send }}</dd>
+                <dt>目的</dt><dd>{{ guide.objective }}</dd>
+              </dl>
+            </details>
             <details v-if="guide">
               <summary>发送后与下一步</summary>
               <ul>
@@ -354,9 +438,9 @@ async function copyLetter() {
     <!-- Case 3: Other Guidance / Fallback turns (unverified_guidance, fact_collection, etc.) -->
     <template v-else>
       <!-- Verdict header if present without full plan -->
-      <header v-if="response.verdict" class="live-verdict">
-        <h2>{{ response.verdict.label }}</h2>
-        <p v-if="response.verdict.key_point !== response.verdict.label" class="live-plain">{{ response.verdict.key_point }}</p>
+      <header v-if="response.verdict && displayVerdictLabel" class="live-verdict">
+        <h2>{{ displayVerdictLabel }}</h2>
+        <p v-if="response.verdict?.key_point && response.verdict.key_point !== displayVerdictLabel" class="live-plain">{{ response.verdict.key_point }}</p>
       </header>
 
       <p v-if="summary" class="live-plain live-summary">{{ summary }}</p>
@@ -385,18 +469,21 @@ async function copyLetter() {
 
       <section v-if="letter" class="live-document-section live-letter">
         <header class="live-section-heading">
-          <h3>可以直接发给对方的文字</h3>
+          <h3>核对后发送的文字</h3>
           <button type="button" class="live-text-button" @click="copyLetter">复制正文</button>
         </header>
-        <dl v-if="guide" class="live-facts">
-          <dt>发给</dt><dd>{{ guide.recipient }}</dd>
-          <dt>渠道</dt><dd>{{ guide.channels.join('、') }}</dd>
-          <dt>时机</dt><dd>{{ guide.when_to_send }}</dd>
-          <dt>目的</dt><dd>{{ guide.objective }}</dd>
-        </dl>
-        <p v-if="guide?.required_before_send?.length" class="live-warning">发送前请确认：{{ guide.required_before_send.join('；') }}</p>
         <p class="live-plain live-letter-text">{{ letter }}</p>
-        <p v-if="copyStatus" role="status" class="live-muted">{{ copyStatus }}</p>
+        <DocumentExportReview mode="communication" title="沟通文字" :body="letter" :source-text="sourceFacts" :required-before-send="guide?.required_before_send" :checks="exportReview.checks" :message="exportReview.message.value" @change="exportReview.setCheck" />
+        <p v-if="copyStatus" role="status" class="live-copy-status">{{ copyStatus }}</p>
+        <details v-if="guide" class="live-letter-guide">
+          <summary>发送说明</summary>
+          <dl class="live-facts">
+            <dt>发给</dt><dd>{{ guide.recipient }}</dd>
+            <dt>渠道</dt><dd>{{ guide.channels.join('、') }}</dd>
+            <dt>时机</dt><dd>{{ guide.when_to_send }}</dd>
+            <dt>目的</dt><dd>{{ guide.objective }}</dd>
+          </dl>
+        </details>
         <details v-if="guide">
           <summary>发送后与下一步</summary>
           <ul>
@@ -420,7 +507,11 @@ async function copyLetter() {
     </template>
 
     <!-- Questions Block (for fact_collection, followup, or emergency next_question) -->
-    <section v-if="questions.length" class="live-questions" :class="{ 'is-answered': answered }">
+    <!-- 待答问题已在输入框上方完整列出，这里只留一句指引，避免同屏重复 -->
+    <p v-if="questions.length && questionsInDock && !answered" class="live-plain live-questions-pointer">
+      还需确认 {{ questions.length }} 项事实，已列在输入框上方，可以直接点选或输入回答。
+    </p>
+    <section v-else-if="questions.length" class="live-questions" :class="{ 'is-answered': answered }">
       <div class="live-question-header">
         <span class="live-question-tag">{{ answered ? '此前追问 · 已补充回复' : '还需确认的事实' }}</span>
       </div>

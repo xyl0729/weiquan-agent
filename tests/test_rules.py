@@ -179,10 +179,10 @@ def test_every_migrated_issue_rule_is_selected(
     for rule in issue_rules:
         assert rule.when is not None
         assert rule.when.eq is not None
-        assert rule.when.eq.slot == "issue_type"
+        assert rule.when.eq.slot in playbook.slots.by_name
         result = evaluate_playbook(
             playbook,
-            {"issue_type": rule.when.eq.value},
+            {"issue_type": "other", rule.when.eq.slot: rule.when.eq.value},
         )
         assert result.selected_rule_id == rule.id
         assert result.verdict == rule.verdict

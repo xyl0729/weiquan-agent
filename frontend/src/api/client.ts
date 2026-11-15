@@ -27,8 +27,10 @@ export async function consultStream(payload: ConsultRequest, options: StreamOpti
   const controller = new AbortController();
   const abort = () => controller.abort();
   options.signal?.addEventListener('abort', abort, { once: true });
-  // The server pipeline budget is 60s. Allow transport overhead; do not use the old 35s limit.
-  const timeout = setTimeout(abort, 75_000);
+  // Await headers with the legacy bound, then honor the server's configured
+  // pipeline budget. Heartbeats never reset this absolute request deadline.
+  const started = performance.now();
+  let timeout = setTimeout(abort, 75_000);
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   try {
     const body: ConsultRequest = { ...payload };
@@ -47,6 +49,11 @@ export async function consultStream(payload: ConsultRequest, options: StreamOpti
     });
     if (!response.ok) throw await responseError(response);
     if (!response.headers.get('Content-Type')?.toLowerCase().includes('text/event-stream') || !response.body) throw protocolError();
+    const budget = Number(response.headers.get('X-Consult-Timeout-Ms'));
+    if (Number.isInteger(budget) && budget >= 75_000 && budget <= 255_000) {
+      clearTimeout(timeout);
+      timeout = setTimeout(abort, Math.max(0, budget - (performance.now() - started)));
+    }
     reader = response.body.getReader();
     const decoder = new TextDecoder('utf-8', { fatal: true });
     let buffer = '';

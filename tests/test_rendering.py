@@ -218,6 +218,8 @@ def test_fixed_templates_render_evidence_first_and_escape_input() -> None:
     assert "<script>" not in documents.plan_text
     assert "&lt;script&gt;" in documents.plan_text
     assert "住房租赁条例第十条" in documents.plan_text
+    assert '城镇国有土地' in documents.plan_text
+    assert '适用条件：' in documents.plan_text
     assert "【沟通指南】" in documents.plan_text
     assert "收件对象：" in documents.plan_text
     assert "建议渠道：" in documents.plan_text
@@ -225,8 +227,22 @@ def test_fixed_templates_render_evidence_first_and_escape_input() -> None:
     assert "【发送后动作】" in documents.plan_text
     assert "【升级动作】" in documents.plan_text
     assert documents.evidence_request_text.startswith(
-        "主题：关于租房押金扣减"
+        "材料核对清单：租房押金扣减"
     )
+
+
+def test_evidence_checklist_is_not_addressed_to_the_counterparty() -> None:
+    from app.rendering.models import EvidenceItem
+    draft = _draft()
+    reminder = '整理已发送的消息；没有的向机构索取，未发出的不要补写为已发。'
+    draft = draft.model_copy(update={'plan': draft.plan.model_copy(update={
+        'evidence_now': [EvidenceItem(order=1, text=reminder)]})})
+    text = PlanRenderer(PROJECT_ROOT / 'app/rendering/templates').render(draft).evidence_request_text
+    assert reminder in text
+    assert '供本人整理和核对' in text
+    assert '您好' not in text
+    assert '请就以下事项提供' not in text
+    assert '对无争议部分先行处理' not in text
 
 
 def test_renderer_rejects_non_whitelisted_template_name() -> None:

@@ -58,10 +58,23 @@ after(async () => {
   await server?.close();
 });
 
+test('PlanDocument displays a complete legal core once without dropping surrounding conditions', async () => {
+  const { default: PlanDocument } = await server.ssrLoadModule('/src/components/business/PlanDocument.vue');
+  const keyPoint = '若未提示说明致未注意或理解，可主张条款不成为合同内容。';
+  const summary = '先核对合同。' + keyPoint + '本案是否满足前提仍未知。';
+  const html = await renderToString(createSSRApp(PlanDocument, {
+    turnId: 'once', verdict: { code: 'review', label: '核对条款', status: 'ready', rule_ids: [], key_point: keyPoint }, summary,
+  }));
+  assert.equal(html.split(keyPoint).length - 1, 1);
+  assert.ok(html.includes(summary));
+});
+
 test('DegradedBanner displays concise copy without busy or stiff wording', async () => {
   const { default: DegradedBanner } = await server.ssrLoadModule('/src/components/business/DegradedBanner.vue');
   const html = await renderToString(createSSRApp(DegradedBanner));
-  assert.match(html, /自动生成暂未完成，先展示规则整理的方案/);
+  assert.match(html, /模型这次没有完整生成，以下为本地整理的基础建议/);
+  assert.match(html, /本地整理的基础建议/);
+  assert.doesNotMatch(html, /生成成功|AI成功/);
   assert.doesNotMatch(html, /暂时繁忙/);
   assert.doesNotMatch(html, /文字比较生硬/);
 });

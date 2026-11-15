@@ -558,6 +558,98 @@ test('SkillsCenter: displays accurate badges without labeling document drafting 
   assert.doesNotMatch(html, /离线规则/);
 });
 
+test('SkillsCenter: onboarding quick actions render plain language entries and emit materials/negotiation/documents without invoking fetch or generation', async () => {
+  // 1. SSR HTML rendering check
+  const app = createSSRApp({
+    render() {
+      return h(SkillsCenter);
+    },
+  });
+  const html = await renderToString(app);
+
+  // Verifies the compact "先选你要做的事" section and 3 native buttons
+  assert.match(html, /先选你要做的事/);
+  assert.match(html, /看懂手里的材料/);
+  assert.match(html, /粘贴文字或上传PDF\/图片，梳理线索和待核对事项/);
+  assert.match(html, /准备联系对方/);
+  assert.match(html, /写事情经过和诉求，准备可编辑的沟通消息/);
+  assert.match(html, /写一份文书/);
+  assert.match(html, /写给谁、什么事、希望怎样处理，按用途起草/);
+  const quickButtons = [...html.matchAll(/<button\b([^>]*class="quick-action-card"[^>]*)>/g)];
+  assert.equal(quickButtons.length, 3);
+  assert.deepEqual(quickButtons.map(([, attributes]) => {
+    assert.match(attributes, /type="button"/);
+    return attributes.match(/data-action="([^"]+)"/)[1];
+  }), ['materials', 'negotiation', 'documents']);
+  const source = await readFile(new URL('../src/components/tools/SkillsCenter.vue', import.meta.url), 'utf8');
+  assert.match(source, /@click="selectSkill\(item.action\)"/);
+
+  // Subtitle uses plain language and omits technical phrasing
+  assert.match(html, /选择你想做的事情，直接进入对应工具整理内容/);
+  assert.doesNotMatch(html, /按实务任务编排的独立法律技能/);
+
+  // Full skills catalog is preserved below
+  assert.match(html, /实务技能目录/);
+  assert.match(html, /全部/);
+
+  // 2. Component interaction check: 3 quick actions emit their actions directly without fetch/generation
+  let fetchCalled = false;
+  globalThis.fetch = async () => {
+    fetchCalled = true;
+    throw new Error('fetch should not be called when clicking quick action entries');
+  };
+
+  const emitted = [];
+  let instance;
+  const testApp = createSSRApp({
+    setup() {
+      instance = SkillsCenter.setup(
+        {},
+        {
+          emit: (event, ...args) => {
+            emitted.push({ event, args });
+          },
+          expose: (exposed) => {
+            instance = exposed;
+          },
+        }
+      );
+      return () => null;
+    },
+  });
+  await renderToString(testApp);
+
+  assert.ok(instance, 'SkillsCenter setup state must be available');
+  assert.equal(typeof instance.selectSkill, 'function');
+  assert.equal(instance.quickActions.length, 3);
+
+  // Verify materials quick entry
+  instance.selectSkill('materials');
+  assert.equal(fetchCalled, false, 'materials quick entry must not invoke fetch');
+  assert.deepEqual(emitted[emitted.length - 1], {
+    event: 'select-skill',
+    args: ['materials'],
+  });
+
+  // Verify negotiation quick entry
+  instance.selectSkill('negotiation');
+  assert.equal(fetchCalled, false, 'negotiation quick entry must not invoke fetch');
+  assert.deepEqual(emitted[emitted.length - 1], {
+    event: 'select-skill',
+    args: ['negotiation'],
+  });
+
+  // Verify documents quick entry
+  instance.selectSkill('documents');
+  assert.equal(fetchCalled, false, 'documents quick entry must not invoke fetch');
+  assert.deepEqual(emitted[emitted.length - 1], {
+    event: 'select-skill',
+    args: ['documents'],
+  });
+
+  assert.equal(fetchCalled, false, 'No network requests or generation calls were triggered');
+});
+
 // --- Test Suite 5: MaterialCrosscheckTool Component Behavior & Async Racing ---
 
 function createCrosscheckInstance(props = {}) {

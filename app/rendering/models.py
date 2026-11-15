@@ -42,8 +42,9 @@ class LegalCitation(BaseModel):
         basis_scope: Literal["case_specific", "general"] = "case_specific",
         applicability_notice: str | None = None,
     ) -> "LegalCitation":
-        if not isinstance(statute, StatuteRecord):
-            raise TypeError("引用只能由 StatuteRecord 转换")
+        from app.agent.grounding import GroundingStatute
+        scoped = GroundingStatute.from_statute(statute, basis_scope=basis_scope,
+            applicability_notice=applicability_notice)
         return cls(
             ref=statute.ref,
             law_name=statute.law_name,
@@ -51,8 +52,8 @@ class LegalCitation(BaseModel):
             content=statute.content,
             effective_date=statute.effective_date,
             source_url=statute.source_url,
-            basis_scope=basis_scope,
-            applicability_notice=applicability_notice,
+            basis_scope=scoped.basis_scope,
+            applicability_notice=scoped.applicability_notice,
         )
 
 

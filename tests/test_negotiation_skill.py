@@ -19,9 +19,93 @@ def negotiation():
         next_steps=['核对拟发送的消息与实际诉求，保留发送和答复记录。'])
 
 
+def test_partial_negotiation_omits_an_unauthorized_commitment_as_a_whole():
+    output = negotiation()
+    bad = copy.deepcopy(output['items'][0])
+    bad['message_draft'] = '我对维修费500元无异议。'
+    output['items'].append(bad)
+    packet = prepare_skill('negotiation', SOURCES)
+    composition = validate_skill(json.dumps(output, ensure_ascii=False), packet, allow_omissions=True)
+    assert composition.omitted_items == 1 and len(composition.analysis.items) == 1
+    assert composition.analysis.items[0].message_draft == output['items'][0]['message_draft']
+
+
+@pytest.mark.parametrize('text', [
+    '这500元我来承担，余款请退回。',
+    '扣款500元没问题，余款退给我就行。',
+    '维修费500元由我承担。',
+])
+def test_oral_acceptance_does_not_make_a_decision_for_user(text):
+    output = negotiation(); output['items'][0]['message_draft'] = text
+    with pytest.raises(ProviderOutputError):
+        run(output)
+
+
+@pytest.mark.parametrize('text', [
+    '如果你方便，我支付500元。',
+    '假如明天方便联系，由我承担维修费500元。',
+    '要是能收到消息，扣款500元没问题。',
+])
+def test_courtesy_condition_does_not_authorize_a_later_commitment(text):
+    output = negotiation(); output['items'][0]['message_draft'] = text
+    with pytest.raises(ProviderOutputError):
+        run(output)
+
+
+@pytest.mark.parametrize('text', [
+    '这500元不是我来承担，请先说明依据。',
+    '维修费500元不由我承担。',
+    '维修费500元是否由我承担？',
+    '如果维修费500元由我承担，应当先核对什么？',
+    '扣款500元没问题的说法不属实。',
+    '扣款500元没问题吗？请先提供依据。',
+])
+def test_oral_negations_conditions_and_questions_stay_available(text):
+    output = negotiation(); output['items'][0]['message_draft'] = text
+    assert run(output)['items'][0]['message_draft'] == text
+
+
+def test_negotiation_keeps_object_specific_denial_but_rejects_later_commitment():
+    output = negotiation()
+    output['items'][0]['message_draft'] = '我来承担维修费的说法不属实。'
+    assert run(output)['items'][0]['message_draft'] == output['items'][0]['message_draft']
+    output['items'][0]['message_draft'] += '我来承担清洁费。'
+    with pytest.raises(ProviderOutputError):
+        run(output)
+
+
 def run(output=None, sources=None):
     packet = prepare_skill('negotiation', sources or SOURCES)
     return assemble_skill(validate_skill(json.dumps(output or negotiation(), ensure_ascii=False), packet), packet)
+
+
+@pytest.mark.parametrize('allow_omissions', [False, True])
+def test_negotiation_current_status_cannot_authorize_future_refusal(allow_omissions):
+    output = negotiation()
+    output['items'][0]['message_draft'] = '到账前我不会签离职确认单。'
+    output['items'].append(negotiation()['items'][0])
+    packet = prepare_skill('negotiation', SOURCES)
+    if allow_omissions:
+        result = validate_skill(json.dumps(output), packet, allow_omissions=True)
+        assert result.omitted_items == 1 and len(result.analysis.items) == 1
+    else:
+        with pytest.raises(ProviderOutputError):
+            validate_skill(json.dumps(output), packet)
+
+
+def test_negotiation_future_refusal_needs_its_cited_source_or_explicit_user_focus():
+    sources = copy.deepcopy(SOURCES)
+    sources[0]['text'] += '我不会承担维修费。'
+    output = negotiation()
+    output['items'][0]['message_draft'] = '我不会承担维修费。'
+    packet = prepare_skill('negotiation', sources)
+    assert validate_skill(json.dumps(output), packet).analysis.items[0].message_draft == '我不会承担维修费。'
+    output['items'][0]['references'] = [dict(source_id='text-2', paragraph=1)]
+    output['items'][0]['recorded_facts'] = '对方提出维修费500元，仍需核对。'
+    with pytest.raises(ProviderOutputError):
+        validate_skill(json.dumps(output), packet)
+    explicit = packet.model_copy(update={'focus': '我不会承担维修费。'})
+    assert validate_skill(json.dumps(output), explicit).analysis.items[0].message_draft == '我不会承担维修费。'
 
 
 def test_negotiation_has_distinct_working_shape_and_server_owned_quotes():

@@ -16,6 +16,7 @@ from pydantic import (
 
 from app.attachments.models import AttachmentTurnPublic
 from app.agent.errors import PublicProviderErrorCode
+from app.agent.grounding import MAX_GROUNDING_STATUTES
 from app.jurisdiction.schema import TimeLimitResult
 
 
@@ -76,7 +77,7 @@ class CustomProviderTestResponse(BaseModel):
 class RegenerateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     custom_provider: CustomProviderRequest | None = None
-    provider_id: Literal["deepseek", "qwen", "fake"] | None = None
+    provider_id: Literal["deepseek", "qwen", "qwen_flash", "qwen_glm", "qwen_kimi", "zhipu", "fake"] | None = None
 
     @model_validator(mode="after")
     def model_sources_are_exclusive(self):
@@ -92,7 +93,7 @@ class ConsultRequest(BaseModel):
     message: str = Field(min_length=1, max_length=20000)
     jurisdiction: str | None = Field(default=None, max_length=100)
     custom_provider: CustomProviderRequest | None = None
-    provider_id: Literal["deepseek", "qwen", "fake"] | None = None
+    provider_id: Literal["deepseek", "qwen", "qwen_flash", "qwen_glm", "qwen_kimi", "zhipu", "fake"] | None = None
 
     @model_validator(mode="after")
     def model_sources_are_exclusive(self):
@@ -155,7 +156,7 @@ class TrialConsultRequest(BaseModel):
     session_id: UUID | None = None
     message: str = Field(min_length=1, max_length=3000)
     jurisdiction: str | None = Field(default=None, max_length=100)
-    provider_id: Literal["deepseek", "qwen", "fake"] | None = None
+    provider_id: Literal["deepseek", "qwen", "qwen_flash", "qwen_glm", "qwen_kimi", "zhipu", "fake"] | None = None
 
     @field_validator("message")
     @classmethod
@@ -183,10 +184,11 @@ class TrialQuotaResponse(BaseModel):
 class RegisteredQuotaResponse(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    remaining_daily: int = Field(ge=0, le=10)
-    remaining_monthly: int = Field(ge=0, le=50)
+    daily_token_limit: int = Field(ge=1)
+    used_tokens: int = Field(ge=0)
+    reserved_tokens: int = Field(ge=0)
+    remaining_tokens: int = Field(ge=0)
     day_resets_at: datetime
-    month_resets_at: datetime
 
 
 class TrialStartResponse(BaseModel):
@@ -284,6 +286,7 @@ class PlanResponse(BaseModel):
 
 class UsageResponse(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
+    accounting_complete: bool = True
 
     provider: str
     model: str
@@ -408,7 +411,7 @@ class ReplyResponse(BaseModel):
         default_factory=list,
         # A grounded reply can use core and expanded-library articles.
         # Keep this in step with GroundingPacket.verified_statutes.
-        max_length=12,
+        max_length=MAX_GROUNDING_STATUTES,
     )
     new_case: NewCaseResponse | None = None
 
@@ -531,17 +534,14 @@ class ConsultResponse(BaseModel):
             if (
                 self.plan is not None
                 or self.verdict is not None
-                or self.citations
+                or any(c.basis_scope != 'general' for c in self.citations)
                 or (
                     self.reply is not None
-                    and (
-                        self.reply.new_case is not None
-                        or self.reply.citation_refs
-                    )
+                    and self.reply.new_case is not None
                 )
             ):
                 raise ValueError(
-                    "事实收集轮次不得包含方案、判断、新纠纷或法条"
+                    "事实收集轮次不得包含方案、判断、新纠纷或本案确定适用的法条"
                 )
             if not self.questions and not self.limitations:
                 raise ValueError("事实收集轮次必须包含问题或限制说明")

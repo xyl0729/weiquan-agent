@@ -9,6 +9,44 @@ from app.providers.fake import FakeProvider
 from tests.test_pipeline import make_pipeline, run
 
 
+def test_explicit_correction_preserves_raw_history_when_unknown_topic_becomes_known(tmp_path):
+    first = '我12岁的孩子在学校劳动课上摔伤，老师在场，原因未知。请解释学校责任，并写两句索要事故经过记录和活动管理记录。'
+    correction = '更正一下，孩子其实是7岁，不是12岁，其余事实不变。学校责任和举证条件怎么变化？'
+    provider = FakeProvider(responses=[
+        ExtractionResult(candidate_topic_id='education_minor_safety', topic_label='校园安全', facts={},
+            confidence=None, provider='fake', model=FakeProvider.model),
+        ExtractionResult(candidate_topic_id='education_minor_safety', topic_label='校园安全', facts={},
+            confidence=.9, turn_intent='correction', provider='fake', model=FakeProvider.model),
+    ])
+    provider.content_review_enabled = True
+    pipeline, _ = make_pipeline(tmp_path, provider=provider)
+    result = run(pipeline.consult(message=first))
+    assert result.coverage.topic_id == 'unknown'
+    run(pipeline.consult(session_id=result.session_id, message=correction))
+    source = provider.composition_packet_calls[-1]
+    assert first in '\n'.join(source.review_sources)
+    assert source.current_message == correction
+    assert '老师在场' in source.case_summary
+
+
+def test_colloquial_same_topic_switch_does_not_merge_unrelated_amount(tmp_path):
+    class ServiceProvider(FakeProvider):
+        async def extract_facts(self, message, context, evidence=(), **kwargs):
+            return ExtractionResult(candidate_topic_id='service_contract', facts={'amount': 3000},
+                                    confidence=0.99, provider=self.name, model=self.model)
+    provider = ServiceProvider()
+    pipeline, store = make_pipeline(tmp_path, provider=provider)
+    first = run(pipeline.consult(message='朋友寄养我的猫，要求赔三千元。'))
+    before = store.require_session(first.session_id).facts
+    calls_before = len(provider.composition_packet_calls)
+    result = run(pipeline.consult(session_id=first.session_id,
+                                message='换个事，我要注销一个修图软件账号。'))
+    assert result.turn_kind == 'new_case'
+    assert result.reply.new_case is not None
+    assert len(provider.composition_packet_calls) == calls_before
+    assert store.require_session(first.session_id).facts == before
+
+
 @pytest.mark.parametrize("first_message", [
     "房东不退押金，押金2000元",
     "押金2000元，房东扣500元，没有理由，合同没有约定可以扣。",
@@ -145,7 +183,9 @@ def test_switching_between_guidance_topics_starts_clean_context(tmp_path):
     initial = run(pipeline.consult(message="借给朋友2000元，他一直不还钱"))
     original = store.list_turns(initial.session_id)[0]
     followup = run(pipeline.consult(session_id=initial.session_id, message="我应该收集什么材料？"))
-    assert followup.coverage is None
+    assert followup.coverage.mode == 'unverified_guidance'
+    assert followup.guidance.evidence_now
+    assert '转账' in followup.guidance.direct_answer
     switched = run(pipeline.consult(
         session_id=initial.session_id,
         message="另外一件事，租房子甲醛味道太重了",

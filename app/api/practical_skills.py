@@ -1,6 +1,6 @@
 """Explicit task-specific skill analysis with existing account and usage policy."""
 from typing import Literal
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -19,7 +19,7 @@ from app.config import Settings
 from app.deps import get_active_settings, get_attachment_service, get_consultation_pipeline, get_quota_service, request_client_ip
 from app.health.system import require_new_work_capacity
 from app.limits.rate_limit import DailyRateLimiter
-from app.limits.reservations import QuotaCallController, QuotaService
+from app.limits.reservations import QuotaService, token_quota_scope
 from app.limits.usage import UsageTracker
 from app.providers.practical_skills import SkillId, prepare_skill, assemble_skill
 from app.tools.schemas import MaterialReviewRequest, clean_text
@@ -35,7 +35,7 @@ class SkillAnalysisRequest(BaseModel):
     focus: str = Field(default='', max_length=500, strict=True)
     opponent_source_index: int | None = Field(default=None, ge=1, le=3, strict=True)
     opponent_attachment_id: UUID | None = None
-    provider_id: Literal['fake', 'deepseek', 'qwen'] | None = None
+    provider_id: Literal['fake', 'deepseek', 'qwen', 'qwen_flash', 'qwen_glm', 'qwen_kimi', 'zhipu'] | None = None
     custom_provider: CustomProviderRequest | None = None
     _focus = field_validator('focus')(clean_text)
 
@@ -84,7 +84,6 @@ async def analyze_skill(payload: SkillAnalysisRequest, request: Request,
     DailyRateLimiter(pipeline.store, limit=settings.document_generation_attempt_limit_per_day).check_and_increment(f'material-analysis:{principal.user_id}')
     controls = pipeline.regeneration_usage_controls(provider) if custom is None else None
     client_id = request_client_ip(request)
-    call = QuotaCallController(quota, kind='registered', subject_id=principal.user_id, logical_call_id=str(uuid4())) if isinstance(principal, RegisteredPrincipal) and custom is None else None
     recorded = False
 
     def record(usage):
@@ -97,19 +96,14 @@ async def analyze_skill(payload: SkillAnalysisRequest, request: Request,
     try:
         if controls is not None:
             controls.before_call(client_id)
-        if call is not None:
-            call.reserve()
-        composition = await provider.analyze_skill(packet)
+        with token_quota_scope(quota, principal.user_id if isinstance(principal, RegisteredPrincipal) and custom is None else None):
+            composition = await provider.analyze_skill(packet)
         usage = record(composition.usage); recorded = True
         result = assemble_skill(composition, packet)
         result.update(provider_id=provider.name, model=provider.model, usage=usage.model_dump(),
             quota=quota.registered_status(principal.user_id).model_dump() if isinstance(principal, RegisteredPrincipal) else None)
-        if call is not None:
-            call.succeed()
         return result
     except BaseException as exc:
-        if call is not None:
-            call.refund()
         if not recorded and isinstance(getattr(exc, 'usage', None), UsageInfo):
             record(exc.usage)
         raise

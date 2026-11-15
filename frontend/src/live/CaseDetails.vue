@@ -3,6 +3,7 @@ import { computed } from 'vue';
 import type { ConsultResponse } from '@/api/types';
 import { Plus, PanelRightClose, FileText, ListTodo, Download, CheckSquare, Briefcase } from 'lucide-vue-next';
 import { resolveSemanticContext, type SemanticContext } from './semanticContext';
+import { resolveVerdictLabel, formatFactValue } from '@/utils/labels';
 
 interface FactItem {
   label: string;
@@ -117,8 +118,9 @@ const topicText = computed(() => {
 // Conclusion text: reads from current response as authority, respecting semantic context
 const conclusionText = computed(() => {
   // 1. Explicit verdict on current response always takes precedence
-  if (props.latestResponse?.verdict?.label) {
-    return props.latestResponse.verdict.label;
+  if (props.latestResponse?.verdict) {
+    const verdictLabel = resolveVerdictLabel(props.latestResponse.verdict);
+    if (verdictLabel) return verdictLabel;
   }
 
   // 2. Explicit or inherited guidance / collection context
@@ -139,11 +141,13 @@ const conclusionText = computed(() => {
 
   // 3. In formal context, can backfill from active plan or historical plan
   if (!effectiveContext.value.isSuperseded) {
-    if (activeFormalPlan.value?.verdict?.label) {
-      return activeFormalPlan.value.verdict.label;
+    if (activeFormalPlan.value?.verdict) {
+      const label = resolveVerdictLabel(activeFormalPlan.value.verdict);
+      if (label) return label;
     }
-    if (props.latestPlan?.verdict?.label) {
-      return props.latestPlan.verdict.label;
+    if (props.latestPlan?.verdict) {
+      const label = resolveVerdictLabel(props.latestPlan.verdict);
+      if (label) return label;
     }
   }
 
@@ -156,7 +160,9 @@ const conclusionText = computed(() => {
 // Dynamic verified facts: strictly derived from backend, never hardcoding mock amounts
 const dynamicFacts = computed<FactItem[]>(() => {
   if (props.keyFacts && props.keyFacts.length > 0) {
-    return props.keyFacts;
+    return props.keyFacts
+      .map(fact => ({ label: fact.label, value: formatFactValue(fact.value) }))
+      .filter(fact => fact.value !== '');
   }
 
   // An explicit empty array on latestResponse represents currently cleared facts and must not backfill old facts!
@@ -190,7 +196,9 @@ const dynamicFacts = computed<FactItem[]>(() => {
     facts.push({ label: '用户确认材料', value: `本轮使用 ${currentAttachments.length} 份材料` });
   }
 
-  return facts;
+  return facts
+    .map(fact => ({ label: fact.label, value: formatFactValue(fact.value) }))
+    .filter(fact => fact.value !== '');
 });
 
 // Statutory time limit: current response is authoritative; do not leak historical plan time limit into guidance/collection

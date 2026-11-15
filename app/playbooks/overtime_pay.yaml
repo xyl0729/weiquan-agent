@@ -23,6 +23,18 @@ slots:
         - dispute_path
         - arbitration_jurisdiction
         - other
+      value_labels:
+        working_time_limit: [工时上限]
+        overtime_compensation: [加班费核算]
+        forced_overtime: [强迫加班]
+        wage_arrears: [拖欠工资]
+        payment_order: [申请支付令]
+        administrative_remedy: [劳动监察投诉]
+        arbitration_limit: [仲裁时效]
+        evidence_burden: [举证责任]
+        dispute_path: [维权途径]
+        arbitration_jurisdiction: [仲裁管辖]
+        other: [其他]
       ask: 争议主要涉及加班时长、加班费标准、强迫加班、欠薪、证据、仲裁时效还是处理程序？
   optional:
     - name: claimed_amount
@@ -40,6 +52,12 @@ slots:
         - statutory_holiday
         - mixed
         - unknown
+      value_labels:
+        workday: [工作日加班]
+        rest_day: [休息日加班]
+        statutory_holiday: [法定节假日加班]
+        mixed: [混合多种加班]
+        unknown: [不确定]
       default: unknown
     - name: has_overtime_records
       type: boolean

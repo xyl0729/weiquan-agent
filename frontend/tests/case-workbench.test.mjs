@@ -87,6 +87,59 @@ test('workbench validators: reject invalid evidence or reminders', () => {
   });
 });
 
+test('version metadata is validated before displaying or sending saved usage conditions', async () => {
+  const version = { id: '41d9c005-e41f-4f0c-b93e-78ed53e59007', title: '沟通消息', body: '请告知发送时间。',
+    created_at: '2026-11-15T00:00:00Z', source_turn_id: '41d9c001-e41f-4f0c-b93e-78ed53e59007' };
+  for (const metadata of [{ output_format: 'approved' }, { notice: 123 }, { missing_fields: [123] },
+    { notice: '长'.repeat(8001) }, { missing_fields: Array(51).fill('待补') },
+    { professional_approved: true }]) {
+    assert.throws(() => workbenchApi.validateDocumentVersionItem({ ...version, metadata }));
+    await assert.rejects(workbenchApi.createWorkbenchVersion('41d9c000-e41f-4f0c-b93e-78ed53e59007', {
+      expected_latest_turn_id: version.source_turn_id, expected_revision: 0,
+      title: version.title, body: version.body, metadata,
+    }), /使用提示或输出格式无效/);
+  }
+  assert.equal(workbenchApi.validateDocumentVersionItem(version).metadata, undefined);
+});
+
+test('saved version preserves long usage notices through creation and workbench reload', async () => {
+  const sessionId = '41d9c000-e41f-4f0c-b93e-78ed53e59007';
+  const turnId = '41d9c001-e41f-4f0c-b93e-78ed53e59007';
+  const previousFetch = globalThis.fetch;
+  try {
+    for (const length of [5000, 8000]) {
+      const notice = `${'待'.repeat(length - 6)}原句末尾保留`;
+      let storedVersion;
+      globalThis.fetch = async (path, options) => {
+        if (options.method === 'POST') {
+          assert.equal(path, `/api/sessions/${sessionId}/workbench/versions`);
+          const payload = JSON.parse(options.body);
+          storedVersion = {
+            id: '41d9c005-e41f-4f0c-b93e-78ed53e59007', title: payload.title, body: payload.body,
+            metadata: payload.metadata, source_turn_id: turnId, created_at: '2026-11-15T00:00:00Z',
+          };
+          return new Response(JSON.stringify(storedVersion), { status: 200 });
+        }
+        assert.equal(options.method, 'GET');
+        assert.equal(path, `/api/sessions/${sessionId}/workbench`);
+        return new Response(JSON.stringify({ session_id: sessionId, latest_turn_id: turnId,
+          revision: 1, evidence: [], reminders: [], versions: [storedVersion], updated_at: null }), { status: 200 });
+      };
+      const created = await workbenchApi.createWorkbenchVersion(sessionId, {
+        expected_latest_turn_id: turnId, expected_revision: 0, title: '沟通消息', body: '请告知发送时间。',
+        metadata: { output_format: 'communication', notice, missing_fields: ['发送时间'] },
+      });
+      assert.equal(created.metadata.notice, notice);
+      const reloaded = await workbenchApi.getWorkbench(sessionId);
+      assert.equal(reloaded.versions[0].metadata.notice, notice);
+      assert.equal(workbenchApi.formatVersionUsageConditions(reloaded.versions[0].metadata),
+        `使用说明：${notice}\n待补信息：发送时间`);
+    }
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
 test('contract review validator and text formatter', () => {
   const validContractReview = {
     notice: '审查完成',
@@ -145,4 +198,29 @@ test('SSR rendering: workbench prerequisite follows actual session props', async
   session.account.value={user:{id:'user-1'}};
   const html=await renderToString(createSSRApp(CaseWorkbenchModal,{session,canUseWorkbench:true}));
   assert.ok(html.includes('请先选择具体案件'));
+});
+
+test('CaseWorkbenchModal: initialTab defaults to evidence, and switches to versions when initialTab=versions', async () => {
+  const { createConsultation } = await server.ssrLoadModule('/src/composables/useConsultation.ts');
+  const session = createConsultation({});
+  session.identity.value = 'account';
+  session.account.value = { user: { id: 'user-1' } };
+  session.sessionId.value = '41d9c000-e41f-4f0c-b93e-78ed53e59007';
+
+  // 1. Default initialTab is 'evidence'
+  const defaultHtml = await renderToString(createSSRApp(CaseWorkbenchModal, {
+    session,
+    canUseWorkbench: true,
+  }));
+  assert.ok(defaultHtml.includes('evidence-pane'), 'must render evidence pane by default');
+  assert.ok(!defaultHtml.includes('versions-pane'), 'must not render versions pane when on evidence tab');
+
+  // 2. Explicit initialTab: 'versions'
+  const versionsHtml = await renderToString(createSSRApp(CaseWorkbenchModal, {
+    session,
+    canUseWorkbench: true,
+    initialTab: 'versions',
+  }));
+  assert.ok(versionsHtml.includes('versions-pane'), 'must render versions pane when initialTab is versions');
+  assert.ok(!versionsHtml.includes('evidence-pane'), 'must not render evidence pane when on versions tab');
 });

@@ -8,6 +8,7 @@ import CitationList from "@/components/business/CitationList.vue";
 import LimitationsNote from "@/components/business/LimitationsNote.vue";
 import TimeLimitCard from "@/components/business/TimeLimitCard.vue";
 import { deduplicatePlanSummary } from "@/utils/format";
+import { resolveVerdictLabel } from "@/utils/labels";
 
 interface Props {
   turnId: string;
@@ -19,6 +20,7 @@ interface Props {
   evidence?: string[];
   actions?: string[];
   communicationGuide?: CommunicationGuide | null;
+  sourceFacts?: string;
   citations?: Citation[];
   limitations?: string[];
 }
@@ -32,9 +34,12 @@ const props = withDefaults(defineProps<Props>(), {
   evidence: () => [],
   actions: () => [],
   communicationGuide: null,
+  sourceFacts: "",
   citations: () => [],
   limitations: () => [],
 });
+
+const displayVerdictLabel = computed(() => resolveVerdictLabel(props.verdict));
 
 const cleanSummary = computed(() => {
   return deduplicatePlanSummary(props.summary, props.verdict);
@@ -92,7 +97,7 @@ const tocItems = computed<TocItem[]>(() => {
   if (props.communicationGuide) {
     items.push({
       id: `plan-${props.turnId}-letter`,
-      label: "可以直接发给对方的文字",
+      label: "核对后发送的文字",
     });
   }
   if (props.citations && props.citations.length > 0) {
@@ -137,14 +142,14 @@ const handleSelectCitationRef = (ref: string) => {
     </div>
 
     <!-- 1. Verdict & Conclusion Header (only when verdict exists) -->
-    <header v-if="verdict" class="plan-verdict-header">
+    <header v-if="verdict && displayVerdictLabel" class="plan-verdict-header">
       <span class="verdict-stage-pill">
         {{ isUpdate ? "更新后的判断" : "初步判断" }}
       </span>
 
-      <h3 class="verdict-title">{{ verdict.label }}</h3>
+      <h3 class="verdict-title">{{ displayVerdictLabel }}</h3>
 
-      <p v-if="verdict.key_point" class="verdict-key-point">
+      <p v-if="verdict.key_point && !cleanSummary.includes(verdict.key_point)" class="verdict-key-point">
         {{ verdict.key_point }}
       </p>
 
@@ -174,7 +179,7 @@ const handleSelectCitationRef = (ref: string) => {
     </header>
 
     <!-- Divider after verdict -->
-    <div v-if="verdict" class="plan-divider" aria-hidden="true"></div>
+    <div v-if="verdict && displayVerdictLabel" class="plan-divider" aria-hidden="true"></div>
 
     <!-- Time Limit Section -->
     <section
@@ -238,6 +243,7 @@ const handleSelectCitationRef = (ref: string) => {
     >
       <LetterCard
         :guide="communicationGuide"
+        :source-text="sourceFacts"
         :section-number="sectionNumbers.letter"
       />
     </section>

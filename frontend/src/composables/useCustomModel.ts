@@ -68,7 +68,7 @@ export function formatModelCompactLabel(type: ProviderType, profile: CustomProvi
 
 export function formatModelTooltip(type: ProviderType, profile: CustomProviderRequest | null): string {
   if (type === 'platform' || !profile) {
-    return '咨询引擎: 平台内置 DeepSeek\n使用平台默认法务模型，受每日/每月咨询额度限制';
+    return '咨询引擎: 平台内置 DeepSeek\n使用平台默认法务模型，受每日 token 额度限制';
   }
   return [
     '咨询引擎: 自有API',

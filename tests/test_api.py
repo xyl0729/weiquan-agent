@@ -24,6 +24,32 @@ from app.main import create_app
 from tests.test_pipeline import make_pipeline
 
 
+@pytest.mark.parametrize('stream', [False, True])
+def test_content_review_error_returns_issues_without_new_body(tmp_path, stream):
+    import json
+    from app.providers.content_review import ContentReviewRequired
+    from app.providers.fake import FakeProvider
+    class RejectedProvider(FakeProvider):
+        content_review_enabled = True
+        async def compose_grounded_answer(self, packet, **kwargs):
+            raise ContentReviewRequired([{'category': 'unsupported_fact',
+                'excerpt': '用户没有确认的事实', 'question': '请核对原始材料。'}])
+    pipeline, _ = make_pipeline(tmp_path, provider=RejectedProvider())
+    with TestClient(create_app(pipeline.settings, pipeline=pipeline)) as client:
+        response = client.post('/api/consult/stream' if stream else '/api/consult',
+            json={'message':'培训授课质量不符，退费被扣70%违约金。'})
+        if stream:
+            assert 'event: result' not in response.text
+            body = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith('data: ')][-1]
+            assert body['status'] == 422
+        else:
+            assert response.status_code == 422
+            body = response.json()
+        assert body['detail']['code'] == 'content_review_required'
+        assert body['detail']['review_issues'][0]['category'] == 'unsupported_fact'
+        assert 'plan' not in body
+
+
 class ApiExtractionWorker:
     def __init__(
         self,
@@ -128,7 +154,8 @@ def test_consult_api_followup_and_ready_response(tmp_path: Path) -> None:
     assert first.json()["status"] == "need_more_facts"
     assert first.json()["turn_kind"] == "fact_collection"
     assert first.json()["reply"] is not None
-    assert "房东不退押金" in first.json()["reply"]["text"]
+    # 兜底开场不再复述用户原话，而是点明问题类型。
+    assert "租房押金扣减" in first.json()["reply"]["text"]
     assert first.json()["reply"]["citation_refs"] == []
     assert first.json()["attachments"] == []
 

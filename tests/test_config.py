@@ -154,7 +154,7 @@ def test_local_and_test_modes_keep_safe_development_defaults() -> None:
     assert test.database_dsn is None
 
 
-@pytest.mark.parametrize("value", [0, -1, 90.01])
+@pytest.mark.parametrize("value", [0, -1, 240.01])
 def test_llm_total_timeout_rejects_values_outside_budget(
     value: float,
 ) -> None:
@@ -163,6 +163,12 @@ def test_llm_total_timeout_rejects_values_outside_budget(
             _env_file=None,
             llm_total_timeout_seconds=value,
         )
+
+
+def test_local_review_chain_can_use_bounded_longer_budget():
+    assert Settings(_env_file=None, llm_total_timeout_seconds=240).llm_total_timeout_seconds == 240
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, deployment_mode='production', llm_total_timeout_seconds=91)
 
 
 @pytest.mark.parametrize("value", [4, 61])

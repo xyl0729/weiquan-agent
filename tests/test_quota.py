@@ -18,6 +18,33 @@ TRIAL_ID = "11111111-1111-4111-8111-111111111111"
 USER_ID = "22222222-2222-4222-8222-222222222222"
 
 
+def test_token_quota_settles_actual_usage_and_keeps_unknown_reservation():
+    service = _service()
+    first = service.reserve_tokens(user_id=USER_ID, tokens=30000)
+    assert service.registered_status(USER_ID).remaining_tokens == 70000
+    service.settle_tokens(first.id, 12000)
+    service.settle_tokens(first.id, 12000)
+    pending = service.reserve_tokens(user_id=USER_ID, tokens=20000)
+    service.recover_stale(now=NOW + timedelta(minutes=10))
+    status = service.registered_status(USER_ID)
+    assert (status.used_tokens, status.reserved_tokens, status.remaining_tokens) == (12000, 20000, 68000)
+    assert service.store.get_reservation(pending.id).status == 'reserved'
+    with pytest.raises(QuotaExceededError):
+        service.reserve_tokens(user_id=USER_ID, tokens=68001)
+    assert service.registered_status('another-user').remaining_tokens == 100000
+
+
+def test_token_quota_preserves_actual_overrun_and_resets_at_beijing_midnight():
+    store = InMemoryQuotaStore()
+    service = _service(store=store)
+    call = service.reserve_tokens(user_id=USER_ID, tokens=80000)
+    service.settle_tokens(call.id, 100100)
+    status = service.registered_status(USER_ID)
+    assert status.used_tokens == 100100 and status.remaining_tokens == 0
+    assert status.day_resets_at == datetime(2026, 8, 10, 16, tzinfo=UTC)
+    assert _service(store=store, now=NOW + timedelta(minutes=2)).registered_status(USER_ID).remaining_tokens == 100000
+
+
 def _service(
     *,
     now: datetime = NOW,
@@ -71,80 +98,48 @@ def test_global_trial_day_rejects_the_51st_reservation() -> None:
     assert service.trial_status(fresh_identity).remaining_total == 5
 
 
-def test_registered_day_and_month_use_beijing_boundaries() -> None:
-    store = InMemoryQuotaStore()
-    before_midnight = _service(now=NOW, store=store)
-    for _ in range(10):
-        before_midnight.succeed(
-            before_midnight.reserve_registered(
-                user_id=USER_ID,
-                logical_call_id=str(uuid4()),
-            ).id
-        )
-
-    status = before_midnight.registered_status(USER_ID)
-    assert status.remaining_daily == 0
-    assert status.remaining_monthly == 40
-    assert status.day_resets_at == datetime(
-        2026, 8, 10, 16, 0, tzinfo=UTC
-    )
-
-    after_midnight = _service(
-        now=NOW + timedelta(minutes=2),
-        store=store,
-    )
-    assert after_midnight.registered_status(USER_ID).remaining_daily == 10
-    after_midnight.succeed(
-        after_midnight.reserve_registered(
-            user_id=USER_ID,
-            logical_call_id=str(uuid4()),
-        ).id
-    )
-    assert after_midnight.registered_status(USER_ID).remaining_monthly == 39
-
-    september = _service(
-        now=datetime(2026, 8, 31, 16, 0, tzinfo=UTC),
-        store=store,
-    )
-    september_status = september.registered_status(USER_ID)
-    assert september_status.remaining_daily == 10
-    assert september_status.remaining_monthly == 50
+def test_token_quota_allows_more_than_ten_small_calls():
+    service = _service()
+    for _ in range(20):
+        call = service.reserve_tokens(user_id=USER_ID, tokens=1000)
+        service.settle_tokens(call.id, 100)
+    assert service.registered_status(USER_ID).used_tokens == 2000
 
 
 def test_reserve_success_and_refund_are_idempotent() -> None:
     service = _service()
     logical_call_id = str(uuid4())
 
-    first = service.reserve_registered(
-        user_id=USER_ID,
+    first = service.reserve_trial(
+        identity_id=TRIAL_ID,
         logical_call_id=logical_call_id,
     )
-    duplicate = service.reserve_registered(
-        user_id=USER_ID,
+    duplicate = service.reserve_trial(
+        identity_id=TRIAL_ID,
         logical_call_id=logical_call_id,
     )
     assert duplicate.id == first.id
-    assert service.registered_status(USER_ID).remaining_daily == 9
+    assert service.trial_status(TRIAL_ID).remaining_total == 4
 
     refunded = service.refund(first.id)
     refunded_again = service.refund(first.id)
     assert refunded.status == refunded_again.status == "refunded"
-    assert service.registered_status(USER_ID).remaining_daily == 10
+    assert service.trial_status(TRIAL_ID).remaining_total == 5
 
     succeeded_after_refund = service.succeed(first.id)
     assert succeeded_after_refund.status == "refunded"
-    assert service.registered_status(USER_ID).remaining_daily == 10
+    assert service.trial_status(TRIAL_ID).remaining_total == 5
 
 
 def test_stale_reservations_are_refunded_but_successes_are_not() -> None:
     store = InMemoryQuotaStore()
     service = _service(store=store)
-    stale = service.reserve_registered(
-        user_id=USER_ID,
+    stale = service.reserve_trial(
+        identity_id=TRIAL_ID,
         logical_call_id=str(uuid4()),
     )
-    succeeded = service.reserve_registered(
-        user_id=USER_ID,
+    succeeded = service.reserve_trial(
+        identity_id=TRIAL_ID,
         logical_call_id=str(uuid4()),
     )
     service.succeed(succeeded.id)
@@ -156,7 +151,7 @@ def test_stale_reservations_are_refunded_but_successes_are_not() -> None:
     assert recovered == 1
     assert store.get_reservation(stale.id).status == "refunded"
     assert store.get_reservation(succeeded.id).status == "succeeded"
-    assert service.registered_status(USER_ID).remaining_daily == 9
+    assert service.trial_status(TRIAL_ID).remaining_total == 4
 
 
 def test_concurrent_trial_reservations_do_not_exceed_limit() -> None:

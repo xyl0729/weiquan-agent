@@ -9,6 +9,7 @@ from app.retrieval.search import _record_from_row, build_match_query, search_con
 
 # Vocabulary expansion, not a whitelist or mapping to legal conclusions/IDs.
 VOCABULARY = (
+    (('合同', '条款', '服务约定', '待签', '草稿'), ('民法典', '消费者权益保护法'), '合同 约定 格式条款 提示说明 排除主要权利'),
     (('保险', '拒赔', '保单'), ('保险法',), '保险合同 保险人 保险责任 提示说明 免责'),
     (('物业', '物业费', '小区服务'), ('物业管理条例',), '物业服务 物业服务合同 业主'),
     (('工伤', '工伤认定'), ('工伤保险条例',), '工伤认定 申请 材料 用人单位'),
@@ -26,6 +27,9 @@ ARTICLE = re.compile(r'第\s*([零〇一二三四五六七八九十百千万两\
 LAW_MENTION = re.compile(r'(?:^|[，。；：\s《])(?:我想问|我想了解|请问|请解释|想了解|根据|依据|关于|咨询|想问)?([\u4e00-\u9fff]{2,25}?(?:法|条例|司法解释))(?=中|的|第|》|[，。；？\s]|$)')
 JUDICIAL_TITLE = re.compile(r'最高人民法院(?:、最高人民检察院)?关于[^。；，！？]{1,100}?(?:解释|规定|批复)(?:[（(][一二三四五六七八九十\d]+[）)])?(?=第|[，。；？\s]|$)')
 INTENT_TERMS = (
+    (('待签', '草稿', '签字', '签名', '盖章', '按指印', '合同成立', '口头约定', '口头合同'),
+     ('口头形式', '数据电文', '合同书形式', '主要义务', '对方接受')),
+    (('不得退款', '不退款', '自行更换', '自行变更'), ('格式条款', '未与对方协商', '提示或者说明义务', '显著方式', '排除', '主要权利', '不公平', '不合理')),
     (('举证', '证据提交'), ('提供证据', '有责任', '指定期限', '举证')),
     (('免责', '提示说明'), ('提示', '明确说明', '不承担责任', '格式条款')),
     (('服务没做好', '服务不到位', '不履行'), ('履行', '应当按照物业服务合同', '赔偿')),
@@ -55,13 +59,14 @@ def needs_previous_context(message):
         r'^(那|这|对方|他|她|然后|接下来|还有|为什么|怎么|可以|应该|是否|现在|我该|需要|材料|证据|多久|期限|如何|下一步|能否|能不能)', current))
 
 
-def retrieve_expanded_statutes(path: Path, message: str, *, limit=4):
+def retrieve_expanded_statutes(path: Path, message: str, *, limit=4, require_machine_verification=True):
     message = focused_query(message)
     try:
         c = connect_database(path)
         try:
             meta = get_metadata(c)
-            if meta.get('placeholder_data') != 'false' or meta.get('schema_version') != '1' or meta.get('verification_mode') != 'machine_verified':
+            if (meta.get('placeholder_data') != 'false' or meta.get('schema_version') != '1'
+                    or (require_machine_verification and meta.get('verification_mode') != 'machine_verified')):
                 raise DataIntegrityError('consultation_library_unverified', '扩充法规库未通过核验门禁')
             names = c.execute('SELECT DISTINCT law_name,law_short FROM statutes').fetchall()
             canonical = lambda text: re.sub(r'\s+', '', text).translate(str.maketrans({'(': '（', ')': '）'}))
@@ -125,11 +130,11 @@ def retrieve_expanded_statutes(path: Path, message: str, *, limit=4):
                     continue
                 long_matches = sum(term in item.content for term in terms)
                 short_matches = sum(term in item.content for term in short_terms)
-                if not named and long_matches < 1 and short_matches < 3:
+                priority = sum(term in item.content for term in intent_terms) * 15
+                if not named and long_matches < 1 and short_matches < 3 and not (preferred and priority):
                     continue
                 if not preferred and long_matches < 2:
                     continue
-                priority = sum(term in item.content for term in intent_terms) * 15
                 ranked.append((priority + long_matches * 4 + short_matches + hit.score, item))
             ranked.sort(key=lambda pair: (-pair[0], pair[1].law_short, pair[1].article_num))
             return [item for _, item in ranked[:limit]]

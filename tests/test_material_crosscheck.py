@@ -33,6 +33,28 @@ def prose():
         next_steps=['核对完整付款流水和材料原件。'])
 
 
+def test_valid_source_ids_in_prose_are_reference_metadata_not_new_amounts():
+    raw = prose()
+    raw['issues'][0]['explanation'] = 'text-1中记载3200元，text-2记载3000元。'
+    result = validate_crosscheck(json.dumps(raw), prepare_crosscheck(SOURCES))
+    assert 'text-1' not in result.issues[0].explanation
+    raw['issues'][0]['explanation'] += 'text-99记载9900元。'
+    with pytest.raises(ProviderOutputError):
+        validate_crosscheck(json.dumps(raw), prepare_crosscheck(SOURCES))
+
+
+def test_one_source_disagreement_is_a_gap_not_cross_source_corroboration():
+    raw = prose()
+    raw['issues'][0].update(references=[dict(source_id='text-1', paragraph=1)],
+        explanation='这份材料中的交接安排仍需补充其他记录核对。')
+    packet = prepare_crosscheck(SOURCES)
+    result = validate_crosscheck(json.dumps(raw), packet, allow_omissions=True)
+    assert result.issues[0].kind == 'gap' and '单份材料' in result.issues[0].explanation
+    raw['issues'][0]['kind'] = 'support'
+    with pytest.raises(ProviderOutputError):
+        validate_crosscheck(json.dumps(raw), packet, allow_omissions=True)
+
+
 @pytest.mark.parametrize('caution', ['不能据此认定没有风险，仍需核对完整原件。', '未发现差异不代表没有风险。', '这不意味着可以放心签字。'])
 def test_crosscheck_accepts_explicitly_negated_assurance(caution):
     raw = prose()
@@ -154,6 +176,26 @@ def test_honest_empty_findings_remain_usable():
     raw = dict(summary='未形成可定位的比较线索，请核对原件并补充相关材料。', issues=[], next_steps=['补充双方完整约定和付款凭证。'])
     result = validate_crosscheck(json.dumps(raw, ensure_ascii=False), prepare_crosscheck(copy.deepcopy(SOURCES)))
     assert not result.issues
+
+
+def test_crosscheck_schema_failure_gives_existing_retry_field_limits_only():
+    calls = []
+    def handler(request):
+        calls.append(json.loads(request.content))
+        raw = prose()
+        if len(calls) == 1:
+            raw['next_steps'] = ['不得转送的原始占位内容'] * 10
+        return deepseek_response(json.dumps(raw,ensure_ascii=False))
+    async def exercise():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            result = await QwenProvider(api_key='fixture',model='qwen-fixture',client=client).crosscheck_materials(
+                prepare_crosscheck(SOURCES))
+            assert result.summary == prose()['summary']
+    asyncio.run(exercise())
+    assert len(calls) == 2
+    feedback = calls[1]['messages'][-1]['content']
+    assert 'next_steps' in feedback and 'too_long' in feedback and '6' in feedback
+    assert '不得转送的原始占位内容' not in feedback
 
 
 def test_cancellation_after_measured_result_preserves_usage():

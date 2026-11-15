@@ -61,7 +61,7 @@ ARG PIP_RETRIES=10
 COPY requirements.txt /app/requirements.txt
 RUN python -m pip install --upgrade \
         "pip==26.2.1" \
-        "setuptools==83.0.0" \
+        "setuptools==84.2.1" \
     && python -m pip install --requirement /app/requirements.txt
 
 COPY app /app/app

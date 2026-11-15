@@ -14,6 +14,14 @@ function failure(message: string): Error {
   return new Error(message);
 }
 
+function preflightFailure(message: string): Error {
+  return new network.ApiError({
+    code: 'request_validation',
+    message,
+    userMessage: message,
+  });
+}
+
 function status(error: unknown): number {
   return typeof error === 'object' && error !== null && 'status' in error ? Number(error.status) : 0;
 }
@@ -36,6 +44,7 @@ export function createConsultation(client: ConsultationClient = network) {
   const working = ref(false);
   const stage = ref<StageEvent | null>(null);
   const historyError = ref<unknown>(null);
+  const historyRequestVersion = ref(0);
   let context = 0;
   let selection = 0;
   let historyOptionsProvider: (() => ListSessionsOptions | undefined) | null = null;
@@ -92,15 +101,16 @@ export function createConsultation(client: ConsultationClient = network) {
       return;
     }
     const version = context;
+    const historyVersion = ++historyRequestVersion.value;
     try {
       const opts = options !== undefined ? options : (historyOptionsProvider ? historyOptionsProvider() : undefined);
       const response = opts ? await client.listSessions(opts) : await client.listSessions();
-      if (version === context) {
+      if (version === context && historyVersion === historyRequestVersion.value) {
         sessions.value = response.sessions;
         historyError.value = null;
       }
     } catch (error) {
-      if (version === context) {
+      if (version === context && historyVersion === historyRequestVersion.value) {
         historyError.value = error;
       }
     }
@@ -130,6 +140,17 @@ export function createConsultation(client: ConsultationClient = network) {
     }
     initialized.value = true;
     await refreshHistory();
+  }
+
+  async function refreshQuota() {
+    if (identity.value !== 'account') return;
+    const version = context;
+    try {
+      const projection = await client.getCurrentAccount();
+      if (version === context) quota.value = projection.quota;
+    } catch {
+      if (version === context) quota.value = null;
+    }
   }
 
   async function beginTrial(accepted: boolean, captchaToken: string | null = null) {
@@ -212,24 +233,24 @@ export function createConsultation(client: ConsultationClient = network) {
   ): Promise<ConsultResponse> {
     ensureIdle();
     if (options.custom_provider && options.provider_id) {
-      throw failure('平台模型和自有API不能同时选择。');
+      throw preflightFailure('平台模型和自有API不能同时选择。');
     }
     if (!initialized.value || identity.value === 'guest') {
-      throw failure('请先登录，或同意隐私政策后开始试用。');
+      throw preflightFailure('请先登录，或同意隐私政策后开始试用。');
     }
     if (account.value?.privacy_acceptance_required) {
-      throw failure('请先确认当前隐私政策。');
+      throw preflightFailure('请先确认当前隐私政策。');
     }
     if (Array.from(message.trim()).length > maxMessageLength.value) {
-      throw failure(`本轮咨询最多 ${maxMessageLength.value} 字，请精简后再发送。`);
+      throw preflightFailure(`本轮咨询最多 ${maxMessageLength.value} 字，请精简后再发送。`);
     }
     const text = message.trim();
-    if (!text) throw failure('请填写咨询内容。');
+    if (!text) throw preflightFailure('请填写咨询内容。');
     if (identity.value === 'trial' && attachments.value.length) {
-      throw failure('试用模式不支持附件，请登录。');
+      throw preflightFailure('试用模式不支持附件，请登录。');
     }
     if (attachments.value.some(item => item.status !== 'confirmed')) {
-      throw failure('请先逐项核对并确认附件文字，或移除未确认材料。');
+      throw preflightFailure('请先逐项核对并确认附件文字，或移除未确认材料。');
     }
     draft.value = text;
     busy.value = true;
@@ -275,6 +296,9 @@ export function createConsultation(client: ConsultationClient = network) {
       }
       await refreshHistory();
       return result;
+    } catch (error) {
+      if (version === context) await refreshQuota();
+      throw error;
     } finally {
       busy.value = false;
       stage.value = null;
@@ -299,7 +323,7 @@ export function createConsultation(client: ConsultationClient = network) {
       id,
       latest.turn_id,
       Object.keys(payload).length > 0 ? payload : undefined
-    );
+    ).catch(async error => { await refreshQuota(); throw error; });
     if (result.session_id !== id || result.turn_id !== latest.turn_id) {
       throw failure('答复记录不一致，请刷新历史记录。');
     }
@@ -357,11 +381,13 @@ export function createConsultation(client: ConsultationClient = network) {
     working,
     stage,
     historyError,
+    historyRequestVersion,
     canUseHistory,
     latestPlan,
     latestResponse,
     setHistoryOptionsProvider,
     refreshHistory,
+    refreshQuota,
     newCase,
     send,
     regenerateLatest: exclusive(regenerateLatest),

@@ -15,6 +15,13 @@ export type ToolType =
   | 'laws'
   | 'skills';
 
+export type PracticalSkillType =
+  | 'timeline'
+  | 'issues'
+  | 'evidence-gaps'
+  | 'reply-analysis'
+  | 'negotiation';
+
 export const MATERIALS_TOOLS: ToolType[] = [
   'materials',
   'crosscheck',
@@ -32,6 +39,16 @@ export const DOCUMENTS_TOOLS: ToolType[] = [
   'documents',
   'comparison',
 ];
+
+export function isPracticalSkill(tool?: unknown): tool is PracticalSkillType {
+  return (
+    tool === 'timeline' ||
+    tool === 'issues' ||
+    tool === 'evidence-gaps' ||
+    tool === 'reply-analysis' ||
+    tool === 'negotiation'
+  );
+}
 
 export function getToolGroup(tool?: ToolType | string): WorkspaceGroup {
   if (!tool) return 'skills';

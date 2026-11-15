@@ -52,6 +52,180 @@ from app.rendering.renderer import PlanRenderer
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 
+def test_fact_collection_reply_includes_reviewed_communication_draft():
+    from app.agent.grounding import GroundedAnswerDraft
+    draft = GroundedAnswerDraft(direct_reply='扣费是否合理需核对合同与损失。',actions=['核对合同。'],
+        evidence=['扣费明细。'],letter_body='请说明扣费依据。请提供计算明细。')
+    text = ConsultationPipeline._grounded_followup_text(draft)
+    assert draft.direct_reply in text and draft.letter_body in text
+
+
+def test_missing_classification_still_supplies_conditional_legal_sources(tmp_path):
+    provider = FakeProvider(responses=[ExtractionResult(candidate_topic_id='training_refund',
+        facts={'penalty_disputed':True},unknown_slots=['issue_type'],turn_intent='question',
+        explicit_question='扣70%违约金合理吗？',bounded_answer='需核对合同、损失和授课质量。',confidence=.9,
+        provider='fake',model='fake-deterministic-v1')])
+    pipeline, _ = make_pipeline(tmp_path, provider=provider)
+    run(pipeline.consult(message='培训授课质量严重不符，退费被扣70%违约金，合理吗？'))
+    packet = provider.composition_packet_calls[-1]
+    assert any(s.statute_id=='民法典.第五百八十五条' for s in packet.verified_statutes)
+    assert all(s.basis_scope=='general' for s in packet.verified_statutes)
+    assert 'issue_type' not in packet.confirmed_facts
+
+
+def test_training_penalty_packet_has_loss_and_burden_sources(tmp_path):
+    provider = FakeProvider()
+    pipeline, _ = make_pipeline(tmp_path, provider=provider)
+    result = run(pipeline.consult(message='报名职业培训后授课质量严重不符，申请退费被扣70%违约金。'))
+    refs = {item.statute_id for item in provider.composition_packet_calls[-1].verified_statutes}
+    assert {'民法典.第五百八十四条', '民法典.第五百九十二条',
+            '民法典合同编通则解释.第六十四条', '民法典合同编通则解释.第六十五条',
+            '民法典合同编通则解释.第六十六条'} <= refs
+    assert {'预付式消费司法解释.第一条', '预付式消费司法解释.第十五条',
+            '预付式消费司法解释.第十八条', '预付式消费司法解释.第十九条',
+            '预付式消费司法解释.第二十五条'} <= refs
+    assert len(refs) <= 20
+    assert result.draft.plan.communication_text
+
+
+@pytest.mark.parametrize('topic,message,expected', [
+    ('training_refund', '报名职业培训后授课质量严重不符，申请退费被扣70%违约金。',
+     {'民法典.第五百八十五条', '民法典.第四百九十六条', '民法典合同编通则解释.第六十四条'}),
+    ('return_refused', '网购衣服收到5天，只拆包试穿过，商家拒绝退货。',
+     {'消费者权益保护法.第二十五条', '消费者权益保护法实施条例.第十九条'}),
+    ('renovation_default', '装修合同没按时完工，解除合同要扣60%违约金。',
+     {'民法典.第五百六十三条', '民法典.第五百八十五条'}),
+])
+def test_low_confidence_keeps_topic_sources_without_promoting_coverage(tmp_path, topic, message, expected):
+    provider = FakeProvider(responses=[ExtractionResult(candidate_topic_id=topic, facts={},
+        confidence=.4, provider='fake', model=FakeProvider.model)])
+    pipeline, _ = make_pipeline(tmp_path, provider=provider)
+    result = run(pipeline.consult(message=message))
+    packet = provider.composition_packet_calls[-1]
+    assert result.coverage.mode == 'unverified_guidance'
+    assert result.draft is None
+    assert not packet.confirmed_facts
+    assert expected <= {item.statute_id for item in packet.verified_statutes}
+    assert all(item.basis_scope == 'general' for item in packet.verified_statutes)
+
+
+def test_general_source_retrieval_keeps_denial_and_current_case_boundaries(tmp_path):
+    pipeline, _ = make_pipeline(tmp_path)
+    nonpenalty = pipeline._retrieve_general_statutes(topic_id='unknown',
+        message='培训退费不涉及违约金，只問未上完课程的退款条件。')
+    assert '民法典.第五百六十六条' in {s.ref for s in nonpenalty}
+    assert '民法典.第五百八十五条' not in {s.ref for s in nonpenalty}
+    fresh = pipeline._retrieve_general_statutes(topic_id='unknown',
+        message='我不问培训，现在问网购衣服退货条件。')
+    assert '消费者权益保护法.第二十五条' in {s.ref for s in fresh}
+    assert not any(s.law_short == '预付式消费司法解释' for s in fresh)
+    resolved = pipeline._retrieve_general_statutes(topic_id='unknown',
+        message='之前培训退费已经解决，现在网购衣服退货被拒。')
+    assert '消费者权益保护法.第二十五条' in {s.ref for s in resolved}
+    assert not any(s.law_short == '预付式消费司法解释' for s in resolved)
+
+
+def test_nonpenalty_training_refund_has_conditional_prepaid_sources(tmp_path):
+    provider = FakeProvider()
+    pipeline, _ = make_pipeline(tmp_path, provider=provider)
+    run(pipeline.consult(message='培训机构停课跑路了，课程还没上完。'))
+    packet = provider.composition_packet_calls[-1]
+    special = [s for s in packet.verified_statutes if s.statute_id.startswith('预付式消费司法解释.')]
+    assert {s.article_no for s in special} >= {'第一条', '第十五条', '第十八条', '第十九条', '第二十五条'}
+    assert all(s.basis_scope == 'general' and '2025-05-01' in s.applicability_notice for s in special)
+
+
+@pytest.mark.parametrize('error_kind', ['rejected', 'unavailable'])
+def test_required_content_review_cannot_return_unreviewed_fallback(tmp_path, error_kind):
+    from app.providers.content_review import ContentReviewRequired, ContentReviewUnavailable
+    class ReviewedProvider(FakeProvider):
+        content_review_enabled = True
+        async def compose_grounded_answer(self, packet, **kwargs):
+            error = (ContentReviewRequired([]) if error_kind == 'rejected' else ContentReviewUnavailable())
+            error.usage = UsageInfo(input_tokens=13, output_tokens=7)
+            raise error
+    pipeline, store = make_pipeline(tmp_path, provider=ReviewedProvider())
+    with pytest.raises((ContentReviewRequired, ContentReviewUnavailable)):
+        run(pipeline.consult(message='培训授课质量严重不符，退费被扣70%违约金。'))
+    sessions = store.list_sessions()
+    for session in sessions:
+        assert not store.list_turns(session.id)
+
+
+def test_reviewed_plan_update_does_not_publish_raw_continuation_answer(tmp_path):
+    provider = FakeProvider(continuation_responses=[CaseContinuationResult(
+        route='same_case', scenario_id='return_refused', facts={'purchase_amount':1200},
+        answer='此处是未经成文核对的续问原文。', confidence=.99, provider='fake', model='fake-deterministic-v1')])
+    provider.content_review_enabled = True
+    pipeline, _ = make_pipeline(tmp_path, provider=provider)
+    first = run(pipeline.consult(message='网购商品有质量问题，商家拒绝退货，价款800元', jurisdiction='CN'))
+    updated = run(pipeline.consult(session_id=first.session_id, message='更正一下，商品价款是1200元'))
+    assert updated.turn_kind == 'plan_update'
+    assert updated.reply.text.startswith(updated.draft.plan.summary)
+
+
+@pytest.mark.parametrize('review_available', [True, False])
+def test_fact_only_extraction_reaches_review_and_persists_only_reviewed_text(tmp_path, review_available):
+    import httpx
+    from app.providers.deepseek import DeepSeekProvider
+    from app.providers.content_review import ContentReviewUnavailable
+    from tests.test_providers import deepseek_response
+    sent = []
+    reply = '可以先联系学校，请其提供事故经过记录，供核对事情经过。'
+    letter = '请提供孩子摔伤的事故经过记录。请告知可以联系的经办人员。'
+    bad_answer = '依据民法典第七千一百一十八条，学校必定赔偿。'
+    def handler(request):
+        body = json.loads(request.content)
+        sent.append(body)
+        data = json.loads(body['messages'][1]['content'])
+        if len(sent) == 1:
+            result = {'candidate_topic_id':'education_minor_safety', 'turn_intent':'question',
+                'explicit_question':'应该找谁？', 'facts':{}, 'confidence':.9, 'bounded_answer':bad_answer}
+        elif 'output_limits' in data:
+            assert bad_answer not in json.dumps(data,ensure_ascii=False)
+            result = {'direct_reply':reply, 'letter_body':letter, 'used_statute_ids':[],
+                'actions':data['allowed_actions'][:3], 'evidence':data['evidence_targets'][:3],
+                'next_question':None}
+        else:
+            assert 'units' in data and bad_answer not in json.dumps(data,ensure_ascii=False)
+            assert any(unit['text'] == letter for unit in data['units'])
+            assert any(unit['path'].startswith('limitations') for unit in data['units'])
+            if not review_available:
+                return deepseek_response('{}')
+            # Transport/coverage fixture only; this does not establish legal correctness.
+            sources = {source['source_id']:source for source in data['sources']}
+            result = {'units':[], 'unresolved_needs':[]}
+            for unit in data['units']:
+                ids = {group[0] for group in unit['required_source_groups']}
+                if not ids:
+                    ids.add(unit['allowed_source_ids'][0])
+                if any(sources[sid]['role']=='extracted_fact' for sid in ids):
+                    ids.add(next(sid for sid in unit['allowed_source_ids'] if sources[sid]['role']=='user_statement'))
+                result['units'].append({'unit_id':unit['unit_id'], 'status':'supported', 'category':None,
+                    'references':[{'source_id':sid,'excerpt_id':sources[sid]['excerpts'][0]['excerpt_id']}
+                                  for sid in sorted(ids)]})
+        return deepseek_response(json.dumps(result,ensure_ascii=False))
+    async def exercise():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            provider = DeepSeekProvider(api_key='fixture',client=client,content_review_enabled=True)
+            pipeline,store = make_pipeline(tmp_path,provider=provider)
+            call = pipeline.consult(message='孩子在学校摔伤，我只想索要事故经过记录，应该找谁？请写两句消息。')
+            if not review_available:
+                with pytest.raises(ContentReviewUnavailable):
+                    await call
+                assert all(not store.list_turns(session.id) for session in store.list_sessions())
+                return
+            result = await call
+            public = result.public_payload()
+            text = json.dumps(public,ensure_ascii=False)
+            assert reply in text and letter in text and bad_answer not in text
+            stored = store.list_turns(result.session_id)
+            assert len(stored) == 1
+            assert stored[0].response == public
+    run(exercise())
+    assert len(sent) >= 3
+
+
 def run(coroutine):
     return asyncio.run(coroutine)
 
@@ -69,6 +243,7 @@ def make_pipeline(
         _env_file=None,
         llm_provider="fake",
         db_path=tmp_path / "app.db",
+        log_dir=tmp_path / "logs",
         statutes_db_path=(
             statute_path
             or PROJECT_ROOT / "data" / "statutes.db"
@@ -246,9 +421,9 @@ def test_two_followup_rounds_then_conservative_stop(
     assert second.can_ask_more is False
     assert third.followup_round == 2
     assert third.questions == ()
-    assert third.can_ask_more is False
-    assert "两轮追问上限" in third.limitations[0]
-    assert third.status == "need_more_facts"
+    # 追问用完后不再停在“不足以判断”，按已知事实给出有条件的保守方案。
+    assert third.turn_kind == "initial_plan"
+    assert third.draft is not None
 
 
 def test_unknown_scenario_gets_bounded_unverified_guidance(
@@ -509,7 +684,7 @@ def test_second_stage_failure_returns_local_answer_and_refunds_quota(
     subject_id = "66666666-6666-4666-8666-666666666666"
     controller = QuotaCallController(
         quota,
-        kind="registered",
+        kind="trial",
         subject_id=subject_id,
         logical_call_id=str(uuid4()),
     )
@@ -573,7 +748,7 @@ def test_second_stage_circuit_trip_keeps_first_stage_and_local_answer(
     quota = QuotaService(InMemoryQuotaStore())
     controller = QuotaCallController(
         quota,
-        kind="registered",
+        kind="trial",
         subject_id="77777777-7777-4777-8777-777777777777",
         logical_call_id=str(uuid4()),
     )
@@ -698,7 +873,7 @@ def test_game_account_followup_calls_provider_with_conversation_context(
     assert turns[-1].response["turn_kind"] == "unverified_guidance"
 
 
-def test_direct_question_without_model_answer_returns_local_guidance(
+def test_direct_question_without_model_answer_still_uses_model(
     tmp_path: Path,
 ) -> None:
     first_extraction = ExtractionResult(
@@ -743,16 +918,15 @@ def test_direct_question_without_model_answer_returns_local_guidance(
     assert second.guidance is not None
     assert second.guidance.direct_answer is not None
     assert "游戏账号" in second.guidance.direct_answer
-    assert second.provider_request_id is None
     visible = project_response(second.public_payload())
     assert all("现在进入第" not in unit for unit in visible.all_units)
+    # 本地关键词判断不再否决模型：模型漏判提问时照常继续，不整轮降级。
     extraction_audit = next(
         record
         for record in store.list_audit_records(audit_id=second.audit_id)
         if record.stage == "extraction"
     )
-    assert extraction_audit.status == "degraded"
-    assert extraction_audit.error_category == "provider_invalid_output"
+    assert extraction_audit.status == "ok"
 
 
 def test_first_direct_question_keeps_guidance_and_answer_in_context(
@@ -870,7 +1044,7 @@ def test_unverified_bare_continue_keeps_current_stage_and_still_replies(
         ("我已经发送了", "重点记录对方回复"),
         ("对方一直没回复", "在原渠道书面催办"),
         ("对方明确拒绝处理", "通过上一级或主管渠道升级反映"),
-        ("我已经投诉了", "现有处理渠道已经走完"),
+        ("我已经投诉了", "重点记录对方回复"),
     ],
 )
 def test_unverified_status_update_jumps_to_next_stage_with_provider(
@@ -1213,6 +1387,156 @@ def test_migrated_scenario_pipeline_smoke(
         assert result.draft.plan.jurisdiction.status == "local_data_missing"
 
 
+@pytest.mark.parametrize("deduction", [
+    "被扣70%违约金", "机构要求扣除大部分学费作为违约金",
+    "机构没有依据却要求扣违约金", "我没有认可机构扣违约金",
+    "我没有同意扣违约金", "我同意扣无争议部分但反对违约金",
+    "机构说我同意扣违约金，但我没有同意",
+    "我不同意承担违约金，机构要求扣费",
+    "我拒绝承担违约金",
+])
+@pytest.mark.parametrize("degraded", [False, True])
+def test_training_quality_and_penalty_reach_rendered_plan(
+    tmp_path: Path, deduction: str, degraded: bool,
+) -> None:
+    provider = FakeProvider(
+        composition_error=ProviderOutputError("离线成文失败") if degraded else None,
+    )
+    pipeline, store = make_pipeline(tmp_path, provider=provider)
+    result = run(pipeline.consult(
+        message="报名职业培训后授课质量严重不符，申请退费" + deduction + "。",
+        jurisdiction="CN",
+    ))
+
+    assert result.scenario_id == "training_refund"
+    payload = result.public_payload()
+    plan = payload["plan"]
+    assert "民法典.第五百八十五条" in {item["ref"] for item in payload["citations"]}
+    assert {'民法典.第四百九十六条', '民法典.第四百九十七条'} <= {item['ref'] for item in payload['citations']}
+    assert any('订约' in item and '日期' in item for item in plan['limitations'])
+    summary = plan["summary"]
+    assert all(word in summary for word in ("质量", "违约金", "损失", "法院", "仲裁"))
+    assert "如果" in summary or "若" in summary
+    letter = plan["communication_text"]
+    assert all(word in letter for word in ("质量", "违约金", "异议", "依据", "损失"))
+    assert letter == plan["communication_guide"]["message"]
+    assert "我违约" not in letter and "我承担" not in letter
+    assert "30%" not in letter and "70%" not in letter and "70元" not in letter
+    assert "第五百八十五条" in result.rendered.plan_text
+    assert "违约金" in result.rendered.plan_text
+    assert store.require_session(result.session_id).facts.get("penalty_disputed") is True
+    assert payload["degraded"] is degraded
+
+
+@pytest.mark.parametrize("message", [
+    "培训授课质量不符，退费扣的是已上课费用，不是违约金。",
+    "培训授课质量不符，机构没有要求违约金。",
+    "培训授课质量不符，如果机构要扣违约金怎么办？",
+    "培训授课质量不符，机构此前要求扣违约金。现在已经退费，无需异议。",
+    "培训授课质量不符，退费时我同意机构扣除违约金。",
+    "培训授课质量不符，我愿意支付违约金。",
+    "培训授课质量不符，我决定支付违约金。",
+    "培训授课质量不符，机构要求扣违约金，我接受该违约金扣费。",
+])
+def test_training_penalty_denial_does_not_create_a_penalty_dispute(
+    tmp_path: Path, message: str,
+) -> None:
+    pipeline, store = make_pipeline(tmp_path)
+    result = run(pipeline.consult(message=message, jurisdiction="CN"))
+    assert result.scenario_id == "training_refund"
+    assert store.require_session(result.session_id).facts.get("penalty_disputed") is not True
+    assert "民法典.第五百八十五条" not in {
+        item.ref for item in result.draft.plan.citations
+    }
+    assert "违约金扣费提出异议" not in result.draft.plan.communication_text
+
+
+def test_training_penalty_does_not_leak_into_a_new_topic(tmp_path: Path) -> None:
+    pipeline, _ = make_pipeline(tmp_path)
+    first = run(pipeline.consult(message="培训授课质量不符，退费被扣高额违约金。"))
+    result = run(pipeline.consult(
+        session_id=first.session_id,
+        message="这是另一件事：房东不退押金2000元，没理由，合同没写可以扣。",
+    ))
+    assert "违约金" not in (result.reply.text if result.reply else "")
+    assert "民法典.第五百八十五条" not in {
+        item.ref for item in (result.draft.plan.citations if result.draft else ())
+    }
+
+
+def test_training_penalty_correction_retires_the_old_dispute(tmp_path: Path) -> None:
+    pipeline, store = make_pipeline(tmp_path)
+    first = run(pipeline.consult(message="培训授课质量不符，退费被扣高额违约金。"))
+    result = run(pipeline.consult(
+        session_id=first.session_id,
+        message="我刚才说错了，扣费不是违约金，只是已经上课的费用。",
+    ))
+    assert store.require_session(result.session_id).facts["penalty_disputed"] is False
+    assert "民法典.第五百八十五条" not in {item.ref for item in result.draft.plan.citations}
+    assert "违约金扣费提出异议" not in result.draft.plan.communication_text
+
+
+def test_training_penalty_acceptance_retires_the_old_dispute(tmp_path: Path) -> None:
+    pipeline, store = make_pipeline(tmp_path)
+    first = run(pipeline.consult(message="培训授课质量不符，退费被扣高额违约金。"))
+    result = run(pipeline.consult(
+        session_id=first.session_id, message="我同意机构扣除违约金。",
+    ))
+    assert store.require_session(result.session_id).facts["penalty_disputed"] is False
+    assert "违约金扣费提出异议" not in result.draft.plan.communication_text
+    assert "不表示我承认违约责任或接受该扣费" not in result.draft.plan.communication_text
+
+
+@pytest.mark.parametrize(("message", "reply"), [
+    ("合同照片有了。", "合同照片请保留完整原件，按页整理。"),
+    ("材料怎么发？", "材料可通过原先联系机构的渠道提交，保留发送记录。"),
+    ("需要准备哪些材料？", "需要准备合同、宣传页面、课时记录及退费沟通原件。"),
+])
+@pytest.mark.parametrize("degraded", [False, True])
+def test_training_pipeline_preserves_material_followup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    message: str, reply: str, degraded: bool,
+) -> None:
+    from app.agent.grounding import GroundedAnswerComposition, build_local_answer
+
+    provider = FakeProvider(continuation_responses=[CaseContinuationResult(
+        route="same_case", scenario_id="training_refund", answer=reply,
+        action_refs=["A1"], citation_refs=[], confidence=0.99,
+        provider="fake", model="fake-deterministic-v1",
+    )])
+    pipeline, store = make_pipeline(tmp_path, provider=provider)
+    first = run(pipeline.consult(message="培训授课质量不符，退费被扣高额违约金。"))
+
+    async def compose(packet, *, timeout_seconds=None):
+        if degraded:
+            raise ProviderOutputError("离线成文失败")
+        return GroundedAnswerComposition(**{
+            **build_local_answer(packet).model_dump(), "direct_reply": reply,
+            "provider": provider.name, "model": provider.model,
+        })
+
+    monkeypatch.setattr(provider, "compose_grounded_answer", compose)
+    result = run(pipeline.consult(session_id=first.session_id, message=message))
+    assert store.require_session(result.session_id).facts["penalty_disputed"] is True
+    assert "法院" not in result.reply.text and "违约金" not in result.reply.text
+    assert ("合同" if "合同照片" in message or "准备" in message else "材料") in result.reply.text
+    assert result.public_payload()["degraded"] is degraded
+
+
+@pytest.mark.parametrize(("message", "primary_detail"), [
+    ("培训机构停业，退费仍要扣违约金。", "未消费"),
+    ("培训延期不开课，退费还要求扣违约金。", "催告"),
+])
+def test_training_penalty_keeps_the_primary_performance_condition(
+    tmp_path: Path, message: str, primary_detail: str,
+) -> None:
+    pipeline, _ = make_pipeline(tmp_path)
+    result = run(pipeline.consult(message=message))
+    assert "违约金" in result.draft.plan.summary
+    assert primary_detail in result.draft.plan.summary
+    assert "授课质量" not in result.draft.plan.communication_text
+
+
 def test_existing_plan_uses_only_continuation_and_returns_short_answer(
     tmp_path: Path,
 ) -> None:
@@ -1376,7 +1700,7 @@ def test_exhausted_continue_returns_explanation_and_refunds_quota(
     turn_count = len(store.list_turns(first.session_id))
     controller = QuotaCallController(
         quota,
-        kind="registered",
+        kind="trial",
         subject_id=subject_id,
         logical_call_id=str(uuid4()),
     )
@@ -1395,7 +1719,7 @@ def test_exhausted_continue_returns_explanation_and_refunds_quota(
     assert quota.store.get_reservation(
         controller.reservation_id
     ).status == "refunded"
-    assert quota.registered_status(subject_id).remaining_daily == 10
+    assert quota.trial_status(subject_id).remaining_total == 5
     assert len(store.list_turns(first.session_id)) == turn_count + 1
     assert provider.continuation_calls == action_count + 1
 
@@ -1753,7 +2077,10 @@ def test_provider_failure_for_formal_case_asks_next_unasked_slot(
 
     assert result.turn_kind == "followup_answer"
     assert result.reply is not None
-    assert "房东准备扣减或拒绝返还多少元？" in result.reply.text
+    # 第一轮已一次问出多个缺失项，降级时继续问尚未问过的那一项。
+    next_question = result.reply.text.strip().splitlines()[-1]
+    assert next_question.endswith("？")
+    assert next_question not in first.questions
     assert result.coverage is not None
     assert result.coverage.mode == "formal"
     assert result.scenario_id == "deposit_deduction"
@@ -2166,7 +2493,7 @@ def test_provider_failure_refunds_reserved_quota(tmp_path: Path) -> None:
     quota = QuotaService(InMemoryQuotaStore())
     controller = QuotaCallController(
         quota,
-        kind="registered",
+        kind="trial",
         subject_id="11111111-1111-4111-8111-111111111111",
         logical_call_id=str(uuid4()),
     )
@@ -2183,9 +2510,9 @@ def test_provider_failure_refunds_reserved_quota(tmp_path: Path) -> None:
     assert quota.store.get_reservation(
         controller.reservation_id
     ).status == "refunded"
-    assert quota.registered_status(
+    assert quota.trial_status(
         "11111111-1111-4111-8111-111111111111"
-    ).remaining_daily == 10
+    ).remaining_total == 5
 
 
 def test_provider_output_error_degrades_for_explicit_unverified_topic(
@@ -2197,7 +2524,7 @@ def test_provider_output_error_degrades_for_explicit_unverified_topic(
     subject_id = "33333333-3333-4333-8333-333333333333"
     controller = QuotaCallController(
         quota,
-        kind="registered",
+        kind="trial",
         subject_id=subject_id,
         logical_call_id=str(uuid4()),
     )
@@ -2224,7 +2551,7 @@ def test_provider_output_error_degrades_for_explicit_unverified_topic(
     assert quota.store.get_reservation(
         controller.reservation_id
     ).status == "refunded"
-    assert quota.registered_status(subject_id).remaining_daily == 10
+    assert quota.trial_status(subject_id).remaining_total == 5
     extraction_audit = next(
         record
         for record in store.list_audit_records(audit_id=result.audit_id)
@@ -2285,7 +2612,7 @@ def test_provider_output_error_without_unverified_alias_refunds_quota(
     subject_id = "44444444-4444-4444-8444-444444444444"
     controller = QuotaCallController(
         quota,
-        kind="registered",
+        kind="trial",
         subject_id=subject_id,
         logical_call_id=str(uuid4()),
     )
@@ -2312,7 +2639,7 @@ def test_provider_output_error_without_unverified_alias_refunds_quota(
     assert quota.store.get_reservation(
         controller.reservation_id
     ).status == "refunded"
-    assert quota.registered_status(subject_id).remaining_daily == 10
+    assert quota.trial_status(subject_id).remaining_total == 5
 
 
 def test_recovered_provider_confirms_degraded_formal_topic_from_context(
@@ -2345,7 +2672,7 @@ def test_recovered_provider_confirms_degraded_formal_topic_from_context(
     assert second.coverage.mode == "formal"
     assert second.coverage.topic_id == "deposit_deduction"
     assert second.scenario_id == "deposit_deduction"
-    assert second.questions == ("房东准备扣减或拒绝返还多少元？",)
+    assert second.questions[0] == "房东准备扣减或拒绝返还多少元？"
     assert recovered_session.scenario_id == "deposit_deduction"
     assert recovered_session.facts["deposit_amount"] == 2000.0
     assert provider.extraction_calls == 2
@@ -2410,9 +2737,11 @@ def test_provider_failure_in_formal_session_asks_next_unasked_fact(
     )
     session = store.require_session(first.session_id)
 
-    assert first.questions == ("押金总额是多少元？",)
+    assert first.questions[0] == "押金总额是多少元？"
     assert second.reply is not None
-    assert "房东准备扣减或拒绝返还多少元？" in second.reply.text
+    next_question = second.reply.text.strip().splitlines()[-1]
+    assert next_question.endswith("？")
+    assert next_question not in first.questions
     assert second.coverage is not None
     assert second.coverage.mode == "formal"
     assert second.coverage.topic_id == "deposit_deduction"
@@ -2462,7 +2791,7 @@ def test_first_emergency_survives_invalid_provider_output_and_refunds_quota(
     subject_id = "55555555-5555-4555-8555-555555555555"
     controller = QuotaCallController(
         quota,
-        kind="registered",
+        kind="trial",
         subject_id=subject_id,
         logical_call_id=str(uuid4()),
     )
@@ -2486,7 +2815,7 @@ def test_first_emergency_survives_invalid_provider_output_and_refunds_quota(
     assert quota.store.get_reservation(
         controller.reservation_id
     ).status == "refunded"
-    assert quota.registered_status(subject_id).remaining_daily == 10
+    assert quota.trial_status(subject_id).remaining_total == 5
     extraction_audit = next(
         record
         for record in store.list_audit_records(audit_id=result.audit_id)
@@ -2568,7 +2897,7 @@ def test_persistence_failure_after_provider_success_refunds_quota(
     subject_id = "22222222-2222-4222-8222-222222222222"
     controller = QuotaCallController(
         quota,
-        kind="registered",
+        kind="trial",
         subject_id=subject_id,
         logical_call_id=str(uuid4()),
     )
@@ -2591,7 +2920,7 @@ def test_persistence_failure_after_provider_success_refunds_quota(
     assert quota.store.get_reservation(
         controller.reservation_id
     ).status == "refunded"
-    assert quota.registered_status(subject_id).remaining_daily == 10
+    assert quota.trial_status(subject_id).remaining_total == 5
 
 
 @pytest.mark.parametrize(
@@ -2608,7 +2937,7 @@ def test_persistence_recheck_rejection_refunds_quota(
     subject_id = "66666666-6666-4666-8666-666666666666"
     controller = QuotaCallController(
         quota,
-        kind="registered",
+        kind="trial",
         subject_id=subject_id,
         logical_call_id=str(uuid4()),
     )
@@ -2635,4 +2964,4 @@ def test_persistence_recheck_rejection_refunds_quota(
     assert quota.store.get_reservation(
         controller.reservation_id
     ).status == "refunded"
-    assert quota.registered_status(subject_id).remaining_daily == 10
+    assert quota.trial_status(subject_id).remaining_total == 5

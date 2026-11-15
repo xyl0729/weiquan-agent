@@ -20,6 +20,39 @@ def payload(info,**changes):
                 body=info['draft']['body'])|changes
 
 
+def test_general_guidance_message_can_be_saved_without_changing_its_advice(case):
+    client, _, store, _ = case
+    data = client.post('/api/consult', json={'message':'保洁服务有划痕争议，先要求提供作业记录。'}).json()
+    sid = data['session_id']
+    assert data['guidance'] and not data['plan']
+    before = deepcopy(store.list_turns(sid))
+    info = letter(client, sid)
+    assert info['draft']['body'] == data['guidance']['communication_guide']['message']
+    assert client.patch(f'/api/sessions/{sid}/letter', json=payload(info)).status_code == 200
+    assert letter(client, sid)['draft']['body'] == info['draft']['body']
+    assert store.list_turns(sid) == before
+    newer = client.post('/api/consult', json={'session_id':sid,'message':'换一个问题，我的个人信息被泄露了。'})
+    assert newer.status_code == 200
+    assert client.patch(f'/api/sessions/{sid}/letter', json=payload(info)).status_code == 409
+
+
+def test_formal_followup_message_replaces_current_letter_and_export(case):
+    client, _, _, sid = case
+    old = letter(client, sid)
+    response = client.post('/api/consult', json={'session_id':sid,
+        'message':'我不要求退款了，只索要扣费明细和维修记录。请写两句。'})
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data['plan'] is not None
+    current = letter(client, sid)
+    assert current['plan_turn_id'] == data['turn_id'] != old['plan_turn_id']
+    assert current['draft']['body'] == data['plan']['communication_guide']['message']
+    assert '不要求退款' in data['plan']['communication_guide']['objective']
+    exported = client.get(f'/api/sessions/{sid}/export').json()['content']
+    assert current['draft']['body'] in exported
+    assert client.patch(f'/api/sessions/{sid}/letter', json=payload(old)).status_code == 409
+
+
 def test_seed_save_and_reload_do_not_change_advice_facts_retention_or_quota(case,monkeypatch):
     client,pipeline,store,sid=case
     original=deepcopy(store.list_turns(sid));before=deepcopy(store.require_session(sid))

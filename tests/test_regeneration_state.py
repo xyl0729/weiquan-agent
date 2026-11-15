@@ -11,6 +11,19 @@ def test_private_snapshot_never_public():
     assert "_regeneration" not in public_response(document())
 
 
+def test_regeneration_can_update_message_but_cannot_change_recipient_or_channel():
+    value = document()
+    value['reply'] = None
+    value['guidance'] = {'direct_answer': 'old', 'communication_guide': {'message': 'old', 'recipient': 'store', 'channels': ['chat']}}
+    claimed = claim_state(value, token='a', now=100)
+    replacement = public_response(value)
+    replacement['guidance']['communication_guide']['message'] = 'new'
+    assert finish_state(claimed, token='a', replacement=replacement, usage={}, error=None)['guidance']['communication_guide']['message'] == 'new'
+    replacement['guidance']['communication_guide']['recipient'] = 'other'
+    with pytest.raises(RegenerationConflict):
+        finish_state(claimed, token='a', replacement=replacement, usage={}, error=None)
+
+
 def test_claim_and_concurrent_conflict():
     value = document()
     claimed = claim_state(value, token="a", now=100)

@@ -368,13 +368,14 @@ export function validatePracticalSkillRequest(
 function validateReferences(
   rawRefs: unknown,
   itemIndex: number,
-  expectedOpponentSourceId?: string
+  expectedOpponentSourceId?: string,
+  maxReferences = 4
 ): PracticalSkillReference[] {
-  if (!Array.isArray(rawRefs) || rawRefs.length < 1 || rawRefs.length > 4) {
+  if (!Array.isArray(rawRefs) || rawRefs.length < 1 || rawRefs.length > maxReferences) {
     throw new ApiError({
       code: 'provider_invalid_output',
-      message: `Item at index ${itemIndex} references must be an array of 1..4 items`,
-      userMessage: '条目缺少定位引用或引用数超出范围（1–4项）。',
+      message: `Item at index ${itemIndex} references must be an array of 1..${maxReferences} items`,
+      userMessage: `条目缺少定位引用或引用数超出范围（1–${maxReferences}项）。`,
     });
   }
 
@@ -1057,7 +1058,7 @@ export function validatePracticalSkillResponse<T = PracticalSkillItem>(
         });
       }
 
-      const references = validateReferences(rawItem.references, i);
+      const references = validateReferences(rawItem.references, i, undefined, 12);
       items.push({
         topic,
         recorded_facts,

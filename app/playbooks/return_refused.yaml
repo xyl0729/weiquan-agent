@@ -24,6 +24,15 @@ slots:
         - durable_goods_evidence
         - order_formation
         - other
+      value_labels:
+        wrong_delivery: [发错货物]
+        seven_day_return: [七天无理由退货]
+        unpacked_inspection: [拆包查验]
+        default_no_return_option: [默认不可退]
+        quality_problem: [质量问题]
+        durable_goods_evidence: [耐用商品举证]
+        order_formation: [订单合同成立]
+        other: [其他]
       ask: 争议主要涉及错发漏发、七天无理由、拆包查验、默认勾选不退、质量问题、耐用品举证还是订单成立？
   optional:
     - name: purchase_amount
