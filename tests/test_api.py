@@ -1308,6 +1308,25 @@ def test_session_history_list_detail_and_delete(
     assert client.get("/api/sessions").json() == {"sessions": []}
 
 
+def test_history_api_retains_saved_turn_after_local_ttl(tmp_path: Path) -> None:
+    pipeline, store = make_pipeline(tmp_path)
+    with TestClient(create_app(pipeline.settings)) as client:
+        response = client.post('/api/consult', json={'message': '房东不退押金，押金2000元。'})
+        assert response.status_code == 200
+        session_id = response.json()['session_id']
+        with sqlite3.connect(store.path) as connection:
+            connection.execute('UPDATE sessions SET expires_at=? WHERE id=?',
+                ('2020-01-01T00:00:00+00:00', session_id))
+        before = store.path.read_bytes()
+        for _ in range(2):
+            listed = client.get('/api/sessions')
+            detail = client.get(f'/api/sessions/{session_id}')
+            assert listed.status_code == detail.status_code == 200
+            assert listed.json()['sessions'][0]['session_id'] == session_id
+            assert detail.json()['turns'][0]['response'] == response.json()
+        assert store.path.read_bytes() == before
+
+
 def test_unknown_history_session_uses_safe_error(
     tmp_path: Path,
 ) -> None:

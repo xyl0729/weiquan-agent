@@ -1135,31 +1135,43 @@ defineExpose({
   flex-wrap: wrap;
 }
 
+.back-skills-btn {
+  border-color: transparent;
+  background: transparent;
+  color: var(--color-text-secondary);
+  padding: 3px 6px;
+}
+.back-skills-btn:hover:not(:disabled) {
+  background: var(--color-surface-hover);
+  border-color: transparent;
+  color: var(--color-text);
+}
+
 .tool-badge {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 3px 10px;
-  background: #f1f5f9;
-  border: 1px solid var(--color-border, #e2e8f0);
-  border-radius: 9999px;
-  font-size: var(--text-xs, 12px);
-  color: var(--color-text-secondary, #64748b);
+  gap: 5px;
+  padding: 2px 8px;
+  background: var(--color-surface-sunken);
+  border: none;
+  border-radius: var(--radius-xs);
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
   font-weight: 500;
 }
 
 .badge-icon {
-  color: var(--color-primary, #C4633F);
+  color: var(--color-text-secondary);
 }
 
 .tool-rule-chip {
   display: inline-block;
   padding: 2px 8px;
-  background: #f0fdf4;
-  border: 1px solid #bbf7d0;
-  border-radius: 4px;
+  background: var(--color-surface-sunken);
+  border: none;
+  border-radius: var(--radius-xs);
   font-size: 11px;
-  color: #15803d;
+  color: var(--color-text-tertiary);
   font-weight: 500;
 }
 
@@ -1274,18 +1286,42 @@ defineExpose({
 
 .name-input {
   width: 100%;
+  height: 36px;
+  padding: 6px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: var(--text-sm);
   box-sizing: border-box;
+  transition: border-color var(--duration-fast);
+}
+.name-input:focus {
+  outline: none;
+  border-color: var(--color-border-strong);
+  box-shadow: none;
 }
 
 .compare-textarea {
   width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-text);
   box-sizing: border-box;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+  font-family: var(--font-mono);
   font-size: 13px;
-  line-height: 1.5;
+  line-height: 1.6;
   white-space: pre-wrap;
   word-break: break-word;
   resize: vertical;
+  transition: border-color var(--duration-fast);
+}
+.compare-textarea:focus {
+  outline: none;
+  border-color: var(--color-border-strong);
+  box-shadow: none;
 }
 
 .attachment-login-prompt,

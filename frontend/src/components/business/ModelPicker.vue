@@ -479,32 +479,32 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
-  border-radius: var(--radius-full, 9999px);
-  border: 1px solid var(--ink-200, #c9d6e8);
-  background: var(--ink-50, #f3f6fb);
-  color: var(--ink-700, #1d3d63);
-  font-size: 12px;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--color-text-tertiary);
+  font-size: 13px;
   cursor: pointer;
   padding: 0;
   flex-shrink: 0;
-  transition: all 0.15s ease;
+  transition: background-color var(--duration-fast) var(--ease-standard),
+              color var(--duration-fast) var(--ease-standard);
 }
 
 .model-picker-gear-btn:hover:not(:disabled) {
-  background: var(--ink-100, #e6edf6);
-  border-color: var(--ink-500, #3563a0);
-  color: var(--ink-900, #10233d);
+  background: var(--color-surface-hover);
+  color: var(--color-text);
 }
 
 .model-picker-gear-btn:disabled {
-  opacity: 0.5;
+  opacity: 0.45;
   cursor: not-allowed;
 }
 
 .model-picker-gear-btn:focus-visible {
-  outline: 2px solid var(--color-primary, #1d3d63);
+  outline: 2px solid var(--color-primary);
   outline-offset: 1px;
 }
 
@@ -516,10 +516,10 @@ onBeforeUnmount(() => {
   max-width: calc(100vw - 20px);
   max-height: 420px;
   overflow-y: auto;
-  background: var(--color-surface, #ffffff);
-  border: 1px solid var(--color-border, #dce1e8);
-  border-radius: 8px;
-  box-shadow: 0 4px 16px rgba(11, 26, 46, 0.14);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-2);
   padding: 6px;
   display: flex;
   flex-direction: column;
@@ -551,24 +551,24 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: space-between;
   padding: 4px 8px 6px;
-  border-bottom: 1px solid var(--color-divider, #eef1f5);
+  border-bottom: 1px solid var(--color-divider);
   margin-bottom: 4px;
 }
 
 .model-picker-title {
   font-size: 11px;
   font-weight: 600;
-  color: var(--color-text-tertiary, #6b7385);
-  letter-spacing: 0.5px;
+  color: var(--color-text-tertiary);
+  letter-spacing: 0.04em;
 }
 
 .model-picker-byok-badge {
   font-size: 10px;
-  padding: 1px 5px;
-  border-radius: 4px;
-  background: #ecfdf5;
-  color: #065f46;
-  border: 1px solid #a7f3d0;
+  padding: 1px 6px;
+  border-radius: var(--radius-xs);
+  background: var(--color-status-ready-soft);
+  color: var(--color-status-ready);
+  border: 1px solid var(--color-status-ready-border);
 }
 
 .model-picker-alert {
@@ -576,13 +576,13 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  background: #fffbeb;
-  border: 1px solid #fde68a;
-  border-radius: 6px;
+  background: var(--color-status-need-soft);
+  border: 1px solid var(--color-status-need-border);
+  border-radius: var(--radius-sm);
   padding: 6px 8px;
   margin-bottom: 4px;
   font-size: 11px;
-  color: #92400e;
+  color: var(--color-status-need);
 }
 
 .model-picker-alert-msg {
@@ -591,10 +591,10 @@ onBeforeUnmount(() => {
 }
 
 .model-picker-retry-btn {
-  background: var(--ink-700, #1d3d63);
-  color: #ffffff;
+  background: var(--color-primary);
+  color: var(--color-primary-text);
   border: none;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   padding: 2px 6px;
   font-size: 11px;
   cursor: pointer;
@@ -602,11 +602,11 @@ onBeforeUnmount(() => {
 }
 
 .model-picker-retry-btn:hover {
-  background: var(--ink-800, #16304f);
+  background: var(--color-primary-hover);
 }
 
 .model-picker-retry-btn:focus-visible {
-  outline: 2px solid var(--color-primary, #1d3d63);
+  outline: 2px solid var(--color-primary);
   outline-offset: 1px;
 }
 
@@ -614,7 +614,7 @@ onBeforeUnmount(() => {
   padding: 12px 8px;
   text-align: center;
   font-size: 12px;
-  color: var(--color-text-secondary, #535c6e);
+  color: var(--color-text-secondary);
 }
 
 .model-picker-list {
@@ -629,22 +629,22 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   gap: 8px;
   padding: 7px 8px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   cursor: pointer;
   user-select: none;
   background: transparent;
-  color: var(--color-text, #1a2130);
+  color: var(--color-text);
   transition: background-color 0.12s ease;
   outline: none;
 }
 
 .model-picker-item:hover:not(.is-disabled),
 .model-picker-item.is-focused:not(.is-disabled) {
-  background-color: var(--color-surface-hover, #eef1f5);
+  background-color: var(--color-surface-hover);
 }
 
 .model-picker-item.is-selected {
-  background-color: var(--ink-50, #f3f6fb);
+  background-color: var(--color-surface-sunken);
 }
 
 .model-picker-item.is-disabled {

@@ -26,7 +26,7 @@ import {
   type SharedMaterialSource,
 } from '@/utils/shared-material';
 import {
-  Sparkles,
+  FileStack,
   AlertCircle,
   CheckCircle2,
   Download,
@@ -897,7 +897,7 @@ defineExpose({
 
       <div class="tool-title-group">
         <div class="title-with-badge">
-          <Sparkles :size="20" class="tool-title-icon" aria-hidden="true" />
+          <FileStack :size="20" class="tool-title-icon" aria-hidden="true" />
           <h2 class="tool-title">多材料交叉核对</h2>
         </div>
         <p class="tool-desc">
@@ -1119,7 +1119,7 @@ defineExpose({
         @click="startCrosscheck"
       >
         <Loader2 v-if="busy" :size="14" class="btn-spinner" aria-hidden="true" />
-        <Sparkles v-else :size="14" aria-hidden="true" />
+        <FileStack v-else :size="14" aria-hidden="true" />
         <span>{{ busy ? '正在深度交叉核对…' : '开始交叉核对' }}</span>
       </button>
 
@@ -1357,7 +1357,16 @@ defineExpose({
 .back-skills-btn {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--color-text-secondary);
+  padding: 3px 6px;
+}
+.back-skills-btn:hover:not(:disabled) {
+  background: var(--color-surface-hover);
+  border-color: transparent;
+  color: var(--color-text);
 }
 
 .model-status-pill {
@@ -1516,9 +1525,9 @@ defineExpose({
   font-size: 11px;
   font-weight: 600;
   padding: 2px 6px;
-  border-radius: 4px;
-  background: #eff6ff;
-  color: #2563eb;
+  border-radius: var(--radius-xs);
+  background: var(--color-surface-sunken);
+  color: var(--ink-800);
 }
 
 .card-name-input {
@@ -1793,9 +1802,9 @@ defineExpose({
 .issues-count-tag {
   font-size: 11px;
   padding: 2px 8px;
-  border-radius: 9999px;
-  background: #eff6ff;
-  color: #1d4ed8;
+  border-radius: var(--radius-xs);
+  background: var(--color-surface-sunken);
+  color: var(--color-text-secondary);
   font-weight: 500;
 }
 
@@ -1867,7 +1876,7 @@ defineExpose({
 }
 
 .no-issues-icon {
-  color: #10b981;
+  color: var(--color-status-ready);
 }
 
 .issues-cards-list {
@@ -1907,18 +1916,18 @@ defineExpose({
 }
 
 .badge-conflict {
-  background: #fef3c7;
-  color: #b45309;
+  background: var(--color-status-need-soft);
+  color: var(--color-status-need);
 }
 
 .badge-gap {
-  background: #f3e8ff;
-  color: #7e22ce;
+  background: var(--color-surface-sunken);
+  color: var(--ink-800);
 }
 
 .badge-support {
-  background: #d1fae5;
-  color: #065f46;
+  background: var(--color-status-ready-soft);
+  color: var(--color-status-ready);
 }
 
 .issue-title {

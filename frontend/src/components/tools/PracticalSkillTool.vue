@@ -22,7 +22,7 @@ import {
   type SharedMaterialSource,
 } from '@/utils/shared-material';
 import {
-  Sparkles,
+  LayoutGrid,
   AlertCircle,
   RotateCcw,
   Loader2,
@@ -241,7 +241,7 @@ function getSkillIcon(id: PracticalSkillId) {
     case 'negotiation':
       return Handshake;
     default:
-      return Sparkles;
+      return LayoutGrid;
   }
 }
 
@@ -1331,6 +1331,15 @@ defineExpose({
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--color-text-secondary);
+  padding: 3px 6px;
+}
+.back-skills-btn:hover:not(:disabled) {
+  background: var(--color-surface-hover);
+  border-color: transparent;
+  color: var(--color-text);
 }
 
 .tool-title-group {
@@ -1344,16 +1353,16 @@ defineExpose({
   align-items: center;
   gap: 4px;
   padding: 2px 8px;
-  background: #eff6ff;
-  border: 1px solid #bfdbfe;
-  border-radius: 9999px;
+  background: var(--color-surface-sunken);
+  border: none;
+  border-radius: var(--radius-xs);
   font-size: 11px;
   font-weight: 500;
-  color: var(--color-primary, #2563eb);
+  color: var(--color-text-secondary);
 }
 
 .tool-badge-icon {
-  color: var(--color-primary, #2563eb);
+  color: var(--ink-700);
 }
 
 .tool-title {
@@ -1413,10 +1422,10 @@ defineExpose({
 
 .mode-tabs-bar {
   display: flex;
-  background: var(--color-surface-sunken, #f1f5f9);
+  background: var(--color-surface-sunken);
   padding: 3px;
-  border-radius: 8px;
-  border: 1px solid var(--color-border, #e2e8f0);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border);
   gap: 4px;
 }
 
@@ -1429,19 +1438,20 @@ defineExpose({
   padding: 6px 12px;
   border: none;
   background: transparent;
-  border-radius: 6px;
-  font-size: var(--text-xs, 12px);
+  border-radius: var(--radius-xs);
+  font-size: var(--text-xs);
   font-weight: 500;
-  color: var(--color-text-secondary, #64748b);
+  color: var(--color-text-secondary);
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: background-color var(--duration-fast) var(--ease-standard),
+              color var(--duration-fast) var(--ease-standard);
 }
 
 .mode-tab-btn.is-active {
-  background: var(--color-surface, #ffffff);
-  color: var(--color-primary, #2563eb);
+  background: var(--color-surface);
+  color: var(--ink-950);
   font-weight: 600;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+  box-shadow: none;
 }
 
 .cards-input-container {
@@ -1529,13 +1539,13 @@ defineExpose({
 }
 
 .opponent-toggle-btn:hover {
-  background: #f1f5f9;
+  background: var(--color-surface-hover);
 }
 
 .opponent-toggle-btn.is-selected {
-  border-color: #f59e0b;
-  background: #fef3c7;
-  color: #92400e;
+  border-color: var(--color-status-need-border);
+  background: var(--color-status-need-soft);
+  color: var(--color-status-need);
   font-weight: 600;
 }
 
@@ -1691,13 +1701,13 @@ defineExpose({
 }
 
 .attachment-select-card.is-selected {
-  border-color: #93c5fd;
-  background: #eff6ff;
+  border-color: var(--ink-500);
+  background: var(--color-surface-sunken);
 }
 
 .attachment-select-card.is-opponent {
-  border-color: #f59e0b;
-  background: #fffdfa;
+  border-color: var(--color-status-need-border);
+  background: var(--color-status-need-soft);
 }
 
 .attachment-checkbox-label {
@@ -1816,11 +1826,11 @@ defineExpose({
   align-items: center;
   gap: 8px;
   padding: 10px 14px;
-  background: #eff6ff;
-  border: 1px solid #bfdbfe;
-  border-radius: 6px;
-  color: #1d4ed8;
-  font-size: var(--text-xs, 12px);
+  background: var(--color-surface-sunken);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  color: var(--color-text);
+  font-size: var(--text-xs);
   line-height: 1.5;
 }
 

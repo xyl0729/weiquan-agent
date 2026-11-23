@@ -98,6 +98,7 @@ def test_contract_check_quotes_match_original_and_download(local_full_test_serve
 def test_confirmed_prefill_versions_comparison_and_restore_without_model_calls(local_full_test_server, browser):
     context = browser.new_context()
     page = context.new_page()
+    page.set_default_timeout(8000)
     errors, generations = [], []
     page.on('pageerror',lambda error:errors.append(str(error)))
     page.on('request',lambda request: generations.append(request.url) if request.method=='POST' and '/api/tools/documents/' in request.url else None)
@@ -110,7 +111,7 @@ def test_confirmed_prefill_versions_comparison_and_restore_without_model_calls(l
         expect(dialog).to_have_count(0)
         region = open_tool(page,'文书起草')
         region.locator('#draft-facts').fill('保留我的原始输入')
-        region.get_by_role('button',name='从当前案件预填事实',exact=True).click()
+        region.get_by_role('button',name='填入案件事实',exact=True).click()
         seed = page.get_by_role('dialog',name=re.compile('核对并引入案件事实|案件事实预填核对'))
         expect(seed).to_be_visible()
         expect(seed.locator('.seed-field-text')).to_contain_text('300')
@@ -119,40 +120,44 @@ def test_confirmed_prefill_versions_comparison_and_restore_without_model_calls(l
         assert not generations
         seed.get_by_role('button',name='确认预填到表单',exact=True).click()
         assert '300' in region.locator('#draft-facts').input_value()
-        region.get_by_role('button',name=re.compile('免费模板')).click()
+        region.locator('.extra-elements-summary').click()
+        region.get_by_role('button',name='免费模板起草',exact=True).click()
         title,body = region.locator('#doc-edit-title'), region.locator('#doc-edit-body')
         expect(title).to_be_visible()
         for heading,content in [('第一稿','第一稿：请核对付款凭证。'),('第二稿','第二稿：补充已联系对方的记录。')]:
             title.fill(heading);body.fill(content)
             with page.expect_response(lambda response:response.request.method=='POST' and response.url.endswith('/workbench/versions')) as saved:
-                region.get_by_role('button',name='保存版本至案件',exact=True).click()
+                region.get_by_role('button',name='保存到本咨询',exact=True).click()
             assert saved.value.status == 200
         assert len(generations) == 1 and generations[0].endswith('/preview')
         page.get_by_role('button',name='返回智能咨询',exact=True).click()
         leave = page.get_by_role('dialog',name='离开当前工具？',exact=True)
         if leave.count(): leave.get_by_role('button',name='确认离开',exact=True).click()
         dialog = workbench(page)
-        dialog.get_by_role('tab',name=re.compile('文书版本')).click()
+        dialog.get_by_role('tab',name=re.compile('已保存文书与分析')).click()
         expect(dialog.locator('.version-row-card')).to_have_count(2)
+        dialog.get_by_role('button', name='版本逐行比对', exact=True).click()
         dialog.locator('.version-select').first.select_option(index=0)
         dialog.locator('.version-select').last.select_option(index=1)
-        expect(dialog.locator('.version-compare-card')).to_contain_text('请核对付款凭证')
-        expect(dialog.locator('.version-compare-card')).to_contain_text('补充已联系对方的记录')
+        expect(dialog.locator('.diff-lines-container')).to_contain_text('请核对付款凭证')
+        expect(dialog.locator('.diff-lines-container')).to_contain_text('补充已联系对方的记录')
         dialog.get_by_role('tab',name=re.compile('证据台账')).click()
         dialog.get_by_role('button',name='添加证据项').click()
         dialog.get_by_label('证据名称',exact=True).fill('恢复前保留的证据')
-        dialog.get_by_role('tab',name=re.compile('文书版本')).click()
+        dialog.get_by_role('tab',name=re.compile('已保存文书与分析')).click()
         dialog.get_by_role('button',name=re.compile('恢复编辑|恢复至编辑区')).first.click()
         confirm = page.get_by_role('dialog',name=re.compile('载入历史文书版本|恢复历史版本至文书编辑区|恢复版本确认'))
         expect(confirm).to_contain_text('未保存')
         confirm.get_by_role('button',name='取消',exact=True).click()
         dialog.get_by_role('tab',name=re.compile('证据台账')).click()
         expect(dialog.get_by_label('证据名称',exact=True)).to_have_value('恢复前保留的证据')
-        dialog.get_by_role('tab',name=re.compile('文书版本')).click()
+        dialog.get_by_role('tab',name=re.compile('已保存文书与分析')).click()
         dialog.get_by_role('button',name=re.compile('恢复编辑|恢复至编辑区')).first.click()
         confirm.get_by_role('button',name='保存修改并载入',exact=True).click()
+        first_version = next(item for item in saved.value.json()['versions'] if item['title'] == '第一稿')
+        assert first_version['body'].endswith('第一稿：请核对付款凭证。')
         expect(page.locator('#doc-edit-title')).to_have_value('第一稿')
-        expect(page.locator('#doc-edit-body')).to_have_value('第一稿：请核对付款凭证。')
+        expect(page.locator('#doc-edit-body')).to_have_value(first_version['body'])
         assert len(generations) == 1 and not errors
         sid = saved.value.json()['session_id']
         state = context.request.get(local.BASE_URL + f'/api/sessions/{sid}/workbench').json()
@@ -164,6 +169,7 @@ def test_confirmed_prefill_versions_comparison_and_restore_without_model_calls(l
 def test_late_version_baseline_cannot_save_after_starting_new_case(local_full_test_server, browser):
     context = browser.new_context()
     page = context.new_page()
+    page.set_default_timeout(8000)
     pending, posts = [], []
     page.on('request', lambda request: posts.append(request.url)
             if request.method == 'POST' and request.url.endswith('/workbench/versions') else None)
@@ -171,12 +177,13 @@ def test_late_version_baseline_cannot_save_after_starting_new_case(local_full_te
         start_case(page)
         region = open_tool(page, '文书起草')
         region.locator('#draft-facts').fill('旧案件的私人事实，不可保存至新案件。')
-        region.get_by_role('button', name=re.compile('免费模板')).click()
+        region.locator('.extra-elements-summary').click()
+        region.get_by_role('button', name='免费模板起草',exact=True).click()
         expect(region.locator('#doc-edit-body')).to_be_visible()
         page.route('**/api/sessions/*/workbench', lambda route: pending.append(route)
                    if route.request.method == 'GET' else route.continue_())
         with page.expect_request(lambda request:request.method=='GET' and request.url.endswith('/workbench')):
-            region.get_by_role('button', name='保存版本至案件', exact=True).click()
+            region.get_by_role('button', name='保存到本咨询', exact=True).click()
         assert len(pending) == 1
         baseline = context.request.get(pending[0].request.url)
         assert baseline.status == 200

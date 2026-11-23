@@ -83,7 +83,12 @@ async def consult_stream(
         auth=auth,
         quota=quota,
     )
-    return consult_event_stream(runner, provider_budget_seconds=settings.llm_total_timeout_seconds)
+    return consult_event_stream(
+        runner,
+        provider_budget_seconds=settings.llm_total_timeout_seconds,
+        metrics=request.app.state.operational_metrics,
+        provider_id="custom" if payload.custom_provider is not None else payload.provider_id or settings.llm_provider,
+    )
 
 
 def _prepare_consult(

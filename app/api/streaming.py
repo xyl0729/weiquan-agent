@@ -22,6 +22,7 @@ from fastapi.responses import StreamingResponse
 from app.agent.errors import SafeApplicationError
 from app.api.errors import safe_error_detail, safe_error_status
 from app.api.schemas import ConsultResponse
+from app.observability.metrics import OperationalMetrics
 from app.observability.request_context import current_request_id
 
 
@@ -74,9 +75,11 @@ def consult_event_stream(
     *,
     heartbeat_seconds: float = _HEARTBEAT_SECONDS,
     provider_budget_seconds: float = 60.0,
+    metrics: OperationalMetrics | None = None,
+    provider_id: str | None = None,
 ) -> StreamingResponse:
     return StreamingResponse(
-        consult_events(runner, heartbeat_seconds=heartbeat_seconds),
+        consult_events(runner, heartbeat_seconds=heartbeat_seconds, metrics=metrics, provider_id=provider_id),
         media_type="text/event-stream",
         headers={**STREAM_HEADERS, 'X-Consult-Timeout-Ms': str(
             max(75000, min(255000, int((provider_budget_seconds + 15) * 1000)))
@@ -88,6 +91,8 @@ async def consult_events(
     runner: ConsultRunner,
     *,
     heartbeat_seconds: float = _HEARTBEAT_SECONDS,
+    metrics: OperationalMetrics | None = None,
+    provider_id: str | None = None,
 ) -> AsyncIterator[str]:
     queue: asyncio.Queue[tuple[str, dict[str, Any]] | None] = (
         asyncio.Queue()
@@ -109,15 +114,27 @@ async def consult_events(
             response = await runner(progress)
         except SafeApplicationError as exc:
             status = safe_error_status(exc)
-            _log_error(status, exc.code)
+            if metrics is not None:
+                metrics.record("consult_stream", "failure" if status >= 500 else "rejected")
+            _log_error(status, exc.code, provider_id)
             queue.put_nowait(
                 ("error", _error_payload(status, exc.code, exc.safe_message,
                                          getattr(exc, 'review_issues', None)))
             )
         except Exception:
-            _log_error(500, _FAILED[0])
+            if metrics is not None:
+                metrics.record("consult_stream", "failure")
+            _log_error(500, _FAILED[0], provider_id)
             queue.put_nowait(("error", _error_payload(500, *_FAILED)))
         else:
+            if metrics is not None:
+                metrics.record("consult_stream", "success")
+            _logger.info("consult_stream.result", extra={
+                "request_id": current_request_id(),
+                "provider": response.usage.provider,
+                "model": response.usage.model,
+                "category": "degraded" if response.degraded else "delivered",
+            })
             queue.put_nowait(("result", response.model_dump(mode="json")))
 
     task = asyncio.create_task(produce())
@@ -168,8 +185,8 @@ def _frame(event: str, data: dict[str, Any]) -> str:
     return f"event: {event}\ndata: {body}\n\n"
 
 
-def _log_error(status: int, code: str) -> None:
+def _log_error(status: int, code: str, provider_id: str | None = None) -> None:
     _logger.warning(
         "consult_stream.error",
-        extra={"status_code": status, "category": code, "request_id": current_request_id()},
+        extra={"status_code": status, "category": code, "provider": provider_id, "request_id": current_request_id()},
     )

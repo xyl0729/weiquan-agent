@@ -17,13 +17,22 @@
   配置并验证 CAPTCHA 场景 ID 和前缀。
 - `data/seed_statutes.yaml` 和召回基准已随代码检出；CI 与镜像构建中的法条引用、
   召回门禁均已通过。生成的 `data/statutes.db` 只存在于镜像内且保持只读。
-- 已完成隔离恢复演练。真实 DeepSeek 冒烟仍需用户再次明确批准。
+- 同一份源码经过 CI，记录提交 SHA 或交付 ZIP 的 SHA256、CI 运行链接和部署镜像摘要。
+  发布完成后用 `docker inspect --format '{{.Image}}' weiquan-app` 核对实际运行的镜像。
+- 已完成隔离恢复演练。生产模型冒烟使用已授权的测试预算。
 
 `/etc/weiquan/weiquan.env` 至少提供生产 `Settings` 所要求的字段、数据库初始化
 字段 `POSTGRES_DB`、`POSTGRES_USER`、`POSTGRES_PASSWORD`，以及备份脚本所需的
 `PGHOST=postgres`、`PGPORT=5432`、`PGDATABASE`、`PGUSER`、`PGPASSWORD` 和
 `AGE_BACKUP_RECIPIENT`。不要在终端输出、提交或复制该文件内容。
 验证码保持关闭时，不要求 `CAPTCHA_SCENE_ID` 或 `CAPTCHA_PREFIX`。
+
+`PLATFORM_DAILY_TOKEN_QUOTA` 默认一百万，由注册和试用用户共用，北京时间零点重置，
+覆盖平台模型的生成、审核、修稿和重试。自有 API 使用各自的密钥和账单。
+如需应用侧费用估算上限，按所有已启用模型的最高输入或输出单价设置
+`PLATFORM_MAX_USD_PER_MILLION_TOKENS`，以美元计。服务用 `DAILY_SPEND_LIMIT_USD`
+折算共享 token 上限并取更小值。模型超时或未报告用量时保留预留金额对应的 token。
+供应商账单硬上限仍由供应商侧设置。
 
 ## 首次准备
 

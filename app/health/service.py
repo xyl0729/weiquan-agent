@@ -74,8 +74,9 @@ class ProviderHealthService:
         current = _utc(now or self._now())
         state = self._calculate(provider, now=current)
         persisted = self.store.get_state(provider)
-        if persisted != state:
-            self.store.save_state(state)
+        if persisted is not None and persisted == state.model_copy(update={"updated_at": persisted.updated_at}):
+            return persisted
+        self.store.save_state(state)
         return state
 
     def _calculate(

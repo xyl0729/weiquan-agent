@@ -347,12 +347,14 @@ class SessionStore(SQLiteWorkbenchMixin,SQLiteLetterDraftMixin,SQLiteCaseProgres
         path: Path,
         *,
         ttl_hours: int = 72,
+        retain_expired: bool = False,
         now: Callable[[], datetime] | None = None,
     ) -> None:
         if ttl_hours <= 0:
             raise ValueError("ttl_hours 必须大于 0")
         self.path = path.resolve()
         self.ttl = timedelta(hours=ttl_hours)
+        self.retain_expired = retain_expired
         self._now = now or (lambda: datetime.now(UTC))
 
     def initialize(self) -> None:
@@ -454,15 +456,11 @@ class SessionStore(SQLiteWorkbenchMixin,SQLiteLetterDraftMixin,SQLiteCaseProgres
     ) -> SessionRecord | None:
         normalized_id = _uuid(session_id)
         normalized_owner_id = _uuid(owner_id)
-        current = self._utc(now)
         with self._connect() as connection:
-            self._purge(connection, current)
             row = connection.execute(
-                """
-                SELECT * FROM sessions
-                WHERE id = ? AND owner_id = ?
-                """,
-                (normalized_id, normalized_owner_id),
+                "SELECT * FROM sessions WHERE id = ? AND owner_id = ?"
+                " AND (? OR expires_at > ?)",
+                (normalized_id, normalized_owner_id, self.retain_expired, _iso(self._utc(now))),
             ).fetchone()
         return _session_from_row(row) if row is not None else None
 
@@ -489,9 +487,7 @@ class SessionStore(SQLiteWorkbenchMixin,SQLiteLetterDraftMixin,SQLiteCaseProgres
         now: datetime | None = None,
     ) -> list[SessionListRecord]:
         normalized_owner_id = _uuid(owner_id)
-        current = self._utc(now)
         with self._connect() as connection:
-            self._purge(connection, current)
             rows = connection.execute(
                 """
                 SELECT
@@ -513,6 +509,7 @@ class SessionStore(SQLiteWorkbenchMixin,SQLiteLetterDraftMixin,SQLiteCaseProgres
                     ) AS first_user_message
                 FROM sessions
                 WHERE sessions.owner_id = ?
+                  AND (? OR sessions.expires_at > ?)
                   AND EXISTS (
                     SELECT 1
                     FROM turns
@@ -521,7 +518,7 @@ class SessionStore(SQLiteWorkbenchMixin,SQLiteLetterDraftMixin,SQLiteCaseProgres
                 )
                 ORDER BY sessions.updated_at DESC, sessions.id
                 """,
-                (normalized_owner_id,),
+                (normalized_owner_id, self.retain_expired, _iso(self._utc(now))),
             ).fetchall()
         return [_session_list_from_row(row) for row in rows]
 
@@ -544,15 +541,11 @@ class SessionStore(SQLiteWorkbenchMixin,SQLiteLetterDraftMixin,SQLiteCaseProgres
     ) -> SessionHistoryRecord | None:
         normalized_id = _uuid(session_id)
         normalized_owner_id = _uuid(owner_id)
-        current = self._utc(now)
         with self._connect() as connection:
-            self._purge(connection, current)
             session_row = connection.execute(
-                """
-                SELECT * FROM sessions
-                WHERE id = ? AND owner_id = ?
-                """,
-                (normalized_id, normalized_owner_id),
+                "SELECT * FROM sessions WHERE id = ? AND owner_id = ?"
+                " AND (? OR expires_at > ?)",
+                (normalized_id, normalized_owner_id, self.retain_expired, _iso(self._utc(now))),
             ).fetchone()
             if session_row is None:
                 return None
@@ -637,9 +630,7 @@ class SessionStore(SQLiteWorkbenchMixin,SQLiteLetterDraftMixin,SQLiteCaseProgres
     ) -> bool:
         normalized_id = _uuid(session_id)
         normalized_owner_id = _uuid(owner_id)
-        current = self._utc(now)
         with self._connect() as connection:
-            self._purge(connection, current)
             cursor = connection.execute(
                 """
                 DELETE FROM sessions
@@ -665,13 +656,12 @@ class SessionStore(SQLiteWorkbenchMixin,SQLiteLetterDraftMixin,SQLiteCaseProgres
         normalized_owner_id = _uuid(owner_id)
         current = self._utc(now)
         with self._connect() as connection:
-            self._purge(connection, current)
             row = connection.execute(
                 """
                 SELECT * FROM sessions
-                WHERE id = ? AND owner_id = ?
+                WHERE id = ? AND owner_id = ? AND (? OR expires_at > ?)
                 """,
-                (normalized_id, normalized_owner_id),
+                (normalized_id, normalized_owner_id, self.retain_expired, _iso(current)),
             ).fetchone()
             if row is None:
                 raise SessionNotFoundError()
@@ -1273,6 +1263,7 @@ class SessionStore(SQLiteWorkbenchMixin,SQLiteLetterDraftMixin,SQLiteCaseProgres
         return _rate_from_row(row) if row is not None else None
 
     def purge_expired(self, *, now: datetime | None = None) -> int:
+        # Local saved history is purged only by explicit maintenance, never reads.
         current = self._utc(now)
         with self._connect() as connection:
             return self._purge(connection, current)
@@ -1369,13 +1360,12 @@ class SessionStore(SQLiteWorkbenchMixin,SQLiteLetterDraftMixin,SQLiteCaseProgres
         owner_id: str,
         now: datetime,
     ) -> None:
-        self._purge(connection, now)
         row = connection.execute(
             """
             SELECT 1 FROM sessions
-            WHERE id = ? AND owner_id = ?
+            WHERE id = ? AND owner_id = ? AND (? OR expires_at > ?)
             """,
-            (session_id, owner_id),
+            (session_id, owner_id, self.retain_expired, _iso(now)),
         ).fetchone()
         if row is None:
             raise SessionNotFoundError()

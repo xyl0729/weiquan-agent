@@ -172,3 +172,20 @@ def test_concurrent_trial_reservations_do_not_exceed_limit() -> None:
     assert statuses.count("reserved") == 5
     assert statuses.count("rejected") == 15
     assert service.trial_status(TRIAL_ID).remaining_total == 0
+
+def test_platform_budget_is_shared_with_trial_and_resets_at_beijing_midnight():
+    from datetime import UTC, datetime, timedelta
+    from app.limits.quota import QuotaExceededError
+    from app.limits.reservations import InMemoryQuotaStore, QuotaService
+
+    now = datetime(2026, 11, 23, 15, 59, tzinfo=UTC)
+    quota = QuotaService(InMemoryQuotaStore(), platform_daily_token_limit=100, now=lambda: now)
+    first = quota.reserve_tokens(user_id="user-a", tokens=70)
+    with pytest.raises(QuotaExceededError, match="平台"):
+        quota.reserve_tokens(user_id=None, tokens=40)
+    quota.settle_tokens(first.id, 50)
+    quota.reserve_tokens(user_id=None, tokens=50)
+    assert quota.platform_remaining_tokens() == 0
+    assert quota.registered_status("user-a").used_tokens == 50
+    now += timedelta(minutes=1)
+    assert quota.platform_remaining_tokens() == 100

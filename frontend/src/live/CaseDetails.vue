@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import type { ConsultResponse } from '@/api/types';
-import { Plus, PanelRightClose, FileText, ListTodo, Download, CheckSquare, Briefcase } from 'lucide-vue-next';
+import { Plus, FileText, ListTodo, Download, CheckSquare, Briefcase } from 'lucide-vue-next';
 import { resolveSemanticContext, type SemanticContext } from './semanticContext';
 import { resolveVerdictLabel, formatFactValue } from '@/utils/labels';
 
@@ -227,15 +227,6 @@ const materialCount = computed(() => {
       <!-- Panel Header -->
       <div v-if="!hideTitle" class="summary-header">
         <h3 class="panel-title">案件资料</h3>
-        <button
-          type="button"
-          class="live-icon-button close-details-btn desktop-only"
-          aria-label="收起案件资料"
-          title="收起案件资料"
-          @click="emit('collapse')"
-        >
-          <PanelRightClose :size="15" aria-hidden="true" />
-        </button>
       </div>
 
       <!-- Quick Tools: Centralized & Discoverable -->
@@ -419,7 +410,7 @@ const materialCount = computed(() => {
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
-  background-color: var(--color-surface);
+  background-color: var(--color-bg);
   overflow-y: auto;
   min-width: 0;
 }
@@ -442,8 +433,8 @@ const materialCount = computed(() => {
 }
 
 .panel-title {
-  font-size: var(--text-md);
-  font-weight: var(--weight-bold);
+  font-size: var(--text-base);
+  font-weight: var(--weight-semibold);
   color: var(--ink-900);
   margin: 0;
 }
@@ -465,7 +456,6 @@ const materialCount = computed(() => {
 .close-details-btn:hover {
   background-color: var(--color-surface-hover);
   color: var(--color-text);
-  border-color: var(--color-border);
 }
 
 .summary-section {
@@ -481,7 +471,7 @@ const materialCount = computed(() => {
 
 .case-tools-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(90px, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px;
   margin-top: 4px;
 }
@@ -489,36 +479,38 @@ const materialCount = computed(() => {
 .case-tool-btn {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  gap: 4px;
+  justify-content: flex-start;
+  gap: 6px;
   height: 30px;
-  padding: 0 6px;
+  padding: 0 9px;
   font-size: 12px;
   white-space: nowrap;
-  background-color: var(--white);
+  background-color: var(--color-surface);
   border: 1px solid var(--color-border);
-  color: var(--ink-800);
+  color: var(--gray-700);
   border-radius: var(--radius-sm);
   cursor: pointer;
-  transition: all var(--duration-fast) var(--ease-standard);
+  transition: background-color var(--duration-fast) var(--ease-standard),
+              border-color var(--duration-fast) var(--ease-standard),
+              color var(--duration-fast) var(--ease-standard);
 }
 
 .case-tool-btn:hover:not(:disabled) {
   background-color: var(--color-surface-hover);
   border-color: var(--color-border-strong);
-  color: var(--ink-900);
+  color: var(--ink-950);
 }
 
 .case-workbench-btn {
-  background-color: var(--ink-50, #f2f6fa);
-  border-color: var(--ink-200, #c5d5e6);
-  color: var(--ink-800, #132742);
+  background-color: var(--color-surface);
+  border-color: var(--color-border-strong);
+  color: var(--ink-900);
   font-weight: 500;
 }
 
 .case-workbench-btn:hover:not(:disabled) {
-  background-color: var(--ink-100, #e2ecf5);
-  border-color: var(--ink-300, #93b3d5);
+  background-color: var(--color-surface-hover);
+  border-color: var(--ink-600);
 }
 
 .section-title {
@@ -667,23 +659,25 @@ const materialCount = computed(() => {
 .upload-material-btn {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   width: 100%;
   justify-content: center;
   height: 32px;
   font-size: 12px;
-  background-color: var(--white);
-  border: 1px dashed var(--color-border-strong);
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border-strong);
   color: var(--ink-800);
   border-radius: var(--radius-sm);
   cursor: pointer;
-  transition: all var(--duration-fast) var(--ease-standard);
+  transition: background-color var(--duration-fast) var(--ease-standard),
+              border-color var(--duration-fast) var(--ease-standard),
+              color var(--duration-fast) var(--ease-standard);
 }
 
 .upload-material-btn:hover:not(:disabled) {
-  background-color: var(--ink-50);
-  border-color: var(--ink-700);
-  color: var(--ink-900);
+  background-color: var(--color-surface-hover);
+  border-color: var(--ink-600);
+  color: var(--ink-950);
 }
 
 .upload-hint-text {

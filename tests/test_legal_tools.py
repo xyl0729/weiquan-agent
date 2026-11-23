@@ -201,3 +201,11 @@ def test_fully_entered_document_preserves_text_and_has_no_missing_fields(case):
     assert response['missing_fields'] == []
     assert '【待填写：' not in response['body'] and '\r' not in response['body']
     assert all(value.replace('\r\n', '\n') in response['body'] for key, value in body.items() if key != 'kind')
+
+def test_colloquial_unpaid_wages_returns_labor_rules_first(case):
+    client, *_ = case
+    response = client.get('/api/tools/laws', params={'q': '公司不发工资'})
+    assert response.status_code == 200
+    result = response.json()
+    assert result['items']
+    assert '劳动' in result['items'][0]['law_name']

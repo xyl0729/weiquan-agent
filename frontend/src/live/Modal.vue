@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { nextTick, onMounted, onBeforeUnmount, ref, useId } from 'vue';
+import { X } from 'lucide-vue-next';
 import { modalStack } from './modalStack';
 const props = withDefaults(defineProps<{ title: string; busy?: boolean; drawer?: boolean; compact?: boolean }>(), { busy: false, drawer: false, compact: false });
 const emit = defineEmits<{ close: [] }>();
@@ -50,7 +51,7 @@ onBeforeUnmount(() => {
   <Teleport to="body" :disabled="!mounted">
     <div class="live-modal-layer" data-live-modal @click.self="!busy && emit('close')">
       <section ref="panel" class="live-modal" :class="{ 'live-drawer': drawer, 'live-modal-compact': compact }" role="dialog" aria-modal="true" :aria-labelledby="titleId" tabindex="-1" @keydown="trap" @keydown.esc.stop.prevent="!busy && emit('close')">
-        <header class="live-modal-header"><h2 :id="titleId">{{ title }}</h2><button type="button" class="live-icon-button" :disabled="busy" aria-label="关闭对话框" @click="emit('close')">关闭</button></header>
+        <header class="live-modal-header"><h2 :id="titleId">{{ title }}</h2><button type="button" class="live-icon-button live-modal-close" :disabled="busy" aria-label="关闭对话框" @click="emit('close')"><X :size="17" aria-hidden="true" /></button></header>
         <slot />
       </section>
     </div>

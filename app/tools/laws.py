@@ -1,8 +1,19 @@
-"""Read-only, literal search over the maintained local statute corpus."""
+"""Read-only search over the maintained local statute corpus."""
 import sqlite3
 import re
 import unicodedata
 from pathlib import Path
+
+
+# Expand common expressions with a clear equivalent in the corpus.
+_QUERY_ALIASES = (
+    (r'工资|薪水|(?:公司|单位|老板|用人单位)?(?:不发|未发|不给|拖欠)(?:工资|薪水|劳动报酬)|(?:工资|薪水)(?:没发|未发|被拖欠)',
+     ('工资', '劳动报酬'), ('劳动法', '劳动合同法', '工资支付')),
+    (r'(?:房东)?(?:押金不退|不退押金|扣押金)',
+     ('押金', '保证金'), ('住房租赁条例', '民法典')),
+    (r'(?:商家)?(?:不给退货|不让退货|拒绝退货)',
+     ('退货', '退还商品'), ('消费者权益保护法', '民法典')),
+)
 
 
 def _literal(value: str) -> str:
@@ -35,14 +46,28 @@ def browse_laws(path: Path, *, query: str, law: str | None, offset: int, limit: 
                     values.append(number)
             else:
                 clauses.append('article_no = ?'); values.append(compact)
-        search_text = pattern.sub(' ', search_text)
-        for token in search_text.split():
-            clauses.append("(law_name || ' ' || law_short || ' ' || article_no || ' ' || content) LIKE ? ESCAPE '\\'")
-            values.append('%' + _literal(token) + '%')
+        explicit_article = pattern.search(search_text) is not None
+        search_text = pattern.sub(' ', search_text).strip()
+        alias = next(((terms, preferred) for expression, terms, preferred in _QUERY_ALIASES
+                      if not explicit_article and re.fullmatch(expression, search_text)), None)
+        match = "(law_name || ' ' || law_short || ' ' || article_no || ' ' || content) LIKE ? ESCAPE '\\'"
+        ranking, rank_values = '', []
+        if alias:
+            terms, preferred = alias
+            clauses.append('(' + ' OR '.join(match for _ in terms) + ')')
+            values.extend('%' + _literal(term) + '%' for term in terms)
+            ranking = 'CASE WHEN ' + ' OR '.join('instr(law_short, ?) > 0' for _ in preferred) + ' THEN 0 ELSE 1 END, '
+            rank_values.extend(preferred)
+        else:
+            for token in search_text.split():
+                clauses.append(match)
+                values.append('%' + _literal(token) + '%')
         where = ' WHERE ' + ' AND '.join(clauses) if clauses else ''
         total = connection.execute('SELECT count(*) FROM statutes' + where, values).fetchone()[0]
-        rows = connection.execute('SELECT * FROM statutes' + where + ' ORDER BY law_name,article_num,id LIMIT ? OFFSET ?',
-                                  [*values, limit, offset]).fetchall()
+        rows = connection.execute(
+            'SELECT * FROM statutes' + where + ' ORDER BY ' + ranking + 'law_name,article_num,id LIMIT ? OFFSET ?',
+            [*values, *rank_values, limit, offset],
+        ).fetchall()
         items = [{key: row[key] for key in ('law_name', 'article_no', 'content', 'chapter', 'effective_date', 'source_url')}
                  | {'ref': f"{row['law_short']}.{row['article_no']}"} for row in rows]
         # Operational verification notes can contain repository paths. Publish

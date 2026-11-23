@@ -62,3 +62,11 @@ docker inspect --format '{{.State.Status}} {{.RestartCount}}' \
 5. DirectMail 或已启用的 CAPTCHA 故障：只关闭依赖该集成的新注册/试用路径，
    不影响既有账号；验证码关闭时不依赖 CAPTCHA 服务。
 每次处置记录时间、请求 ID、聚合错误类别、版本和动作，不记录用户内容。
+
+### 咨询进度流
+
+`/internal/metrics` 中的 `consult_stream` 统计最近 30 分钟内的终止结果。
+`CONSULT_STREAM_FAILURE_MAX` 默认 10，监控单独检查 SSE 业务失败。
+应用日志里的 `consult_stream.result` 按模型记录交付或降级，
+`consult_stream.error` 保留请求 ID 和错误类别。上游正文为空可通过
+`provider.response` 的 `content_status` 区分。

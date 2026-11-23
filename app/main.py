@@ -3,6 +3,7 @@ from collections.abc import Awaitable, Callable
 import hashlib
 import hmac
 import logging
+import re
 from pathlib import Path
 from typing import AsyncIterator
 
@@ -175,6 +176,10 @@ def create_app(
             response.headers["Cache-Control"] = "no-store" + (
                 f", {existing_cache_control}" if existing_cache_control else ""
             )
+        elif response.status_code in {200, 206, 304} and re.fullmatch(
+            r"/static/assets/[\w.-]+-[\w-]{8,}\.(?:js|css)", request.url.path, flags=re.ASCII,
+        ):
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
         elif request.url.path == "/" or request.url.path.startswith("/static/"):
             response.headers["Cache-Control"] = (
                 "no-cache, max-age=0, must-revalidate"

@@ -12,6 +12,7 @@ SWAP_MAX_USED_PERCENT="${SWAP_MAX_USED_PERCENT:-20}"
 LOAD_MAX_PER_CPU="${LOAD_MAX_PER_CPU:-2}"
 RESTART_COUNT_MAX="${RESTART_COUNT_MAX:-3}"
 NGINX_5XX_MAX="${NGINX_5XX_MAX:-10}"
+CONSULT_STREAM_FAILURE_MAX="${CONSULT_STREAM_FAILURE_MAX:-10}"
 NGINX_LOG_LINES="${NGINX_LOG_LINES:-1000}"
 MAIL_FAILURE_MAX="${MAIL_FAILURE_MAX:-3}"
 CAPTCHA_FAILURE_MAX="${CAPTCHA_FAILURE_MAX:-5}"
@@ -138,7 +139,7 @@ else
         || issue "ready_invalid"
 fi
 
-for marker in queue provider mail captcha attachment; do
+for marker in queue provider mail captcha attachment consult_stream; do
     [[ "$metrics_body" == *"\"${marker}\":"* ]] \
         || issue "metrics_${marker}_missing"
 done
@@ -160,6 +161,11 @@ provider="$(json_segment "$metrics_body" provider)"
 if [[ "$provider" == *'"status":"degraded"'* || \
       "$provider" == *'"status":"unavailable"'* ]]; then
     issue "provider_unhealthy"
+fi
+
+consult_stream="$(json_segment "$metrics_body" consult_stream)"
+if (( $(json_number "$consult_stream" failure) >= CONSULT_STREAM_FAILURE_MAX )); then
+    issue "consult_stream_failures"
 fi
 
 mail="$(json_segment "$metrics_body" mail)"

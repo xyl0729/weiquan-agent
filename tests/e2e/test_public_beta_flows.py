@@ -255,7 +255,7 @@ def test_public_beta_browser_workflows(
     page.locator("#auth-submit").click()
     expect(page.locator("#account-summary")).to_have_text(LONG_EMAIL)
     expect(page.locator("#quota-summary")).to_have_text(
-        "今日 10 · 本月 50"
+        "今日剩余 100000 / 100000 token · 已用 0 · 预留/待结算 0"
     )
 
     page.locator("#new-message").fill("房东无理由扣除了两千元押金")
@@ -266,7 +266,7 @@ def test_public_beta_browser_workflows(
     page.locator("#privacy-submit").click()
     expect(page.locator("#case-screen")).to_be_visible()
     expect(page.locator("#quota-summary")).to_have_text(
-        "今日 9 · 本月 49"
+        "今日剩余 100000 / 100000 token · 已用 0 · 预留/待结算 0"
     )
     expect(page.locator("#history-list")).to_contain_text(
         "房东无理由扣除了两千元押金"

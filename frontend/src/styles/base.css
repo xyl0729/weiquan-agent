@@ -7,6 +7,13 @@
 html {
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
+  scrollbar-width: thin;
+  scrollbar-color: #dcdcdc transparent;
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #dcdcdc transparent;
 }
 
 body {
@@ -73,7 +80,8 @@ a {
 }
 
 ::selection {
-  background: var(--ink-100);
+  background: var(--ink-200);
+  color: var(--ink-950);
 }
 
 svg {

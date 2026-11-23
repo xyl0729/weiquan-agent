@@ -14,6 +14,7 @@ from app.db.session import SessionStore
 from app.deps import (
     get_active_settings,
     get_provider_health_service,
+    get_quota_service,
 )
 from app.health.service import ProviderHealthService
 from app.health.system import disk_capacity, temp_directory_ready
@@ -111,6 +112,15 @@ def health(
     else:
         checks["daily_spend_circuit"] = "inactive"
 
+    if settings.deployment_mode == "production":
+        budget = "unavailable"
+        if checks["session_database"] == "ok":
+            remaining = get_quota_service(request).platform_remaining_tokens()
+            budget = "tripped" if remaining == 0 else "available"
+        checks["platform_token_budget"] = budget
+        if settings.platform_max_usd_per_million_tokens is not None:
+            checks["daily_spend_circuit"] = budget
+
     checks["ocr"] = (
         "ok"
         if getattr(request.app.state, "ocr_ready", False)
@@ -123,6 +133,7 @@ def health(
         not in {
             "provider",
             "daily_spend_circuit",
+            "platform_token_budget",
             "ocr",
         }
     }
@@ -193,6 +204,7 @@ def internal_metrics(
     return {
         "queue": queues,
         "provider": provider,
+        "consult_stream": operational.snapshot("consult_stream").to_dict(),
         "mail": operational.snapshot("mail").to_dict(),
         "captcha": operational.snapshot("captcha").to_dict(),
         "attachment": attachment_temp_snapshot(

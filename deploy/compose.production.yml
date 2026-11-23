@@ -30,6 +30,7 @@ services:
       - "8001"
       - --workers
       - "1"
+      - --no-access-log
       - --proxy-headers
       - --forwarded-allow-ips
       - "*"

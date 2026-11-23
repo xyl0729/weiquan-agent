@@ -1263,3 +1263,23 @@ def test_crosscheck_repairs_incomplete_candidate_sources_then_reviews_whole_resu
     asyncio.run(exercise())
     assert len(captured)==4
     assert captured[2]['messages'][-1]['role']=='user'
+
+@pytest.mark.parametrize('action', ['修理', '施工', '转交押金'])
+def test_outgoing_draft_needs_explicit_request_to_stop_an_action(action):
+    from app.agent.grounding import GroundedAnswerDraft
+    from tests.test_grounding import packet as grounding_packet
+
+    source = grounding_packet(current_message=(
+        f'我只同意检查，尚未同意{action}。帮我拟一段消息询问报告何时发来。'
+    ))
+    candidate = GroundedAnswerDraft(
+        direct_reply='可以询问报告发送时间。',
+        letter_body=f'请告知报告何时发来。请先不要进行{action}。',
+        actions=['询问报告发送时间。'], evidence=['保存完整回复。'],
+    )
+    with pytest.raises(ContentReviewRequired) as caught:
+        build_review_packet('consultation', source, candidate)
+    assert caught.value.repair_feedback['candidate_path'] == 'letter_body'
+    assert build_review_packet('consultation', source.model_copy(update={
+        'current_message': source.current_message + f'也请对方先不要{action}。',
+    }), candidate)

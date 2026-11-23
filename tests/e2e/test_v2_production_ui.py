@@ -106,7 +106,7 @@ def test_guest_can_open_privacy_next_to_draft_without_implicit_consent(public_be
         field.fill('房东不退押金，我还没有同意政策。')
         form = page.locator('#live-composer')
         expect(form.locator('button[type=submit]')).to_be_disabled()
-        form.get_by_role('button', name='阅读政策并开始试用', exact=True).first.click()
+        page.get_by_role('button', name='阅读政策并开始试用', exact=True).first.click()
         policy = page.get_by_role('dialog', name='隐私政策', exact=True)
         expect(policy).to_be_visible()
         expect(policy.get_by_role('checkbox')).not_to_be_checked()

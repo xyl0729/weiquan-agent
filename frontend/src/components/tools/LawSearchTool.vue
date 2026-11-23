@@ -356,7 +356,7 @@ onBeforeUnmount(() => {
         <h2 class="tool-main-title">法规查询</h2>
       </div>
       <p class="tool-main-desc">
-        查询已收录的民商事与劳动维权常用法律法规条文。支持按关键词原文包含匹配及按法规全名精准筛选。
+        查询已收录的民商事与劳动维权常用法律法规条文。支持条号、关键词和常见口语查询，可按法规名称筛选。
       </p>
     </header>
 
@@ -371,7 +371,7 @@ onBeforeUnmount(() => {
           <div class="corpus-details-body">
             <p v-if="responseData?.corpus_notice" class="corpus-notice-full">{{ responseData.corpus_notice }}</p>
             <p v-if="routineWarning" class="corpus-warning-routine">{{ routineWarning }}</p>
-            <p v-if="formattedIngestedDate" class="corpus-ingested-date">采集时间：{{ formattedIngestedDate }}</p>
+            <p v-if="formattedIngestedDate" class="corpus-ingested-date">法库快照 {{ formattedIngestedDate }}</p>
           </div>
         </details>
       </div>
@@ -725,11 +725,11 @@ onBeforeUnmount(() => {
 .law-quiet-banner {
   display: flex;
   flex-direction: column;
-  padding: 8px 12px;
-  background-color: var(--color-surface-sunken, #f8fafc);
-  border: 1px solid var(--color-border, #e2e6ed);
-  border-radius: 6px;
-  font-size: var(--text-xs, 12px);
+  padding: 7px 12px;
+  background-color: var(--color-surface-sunken);
+  border: none;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-xs);
   color: var(--color-text-secondary);
   line-height: 1.5;
 }
@@ -803,21 +803,28 @@ onBeforeUnmount(() => {
 
 .law-search-form {
   display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 14px 16px;
-  background-color: var(--color-surface, #ffffff);
-  border: 1px solid var(--color-border, #e2e6ed);
-  border-radius: 8px;
+  flex-direction: row;
+  align-items: flex-end;
+  gap: 10px;
+  padding: 12px 14px;
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
 }
 
 .law-inputs-grid {
+  flex: 1;
+  min-width: 0;
   display: grid;
   grid-template-columns: 2fr 1fr;
-  gap: 12px;
+  gap: 10px;
 }
 
-@media (max-width: 640px) {
+@media (max-width: 720px) {
+  .law-search-form {
+    flex-direction: column;
+    align-items: stretch;
+  }
   .law-inputs-grid {
     grid-template-columns: 1fr;
   }
@@ -892,10 +899,12 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-shrink: 0;
 }
 
 .search-submit-btn {
-  min-width: 100px;
+  min-width: 92px;
+  height: 36px;
 }
 
 .btn-spinner {

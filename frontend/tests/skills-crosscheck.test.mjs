@@ -905,5 +905,5 @@ test('App.vue contains skills rail button and wires switchTool correctly', async
   // Must have 技能 in leftmost icon rail
   assert.match(appVue, /aria-label="技能中心"/);
   assert.match(appVue, /switchTool\('skills'\)/);
-  assert.match(appVue, /<Sparkles[\s\S]*?class="rail-item-name">技能<\/span>/);
+  assert.match(appVue, /<LayoutGrid[\s\S]*?class="rail-item-name">技能<\/span>/);
 });

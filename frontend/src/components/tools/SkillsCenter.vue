@@ -8,15 +8,14 @@ import {
   type SkillAction,
 } from '@/api/skills';
 import {
-  Sparkles,
+  LayoutGrid,
+  FileStack,
   Search,
   FileCheck,
   FileSearch,
   FileEdit,
   BookOpen,
   ArrowRight,
-  ShieldCheck,
-  Zap,
   CalendarClock,
   Target,
   FileQuestion,
@@ -81,7 +80,7 @@ const filteredSkills = computed(() => {
 function getActionIcon(action: SkillAction) {
   switch (action) {
     case 'crosscheck':
-      return Sparkles;
+      return FileStack;
     case 'materials':
       return FileCheck;
     case 'contracts':
@@ -103,7 +102,7 @@ function getActionIcon(action: SkillAction) {
     case 'negotiation':
       return Handshake;
     default:
-      return Sparkles;
+      return LayoutGrid;
   }
 }
 
@@ -140,13 +139,7 @@ onMounted(async () => {
   <div class="skills-center" role="region" aria-label="技能中心">
     <!-- Header -->
     <header class="skills-header">
-      <div class="skills-title-row">
-        <div class="skills-badge">
-          <Sparkles :size="16" class="skills-badge-icon" aria-hidden="true" />
-          <span>实务技能目录</span>
-        </div>
-        <h2 class="skills-main-title">技能中心</h2>
-      </div>
+      <h2 class="skills-main-title">技能中心</h2>
       <p class="skills-subtitle">
         选择你想做的事情，直接进入对应工具整理内容。打开工具不会自动发起分析或消耗额度，确认后再由你决定。
       </p>
@@ -167,7 +160,7 @@ onMounted(async () => {
           @click="selectSkill(item.action)"
         >
           <span class="quick-action-icon-box">
-            <component :is="item.icon" :size="18" aria-hidden="true" />
+            <component :is="item.icon" :size="16" aria-hidden="true" />
           </span>
           <span class="quick-action-body">
             <span class="quick-action-name">{{ item.name }}</span>
@@ -177,17 +170,20 @@ onMounted(async () => {
       </div>
     </section>
 
-    <!-- Search & Filter Controls -->
-    <div class="skills-filter-bar">
-      <div class="search-input-wrapper">
-        <Search :size="15" class="search-icon" aria-hidden="true" />
-        <input
-          v-model="searchQuery"
-          type="search"
-          class="skills-search-input"
-          placeholder="搜索技能名称、实务场景或关键词…"
-          aria-label="搜索技能"
-        />
+    <!-- Catalog Heading & Inline Search/Filter -->
+    <section class="catalog-section" aria-label="实务技能目录">
+      <div class="catalog-header">
+        <h3 class="catalog-title">实务技能目录</h3>
+        <div class="search-input-wrapper">
+          <Search :size="14" class="search-icon" aria-hidden="true" />
+          <input
+            v-model="searchQuery"
+            type="search"
+            class="skills-search-input"
+            placeholder="搜索技能名称或场景…"
+            aria-label="搜索技能"
+          />
+        </div>
       </div>
 
       <nav class="category-tabs" aria-label="技能分类筛选">
@@ -202,68 +198,54 @@ onMounted(async () => {
           {{ cat }}
         </button>
       </nav>
-    </div>
 
-    <!-- Skills Cards Grid -->
-    <div v-if="filteredSkills.length > 0" class="skills-grid">
-      <article
-        v-for="skill in filteredSkills"
-        :key="skill.id"
-        class="skill-card"
-        :class="`skill-${skill.action}`"
-        tabindex="0"
-        @click="emit('select-skill', skill.action)"
-        @keydown.enter="emit('select-skill', skill.action)"
-      >
-        <div class="skill-card-top">
-          <div class="skill-icon-box">
-            <component :is="getActionIcon(skill.action)" :size="20" class="skill-main-icon" aria-hidden="true" />
+      <!-- Skills List Grid -->
+      <div v-if="filteredSkills.length > 0" class="skills-grid">
+        <article
+          v-for="skill in filteredSkills"
+          :key="skill.id"
+          class="skill-card"
+          :class="`skill-${skill.action}`"
+          tabindex="0"
+          @click="emit('select-skill', skill.action)"
+          @keydown.enter="emit('select-skill', skill.action)"
+        >
+          <div class="skill-card-head">
+            <div class="skill-head-left">
+              <component :is="getActionIcon(skill.action)" :size="16" class="skill-main-icon" aria-hidden="true" />
+              <h3 class="skill-title">{{ skill.title }}</h3>
+            </div>
+            <ArrowRight :size="14" class="action-arrow" aria-hidden="true" />
           </div>
 
-          <div class="skill-meta-tags">
-            <span class="skill-category-tag">{{ skill.category }}</span>
-            <span v-if="skill.requires_ai" class="skill-ai-tag">
-              <Zap :size="11" aria-hidden="true" />
-              <span>需 AI 支持</span>
-            </span>
-            <span v-else class="skill-rule-tag">
-              <ShieldCheck :size="11" aria-hidden="true" />
-              <span>{{ getAiRequirementLabel(skill) }}</span>
-            </span>
-          </div>
-        </div>
-
-        <div class="skill-card-content">
-          <h3 class="skill-title">{{ skill.title }}</h3>
           <p class="skill-desc">{{ skill.description }}</p>
-        </div>
 
-        <div class="skill-card-bottom">
-          <span class="action-text">立即使用</span>
-          <ArrowRight :size="14" class="action-arrow" aria-hidden="true" />
-        </div>
-      </article>
-    </div>
+          <div class="skill-meta-row">
+            <span class="skill-category-tag">{{ skill.category }}</span>
+            <span class="skill-meta-sep" aria-hidden="true">·</span>
+            <span v-if="skill.requires_ai" class="skill-ai-tag">需 AI 支持</span>
+            <span v-else class="skill-rule-tag">{{ getAiRequirementLabel(skill) }}</span>
+          </div>
+        </article>
+      </div>
 
-    <!-- Empty State -->
-    <div v-else class="skills-empty-state" role="status">
-      <p class="empty-title">未找到匹配的技能</p>
-      <p class="empty-hint">请尝试调整搜索关键词或切换全部分类。</p>
-      <button
-        type="button"
-        class="live-button live-button-sm reset-filter-btn"
-        @click="searchQuery = ''; selectedCategory = '全部'"
-      >
-        重置筛选条件
-      </button>
-    </div>
+      <!-- Empty State -->
+      <div v-else class="skills-empty-state" role="status">
+        <p class="empty-title">未找到匹配的技能</p>
+        <p class="empty-hint">请尝试调整搜索关键词或切换全部分类。</p>
+        <button
+          type="button"
+          class="live-button live-button-sm reset-filter-btn"
+          @click="searchQuery = ''; selectedCategory = '全部'"
+        >
+          重置筛选条件
+        </button>
+      </div>
+    </section>
 
     <!-- Footnote / Boundary Reminder -->
     <footer class="skills-footer-note" role="note">
-      <ShieldCheck :size="14" class="note-icon" aria-hidden="true" />
-      <span>
-        按技能展示引用或比对结果，请核对原件和适用范围。
-      </span>
+      <span>按技能展示引用或比对结果，请核对原件和适用范围。</span>
     </footer>
   </div>
 </template>
@@ -272,7 +254,7 @@ onMounted(async () => {
 .skills-center {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 24px;
   width: 100%;
   max-width: 100%;
   box-sizing: border-box;
@@ -281,50 +263,29 @@ onMounted(async () => {
 .skills-header {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-}
-
-.skills-title-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.skills-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 2px 8px;
-  background: var(--color-surface-sunken, #f1f5f9);
-  border: 1px solid var(--color-border, #e2e8f0);
-  border-radius: 9999px;
-  font-size: var(--text-xs, 12px);
-  color: var(--color-text-secondary, #64748b);
-  font-weight: 500;
-}
-
-.skills-badge-icon {
-  color: var(--color-primary, #2563eb);
+  gap: 6px;
 }
 
 .skills-main-title {
   margin: 0;
-  font-size: var(--text-xl, 20px);
+  font-family: var(--font-sans);
+  font-size: 20px;
   font-weight: 600;
-  color: var(--color-text, #0f172a);
+  color: var(--ink-950);
+  letter-spacing: -0.01em;
 }
 
 .skills-subtitle {
   margin: 0;
-  font-size: var(--text-sm, 13px);
-  color: var(--color-text-secondary, #64748b);
-  line-height: var(--leading-normal, 1.5);
+  font-size: var(--text-sm);
+  color: var(--color-text-secondary);
+  line-height: var(--leading-normal);
 }
 
 .quick-actions-section {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
 }
 
 .quick-actions-header {
@@ -333,11 +294,13 @@ onMounted(async () => {
   justify-content: space-between;
 }
 
-.quick-actions-title {
+.quick-actions-title,
+.catalog-title {
   margin: 0;
-  font-size: var(--text-sm, 13px);
+  font-size: var(--text-xs);
   font-weight: 600;
-  color: var(--color-text, #0f172a);
+  color: var(--color-text-tertiary);
+  letter-spacing: 0.04em;
 }
 
 .quick-actions-grid {
@@ -350,38 +313,39 @@ onMounted(async () => {
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  background: var(--color-surface, #ffffff);
-  border: 1px solid var(--color-border, #e2e8f0);
-  border-radius: 8px;
-  padding: 12px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: 13px 14px;
   text-align: left;
   cursor: pointer;
   color: inherit;
   font: inherit;
-  transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+  transition: background-color var(--duration-fast) var(--ease-standard),
+              border-color var(--duration-fast) var(--ease-standard);
 }
 
 .quick-action-card:hover {
-  border-color: #cbd5e1;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05);
-  transform: translateY(-1px);
+  background: var(--color-surface-sunken);
+  border-color: var(--color-border-strong);
 }
 
 .quick-action-card:focus-visible {
-  outline: 2px solid var(--color-primary, #2563eb);
+  outline: 2px solid var(--color-primary);
   outline-offset: 2px;
 }
 
 .quick-action-icon-box {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
-  border-radius: 6px;
-  background: #eff6ff;
-  color: var(--color-primary, #2563eb);
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-sunken);
+  color: var(--ink-800);
   flex-shrink: 0;
+  margin-top: 1px;
 }
 
 .quick-action-body {
@@ -392,16 +356,16 @@ onMounted(async () => {
 }
 
 .quick-action-name {
-  font-size: var(--text-sm, 13px);
+  font-size: var(--text-base);
   font-weight: 600;
-  color: var(--color-text, #0f172a);
-  line-height: 1.3;
+  color: var(--ink-950);
+  line-height: 1.35;
 }
 
 .quick-action-desc {
-  font-size: var(--text-xs, 12px);
-  color: var(--color-text-secondary, #64748b);
-  line-height: 1.4;
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+  line-height: 1.45;
 }
 
 @media (max-width: 768px) {
@@ -410,195 +374,178 @@ onMounted(async () => {
   }
 }
 
-.skills-filter-bar {
+.catalog-section {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  background: var(--color-surface, #ffffff);
-  border: 1px solid var(--color-border, #e2e8f0);
-  border-radius: 8px;
-  padding: 12px 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--color-divider);
+}
+
+.catalog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
 }
 
 .search-input-wrapper {
   display: flex;
   align-items: center;
-  gap: 8px;
-  background: var(--color-surface-sunken, #f8fafc);
-  border: 1px solid var(--color-border, #e2e8f0);
-  border-radius: 6px;
-  padding: 6px 10px;
+  gap: 7px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  padding: 5px 10px;
+  width: 240px;
+  max-width: 100%;
+  transition: border-color var(--duration-fast) var(--ease-standard);
+}
+
+.search-input-wrapper:focus-within {
+  border-color: var(--ink-700);
 }
 
 .search-icon {
-  color: var(--color-text-secondary, #94a3b8);
+  color: var(--color-text-tertiary);
   flex-shrink: 0;
 }
 
 .skills-search-input {
   flex: 1;
+  min-width: 0;
   border: none;
   background: transparent;
   outline: none;
-  font-size: var(--text-sm, 13px);
-  color: var(--color-text, #0f172a);
+  font-size: var(--text-xs);
+  color: var(--color-text);
 }
 
 .category-tabs {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 4px;
 }
 
 .category-pill-btn {
   padding: 4px 10px;
   border: 1px solid transparent;
-  background: var(--color-surface-sunken, #f1f5f9);
-  border-radius: 6px;
-  font-size: var(--text-xs, 12px);
-  color: var(--color-text-secondary, #64748b);
+  background: transparent;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: background-color var(--duration-fast) var(--ease-standard),
+              color var(--duration-fast) var(--ease-standard);
 }
 
 .category-pill-btn:hover {
-  background: #e2e8f0;
-  color: var(--color-text, #0f172a);
+  background: var(--color-surface-hover);
+  color: var(--color-text);
 }
 
 .category-pill-btn.is-active {
-  background: var(--color-primary, #2563eb);
-  color: #ffffff;
+  background: var(--color-primary);
+  color: var(--color-primary-text);
   font-weight: 500;
 }
 
 .skills-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-  gap: 16px;
+  grid-template-columns: repeat(auto-fill, minmax(248px, 1fr));
+  gap: 12px;
 }
 
 .skill-card {
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
-  background: var(--color-surface, #ffffff);
-  border: 1px solid var(--color-border, #e2e8f0);
-  border-radius: 8px;
-  padding: 16px;
+  gap: 8px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: 14px 16px;
   cursor: pointer;
-  transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+  transition: background-color var(--duration-fast) var(--ease-standard),
+              border-color var(--duration-fast) var(--ease-standard);
 }
 
 .skill-card:hover {
-  border-color: #cbd5e1;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05);
-  transform: translateY(-1px);
+  border-color: var(--color-border-strong);
+  background: var(--color-surface-subtle);
 }
 
 .skill-card:focus-visible {
-  outline: 2px solid var(--color-primary, #2563eb);
+  outline: 2px solid var(--color-primary);
   outline-offset: 2px;
 }
 
-.skill-card-top {
+.skill-card-head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  margin-bottom: 12px;
   gap: 8px;
 }
 
-.skill-icon-box {
+.skill-head-left {
   display: flex;
   align-items: center;
-  justify-content: center;
-  width: 36px;
-  height: 36px;
-  border-radius: 8px;
-  background: #eff6ff;
-  color: var(--color-primary, #2563eb);
+  gap: 8px;
+  min-width: 0;
+}
+
+.skill-main-icon {
+  color: var(--ink-700);
   flex-shrink: 0;
-}
-
-.skill-meta-tags {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.skill-category-tag {
-  font-size: 11px;
-  padding: 2px 6px;
-  border-radius: 4px;
-  background: #f1f5f9;
-  color: #475569;
-}
-
-.skill-ai-tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  font-size: 11px;
-  padding: 2px 6px;
-  border-radius: 4px;
-  background: #fef3c7;
-  color: #b45309;
-  font-weight: 500;
-}
-
-.skill-rule-tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  font-size: 11px;
-  padding: 2px 6px;
-  border-radius: 4px;
-  background: #f1f5f9;
-  color: #334155;
-  font-weight: 500;
-}
-
-.skill-card-content {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin-bottom: 16px;
 }
 
 .skill-title {
   margin: 0;
-  font-size: var(--text-md, 15px);
+  font-size: var(--text-base);
   font-weight: 600;
-  color: var(--color-text, #0f172a);
+  color: var(--ink-950);
+  line-height: 1.35;
+}
+
+.action-arrow {
+  color: var(--color-text-disabled);
+  flex-shrink: 0;
+  transition: color var(--duration-fast) var(--ease-standard);
+}
+
+.skill-card:hover .action-arrow {
+  color: var(--ink-800);
 }
 
 .skill-desc {
   margin: 0;
-  font-size: var(--text-xs, 12px);
-  color: var(--color-text-secondary, #64748b);
-  line-height: 1.5;
+  flex: 1;
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+  line-height: 1.55;
 }
 
-.skill-card-bottom {
+.skill-meta-row {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
-  gap: 4px;
-  font-size: var(--text-xs, 12px);
+  gap: 5px;
+  font-size: 11px;
+  color: var(--color-text-tertiary);
+  padding-top: 4px;
+}
+
+.skill-meta-sep {
+  color: var(--gray-300);
+}
+
+.skill-category-tag,
+.skill-rule-tag {
+  color: var(--color-text-tertiary);
+}
+
+.skill-ai-tag {
+  color: var(--color-text-secondary);
   font-weight: 500;
-  color: var(--color-primary, #2563eb);
-  padding-top: 10px;
-  border-top: 1px solid #f1f5f9;
-}
-
-.action-arrow {
-  transition: transform 0.15s ease;
-}
-
-.skill-card:hover .action-arrow {
-  transform: translateX(3px);
 }
 
 .skills-empty-state {
@@ -606,41 +553,31 @@ onMounted(async () => {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 40px 20px;
-  background: var(--color-surface, #ffffff);
-  border: 1px dashed var(--color-border, #cbd5e1);
-  border-radius: 8px;
+  padding: 36px 20px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
   text-align: center;
 }
 
 .empty-title {
   margin: 0 0 4px 0;
-  font-size: var(--text-md, 15px);
+  font-size: var(--text-base);
   font-weight: 600;
-  color: var(--color-text, #0f172a);
+  color: var(--color-text);
 }
 
 .empty-hint {
-  margin: 0 0 16px 0;
-  font-size: var(--text-xs, 12px);
-  color: var(--color-text-secondary, #64748b);
+  margin: 0 0 14px 0;
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
 }
 
 .skills-footer-note {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: var(--text-xs, 12px);
-  color: var(--color-text-secondary, #64748b);
+  font-size: var(--text-xs);
+  color: var(--color-text-tertiary);
   line-height: 1.5;
-  padding: 8px 12px;
-  background: var(--color-surface-sunken, #f8fafc);
-  border-radius: 6px;
-  border: 1px solid var(--color-border, #e2e8f0);
-}
-
-.note-icon {
-  color: var(--color-primary, #2563eb);
-  flex-shrink: 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--color-divider);
 }
 </style>

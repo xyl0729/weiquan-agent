@@ -13,7 +13,7 @@ export function requiresSubmissionRecovery(error: unknown): boolean {
   if (error instanceof ApiError && (
     (error.code === 'content_review_required' && error.status === 422) ||
     (error.code === 'content_review_unavailable' && error.status === 503) ||
-    (error.code === 'daily_token_quota_exceeded' && error.status === 429)
+    (['daily_token_quota_exceeded', 'platform_token_quota_exceeded'].includes(error.code) && error.status === 429)
   )) return false;
   return !isSafeValidationRejection(error);
 }

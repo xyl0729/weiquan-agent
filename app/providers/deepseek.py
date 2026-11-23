@@ -26,6 +26,7 @@ from app.agent.models import (
     PolishingDraft,
     UsageInfo,
 )
+from app.limits.reservations import QuotaService, active_token_quota
 from app.observability.request_context import current_request_id
 from app.agent.grounding import (
     GroundedAnswerDraft,
@@ -139,6 +140,7 @@ class DeepSeekProvider:
         executor: BoundedExecutor | None = None,
         health_service: ProviderHealthService | None = None,
         content_review_enabled: bool = False,
+        platform_quota: QuotaService | None = None,
     ) -> None:
         if isinstance(api_key, str):
             api_key = SecretStr(api_key.strip()) if api_key.strip() else None
@@ -153,6 +155,7 @@ class DeepSeekProvider:
         self._client = client
         self._executor = executor
         self._health_service = health_service
+        self._platform_quota = platform_quota
         self.content_review_enabled = content_review_enabled
 
     def _json_response_format(self, schema, *, name):
@@ -1426,7 +1429,7 @@ actions/evidence可在allowed_actions/evidence_targets批准范围内，结合�
                         '文稿新增或改变用户的未来拒绝决定，请保留原始状态和请求':
                             '具体问题：把当前未行动或未核实改成了未来拒绝，或者改变了用户决定的条件/对象。删除新增决定，以原始状态替换；保留用户要求写进消息的事实及全部请求。communication只发送request，不能把必要状态仅留在facts；按原要求组织完整句数。',
                         '正文超出事实或依据边界，需要重新成稿':
-                            '具体问题：正文未通过边界检查，不能仅因含法条就认定是错引。核对原始事实、金额、保证结果及本轮verified_statutes中的法律名称和条号；引用需绑定准确来源，不能补造约定、承诺或已完成行动。仅索要材料不证明其具体内容、持有情况或已拆换零件；写成取得后可核对什么，如有拆换再请列明。保留分析和稿件，不在分析重复沟通稿。',
+                            '具体问题：正文未通过边界检查，不能仅因含法条就认定是错引。核对原始事实、金额、保证结果及本轮verified_statutes中的法律名称和条号；发现不受支持的条号或网址时，只修正对应引用并保留其余准确分析，引用需绑定准确来源，不能补造约定、承诺或已完成行动。仅索要材料不证明其具体内容、持有情况或已拆换零件；写成取得后可核对什么，如有拆换再请列明。保留分析和稿件，不在分析重复沟通稿。',
                         '请缩短分析与沟通稿，保留两部分完整内容后重新成稿':
                             '具体问题：正文超过output_limits中的maxLength。压缩重复措辞，保留全部争点、适用条件和补充问题；沟通稿独立放letter_body，不截去末尾争点。',
                     }.get(exc.safe_message, '')
@@ -1587,15 +1590,15 @@ actions/evidence可在allowed_actions/evidence_targets批准范围内，结合�
             "Content-Type": "application/json",
         }
         last_error: ProviderError | None = None
+        quota_context = active_token_quota.get()
+        quota, user_id = quota_context if quota_context is not None else (self._platform_quota, None)
         for attempt in range(self._max_retries + 1):
-            from app.limits.reservations import active_token_quota
-            quota_context = active_token_quota.get()
             reservation = None
-            if quota_context is not None:
+            if quota is not None:
                 # UTF-8 bytes are a conservative reservation, not billed usage.
                 reserve = len(json.dumps(request_payload, ensure_ascii=False).encode('utf8')) + 2048
                 reserve += request_payload.get('max_completion_tokens', request_payload.get('max_tokens', 8192))
-                reservation = quota_context[0].reserve_tokens(user_id=quota_context[1], tokens=reserve)
+                reservation = quota.reserve_tokens(user_id=user_id, tokens=reserve)
             try:
                 response = await self._post(
                     headers=headers,
@@ -1605,12 +1608,12 @@ actions/evidence可在allowed_actions/evidence_targets批准范围内，结合�
                 parsed = self._parse_response(response, max_output_tokens=request_payload.get(
                     'max_completion_tokens', request_payload.get('max_tokens')))
                 if reservation is not None and parsed[1].accounting_complete:
-                    quota_context[0].settle_tokens(reservation.id, parsed[1].total_tokens)
+                    quota.settle_tokens(reservation.id, parsed[1].total_tokens)
                 return parsed
             except ProviderError as exc:
                 measured = getattr(exc, 'usage', None)
                 if reservation is not None and isinstance(measured, UsageInfo) and measured.accounting_complete:
-                    quota_context[0].settle_tokens(reservation.id, measured.total_tokens)
+                    quota.settle_tokens(reservation.id, measured.total_tokens)
                 last_error = exc
                 if not exc.retryable or attempt >= self._max_retries:
                     raise

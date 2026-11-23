@@ -3,7 +3,8 @@ import { computed, ref, onMounted, onBeforeUnmount, watch } from 'vue';
 import type { ConsultationState } from '@/composables/useConsultation';
 import { createCaseWorkbench, type DiffLine } from '@/composables/useCaseWorkbench';
 import { createWorkbenchTableExport } from '@/composables/useWorkbenchTableExport';
-import { DOCUMENT_EXPORT_REVIEW_NOTICE } from '@/composables/useDocumentExportReview';
+import DocumentExportReview from '@/components/common/DocumentExportReview.vue';
+import { DOCUMENT_EXPORT_REVIEW_NOTICE, useDocumentExportReview } from '@/composables/useDocumentExportReview';
 import { formatVersionUsageConditions } from '@/api/workbench';
 import type { DocumentVersionItem, ClaimRelation } from '@/api/workbench-types';
 import type { TurnAttachment } from '@/api/types';
@@ -304,12 +305,19 @@ const viewingVersion = computed<DocumentVersionItem | null>(() => {
   return versions.value[0] || null;
 });
 
+const savedMessageReview = useDocumentExportReview(
+  () => [viewingVersion.value?.id, viewingVersion.value?.body],
+  () => ({ title: viewingVersion.value?.title ?? '', body: viewingVersion.value?.body ?? '' }),
+  'communication',
+);
+
 function openVersionView(v: DocumentVersionItem) {
   viewingVersionId.value = v.id;
   versionViewMode.value = 'view';
 }
 
 async function copyVersionText(version: DocumentVersionItem) {
+  if (version.metadata?.output_format === 'communication' && !savedMessageReview.requireConfirmation()) return;
   try {
     if (typeof navigator !== 'undefined' && navigator.clipboard) {
       const text = version.body;
@@ -329,6 +337,7 @@ async function copyVersionText(version: DocumentVersionItem) {
 }
 
 function downloadVersionText(v: DocumentVersionItem) {
+  if (v.metadata?.output_format === 'communication' && !savedMessageReview.requireConfirmation()) return;
   if (typeof window === 'undefined' || !window.URL || !window.document) return;
   const conditions = formatVersionUsageConditions(v.metadata);
   const fullText = v.body.endsWith(DOCUMENT_EXPORT_REVIEW_NOTICE) && !conditions ? v.body
@@ -1215,6 +1224,18 @@ function downloadVersionText(v: DocumentVersionItem) {
                       </button>
                     </div>
                   </div>
+
+                  <DocumentExportReview
+                    v-if="viewingVersion.metadata?.output_format === 'communication'"
+                    mode="communication"
+                    :title="viewingVersion.title"
+                    :body="viewingVersion.body"
+                    :missing-fields="viewingVersion.metadata.missing_fields ?? undefined"
+                    :checks="savedMessageReview.checks"
+                    :requested="savedMessageReview.requested.value"
+                    :message="savedMessageReview.message.value"
+                    @change="savedMessageReview.setCheck"
+                  />
 
                   <!-- Disclaimer note: Not confirmed facts, won't auto-send messages -->
                   <div class="version-nonfact-notice" role="note">

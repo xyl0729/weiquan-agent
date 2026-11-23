@@ -10,7 +10,7 @@ import type {
 } from '@/api/material-analysis';
 import { copyTextToClipboard } from '@/api/tools';
 import {
-  Sparkles,
+  FileSearch,
   Download,
   FolderPlus,
   Check,
@@ -173,7 +173,7 @@ const totalContractFindings = computed(() => {
     <div class="result-header-bar">
       <div class="result-title-group">
         <div class="ai-badge">
-          <Sparkles :size="13" class="ai-badge-icon" aria-hidden="true" />
+          <FileSearch :size="13" class="ai-badge-icon" aria-hidden="true" />
           <span>AI 深度审阅结果</span>
         </div>
         <h3 class="result-main-title">
@@ -584,17 +584,17 @@ const totalContractFindings = computed(() => {
   align-items: center;
   gap: 5px;
   align-self: flex-start;
-  padding: 2px 8px;
+  padding: 2px 7px;
   font-size: 11px;
-  font-weight: 600;
-  color: #1e3a8a;
-  background-color: #eff6ff;
-  border: 1px solid #bfdbfe;
-  border-radius: 9999px;
+  font-weight: 500;
+  color: var(--color-text-secondary);
+  background-color: var(--color-surface-sunken);
+  border: none;
+  border-radius: var(--radius-xs);
 }
 
 .ai-badge-icon {
-  color: #2563eb;
+  color: var(--ink-700);
 }
 
 .result-main-title {

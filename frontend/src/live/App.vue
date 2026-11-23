@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { createConsultation } from '@/composables/useConsultation';
 import type { SessionSummary, Quota } from '@/api/types';
 import BrandMark from '@/components/common/BrandMark.vue';
@@ -17,8 +17,6 @@ import ActionsRecordModal from './ActionsRecordModal.vue';
 import ExportSummaryModal from './ExportSummaryModal.vue';
 import { createLetterDraft } from '@/composables/useLetterDraft';
 import LetterDraftModal from './LetterDraftModal.vue';
-import CaseWorkbenchModal from './CaseWorkbenchModal.vue';
-import CaseOverviewModal from './CaseOverviewModal.vue';
 import { resolveSemanticContext } from './semanticContext';
 import ScenarioGrid, { type ScenarioItem } from '@/components/business/ScenarioGrid.vue';
 import UserMessage from '@/components/business/UserMessage.vue';
@@ -44,7 +42,7 @@ import {
 } from './followupQuestion';
 import { resolveVerdictLabel } from '@/utils/labels';
 import ToolsWorkspace, { type ToolType } from '@/components/tools/ToolsWorkspace.vue';
-import { ArrowLeft, FileText, PanelRightClose, PanelRightOpen, BookOpen, FileCheck, FileEdit, MessageSquare, Briefcase, Sparkles, GitCompare, Handshake } from 'lucide-vue-next';
+import { ArrowLeft, FileText, ChevronLeft, ChevronRight, Plus, BookOpen, FileCheck, FileEdit, MessageSquare, Briefcase, LayoutGrid, GitCompare, Handshake } from 'lucide-vue-next';
 import { isMaterialsGroup, isCommunicationGroup, isDocumentsGroup, isPracticalSkill } from '@/utils/workspace-groups';
 import { sharedMaterialStore } from '@/utils/shared-material';
 import { createCustomModelManager } from '@/composables/useCustomModel';
@@ -54,6 +52,9 @@ import { resolveEffectiveToolProviderId } from './toolProviderSelection';
 import ModelDialog from './ModelDialog.vue';
 import ModelPicker from '@/components/business/ModelPicker.vue';
 import './live.css';
+
+const CaseWorkbenchModal = defineAsyncComponent(() => import('./CaseWorkbenchModal.vue'));
+const CaseOverviewModal = defineAsyncComponent(() => import('./CaseOverviewModal.vue'));
 
 const session = createConsultation();
 const {
@@ -1225,7 +1226,7 @@ async function regenerate() {
         <button
           v-else-if="identity !== 'local'"
           type="button"
-          class="live-button"
+          class="live-button live-primary live-header-auth-btn"
           :disabled="!initialized || locked"
           @click="openAuth"
         >
@@ -1302,7 +1303,7 @@ async function regenerate() {
           title="技能中心"
           @click="switchTool('skills')"
         >
-          <Sparkles :size="18" aria-hidden="true" />
+          <LayoutGrid :size="18" aria-hidden="true" />
           <span class="rail-item-name">技能</span>
         </button>
       </nav>
@@ -1315,11 +1316,13 @@ async function regenerate() {
           :disabled="!initialized || locked"
           @click="requestNew"
         >
-          新建咨询
+          <Plus :size="15" aria-hidden="true" />
+          <span>新建咨询</span>
         </button>
 
         <HistoryList
           :sessions="sessions"
+          :show-expiry="identity === 'account'"
           :selected="sessionId"
           :busy="locked || !initialized"
           :enabled="canUseHistory"
@@ -1476,7 +1479,7 @@ async function regenerate() {
         <div v-if="!hasConversation" class="live-home-workspace live-home-wrap">
           <!-- Identity Strip: guest trial CTA, trial quota, mobile privacy -->
           <div v-if="identity === 'guest'" class="live-identity-strip">
-            <p>未登录用户可免费试用。发送咨询前请先阅读隐私保护声明。</p>
+            <p>未登录用户可免费试用，发送前需先确认隐私保护声明。</p>
             <div class="live-identity-actions">
               <button
                 type="button"
@@ -1485,14 +1488,6 @@ async function regenerate() {
                 @click="openPolicy('trial')"
               >
                 阅读政策并开始试用
-              </button>
-              <button
-                v-if="privacy"
-                type="button"
-                class="live-text-button live-privacy-link"
-                @click="openPolicy('read')"
-              >
-                隐私保护声明
               </button>
             </div>
           </div>
@@ -1582,15 +1577,6 @@ async function regenerate() {
 
                 <div class="live-send-actions">
                   <span class="live-count">{{ draftLength }} / {{ maxLength }}</span>
-                  <button
-                    v-if="identity === 'guest'"
-                    type="button"
-                    class="live-button live-button-sm live-trial-action-btn"
-                    :disabled="locked || !initialized"
-                    @click="openPolicy('trial')"
-                  >
-                    阅读政策并开始试用
-                  </button>
                   <button type="submit" class="live-button live-primary" :disabled="Boolean(blockReason)">
                     {{ busy ? '处理中…' : '发送' }}
                   </button>
@@ -1599,14 +1585,23 @@ async function regenerate() {
 
               <p id="live-compose-hint" class="live-composer-hint">
                 <span v-if="initialized && identity === 'guest'">
-                  未开启试用？
+                  发送前可
+                  <button
+                    type="button"
+                    class="live-inline-action-link"
+                    :disabled="locked || !initialized"
+                    @click="openAuth"
+                  >
+                    登录账户
+                  </button>
+                  或
                   <button
                     type="button"
                     class="live-inline-action-link"
                     :disabled="locked || !initialized"
                     @click="openPolicy('trial')"
                   >
-                    阅读政策并开始试用
+                    开启免费试用
                   </button>
                   · 请隐去身份证号、银行卡号等无关敏感信息。
                 </span>
@@ -1638,6 +1633,20 @@ async function regenerate() {
 
         <!-- Consultation View State -->
         <div v-else class="live-case-workspace live-active-consultation">
+          <!-- Mid-edge toggle arrow for desktop Case Details sidebar -->
+          <button
+            type="button"
+            class="details-edge-toggle-btn"
+            :class="{ 'is-collapsed': detailsCollapsed }"
+            :aria-label="detailsCollapsed ? '展开案件资料' : '收起案件资料'"
+            :title="detailsCollapsed ? '展开案件资料' : '收起案件资料'"
+            :aria-expanded="!detailsCollapsed"
+            @click="detailsCollapsed = !detailsCollapsed"
+          >
+            <ChevronLeft v-if="detailsCollapsed" :size="15" aria-hidden="true" />
+            <ChevronRight v-else :size="15" aria-hidden="true" />
+          </button>
+
           <!-- Dynamic Case Header (Always visible in consultation view) -->
           <div class="case-header-bar">
             <div class="desktop-header-row">
@@ -1675,16 +1684,6 @@ async function regenerate() {
                 </button>
                 <button
                   type="button"
-                  class="live-text-button desktop-details-toggle-btn desktop-only"
-                  :aria-label="detailsCollapsed ? '展开案件资料' : '收起案件资料'"
-                  :title="detailsCollapsed ? '展开案件资料' : '收起案件资料'"
-                  @click="detailsCollapsed = !detailsCollapsed"
-                >
-                  <component :is="detailsCollapsed ? PanelRightOpen : PanelRightClose" :size="16" aria-hidden="true" />
-                  <span>{{ detailsCollapsed ? '展开资料' : '收起资料' }}</span>
-                </button>
-                <button
-                  type="button"
                   class="live-text-button live-mobile-only drawer-toggle-btn"
                   aria-label="查看案件资料"
                   @click="drawer = 'details'"
@@ -1712,6 +1711,7 @@ async function regenerate() {
                 />
                 <ResponseDocument
                   :response="turn.response"
+                  :source-text="turn.user_message"
                   :answered="index < turns.length - 1"
                   :can-regenerate="index === turns.length - 1 && canUseHistory && eligibleForRegeneration(turn.response)"
                   :busy="locked"
@@ -1981,6 +1981,7 @@ async function regenerate() {
       <div class="live-mobile-history-wrap">
         <HistoryList
           :sessions="sessions"
+          :show-expiry="identity === 'account'"
           :selected="sessionId"
           :busy="locked || !initialized"
           :enabled="canUseHistory"

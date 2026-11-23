@@ -33,11 +33,11 @@ defineProps<Props>();
 }
 
 .message-bubble {
-  background-color: var(--color-primary-soft);
-  border: 1px solid var(--color-primary-border);
+  background-color: var(--color-surface-sunken);
+  border: 1px solid var(--color-border);
   color: var(--ink-950);
   padding: var(--space-3) var(--space-4);
-  border-radius: var(--radius-md) var(--radius-sm) var(--radius-md) var(--radius-md);
+  border-radius: var(--radius-md) var(--radius-xs) var(--radius-md) var(--radius-md);
 }
 
 .message-text {

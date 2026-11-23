@@ -96,4 +96,4 @@ USER 10001:10001
 
 EXPOSE 8001
 
-CMD ["python", "-m", "uvicorn", "app.vue_main:app", "--host", "0.0.0.0", "--port", "8001", "--workers", "1", "--proxy-headers", "--forwarded-allow-ips", "*"]
+CMD ["python", "-m", "uvicorn", "app.vue_main:app", "--host", "0.0.0.0", "--port", "8001", "--workers", "1", "--no-access-log", "--proxy-headers", "--forwarded-allow-ips", "*"]

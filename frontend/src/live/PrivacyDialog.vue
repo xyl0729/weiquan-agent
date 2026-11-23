@@ -16,17 +16,22 @@ function submit(mode: string) {
 </script>
 <template>
   <Modal title="隐私政策" :busy="busy" @close="emit('close')">
-    <p v-if="policy" class="live-muted">版本 {{ policy.version }}</p>
+    <p v-if="policy" class="live-policy-meta">版本 {{ policy.version }}</p>
     <div class="live-policy-text" tabindex="0" aria-label="完整隐私政策">{{ policy?.text || '政策尚未加载，请关闭后重试。' }}</div>
-    <form v-if="mode !== 'read'" @submit.prevent="submit(mode)">
+    <form v-if="mode !== 'read'" class="live-policy-form" @submit.prevent="submit(mode)">
       <fieldset :disabled="busy || !policy">
-        <label class="live-check"><input v-model="accepted" type="checkbox" /><span>我已阅读并同意以上隐私政策（{{ policy?.version }}）</span></label>
+        <label class="live-check live-policy-check"><input v-model="accepted" type="checkbox" /><span>我已阅读并同意以上隐私政策（{{ policy?.version }}）</span></label>
         <CaptchaField v-if="mode === 'trial'" ref="captcha" />
         <p v-if="error || localError" class="live-error" role="alert">{{ error || localError }}</p>
-        <button type="submit" class="live-button live-primary" :disabled="!accepted || (mode === 'trial' && !captcha?.canSubmit)">{{ busy ? '正在提交…' : mode === 'trial' ? '同意并开始试用' : '同意并继续' }}</button>
+        <div class="live-dialog-actions">
+          <button type="button" class="live-button" :disabled="busy" @click="emit('close')">取消</button>
+          <button type="submit" class="live-button live-primary" :disabled="!accepted || (mode === 'trial' && !captcha?.canSubmit)">{{ busy ? '正在提交…' : mode === 'trial' ? '同意并开始试用' : '同意并继续' }}</button>
+        </div>
       </fieldset>
     </form>
-    <button v-else type="button" class="live-button" @click="emit('close')">关闭政策</button>
+    <div v-else class="live-dialog-actions">
+      <button type="button" class="live-button" @click="emit('close')">关闭政策</button>
+    </div>
   </Modal>
 </template>
 

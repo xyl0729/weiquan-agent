@@ -493,3 +493,17 @@ def test_every_pipeline_stage_maps_to_a_visible_step() -> None:
 
     assert stages
     assert stages | set(PIPELINE_STAGES) <= set(streaming._STAGE_STEP)
+
+def test_stream_records_failure_even_when_http_status_is_ok():
+    from app.observability.metrics import OperationalMetrics
+
+    async def reject(_progress):
+        raise RuntimeError("synthetic failure")
+
+    metrics = OperationalMetrics()
+
+    async def events():
+        return [frame async for frame in streaming.consult_events(reject, metrics=metrics)]
+
+    assert any(frame.startswith("event: error") for frame in run(events()))
+    assert metrics.snapshot("consult_stream").failure == 1

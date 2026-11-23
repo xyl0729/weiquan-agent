@@ -301,3 +301,13 @@ def test_anonymous_layout_does_not_reserve_hidden_history_column() -> None:
         "    var(--summary-width);\n"
         "}"
     ) in stylesheet
+
+def test_fingerprinted_assets_are_immutable_but_missing_files_are_not(tmp_path):
+    (tmp_path / "index.html").write_text("<!doctype html>", encoding="utf-8")
+    assets = tmp_path / "assets"
+    assets.mkdir()
+    filename = "index-test1234.js"
+    (assets / filename).write_text("console.log('ok')", encoding="utf-8")
+    client = TestClient(create_app(Settings(_env_file=None), web_root=tmp_path))
+    assert client.get(f"/static/assets/{filename}").headers["cache-control"] == "public, max-age=31536000, immutable"
+    assert "immutable" not in client.get("/static/assets/index-missing8.js").headers["cache-control"]

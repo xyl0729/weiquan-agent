@@ -10,6 +10,65 @@ from app.retrieval.machine_release import install_machine_bundle
 from tests.test_pipeline import make_pipeline
 
 
+def test_expansion_keeps_curated_training_and_rental_sources(tmp_path, library):
+    from app.providers.fake import FakeProvider
+    messages = [
+        '报名职业培训后授课质量严重不符，申请退费被扣70%违约金。',
+        '押金2000元，房东扣500元，理由是正常损耗，合同没有约定扣款。',
+    ]
+    for message in messages:
+        pipeline, _ = make_pipeline(tmp_path, provider=FakeProvider())
+        asyncio.run(pipeline.consult(message=message))
+        original = pipeline.provider.composition_packet_calls[-1].verified_statutes
+        pipeline.provider = FakeProvider()
+        pipeline.settings = pipeline.settings.model_copy(update={'law_library_db_path': library})
+        asyncio.run(pipeline.consult(message=message))
+        expanded = pipeline.provider.composition_packet_calls[-1].verified_statutes
+        assert {s.statute_id for s in expanded} == {s.statute_id for s in original}
+
+
+@pytest.mark.parametrize('message,expected', [
+    ('网站收集我的个人信息，没有告知处理目的和保存期限。', '个人信息保护法.第十七条'),
+    ('小区物业服务合同约定的服务没做好，物业费争议怎么办？', '物业管理条例.第三十五条'),
+    ('跟团旅游被导游要求额外购物，不买就不让上车怎么办？', '旅游法.第三十五条'),
+])
+def test_expansion_adds_specific_domain_alongside_general_core_sources(tmp_path, library, message, expected):
+    pipeline, _ = make_pipeline(tmp_path)
+    pipeline.settings = pipeline.settings.model_copy(update={'law_library_db_path': library})
+    result = asyncio.run(pipeline.consult(message=message))
+    packet = pipeline.provider.composition_packet_calls[-1]
+    assert expected in {s.statute_id for s in packet.verified_statutes}
+    assert any(s['ref'] == expected and s['basis_scope'] == 'general' for s in result.public_payload()['citations'])
+
+
+@pytest.mark.parametrize('content,accepted', [
+    ('第十三条\u3000处理个人信息应当依法进行。', True),
+    ('第十三条 处理个人信息可以不依法进行。', False),
+])
+def test_duplicate_expanded_article_distinguishes_layout_from_content(tmp_path, library, monkeypatch, content, accepted):
+    from app.agent.models import CoverageResult
+    from app.retrieval.database import StatuteRecord
+    core = StatuteRecord(1, '中华人民共和国个人信息保护法', '个人信息保护法',
+        '第十三条', 13, '第十三条 处理个人信息应当依法进行。', None, '2021-11-01',
+        'https://flk.npc.gov.cn/')
+    candidate = StatuteRecord(2, core.law_name, core.law_short, core.article_no,
+        core.article_num, content, core.chapter, core.effective_date, core.source_url)
+    monkeypatch.setattr('app.retrieval.consultation.retrieve_expanded_statutes', lambda *args, **kwargs: [candidate])
+    pipeline, _ = make_pipeline(tmp_path)
+    pipeline.settings = pipeline.settings.model_copy(update={'law_library_db_path': library})
+    args = dict(message='个人信息保护法第十三条规定什么？',
+        coverage=CoverageResult(mode='unverified_guidance', topic_id='unknown', topic_label='待核实', notice='仅供核对'),
+        facts={}, turns=[], actions=[], evidence=[], limitations=[], statutes=[core])
+    if accepted:
+        packet = pipeline._build_grounding_packet(**args)
+        assert len(packet.verified_statutes) == 1
+        assert packet.verified_statutes[0].verified_text == core.content
+    else:
+        with pytest.raises(DataIntegrityError) as caught:
+            pipeline._build_grounding_packet(**args)
+        assert caught.value.code == 'consultation_library_conflict'
+
+
 @pytest.mark.parametrize('message', [
     '家电维修服务约定：检测费80元，用户确认报价后方可维修。任何争议均不得退款。门店可不通知用户自行更换零件。本段为待签草稿。',
     '摄影服务草稿写任何情况下不退款，店里可以自行变更项目，我还没签字，哪些条款需要核对？',

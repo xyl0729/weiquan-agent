@@ -141,7 +141,12 @@ async def trial_consult_stream(
         pipeline=pipeline,
         conversations=conversations,
     )
-    return consult_event_stream(runner, provider_budget_seconds=settings.llm_total_timeout_seconds)
+    return consult_event_stream(
+        runner,
+        provider_budget_seconds=settings.llm_total_timeout_seconds,
+        metrics=request.app.state.operational_metrics,
+        provider_id=payload.provider_id or settings.llm_provider,
+    )
 
 
 def _prepare_trial_consult(

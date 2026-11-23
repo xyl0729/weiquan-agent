@@ -142,7 +142,9 @@ async function submit() {
         注册
       </button>
     </nav>
-    <form @submit.prevent="submit">
+    <p v-if="mode === 'forgot'" class="live-auth-desc">输入注册邮箱，我们将发送密码重置链接。</p>
+    <p v-else-if="mode === 'verify'" class="live-auth-desc">请输入邮箱中收到的 6 位验证码完成验证。</p>
+    <form class="live-auth-form" @submit.prevent="submit">
       <fieldset :disabled="pending">
         <div v-if="mode !== 'reset'" class="live-auth-field">
           <label :for="`${fieldId}-email`" class="live-auth-label">邮箱</label>
@@ -153,6 +155,7 @@ async function submit() {
             autocomplete="email"
             inputmode="email"
             maxlength="320"
+            placeholder="name@example.com"
             required
             data-initial-focus
             class="live-auth-input"
@@ -171,8 +174,9 @@ async function submit() {
               :autocomplete="mode === 'login' ? 'current-password' : 'new-password'"
               :minlength="mode === 'login' ? 1 : 8"
               maxlength="128"
+              :placeholder="mode === 'login' ? '请输入密码' : '请设置至少 8 位密码'"
               required
-              :aria-describedby="`${fieldId}-hint`"
+              :aria-describedby="mode !== 'login' ? `${fieldId}-hint` : undefined"
               :data-initial-focus="mode === 'reset' ? true : undefined"
               class="live-auth-input live-password-input"
               @keydown="updateCapsLock"
@@ -194,13 +198,23 @@ async function submit() {
             </button>
           </div>
           <p v-if="capsLockOn" class="live-caps-lock-hint" role="status">大写锁定已开启</p>
-          <p :id="`${fieldId}-hint`" class="live-muted live-auth-hint">
-            {{ mode === 'login' ? '请输入账户密码。' : '8–128 位，不要重复使用其他网站的密码。' }}
+          <p v-if="mode !== 'login'" :id="`${fieldId}-hint`" class="live-muted live-auth-hint">
+            8–128 位，不要重复使用其他网站的密码。
           </p>
         </div>
 
         <div v-if="mode === 'verify'" class="live-auth-field">
-          <label :for="`${fieldId}-code`" class="live-auth-label">邮件验证码</label>
+          <div class="live-auth-label-row">
+            <label :for="`${fieldId}-code`" class="live-auth-label">邮件验证码</label>
+            <button
+              type="button"
+              class="live-inline-action-link live-resend-button"
+              :disabled="remaining > 0 || pending"
+              @click="flow.resend"
+            >
+              {{ remaining ? `${remaining} 秒后可重发` : '重新发送验证邮件' }}
+            </button>
+          </div>
           <input
             :id="`${fieldId}-code`"
             v-model="code"
@@ -210,28 +224,28 @@ async function submit() {
             pattern="[0-9]{6}"
             minlength="6"
             maxlength="6"
+            placeholder="请输入 6 位数字验证码"
             required
-            class="live-auth-input"
+            class="live-auth-input live-auth-code-input"
             data-initial-focus
           />
-          <button
-            type="button"
-            class="live-text-button live-resend-button"
-            :disabled="remaining > 0 || pending"
-            @click="flow.resend"
-          >
-            {{ remaining ? `${remaining} 秒后可重发` : '重新发送验证邮件' }}
-          </button>
         </div>
 
         <div v-if="mode === 'register'" class="live-auth-register-extra">
-          <label class="live-check">
-            <input v-model="accepted" type="checkbox" />
-            <span>我已阅读并同意隐私政策（{{ policy?.version || '加载中' }}）</span>
-          </label>
-          <button type="button" class="live-text-button" :disabled="!policy" @click="policyOpen = true">
-            阅读完整隐私政策
-          </button>
+          <div class="live-auth-consent">
+            <label class="live-check live-auth-check">
+              <input v-model="accepted" type="checkbox" />
+              <span>我已阅读并同意隐私政策（{{ policy?.version || '加载中' }}）</span>
+            </label>
+            <button
+              type="button"
+              class="live-inline-action-link live-auth-policy-link"
+              :disabled="!policy"
+              @click="policyOpen = true"
+            >
+              阅读完整隐私政策
+            </button>
+          </div>
           <CaptchaField ref="captcha" />
         </div>
 

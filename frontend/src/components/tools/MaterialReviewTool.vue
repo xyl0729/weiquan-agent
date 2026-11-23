@@ -60,8 +60,7 @@ import {
   Copy,
   Check,
   FolderPlus,
-  Sparkles,
-  Zap,
+  SlidersHorizontal,
 } from 'lucide-vue-next';
 
 const props = withDefaults(
@@ -1324,7 +1323,7 @@ defineExpose({
           :disabled="reviewBusy || contractReviewBusy"
           @click="reviewMethod = 'ai'"
         >
-          <Sparkles :size="13" class="method-btn-icon" aria-hidden="true" />
+          <FileSearch :size="13" class="method-btn-icon" aria-hidden="true" />
           <span>AI深度审阅</span>
         </button>
         <button
@@ -1336,7 +1335,7 @@ defineExpose({
           :disabled="reviewBusy || contractReviewBusy"
           @click="reviewMethod = 'rule'"
         >
-          <Zap :size="13" class="method-btn-icon" aria-hidden="true" />
+          <SlidersHorizontal :size="13" class="method-btn-icon" aria-hidden="true" />
           <span>快速规则提取</span>
         </button>
 
@@ -1889,19 +1888,20 @@ defineExpose({
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  padding: 10px 12px;
-  background-color: var(--amber-50, #fffbeb);
-  border: 1px solid var(--amber-200, #fde68a);
-  border-radius: var(--radius-sm, 6px);
-  font-size: var(--text-xs, 12px);
-  color: var(--amber-900, #78350f);
-  line-height: var(--leading-normal, 1.5);
+  padding: 9px 12px;
+  background-color: var(--color-surface-sunken);
+  border: none;
+  border-left: 2px solid var(--ink-500);
+  border-radius: var(--radius-xs);
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+  line-height: var(--leading-normal);
 }
 
 .disclaimer-icon {
-  color: var(--amber-600, #d97706);
+  color: var(--color-text-tertiary);
   flex-shrink: 0;
-  margin-top: 1px;
+  margin-top: 2px;
 }
 
 .disclaimer-body {
@@ -1914,36 +1914,36 @@ defineExpose({
   align-items: center;
   justify-content: center;
   text-align: center;
-  padding: 48px 24px;
-  background-color: var(--color-surface, #ffffff);
-  border: 1px dashed var(--color-border, #cbd5e1);
-  border-radius: var(--radius-lg, 12px);
+  padding: 44px 24px;
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
 }
 
 .auth-card-icon {
-  color: var(--color-text-tertiary, #94a3b8);
+  color: var(--color-text-tertiary);
   margin-bottom: 12px;
 }
 
 .auth-card-title {
   margin: 0 0 8px 0;
-  font-size: var(--text-base, 16px);
+  font-size: var(--text-base);
   font-weight: 600;
   color: var(--color-text);
 }
 
 .auth-card-desc {
   margin: 0 0 20px 0;
-  font-size: var(--text-sm, 13px);
+  font-size: var(--text-sm);
   color: var(--color-text-secondary);
   max-width: 380px;
-  line-height: var(--leading-normal, 1.5);
+  line-height: var(--leading-normal);
 }
 
 .mode-tabs-bar {
   display: flex;
-  gap: 8px;
-  border-bottom: 1px solid var(--color-border, #e2e8f0);
+  gap: 4px;
+  border-bottom: 1px solid var(--color-divider);
   padding-bottom: 8px;
 }
 
@@ -1951,25 +1951,26 @@ defineExpose({
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 14px;
+  padding: 5px 12px;
   border: 1px solid transparent;
-  border-radius: var(--radius-sm, 6px);
+  border-radius: var(--radius-sm);
   background-color: transparent;
-  font-size: var(--text-sm, 13px);
+  font-size: var(--text-sm);
   font-weight: 500;
-  color: var(--color-text-secondary);
+  color: var(--color-text-tertiary);
   cursor: pointer;
-  transition: all var(--duration-fast, 150ms) ease;
+  transition: background-color var(--duration-fast) var(--ease-standard),
+              color var(--duration-fast) var(--ease-standard);
 }
 
 .mode-tab-btn:hover:not(:disabled) {
   color: var(--color-text);
-  background-color: var(--color-surface-hover, #f1f5f9);
+  background-color: var(--color-surface-hover);
 }
 
 .mode-tab-btn.is-active {
-  background-color: var(--color-primary-light, #eff6ff);
-  color: var(--color-primary, #1e3a8a);
+  background-color: var(--color-surface-sunken);
+  color: var(--ink-950);
   font-weight: 600;
 }
 
@@ -1983,43 +1984,45 @@ defineExpose({
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-  padding: 8px 12px;
-  background-color: #f8fafc;
-  border: 1px solid #e2e8f0;
-  border-radius: var(--radius-sm, 6px);
+  padding: 8px 0;
+  background-color: transparent;
+  border: none;
 }
 
 .method-bar-label {
-  font-size: 13px;
-  font-weight: 600;
-  color: #334155;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-text-secondary);
 }
 
 .method-btn {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 5px 12px;
+  padding: 5px 11px;
   font-size: 12px;
   font-weight: 500;
-  border: 1px solid #cbd5e1;
-  background-color: #ffffff;
-  border-radius: 6px;
-  color: #475569;
+  border: 1px solid var(--color-border);
+  background-color: var(--color-surface);
+  border-radius: var(--radius-sm);
+  color: var(--color-text-secondary);
   cursor: pointer;
-  transition: all 150ms ease;
+  transition: background-color var(--duration-fast) var(--ease-standard),
+              border-color var(--duration-fast) var(--ease-standard),
+              color var(--duration-fast) var(--ease-standard);
 }
 
 .method-btn:hover:not(:disabled) {
-  border-color: #94a3b8;
-  color: #0f172a;
+  border-color: var(--color-border-strong);
+  color: var(--color-text);
+  background-color: var(--color-surface-hover);
 }
 
 .method-btn.is-active {
-  background-color: #1e3a8a;
-  border-color: #1e3a8a;
-  color: #ffffff;
-  font-weight: 600;
+  background-color: var(--color-primary);
+  border-color: var(--color-primary);
+  color: var(--color-primary-text);
+  font-weight: 500;
 }
 
 .method-btn:disabled {
@@ -2037,19 +2040,20 @@ defineExpose({
   gap: 4px;
   margin-left: auto;
   font-size: 12px;
-  color: #64748b;
+  color: var(--color-text-tertiary);
   padding: 2px 8px;
-  background-color: #ffffff;
-  border: 1px solid #e2e8f0;
-  border-radius: 4px;
+  background-color: var(--color-surface-sunken);
+  border: none;
+  border-radius: var(--radius-xs);
 }
 
 .model-badge-label {
-  color: #94a3b8;
+  color: var(--color-text-tertiary);
 }
 
 .model-badge-name {
-  color: #1e3a8a;
+  color: var(--color-text);
+  font-weight: 500;
 }
 
 .mode-guide-hint {
@@ -2057,10 +2061,10 @@ defineExpose({
   align-items: center;
   gap: 6px;
   font-size: 12px;
-  color: #64748b;
+  color: var(--color-text-tertiary);
   padding: 6px 10px;
-  background-color: #f1f5f9;
-  border-radius: 4px;
+  background-color: var(--color-surface-sunken);
+  border-radius: var(--radius-xs);
 }
 
 .mode-guide-warning {
@@ -2068,11 +2072,11 @@ defineExpose({
   align-items: center;
   gap: 6px;
   font-size: 12px;
-  color: #b45309;
-  background-color: #fffbeb;
-  border: 1px solid #fde68a;
+  color: var(--color-status-need);
+  background-color: var(--color-status-need-soft);
+  border: 1px solid var(--color-status-need-border);
   padding: 6px 10px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
 }
 
 .guide-icon {
@@ -2192,20 +2196,20 @@ defineExpose({
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  background-color: #047857;
-  color: #ffffff;
-  border: 1px solid #047857;
+  background-color: var(--color-surface);
+  color: var(--color-text);
+  border: 1px solid var(--color-border-strong);
 }
 
 .submit-contract-review-btn:hover:not(:disabled) {
-  background-color: #065f46;
-  border-color: #065f46;
+  background-color: var(--color-surface-hover);
+  border-color: var(--ink-600);
 }
 
 .submit-contract-review-btn:disabled {
-  background-color: #a7f3d0;
-  border-color: #a7f3d0;
-  color: #ffffff;
+  background-color: var(--color-surface-sunken);
+  border-color: var(--color-border);
+  color: var(--color-text-disabled);
   cursor: not-allowed;
 }
 

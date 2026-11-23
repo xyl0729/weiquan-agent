@@ -92,6 +92,7 @@ const handleCopy = async () => {
       :source-text="sourceText"
       :required-before-send="guide.required_before_send"
       :checks="exportReview.checks"
+      :requested="exportReview.requested.value"
       :message="exportReview.message.value"
       @change="exportReview.setCheck"
     />

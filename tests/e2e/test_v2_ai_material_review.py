@@ -42,7 +42,7 @@ def analysis_qwen(monkeypatch):
         result.settings = result.settings.model_copy(update={'llm_provider': 'qwen',
             'qwen_api_key': settings().qwen_api_key, 'deepseek_api_key': None})
         result.provider_resolver = ProviderResolver(ProviderCatalog.from_settings(result.settings),
-            {'fake': result.provider, 'qwen': SyntheticQwen()})
+            {'fake': result.provider, **{name: SyntheticQwen() for name in ('qwen', 'qwen_flash', 'qwen_glm', 'qwen_kimi')}})
         return result, store
 
     for module in (local, public):

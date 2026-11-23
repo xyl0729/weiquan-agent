@@ -24,6 +24,7 @@ const props = withDefaults(
     busy: boolean;
     enabled: boolean;
     failed: boolean;
+    showExpiry?: boolean;
     searchQuery?: string;
     archivedFilter?: 'active' | 'archived' | 'all';
   }>(),
@@ -349,6 +350,7 @@ function statusLabel(status?: string): string {
                   </span>
                   <Clock :size="11" class="history-clock-icon" aria-hidden="true" />
                   <small class="history-time">{{ shortDate(item.updated_at) }}</small>
+                  <small v-if="showExpiry && item.expires_at" class="history-time">到期 {{ shortDate(item.expires_at) }}</small>
                 </div>
               </button>
 
@@ -440,26 +442,26 @@ function statusLabel(status?: string): string {
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  border: 1px solid var(--color-border);
-  background: var(--color-surface);
-  color: var(--color-primary);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--color-text-secondary);
   font-size: 11px;
   font-weight: 500;
   cursor: pointer;
-  padding: 2px 6px;
-  border-radius: var(--radius-sm);
-  transition: all var(--duration-fast) var(--ease-standard);
+  padding: 2px 5px;
+  border-radius: var(--radius-xs);
+  transition: background-color var(--duration-fast) var(--ease-standard),
+              color var(--duration-fast) var(--ease-standard);
   white-space: nowrap;
 }
 
 .live-overview-entry-btn:hover:not(:disabled) {
-  background: var(--color-primary-soft);
-  border-color: var(--color-primary-border);
-  color: var(--color-primary-hover);
+  background: var(--color-surface-hover);
+  color: var(--color-text);
 }
 
 .live-overview-entry-btn:disabled {
-  opacity: 0.5;
+  opacity: 0.45;
   cursor: not-allowed;
 }
 
@@ -493,15 +495,17 @@ function statusLabel(status?: string): string {
   padding: 5px 24px 5px 26px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
-  background-color: var(--color-surface);
+  background-color: rgb(255 255 255 / 0.72);
   font-size: 12px;
   color: var(--color-text);
+  transition: border-color var(--duration-fast), background-color var(--duration-fast);
 }
 
 .history-search-input:focus {
   outline: none;
-  border-color: var(--color-primary);
-  box-shadow: 0 0 0 2px rgba(29, 61, 99, 0.12);
+  background-color: var(--color-surface);
+  border-color: var(--ink-600);
+  box-shadow: none;
 }
 
 .history-search-clear {
@@ -523,7 +527,7 @@ function statusLabel(status?: string): string {
 
 .history-filter-tabs {
   display: flex;
-  background-color: var(--gray-100);
+  background-color: var(--color-surface-sunken);
   border-radius: var(--radius-sm);
   padding: 2px;
   gap: 2px;
@@ -536,7 +540,7 @@ function statusLabel(status?: string): string {
   background: transparent;
   font-size: 11px;
   font-weight: 500;
-  color: var(--color-text-secondary);
+  color: var(--color-text-tertiary);
   border-radius: var(--radius-xs);
   cursor: pointer;
   text-align: center;
@@ -545,9 +549,9 @@ function statusLabel(status?: string): string {
 
 .history-tab-btn.active {
   background-color: var(--color-surface);
-  color: var(--ink-900);
+  color: var(--ink-950);
   font-weight: 600;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+  box-shadow: none;
 }
 
 .history-item-main-row {
@@ -705,5 +709,28 @@ function statusLabel(status?: string): string {
 .auto-btn {
   font-size: 11px;
   color: var(--color-link);
+}
+
+.live-history-login-prompt {
+  margin-top: 6px;
+  padding: 12px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.live-history-login-prompt p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--color-text-secondary);
+}
+
+.live-history-login-prompt .live-login-btn {
+  width: 100%;
+  justify-content: center;
 }
 </style>

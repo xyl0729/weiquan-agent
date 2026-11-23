@@ -19,6 +19,7 @@ class QuotaExceededError(SafeApplicationError):
             "trial_daily_capacity_exceeded": "今日试用服务已达上限",
             "registered_daily_quota_exceeded": "今日咨询次数已用完",
             "registered_monthly_quota_exceeded": "本月咨询次数已用完",
+            "platform_token_quota_exceeded": "平台今日模型额度暂时不足，请于北京时间零点额度重置后再试",
             "daily_token_quota_exceeded": "今日剩余 token 不足以完成下一步模型调用，请在北京时间零点额度重置后继续",
         }
         if code not in messages:

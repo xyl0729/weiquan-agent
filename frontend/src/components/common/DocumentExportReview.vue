@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
-import { documentReviewItems, type ExportReviewChecks, type ExportReviewKey, type ExportReviewMode } from '@/composables/useDocumentExportReview';
+import { documentReviewItems, needsExportCheck, type ExportReviewChecks, type ExportReviewKey, type ExportReviewMode } from '@/composables/useDocumentExportReview';
 
 const props = withDefaults(defineProps<{
   title: string;
@@ -47,16 +47,16 @@ function change(key: ExportReviewKey, event: Event) {
       <li v-for="item in reminders" :key="item">待确认：{{ item }}</li>
     </ul>
     <details v-if="isDocument || groups.length || sourceText" ref="details" :open="requested > 0">
-      <summary>{{ isDocument ? '复制或导出前核对' : '查看相关提示' }}<span v-if="groups.length"> · {{ groups.length }}项</span></summary>
+      <summary>{{ isDocument || groups.some(group => needsExportCheck(mode, group.key, group.entries.length > 0)) ? '复制或导出前核对' : '查看相关提示' }}<span v-if="groups.length"> · {{ groups.length }}项</span></summary>
       <div class="review-content">
         <p v-if="message" role="alert">{{ message }}</p>
         <div v-for="group in groups" :key="group.key" class="review-item">
           <strong>{{ group.label }}</strong>
           <p>{{ group.hint }}</p>
           <ul v-if="group.entries.length"><li v-for="item in group.entries" :key="item">{{ item }}</li></ul>
-          <label v-if="isDocument"><input type="checkbox" :checked="checks[group.key]" @change="change(group.key, $event)" />{{ group.check }}</label>
+          <label v-if="needsExportCheck(mode, group.key, group.entries.length > 0)"><input type="checkbox" :checked="checks[group.key]" @change="change(group.key, $event)" />{{ group.check }}</label>
         </div>
-        <details v-if="sourceText" class="review-source"><summary>查看核对材料（真实性待核实）</summary><pre>{{ sourceText }}</pre></details>
+        <details v-if="sourceText" class="review-source" :open="requested > 0"><summary>查看核对材料（真实性待核实）</summary><pre>{{ sourceText }}</pre></details>
         <p v-if="isDocument" class="review-note">仅记录您对当前版本的核对，不代表内容正确或专业审查通过。保存草稿不受影响。</p>
       </div>
     </details>

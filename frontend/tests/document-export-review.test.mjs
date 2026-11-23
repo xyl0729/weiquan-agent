@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { createServer } from 'vite';
-import { createSSRApp, markRaw, reactive } from 'vue';
+import { createSSRApp, markRaw, reactive, ref } from 'vue';
 import { renderToString } from 'vue/server-renderer';
 
 let server;
@@ -55,6 +55,9 @@ test('message delivery copies only the current message and keeps usage condition
     state.previewResult.value = response;
     state.editedTitle.value = response.title;
     state.editedBody.value = response.body;
+    await state.onCopy();
+    assert.deepEqual(copied, []);
+    state.exportReview.setCheck('amounts', true);
     await state.onCopy();
     assert.deepEqual(copied, [response.body]);
     state.editedBody.value = '请告知上门时间。请提供维修联系人。';
@@ -505,7 +508,7 @@ test('specific issues and lawyer entry retain original denial without asserting 
   assert.match(html, /金额/);
   assert.match(html, /权利或承诺/);
   assert.match(html, /tel:12348/);
-  assert.doesNotMatch(html, /type="checkbox"/);
+  assert.match(html, /type="checkbox"/);
   assert.doesNotMatch(html, /已认责|已放弃权利|律师已审查|风险已确认/);
 });
 
@@ -556,4 +559,22 @@ test('letter modal blocks copy/download events but still permits saving a draft'
   const source = await import('node:fs/promises').then(fs => fs.readFile(new URL('../src/live/LetterDraftModal.vue', import.meta.url), 'utf8'));
   assert.match(source, /@click="emit\('save'\)"/);
   assert.doesNotMatch(source, /:disabled="[^"]*exportReview[^\n]*"\s+aria-label="保存草稿"/);
+});
+
+test('communication requires confirmation for quoted money and binding commitments', async () => {
+  const { useDocumentExportReview } = await server.ssrLoadModule('/src/composables/useDocumentExportReview.ts');
+  const draft = ref('260元只是报价，我尚未授权更换，也未付款。');
+  const review = useDocumentExportReview(() => [draft.value], () => ({
+    title: '沟通文字', body: draft.value,
+  }), 'communication');
+  assert.equal(review.requireConfirmation(), false);
+  review.setCheck('amounts', true);
+  assert.equal(review.requireConfirmation(), true);
+  draft.value = '我同意支付260元并放弃退款。';
+  review.setCheck('amounts', true);
+  assert.equal(review.requireConfirmation(), false);
+  review.setCheck('commitments', true);
+  assert.equal(review.requireConfirmation(), true);
+  draft.value = '请告知何时可以取车。';
+  assert.equal(review.requireConfirmation(), true);
 });

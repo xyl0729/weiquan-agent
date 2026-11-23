@@ -16,6 +16,7 @@ import { RefreshCw, FileClock, Phone } from 'lucide-vue-next';
 const props = withDefaults(
   defineProps<{
     response: ConsultResponse;
+    sourceText?: string;
     answered?: boolean;
     canRegenerate?: boolean;
     busy?: boolean;
@@ -38,6 +39,7 @@ const actions = computed(() => plan.value?.actions ?? guidance.value?.actions ??
 const guide = computed(() => plan.value?.communication_guide ?? guidance.value?.communication_guide);
 const letter = computed(() => guide.value?.message ?? plan.value?.communication_text ?? '');
 const sourceFacts = computed(() => {
+  if (props.sourceText?.trim()) return props.sourceText;
   const facts = (props.response.case_facts ?? []).map(fact => `${fact.label}：${fact.value}`).join('\n');
   return facts ? `咨询中整理的事实要点（并非原始证据，仍须核实）：\n${facts}` : '';
 });
@@ -339,7 +341,7 @@ async function copyLetter() {
           <button type="button" class="live-text-button" @click="copyLetter">复制正文</button>
         </header>
         <p class="live-plain live-letter-text">{{ letter }}</p>
-        <DocumentExportReview mode="communication" title="沟通文字" :body="letter" :source-text="sourceFacts" :checks="exportReview.checks" :message="exportReview.message.value" @change="exportReview.setCheck" />
+        <DocumentExportReview mode="communication" title="沟通文字" :body="letter" :source-text="sourceFacts" :checks="exportReview.checks" :requested="exportReview.requested.value" :message="exportReview.message.value" @change="exportReview.setCheck" />
         <p v-if="copyStatus" role="status" class="live-copy-status">{{ copyStatus }}</p>
       </section>
     </template>
@@ -395,7 +397,7 @@ async function copyLetter() {
               <button type="button" class="live-text-button" @click="copyLetter">复制正文</button>
             </header>
             <p class="live-plain live-letter-text">{{ letter }}</p>
-            <DocumentExportReview mode="communication" title="沟通文字" :body="letter" :source-text="sourceFacts" :required-before-send="guide?.required_before_send" :checks="exportReview.checks" :message="exportReview.message.value" @change="exportReview.setCheck" />
+            <DocumentExportReview mode="communication" title="沟通文字" :body="letter" :source-text="sourceFacts" :required-before-send="guide?.required_before_send" :checks="exportReview.checks" :requested="exportReview.requested.value" :message="exportReview.message.value" @change="exportReview.setCheck" />
             <p v-if="copyStatus" role="status" class="live-copy-status">{{ copyStatus }}</p>
             <details v-if="guide" class="live-letter-guide">
               <summary>发送说明</summary>
@@ -473,7 +475,7 @@ async function copyLetter() {
           <button type="button" class="live-text-button" @click="copyLetter">复制正文</button>
         </header>
         <p class="live-plain live-letter-text">{{ letter }}</p>
-        <DocumentExportReview mode="communication" title="沟通文字" :body="letter" :source-text="sourceFacts" :required-before-send="guide?.required_before_send" :checks="exportReview.checks" :message="exportReview.message.value" @change="exportReview.setCheck" />
+        <DocumentExportReview mode="communication" title="沟通文字" :body="letter" :source-text="sourceFacts" :required-before-send="guide?.required_before_send" :checks="exportReview.checks" :requested="exportReview.requested.value" :message="exportReview.message.value" @change="exportReview.setCheck" />
         <p v-if="copyStatus" role="status" class="live-copy-status">{{ copyStatus }}</p>
         <details v-if="guide" class="live-letter-guide">
           <summary>发送说明</summary>

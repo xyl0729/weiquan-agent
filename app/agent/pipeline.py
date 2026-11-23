@@ -3119,17 +3119,27 @@ class ConsultationPipeline:
                 grounding_statutes.append(GroundingStatute.from_statute(item, basis_scope='general'))
         # 正文三字段来自已构建好的模板 guide：收件人和沟通目标作为改写红线，
         if self.settings.law_library_db_path is not None and coverage.mode != 'emergency_guidance':
-            from app.retrieval.consultation import retrieve_expanded_statutes, needs_previous_context, LAW_MENTION, ARTICLE
+            from app.retrieval.consultation import retrieve_expanded_statutes, needs_previous_context, LAW_MENTION, ARTICLE, VOCABULARY, focused_query
             search_query = message
             if needs_previous_context(message) and turns:
                 search_query = turns[-1].user_message + '；' + message
-            candidates = retrieve_expanded_statutes(self.settings.law_library_database_path, search_query)
-            if not candidates and (LAW_MENTION.search(message) or ARTICLE.search(message)):
+            explicit_basis = LAW_MENTION.search(search_query) or ARTICLE.search(search_query)
+            if statutes and not explicit_basis:
+                covered_laws = {item.law_short for item in statutes}
+                focused = focused_query(search_query)
+                supplemental_laws = list(dict.fromkeys(law for triggers, laws, _ in VOCABULARY
+                    if any(term in focused for term in triggers) for law in laws
+                    if law not in covered_laws and law not in {'民法典', '消费者权益保护法'}))
+                candidates = (retrieve_expanded_statutes(self.settings.law_library_database_path,
+                              search_query + ' ' + ' '.join(supplemental_laws)) if supplemental_laws else [])
+            else:
+                candidates = retrieve_expanded_statutes(self.settings.law_library_database_path, search_query)
+            if not candidates and explicit_basis:
                 limitations = [*limitations, '扩充法规库未检索到所问的明确法律或条号，不能用其他法律的相同条号代替。']
             existing = {item.statute_id: item for item in grounding_statutes}
             for item in candidates:
                 if item.ref in existing:
-                    if existing[item.ref].verified_text.strip() != item.content.strip():
+                    if ''.join(existing[item.ref].verified_text.split()) != ''.join(item.content.split()):
                         raise DataIntegrityError('consultation_library_conflict', '核心库与扩充库存在正文冲突，暂不可混用')
                     continue
                 if len(grounding_statutes) >= MAX_GROUNDING_STATUTES:

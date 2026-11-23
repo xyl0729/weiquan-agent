@@ -10,7 +10,7 @@ from typing import Literal
 
 
 MetricOutcome = Literal["success", "failure", "rejected"]
-_ALLOWED_COMPONENTS = frozenset({"mail", "captcha"})
+_ALLOWED_COMPONENTS = frozenset({"mail", "captcha", "consult_stream"})
 _ALLOWED_OUTCOMES = frozenset({"success", "failure", "rejected"})
 
 

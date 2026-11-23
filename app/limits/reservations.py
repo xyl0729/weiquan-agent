@@ -547,6 +547,7 @@ class QuotaService:
         trial_total_limit: int = 5,
         trial_global_daily_limit: int = 50,
         registered_daily_token_limit: int = 100000,
+        platform_daily_token_limit: int | None = None,
         stale_after: timedelta = STALE_AFTER,
         now: Callable[[], datetime] | None = None,
     ) -> None:
@@ -563,6 +564,7 @@ class QuotaService:
         self.trial_total_limit = trial_total_limit
         self.trial_global_daily_limit = trial_global_daily_limit
         self.registered_daily_token_limit = registered_daily_token_limit
+        self.platform_daily_token_limit = platform_daily_token_limit
         self.stale_after = stale_after
         self._now = now or (lambda: datetime.now(UTC))
 
@@ -584,17 +586,43 @@ class QuotaService:
     def reserve_tokens(
         self,
         *,
-        user_id: str,
+        user_id: str | None,
         tokens: int,
     ) -> QuotaReservation:
         current = _utc(self._now())
+        buckets = [self._registered_spec(user_id, current)] if user_id is not None else []
+        if self.platform_daily_token_limit is not None:
+            if self.platform_daily_token_limit == 0:
+                raise QuotaExceededError("platform_token_quota_exceeded")
+            buckets.append(self._platform_spec(current))
+        if not buckets:
+            raise ValueError("模型调用缺少配额范围")
         return self.store.reserve(
             kind="registered",
-            subject_id=user_id,
+            subject_id=user_id if user_id is not None else "platform",
             logical_call_id=str(uuid4()),
-            buckets=[self._registered_spec(user_id, current)],
+            buckets=buckets,
             now=current,
             amount=tokens, unit='tokens',
+        )
+
+    def platform_remaining_tokens(self) -> int | None:
+        limit = self.platform_daily_token_limit
+        if limit is None or limit == 0:
+            return limit
+        spec = self._platform_spec(_utc(self._now()))
+        return max(0, limit - self.store.bucket_count(spec))
+
+    def _platform_spec(self, now: datetime) -> QuotaBucketSpec:
+        day_key, day_reset = _beijing_day(now)
+        return QuotaBucketSpec(
+            # Account and shared budgets use the same token settlement semantics.
+            bucket_type="registered_token_day",
+            subject_key="platform",
+            period_key=day_key,
+            limit=self.platform_daily_token_limit,
+            exceeded_code="platform_token_quota_exceeded",
+            resets_at=day_reset,
         )
 
     def settle_tokens(self, reservation_id: str, tokens: int) -> QuotaReservation:

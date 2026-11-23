@@ -19,7 +19,7 @@ import {
 import NegotiationItemCard from './NegotiationItemCard.vue';
 import { DOCUMENT_EXPORT_REVIEW_NOTICE } from '@/composables/useDocumentExportReview';
 import {
-  Sparkles,
+  FileText,
   Download,
   Copy,
   RotateCcw,
@@ -235,7 +235,7 @@ defineExpose({
     <header class="results-header">
       <div class="results-header-left">
         <div class="results-badge">
-          <Sparkles :size="15" class="badge-icon" aria-hidden="true" />
+          <FileText :size="14" class="badge-icon" aria-hidden="true" />
           <span>{{ PRACTICAL_SKILL_NAMES[skillId] }}报告</span>
         </div>
         <h3 class="results-title">{{ PRACTICAL_SKILL_NAMES[skillId] }}结果</h3>
@@ -697,17 +697,17 @@ defineExpose({
   align-items: center;
   gap: 6px;
   padding: 2px 8px;
-  background: #eff6ff;
-  border: 1px solid #bfdbfe;
-  border-radius: 9999px;
+  background: var(--color-surface-sunken);
+  border: none;
+  border-radius: var(--radius-xs);
   font-size: 11px;
   font-weight: 500;
-  color: var(--color-primary, #2563eb);
+  color: var(--color-text-secondary);
   width: fit-content;
 }
 
 .badge-icon {
-  color: var(--color-primary, #2563eb);
+  color: var(--ink-700);
 }
 
 .results-title {

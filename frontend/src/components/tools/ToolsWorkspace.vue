@@ -1,12 +1,6 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
-import LawSearchTool from './LawSearchTool.vue';
-import MaterialReviewTool from './MaterialReviewTool.vue';
+import { computed, defineAsyncComponent, ref } from 'vue';
 import DocumentDraftTool from './DocumentDraftTool.vue';
-import SkillsCenter from './SkillsCenter.vue';
-import MaterialCrosscheckTool from './MaterialCrosscheckTool.vue';
-import PracticalSkillTool from './PracticalSkillTool.vue';
-import DocumentComparisonTool from './DocumentComparisonTool.vue';
 import type { SkillAction } from '@/api/skills';
 import type { PracticalSkillId } from '@/api/practical-skills';
 import type { CustomProviderRequest, ProviderItem, Quota } from '@/api/types';
@@ -25,7 +19,8 @@ import {
   FileEdit,
   ArrowLeft,
   Wrench,
-  Sparkles,
+  LayoutGrid,
+  FileStack,
   CalendarClock,
   Target,
   FileQuestion,
@@ -35,6 +30,13 @@ import {
 } from 'lucide-vue-next';
 
 export type { ToolType } from '@/utils/workspace-groups';
+
+const LawSearchTool = defineAsyncComponent(() => import('./LawSearchTool.vue'));
+const MaterialReviewTool = defineAsyncComponent(() => import('./MaterialReviewTool.vue'));
+const SkillsCenter = defineAsyncComponent(() => import('./SkillsCenter.vue'));
+const MaterialCrosscheckTool = defineAsyncComponent(() => import('./MaterialCrosscheckTool.vue'));
+const PracticalSkillTool = defineAsyncComponent(() => import('./PracticalSkillTool.vue'));
+const DocumentComparisonTool = defineAsyncComponent(() => import('./DocumentComparisonTool.vue'));
 
 const props = withDefaults(
   defineProps<{
@@ -257,7 +259,7 @@ const groupIcon = computed(() => {
     case 'laws':
       return BookOpen;
     case 'skills':
-      return Sparkles;
+      return LayoutGrid;
   }
 });
 
@@ -400,7 +402,7 @@ defineExpose({
             aria-label="多材料交叉核对"
             @click="emit('select-tool', 'crosscheck')"
           >
-            <Sparkles :size="15" aria-hidden="true" />
+            <FileStack :size="15" aria-hidden="true" />
             <span>交叉核对</span>
           </button>
           <button
@@ -648,15 +650,15 @@ defineExpose({
   height: 100%;
   min-height: 0;
   box-sizing: border-box;
-  background-color: var(--color-bg, #f8fafc);
+  background-color: var(--color-canvas);
   overflow: hidden;
 }
 
 .tools-navbar {
-  height: 52px;
-  min-height: 52px;
-  background-color: var(--color-surface, #ffffff);
-  border-bottom: 1px solid var(--color-border, #e2e6ed);
+  height: 48px;
+  min-height: 48px;
+  background-color: var(--color-canvas);
+  border-bottom: 1px solid var(--color-divider);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -669,13 +671,22 @@ defineExpose({
 .tools-navbar-left {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 12px;
 }
 
 .back-consult-btn {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--color-text-secondary);
+  padding: 3px 8px;
+}
+.back-consult-btn:hover:not(:disabled) {
+  background: var(--color-surface-hover);
+  border-color: transparent;
+  color: var(--color-text);
 }
 
 .tools-brand-tag {
@@ -688,15 +699,15 @@ defineExpose({
 }
 
 .tools-tag-icon {
-  color: var(--color-primary);
+  color: var(--color-text-secondary);
 }
 
 .tools-tabs-nav {
   display: flex;
-  background: var(--color-surface-sunken, #f8fafc);
-  padding: 3px;
-  border-radius: 8px;
-  border: 1px solid var(--color-border, #e2e6ed);
+  background: transparent;
+  padding: 0;
+  border-radius: 0;
+  border: none;
   gap: 2px;
 }
 
@@ -709,40 +720,41 @@ defineExpose({
 .tool-tab-btn {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 14px;
+  gap: 5px;
+  padding: 5px 11px;
   border: none;
   background: transparent;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   font-size: var(--text-xs, 12px);
   font-weight: 500;
-  color: var(--color-text-secondary);
+  color: var(--color-text-tertiary);
   cursor: pointer;
-  transition: all var(--duration-fast, 150ms) ease;
+  transition: background-color var(--duration-fast) var(--ease-standard),
+              color var(--duration-fast) var(--ease-standard);
 }
 
 .tool-tab-btn:hover {
   color: var(--color-text);
-  background: rgba(0, 0, 0, 0.03);
+  background: var(--color-surface-hover);
 }
 
 .tool-tab-btn.is-active {
-  background: var(--color-surface, #ffffff);
-  color: var(--color-primary);
+  background: var(--color-surface-sunken);
+  color: var(--ink-950);
   font-weight: 600;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+  box-shadow: none;
 }
 
 .tools-content-area {
   flex: 1;
   overflow-y: auto;
   min-height: 0;
-  padding: 24px 20px 32px 20px;
+  padding: 24px 28px 40px 28px;
   box-sizing: border-box;
 }
 
 .tools-content-inner {
-  max-width: 860px;
+  max-width: 820px;
   margin: 0 auto;
 }
 
@@ -751,13 +763,13 @@ defineExpose({
 }
 
 .tools-save-banner {
-  margin-bottom: 16px;
-  padding: 8px 14px;
-  background-color: var(--color-surface-sunken, #f8fafc);
-  border: 1px solid var(--color-border, #e2e8f0);
-  border-radius: 8px;
+  margin-bottom: 18px;
+  padding: 7px 12px;
+  background-color: var(--color-surface-sunken);
+  border: none;
+  border-radius: var(--radius-sm);
   font-size: var(--text-xs, 12px);
-  color: var(--color-text-secondary, #64748b);
+  color: var(--color-text-secondary);
   line-height: 1.5;
   box-sizing: border-box;
   width: 100%;
@@ -779,7 +791,7 @@ defineExpose({
 }
 
 .save-banner-title {
-  color: var(--color-text, #1e293b);
+  color: var(--color-text);
   font-weight: 500;
   word-break: break-word;
   overflow-wrap: anywhere;
@@ -789,20 +801,22 @@ defineExpose({
   flex-shrink: 0;
   display: inline-flex;
   align-items: center;
-  padding: 4px 10px;
+  padding: 2px 8px;
   font-size: var(--text-xs, 12px);
   font-weight: 500;
-  color: var(--color-primary, #2563eb);
-  background: var(--color-surface, #ffffff);
-  border: 1px solid var(--color-border, #cbd5e1);
-  border-radius: 6px;
+  color: var(--color-link);
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-xs);
   cursor: pointer;
-  transition: all var(--duration-fast, 150ms) ease;
+  transition: background-color var(--duration-fast) var(--ease-standard),
+              color var(--duration-fast) var(--ease-standard);
 }
 
 .save-banner-action-btn:hover {
-  background-color: var(--color-surface-hover, #f1f5f9);
-  border-color: var(--color-primary, #2563eb);
+  background-color: var(--color-surface-hover);
+  color: var(--ink-950);
+  text-decoration: underline;
 }
 
 @media (max-width: 640px) {

@@ -47,9 +47,11 @@ def test_no_request_is_invented_from_denial_question_or_other_party(facts):
         validate_composition(json.dumps({'facts': facts, 'request': '请退还货款。'}), payload.packet())
 
 
-def test_explicit_request_is_not_marked_missing_when_model_leaves_it_empty():
+def test_document_rejects_candidates_that_omit_an_explicit_request():
     payload = DocumentGenerationRequest(kind='refund_request', facts='商品没有到货。', request='请退款。')
-    result = assemble_document(payload, DocumentComposition(facts=payload.facts, request=''))
+    with pytest.raises(ProviderOutputError):
+        assemble_document(payload, DocumentComposition(facts=payload.facts, request=''))
+    result = assemble_document(payload, DocumentComposition(facts=payload.facts, request=payload.request))
     assert '请退款。' in result['body'] and '具体请求' not in result['missing_fields']
 
 

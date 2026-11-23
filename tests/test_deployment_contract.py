@@ -335,3 +335,14 @@ def test_logrotate_does_not_require_an_undeclared_host_user() -> None:
 
     assert "copytruncate" in source
     assert "create 0600 weiquan weiquan" not in source
+
+def test_production_logs_omit_query_strings_and_compress_static_assets():
+    nginx = (ROOT / "deploy/nginx/weiquan.072988.xyz.conf").read_text(encoding="utf-8")
+    assert "log_format weiquan_safe" in nginx
+    assert "$uri" in nginx.split("log_format weiquan_safe", 1)[1].split(";", 1)[0]
+    assert "$request_uri" not in nginx.split("log_format weiquan_safe", 1)[1].split(";", 1)[0]
+    assert "$request " not in nginx.split("log_format weiquan_safe", 1)[1].split(";", 1)[0]
+    assert nginx.count("weiquan.access.log weiquan_safe;") == 2
+    assert "gzip_types application/javascript text/css" in nginx
+    compose = (ROOT / "deploy/compose.production.yml").read_text(encoding="utf-8")
+    assert "--no-access-log" in compose

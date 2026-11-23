@@ -12,22 +12,25 @@ withDefaults(defineProps<Props>(), {
   <span class="brand-mark" :class="[`size-${size}`]" aria-hidden="true">
     <svg viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg" class="brand-svg">
       <!-- Background squircle -->
-      <rect width="36" height="36" rx="8" class="brand-bg" />
+      <rect width="36" height="36" rx="9" class="brand-bg" />
 
-      <!-- Simplified balance scale geometry (uniform 2px strokes) -->
-      <!-- Center pillar and base -->
-      <path d="M18 8V27" stroke="var(--white)" stroke-width="2" stroke-linecap="round" />
-      <path d="M11 27H25" stroke="var(--white)" stroke-width="2" stroke-linecap="round" />
-
-      <!-- Crossbeam -->
-      <path d="M8 12H28" stroke="var(--white)" stroke-width="2" stroke-linecap="round" />
-
-      <!-- Left and right scale plates -->
-      <path d="M8 12V18M5 18H11" stroke="var(--white)" stroke-width="2" stroke-linecap="round" />
-      <path d="M28 12V18M25 18H31" stroke="var(--white)" stroke-width="2" stroke-linecap="round" />
-
-      <!-- Cinnabar traditional solid seal accent at bottom right (no +) -->
-      <rect x="23" y="23" width="8" height="8" rx="1.5" class="brand-seal-bg" />
+      <!-- Minimal geometric balance scale -->
+      <path d="M18 8.5V26.5" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" />
+      <path d="M12.5 26.5H23.5" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" />
+      <path d="M9.5 12.5H26.5" stroke="#FFFFFF" stroke-width="1.9" stroke-linecap="round" />
+      <path
+        d="M9.5 12.5L7.2 18.2C7.8 20.1 11.2 20.1 11.8 18.2L9.5 12.5Z"
+        stroke="#FFFFFF"
+        stroke-width="1.6"
+        stroke-linejoin="round"
+      />
+      <path
+        d="M26.5 12.5L24.2 18.2C24.8 20.1 28.2 20.1 28.8 18.2L26.5 12.5Z"
+        stroke="#FFFFFF"
+        stroke-width="1.6"
+        stroke-linejoin="round"
+      />
+      <circle cx="18" cy="12.5" r="1.75" fill="#FFFFFF" />
     </svg>
   </span>
 </template>
@@ -46,11 +49,7 @@ withDefaults(defineProps<Props>(), {
 }
 
 .brand-bg {
-  fill: #45413D;
-}
-
-.brand-seal-bg {
-  fill: #C4633F;
+  fill: var(--color-primary, #171717);
 }
 
 .size-xs .brand-svg {

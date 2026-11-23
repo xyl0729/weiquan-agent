@@ -147,7 +147,9 @@ const emit = defineEmits<{
 
 <style scoped>
 .scenario-grid-wrap {
-  margin-top: 24px;
+  margin-top: 28px;
+  padding-top: 20px;
+  border-top: 1px solid var(--color-divider);
   width: 100%;
 }
 
@@ -160,7 +162,7 @@ const emit = defineEmits<{
   color: var(--color-text-secondary);
   font-weight: var(--weight-medium);
   letter-spacing: 0.02em;
-  margin-bottom: 12px;
+  margin-bottom: 14px;
   text-align: left;
 }
 
@@ -178,54 +180,56 @@ const emit = defineEmits<{
 
 .scenario-category-row {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: 12px;
 }
 
 .category-name {
-  width: 74px;
+  width: 68px;
   flex-shrink: 0;
   font-size: var(--text-xs);
-  font-weight: var(--weight-medium);
+  font-weight: var(--weight-regular);
   color: var(--color-text-tertiary);
   white-space: nowrap;
-  text-align: right;
+  text-align: left;
 }
 
 .category-pills {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   flex: 1;
 }
 
 .starter {
   display: inline-flex;
   align-items: center;
-  height: 32px;
-  padding: 0 12px;
-  background-color: var(--white);
-  border: 1px solid var(--color-border);
+  height: 30px;
+  padding: 0 11px;
+  background-color: var(--color-surface-sunken);
+  border: 1px solid transparent;
   border-radius: var(--radius-sm);
   color: var(--gray-700);
   font-size: var(--text-sm);
   font-weight: var(--weight-regular);
   text-align: left;
   cursor: pointer;
-  transition: all var(--duration-fast) var(--ease-standard);
+  transition: background-color var(--duration-fast) var(--ease-standard),
+              color var(--duration-fast) var(--ease-standard),
+              border-color var(--duration-fast) var(--ease-standard);
   user-select: none;
   white-space: nowrap;
 }
 
 .starter:hover {
   background-color: var(--color-surface-hover);
-  border-color: var(--color-border-strong);
-  color: var(--ink-900);
+  border-color: var(--color-border);
+  color: var(--ink-950);
 }
 
 .starter:active {
-  background-color: var(--gray-100);
+  background-color: var(--ink-100);
 }
 
 .scenario-toggle-wrap {
@@ -238,15 +242,16 @@ const emit = defineEmits<{
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 34px;
+  height: 32px;
   padding: 0 var(--space-3);
   background: transparent;
-  border: 1px dashed var(--color-border);
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
-  color: var(--color-link);
+  color: var(--color-text-secondary);
   font-size: var(--text-xs);
   cursor: pointer;
-  transition: all var(--duration-fast) var(--ease-standard);
+  transition: background-color var(--duration-fast) var(--ease-standard),
+              color var(--duration-fast) var(--ease-standard);
 }
 
 .scenario-toggle-btn:hover {

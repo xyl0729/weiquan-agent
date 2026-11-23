@@ -21,6 +21,7 @@ from app.providers.zhipu import ZhipuProvider
 
 if TYPE_CHECKING:
     from app.health.service import ProviderHealthService
+    from app.limits.reservations import QuotaService
 
 
 class ProviderCatalogEntry(BaseModel):
@@ -162,6 +163,7 @@ class ProviderResolver:
         client: httpx.AsyncClient | None = None,
         executor: BoundedExecutor | None = None,
         health_service: ProviderHealthService | None = None,
+        platform_quota: QuotaService | None = None,
     ) -> "ProviderResolver":
         catalog = ProviderCatalog.from_settings(settings)
         providers: dict[str, LLMProvider] = {}
@@ -178,25 +180,29 @@ class ProviderResolver:
                 client=client,
                 executor=executor,
                 health_service=health_service,
+                platform_quota=platform_quota,
                 content_review_enabled=True,
             )
         if settings.qwen_api_key is not None:
             providers["qwen"] = QwenProvider(api_key=settings.qwen_api_key, model=settings.qwen_model,
                 base_url=settings.qwen_base_url, timeout_seconds=settings.llm_timeout_seconds,
                 total_timeout_seconds=settings.llm_total_timeout_seconds, client=client,
-                executor=executor, health_service=health_service, content_review_enabled=True)
+                executor=executor, health_service=health_service, platform_quota=platform_quota,
+                content_review_enabled=True)
         if settings.qwen_api_key is not None:
             for provider_id, model in QWEN_PLATFORM_MODELS.items():
                 providers[provider_id] = QwenProvider(
                     api_key=settings.qwen_api_key, model=model,
                     base_url=settings.qwen_base_url, timeout_seconds=settings.llm_timeout_seconds,
                     total_timeout_seconds=settings.llm_total_timeout_seconds, client=client,
-                    executor=executor, health_service=health_service, content_review_enabled=True)
+                    executor=executor, health_service=health_service, platform_quota=platform_quota,
+                    content_review_enabled=True)
         if settings.zhipu_api_key is not None:
             providers['zhipu'] = ZhipuProvider(api_key=settings.zhipu_api_key,
                 timeout_seconds=settings.llm_timeout_seconds,
                 total_timeout_seconds=settings.llm_total_timeout_seconds, client=client,
-                executor=executor, health_service=health_service, content_review_enabled=True)
+                executor=executor, health_service=health_service, platform_quota=platform_quota,
+                content_review_enabled=True)
         return cls(catalog, providers)
 
     def resolve(self, provider_id: str | None = None) -> LLMProvider:

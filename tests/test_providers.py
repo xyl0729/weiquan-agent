@@ -2129,3 +2129,33 @@ def test_deepseek_provider_rejects_cross_scenario_slots(
 
     with pytest.raises(ProviderOutputError):
         run(exercise())
+
+def test_platform_transport_shares_budget_across_provider_and_principal():
+    from app.limits.quota import QuotaExceededError
+    from app.limits.reservations import InMemoryQuotaStore, QuotaService, token_quota_scope
+    from app.providers.qwen import QwenProvider
+
+    quota = QuotaService(InMemoryQuotaStore(), platform_daily_token_limit=2500)
+    calls = []
+
+    def respond(request):
+        calls.append(request.url.host)
+        return httpx.Response(200, json={
+            'choices': [{'message': {'content': '{}'}}],
+            'usage': {'prompt_tokens': 300, 'completion_tokens': 20, 'total_tokens': 320},
+        })
+
+    async def exercise():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+            deepseek = DeepSeekProvider(api_key='synthetic', client=client, platform_quota=quota)
+            qwen = QwenProvider(api_key='synthetic', client=client, platform_quota=quota)
+            payload = {'messages': [], 'max_tokens': 128}
+            with token_quota_scope(quota, 'account'):
+                await deepseek._request(payload)
+            with pytest.raises(QuotaExceededError, match='平台'):
+                await qwen._request(payload)
+
+    asyncio.run(exercise())
+    assert calls == ['api.deepseek.com']
+    assert quota.platform_remaining_tokens() == 2180
+    assert quota.registered_status('account').used_tokens == 320

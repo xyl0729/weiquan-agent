@@ -45,7 +45,7 @@ import {
   FileQuestion,
   ArrowLeft,
   Info,
-  Sparkles,
+  PenLine,
   FileText,
   FileDown,
   BookmarkPlus,
@@ -1434,7 +1434,7 @@ defineExpose({
               :disabled="loading || !form.facts.trim()"
             >
               <Loader2 v-if="loading && loadingAction === 'ai'" :size="14" class="btn-spinner" aria-hidden="true" />
-              <Sparkles v-else :size="14" aria-hidden="true" />
+              <PenLine v-else :size="14" aria-hidden="true" />
               <span>{{ loading && loadingAction === 'ai' ? 'AI起草中…' : 'AI 智能起草' }}</span>
             </button>
 
@@ -2113,11 +2113,11 @@ defineExpose({
   height: 6px;
   flex-shrink: 0;
   border-radius: 50%;
-  background: #10b981;
+  background: var(--color-status-ready);
 }
 
 .indicator-dot.is-custom {
-  background: #6366f1;
+  background: var(--ink-700);
 }
 
 .reset-btn {

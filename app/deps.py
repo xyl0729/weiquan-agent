@@ -162,6 +162,7 @@ def _get_session_store(application: FastAPI) -> SessionRepository:
         store = SessionStore(
             settings.database_path,
             ttl_hours=settings.session_ttl_hours,
+            retain_expired=settings.deployment_mode == "local",
         )
         store.initialize()
     except (OSError, ValueError) as exc:
@@ -268,8 +269,17 @@ def initialize_trial_dependencies(
         ),
         max_identities_per_ip=settings.trial_max_identities_per_ip,
     )
+    platform_limit = None
+    if settings.deployment_mode == "production":
+        platform_limit = settings.platform_daily_token_quota
+        if settings.platform_max_usd_per_million_tokens is not None:
+            platform_limit = int(min(
+                platform_limit,
+                settings.daily_spend_limit_usd * 1_000_000 / settings.platform_max_usd_per_million_tokens,
+            ))
     quota = QuotaService(
         quota_store,
+        platform_daily_token_limit=platform_limit,
         trial_total_limit=settings.trial_total_quota,
         trial_global_daily_limit=settings.trial_global_daily_quota,
         registered_daily_token_limit=settings.registered_daily_token_quota,
@@ -628,6 +638,7 @@ def get_consultation_pipeline(request: Request) -> ConsultationPipeline:
             settings,
             executor=deepseek_executor,
             health_service=provider_health,
+            platform_quota=get_quota_service(request) if settings.deployment_mode == "production" else None,
         )
         usage_controls: dict[str, ProviderUsageControls] = {}
         deepseek = provider_resolver.catalog.get("deepseek")

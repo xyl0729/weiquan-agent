@@ -74,6 +74,7 @@ def test_internal_metrics_api_exposes_only_bounded_aggregates(
     application = create_app(settings, pipeline=pipeline)
     application.state.operational_metrics.record("mail", "success")
     application.state.operational_metrics.record("captcha", "rejected")
+    application.state.operational_metrics.record("consult_stream", "failure")
     client = TestClient(application)
 
     response = client.get("/internal/metrics")
@@ -86,6 +87,7 @@ def test_internal_metrics_api_exposes_only_bounded_aggregates(
         "mail",
         "captcha",
         "attachment",
+        "consult_stream",
     }
     assert set(body["queue"]) == {"ocr", "deepseek"}
     assert body["queue"]["ocr"]["max_concurrency"] == (
@@ -97,6 +99,7 @@ def test_internal_metrics_api_exposes_only_bounded_aggregates(
     assert body["provider"]["status"] == "unknown"
     assert body["mail"]["success"] == 1
     assert body["captcha"]["rejected"] == 1
+    assert body["consult_stream"]["failure"] == 1
     assert body["attachment"]["files"] == 1
     assert body["attachment"]["bytes"] == len(b"content-free-counting")
     assert "claimant-name-private" not in response.text

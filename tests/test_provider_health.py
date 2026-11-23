@@ -108,3 +108,14 @@ def test_result_record_contains_only_content_free_metadata() -> None:
         "total_tokens",
         "occurred_at",
     }
+
+def test_status_does_not_write_when_only_clock_changes():
+    from unittest.mock import Mock
+
+    store = InMemoryProviderHealthStore()
+    store.save_state = Mock(wraps=store.save_state)
+    service = ProviderHealthService(store)
+    first = service.status("deepseek", now=BASE)
+    second = service.status("deepseek", now=BASE + timedelta(seconds=1))
+    assert first.status == second.status == "unknown"
+    assert store.save_state.call_count <= 1
