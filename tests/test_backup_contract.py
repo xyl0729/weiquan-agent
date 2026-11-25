@@ -184,6 +184,15 @@ def test_backup_helper_has_no_import_time_network_or_secrets() -> None:
     assert "print(access_key" not in _source("oss_objects.py").casefold()
 
 
+def test_backup_shell_scripts_use_lf_line_endings() -> None:
+    scripts = sorted(BACKUP_DIR.glob("*.sh"))
+    assert scripts
+    crlf_scripts = [
+        path.name for path in scripts if b"\r" in path.read_bytes()
+    ]
+    assert crlf_scripts == [], f"Backup scripts contain CR (\\r) bytes: {crlf_scripts}"
+
+
 @pytest.mark.skipif(BASH_EXECUTABLE is None, reason="bash unavailable")
 def test_backup_shell_scripts_parse() -> None:
     for name in (

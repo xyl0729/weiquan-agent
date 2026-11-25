@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import Protocol
 
+import httpx
 from fastapi import FastAPI, HTTPException, Request, status
 
 from app.admin.service import (
@@ -273,10 +274,18 @@ def initialize_trial_dependencies(
     if settings.deployment_mode == "production":
         platform_limit = settings.platform_daily_token_quota
         if settings.platform_max_usd_per_million_tokens is not None:
-            platform_limit = int(min(
-                platform_limit,
-                settings.daily_spend_limit_usd * 1_000_000 / settings.platform_max_usd_per_million_tokens,
-            ))
+            if platform_limit > 0 and settings.daily_spend_limit_usd > 0:
+                usd_token_cap = max(
+                    1,
+                    int(
+                        settings.daily_spend_limit_usd
+                        * 1_000_000
+                        / settings.platform_max_usd_per_million_tokens
+                    ),
+                )
+                platform_limit = min(platform_limit, usd_token_cap)
+            else:
+                platform_limit = 0
     quota = QuotaService(
         quota_store,
         platform_daily_token_limit=platform_limit,
@@ -432,6 +441,61 @@ def initialize_execution_dependencies(
     application.state.provider_health_store = health_store
     application.state.provider_health_service = health
     return ocr, deepseek, health
+
+
+def initialize_custom_llm_executor(
+    application: FastAPI,
+) -> BoundedExecutor:
+    existing = getattr(application.state, "custom_llm_executor", None)
+    if isinstance(existing, BoundedExecutor):
+        return existing
+    settings: Settings = application.state.settings
+    executor = BoundedExecutor(
+        name="custom_llm",
+        max_concurrency=settings.deepseek_max_concurrency,
+        max_waiting=settings.deepseek_max_waiting,
+        wait_timeout_seconds=settings.deepseek_queue_timeout_seconds,
+    )
+    application.state.custom_llm_executor = executor
+    return executor
+
+
+def initialize_llm_http_client(
+    application: FastAPI,
+) -> httpx.AsyncClient:
+    existing = getattr(application.state, "llm_http_client", None)
+    if isinstance(existing, httpx.AsyncClient) and not existing.is_closed:
+        return existing
+    client = httpx.AsyncClient(
+        trust_env=False,
+        follow_redirects=False,
+        limits=httpx.Limits(
+            max_connections=32,
+            max_keepalive_connections=16,
+            keepalive_expiry=30.0,
+        ),
+    )
+    application.state.llm_http_client = client
+    return client
+
+
+def initialize_custom_llm_http_client(
+    application: FastAPI,
+) -> httpx.AsyncClient:
+    existing = getattr(application.state, "custom_llm_http_client", None)
+    if isinstance(existing, httpx.AsyncClient) and not existing.is_closed:
+        return existing
+    client = httpx.AsyncClient(
+        trust_env=False,
+        follow_redirects=False,
+        limits=httpx.Limits(
+            max_connections=16,
+            max_keepalive_connections=8,
+            keepalive_expiry=30.0,
+        ),
+    )
+    application.state.custom_llm_http_client = client
+    return client
 
 
 def initialize_attachment_dependencies(
@@ -636,6 +700,7 @@ def get_consultation_pipeline(request: Request) -> ConsultationPipeline:
         )
         provider_resolver = ProviderResolver.from_settings(
             settings,
+            client=initialize_llm_http_client(request.app),
             executor=deepseek_executor,
             health_service=provider_health,
             platform_quota=get_quota_service(request) if settings.deployment_mode == "production" else None,

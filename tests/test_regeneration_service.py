@@ -69,8 +69,9 @@ def test_repeated_provider_failure_preserves_original(tmp_path):
     assert store.list_turns(initial.session_id)[0].response == old
 
 
-@pytest.mark.parametrize('failure', ['required', 'provider_timeout', 'outer_timeout'])
+@pytest.mark.parametrize('failure', ['required', 'unavailable', 'provider_timeout', 'outer_timeout', 'platform_quota'])
 def test_content_review_failure_keeps_old_version_and_raises_specific_issue(tmp_path, failure):
+    from app.limits.quota import QuotaExceededError
     from app.providers.content_review import ContentReviewRequired, ContentReviewUnavailable
     provider = FakeProvider(composition_error=ProviderError('provider_timeout'))
     pipeline, store = make_pipeline(tmp_path, provider=provider)
@@ -83,15 +84,31 @@ def test_content_review_failure_keeps_old_version_and_raises_specific_issue(tmp_
                 await asyncio.sleep(1)
             if failure == 'provider_timeout':
                 raise ProviderError('provider_timeout')
+            if failure == 'platform_quota':
+                raise QuotaExceededError('platform_token_quota_exceeded')
+            if failure == 'unavailable':
+                raise ContentReviewUnavailable()
             error = ContentReviewRequired([{'category':'source_conflict', 'excerpt':'原始说法', 'question':'请核对。'}])
             error.usage = UsageInfo(input_tokens=5, output_tokens=2)
             raise error
     pipeline.provider = Rejected()
     if failure == 'outer_timeout':
         pipeline.settings = pipeline.settings.model_copy(update={'llm_total_timeout_seconds': .01})
-    with pytest.raises(ContentReviewRequired if failure == 'required' else ContentReviewUnavailable):
+    expected = {
+        'required': ContentReviewRequired,
+        'unavailable': ContentReviewUnavailable,
+        'provider_timeout': ProviderError,
+        'outer_timeout': ProviderError,
+        'platform_quota': QuotaExceededError,
+    }[failure]
+    with pytest.raises(expected) as caught:
         run(RegenerationService(pipeline).regenerate(initial.session_id, initial.turn_id,
             owner_id=LOCAL_DEVELOPMENT_OWNER_ID, client_identifier='test'))
+    if failure in {'provider_timeout', 'outer_timeout'}:
+        assert caught.value.code == 'provider_timeout'
+        assert not isinstance(caught.value, ContentReviewUnavailable)
+    if failure == 'platform_quota':
+        assert caught.value.code == 'platform_token_quota_exceeded'
     assert store.list_turns(initial.session_id)[0].response == original
 
 

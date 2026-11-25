@@ -13,4 +13,6 @@ class ZhipuProvider(OpenAICompatibleProvider):
     def _prepare_request_payload(self, payload):
         body = super()._prepare_request_payload(payload)
         body['thinking'] = {'type': 'disabled'}
+        if 'temperature' in payload:
+            body['temperature'] = payload['temperature']
         return body

@@ -1,11 +1,16 @@
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from copy import deepcopy
+from dataclasses import dataclass
+from datetime import date, datetime
+import hashlib
+import json
+import os
+from pathlib import Path
 import re
 import sqlite3
-from dataclasses import dataclass
-from datetime import datetime
+import threading
 from typing import Any, Protocol
 
 from pydantic import ValidationError
@@ -16,18 +21,24 @@ from app.agent.errors import (
     StorageUnavailableError,
 )
 from app.agent.fact_summary import summarize_case_facts
-from app.cases.metadata import read_metadata
-from app.agent.grounding import GENERAL_BASIS_REF_SET
+from app.agent.grounding import (
+    GENERAL_BASIS_REF_SET,
+    PROCEDURE_BASIS_REFS,
+    statute_context_refs,
+)
 from app.api.schemas import ConsultResponse
 from app.attachments.projection import attachment_turn_public
+from app.cases.metadata import read_metadata
+from app.config import PROJECT_ROOT, get_settings
+from app.db.contracts import HistoryRepository
 from app.db.models import (
     SessionHistoryTurnRecord,
     SessionListRecord,
     SessionRecord,
     TurnRecord,
 )
-from app.db.contracts import HistoryRepository
 from app.playbooks.registry import PlaybookRegistry
+from app.retrieval.database import get_metadata, get_statute_by_ref, parse_ref
 
 
 TITLE_LENGTH = 24
@@ -45,6 +56,27 @@ _TURN_KINDS = {
 _LEGACY_REPEAT_REPLY = (
     "本轮未记录到新的方案变化，前一份方案仍然有效。"
 )
+_EXTRA_GENERAL_BASIS_REFS = frozenset(
+    {
+        *PROCEDURE_BASIS_REFS,
+        "民法典.第一千二百零九条",
+        "民法典.第五百六十三条",
+    }
+)
+_BASE_GENERAL_BASIS_REFS = frozenset(
+    {
+        *GENERAL_BASIS_REF_SET,
+        *_EXTRA_GENERAL_BASIS_REFS,
+        *(
+            ctx
+            for ref in (*GENERAL_BASIS_REF_SET, *_EXTRA_GENERAL_BASIS_REFS)
+            for ctx in statute_context_refs(ref)
+        ),
+    }
+)
+_TRACKED_LEGAL_LIBRARY_DIR = PROJECT_ROOT / "data" / "legal_library" / "2026-10-25"
+_BUNDLE_INDEX_LOCK = threading.Lock()
+_BUNDLE_INDEX_CACHE: tuple[tuple[str, int, int], dict[str, tuple[str, str, str, str, str]]] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,10 +123,16 @@ class SessionHistoryService:
         registry: PlaybookRegistry,
         *,
         deletion_service: RecoverableDeletionService | None = None,
+        statute_db_paths: Sequence[Path] | None = None,
     ) -> None:
         self.store = store
         self.registry = registry
         self.deletion_service = deletion_service
+        self._statute_db_paths = (
+            tuple(Path(path) for path in statute_db_paths)
+            if statute_db_paths is not None
+            else None
+        )
 
     def list_sessions(
         self,
@@ -156,6 +194,9 @@ class SessionHistoryService:
                 self.registry,
                 stored.session.scenario_id,
             )
+            citation_verifier = _build_verified_citation_checker(
+                self._statute_db_paths,
+            )
             public_turns = _project_history_turns(
                 stored.turns,
                 registry=self.registry,
@@ -164,6 +205,7 @@ class SessionHistoryService:
                 session_has_no_formal_scenario=(
                     stored.session.scenario_id is None
                 ),
+                citation_verifier=citation_verifier,
             )
         except DataIntegrityError:
             raise
@@ -275,6 +317,7 @@ def _project_history_turns(
     registry: PlaybookRegistry | None = None,
     scenario_id: str | None = None,
     session_has_no_formal_scenario: bool,
+    citation_verifier: Callable[[Mapping[str, Any]], bool] | None = None,
 ) -> tuple[HistoryTurn, ...]:
     projected: list[HistoryTurn] = []
     previous_plan: dict[str, Any] | None = None
@@ -356,6 +399,7 @@ def _project_history_turns(
             legacy_general_basis=(
                 session_has_no_formal_scenario or guidance_coverage
             ),
+            citation_verifier=citation_verifier,
         )
         history_turn = _history_turn(turn, payload)
         projected.append(history_turn)
@@ -391,29 +435,38 @@ def _filter_citations(
     *,
     allowed_citations: set[str],
     legacy_general_basis: bool,
+    citation_verifier: Callable[[Mapping[str, Any]], bool] | None = None,
 ) -> dict[str, Any]:
     payload = deepcopy(dict(response))
     citations = payload.get("citations")
     filtered_any = False
+    kept_refs: set[str] = set()
     if isinstance(citations, list):
         filtered: list[dict[str, Any]] = []
         for item in citations:
-            if (
-                not isinstance(item, Mapping)
-                or item.get("ref") not in allowed_citations
+            if not isinstance(item, Mapping):
+                continue
+            ref = item.get("ref")
+            if not isinstance(ref, str):
+                continue
+            in_static_allowlist = ref in allowed_citations
+            if not in_static_allowlist and not (
+                citation_verifier is not None and citation_verifier(item)
             ):
                 continue
             projected_item = deepcopy(dict(item))
             if (
                 legacy_general_basis
                 and "basis_scope" not in projected_item
-                and projected_item.get("ref") in GENERAL_BASIS_REF_SET
+                and ref in _BASE_GENERAL_BASIS_REFS
             ):
                 projected_item["basis_scope"] = "general"
             filtered.append(projected_item)
+            kept_refs.add(ref)
         filtered_any = len(filtered) != len(citations)
         payload["citations"] = filtered
 
+    allowed_reply_refs = allowed_citations | kept_refs
     reply = payload.get("reply")
     if isinstance(reply, Mapping):
         projected_reply = dict(reply)
@@ -422,7 +475,7 @@ def _filter_citations(
             projected_reply["citation_refs"] = [
                 ref
                 for ref in citation_refs
-                if isinstance(ref, str) and ref in allowed_citations
+                if isinstance(ref, str) and ref in allowed_reply_refs
             ]
         payload["reply"] = projected_reply
 
@@ -438,13 +491,225 @@ def _allowed_citation_refs(
     registry: PlaybookRegistry,
     scenario_id: str | None,
 ) -> set[str]:
-    if scenario_id is None:
-        return set(GENERAL_BASIS_REF_SET)
-    playbook = registry.get(scenario_id)
-    return {
-        *GENERAL_BASIS_REF_SET,
-        *(basis.ref for basis in playbook.legal_basis),
-    }
+    refs = set(_BASE_GENERAL_BASIS_REFS)
+    if scenario_id is not None:
+        playbook = registry.get(scenario_id)
+        refs.update(basis.ref for basis in playbook.legal_basis)
+    refs.update(
+        ctx
+        for ref in tuple(refs)
+        for ctx in statute_context_refs(ref)
+    )
+    return refs
+
+
+def _compact_whitespace(value: str) -> str:
+    return "".join(value.split())
+
+
+def _normalize_url(value: Any) -> str:
+    return str(value).strip().rstrip("/")
+
+
+def _normalize_date(value: Any) -> str | None:
+    if isinstance(value, date) and not isinstance(value, datetime):
+        return value.isoformat()
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    return None
+
+
+def _default_statute_db_paths() -> tuple[Path, ...]:
+    candidates: list[Path] = []
+    for env_key in ("LAW_LIBRARY_DB_PATH", "STATUTES_DB_PATH"):
+        raw = os.environ.get(env_key, "").strip()
+        if raw:
+            candidate = Path(raw)
+            if not candidate.is_absolute():
+                candidate = PROJECT_ROOT / candidate
+            candidates.append(candidate.resolve())
+    try:
+        settings = get_settings()
+    except Exception:
+        settings = None
+    if settings is not None:
+        if settings.law_library_db_path is not None:
+            candidates.append(settings.law_library_database_path)
+        candidates.append(settings.statute_database_path)
+    candidates.append((PROJECT_ROOT / "data" / "law-library.db").resolve())
+    candidates.append((PROJECT_ROOT / "data" / "statutes.db").resolve())
+    unique: list[Path] = []
+    seen: set[Path] = set()
+    for path in candidates:
+        if path not in seen and path.is_file():
+            seen.add(path)
+            unique.append(path)
+    return tuple(unique)
+
+
+def _lookup_statute_in_sqlite(
+    db_path: Path,
+    ref: str,
+) -> tuple[str, str, str, str, str] | None:
+    try:
+        connection = sqlite3.connect(
+            db_path.resolve().as_uri() + "?mode=ro",
+            uri=True,
+        )
+        connection.row_factory = sqlite3.Row
+    except (OSError, sqlite3.Error, ValueError):
+        return None
+    try:
+        metadata = get_metadata(connection)
+        if (
+            metadata.get("placeholder_data") != "false"
+            or metadata.get("schema_version") != "1"
+        ):
+            return None
+        record = get_statute_by_ref(connection, ref)
+        if record is None:
+            return None
+        return (
+            record.law_name,
+            record.article_no,
+            _compact_whitespace(record.content),
+            record.effective_date,
+            _normalize_url(record.source_url),
+        )
+    except (OSError, sqlite3.Error, ValueError):
+        return None
+    finally:
+        connection.close()
+
+
+def _tracked_bundle_index() -> dict[str, tuple[str, str, str, str, str]]:
+    global _BUNDLE_INDEX_CACHE
+    manifest_path = _TRACKED_LEGAL_LIBRARY_DIR / "manifest.json"
+    jsonl_path = _TRACKED_LEGAL_LIBRARY_DIR / "machine-statutes.jsonl"
+    try:
+        manifest_stat = manifest_path.stat()
+        jsonl_stat = jsonl_path.stat()
+    except OSError:
+        return {}
+    cache_key = (
+        str(manifest_path),
+        manifest_stat.st_mtime_ns ^ jsonl_stat.st_mtime_ns,
+        manifest_stat.st_size + jsonl_stat.st_size,
+    )
+    with _BUNDLE_INDEX_LOCK:
+        if _BUNDLE_INDEX_CACHE is not None and _BUNDLE_INDEX_CACHE[0] == cache_key:
+            return _BUNDLE_INDEX_CACHE[1]
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            if manifest.get("schema_version") != 1:
+                return {}
+            raw = jsonl_path.read_bytes()
+            expected = (manifest.get("files") or {}).get("machine-statutes.jsonl")
+            if not expected or hashlib.sha256(raw).hexdigest() != expected:
+                return {}
+            index: dict[str, tuple[str, str, str, str, str]] = {}
+            for line in raw.decode("utf-8").splitlines():
+                if not line.strip():
+                    continue
+                row = json.loads(line)
+                law_short = row.get("law_short")
+                law_name = row.get("law_name")
+                article_no = row.get("article_no")
+                content = row.get("content")
+                effective_date = row.get("effective_date")
+                source_url = row.get("source_url")
+                if not all(
+                    isinstance(val, str) and val
+                    for val in (
+                        law_short,
+                        law_name,
+                        article_no,
+                        content,
+                        effective_date,
+                        source_url,
+                    )
+                ):
+                    continue
+                index[f"{law_short}.{article_no}"] = (
+                    law_name,
+                    article_no,
+                    _compact_whitespace(content),
+                    effective_date,
+                    _normalize_url(source_url),
+                )
+        except (OSError, ValueError, TypeError):
+            return {}
+        _BUNDLE_INDEX_CACHE = (cache_key, index)
+        return index
+
+
+def _build_verified_citation_checker(
+    explicit_db_paths: Sequence[Path] | None,
+) -> Callable[[Mapping[str, Any]], bool]:
+    use_default_sources = explicit_db_paths is None
+    db_paths: tuple[Path, ...] | None = (
+        tuple(Path(path) for path in explicit_db_paths)
+        if explicit_db_paths is not None
+        else None
+    )
+    resolved_cache: dict[str, tuple[str, str, str, str, str] | None] = {}
+
+    def lookup(ref: str) -> tuple[str, str, str, str, str] | None:
+        nonlocal db_paths
+        if ref in resolved_cache:
+            return resolved_cache[ref]
+        if db_paths is None:
+            db_paths = _default_statute_db_paths()
+        for path in db_paths:
+            found = _lookup_statute_in_sqlite(path, ref)
+            if found is not None:
+                resolved_cache[ref] = found
+                return found
+        if use_default_sources:
+            found = _tracked_bundle_index().get(ref)
+            if found is not None:
+                resolved_cache[ref] = found
+                return found
+        resolved_cache[ref] = None
+        return None
+
+    def is_verified(item: Mapping[str, Any]) -> bool:
+        if item.get("basis_scope") != "general":
+            return False
+        notice = item.get("applicability_notice")
+        if not isinstance(notice, str) or not notice.strip():
+            return False
+        ref = item.get("ref")
+        law_name = item.get("law_name")
+        article_no = item.get("article_no")
+        content = item.get("content")
+        effective_date = _normalize_date(item.get("effective_date"))
+        source_url = item.get("source_url")
+        if (
+            not isinstance(ref, str)
+            or not isinstance(law_name, str)
+            or not isinstance(article_no, str)
+            or not isinstance(content, str)
+            or effective_date is None
+            or source_url is None
+        ):
+            return False
+        try:
+            parse_ref(ref)
+        except ValueError:
+            return False
+        verified = lookup(ref)
+        if verified is None:
+            return False
+        return verified == (
+            law_name,
+            article_no,
+            _compact_whitespace(content),
+            effective_date,
+            _normalize_url(source_url),
+        )
+
+    return is_verified
 
 
 def _validate_public_status(status: str) -> None:

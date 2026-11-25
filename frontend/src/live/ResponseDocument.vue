@@ -9,6 +9,7 @@ import GenerationDisclosure from './GenerationDisclosure.vue';
 import PlanDocument from '@/components/business/PlanDocument.vue';
 import DocumentExportReview from '@/components/common/DocumentExportReview.vue';
 import { useDocumentExportReview } from '@/composables/useDocumentExportReview';
+import { copyTextToClipboard } from '@/api/tools';
 import BrandMark from '@/components/common/BrandMark.vue';
 import SafeMarkdownText from '@/components/common/SafeMarkdownText.vue';
 import { RefreshCw, FileClock, Phone } from 'lucide-vue-next';
@@ -39,9 +40,18 @@ const actions = computed(() => plan.value?.actions ?? guidance.value?.actions ??
 const guide = computed(() => plan.value?.communication_guide ?? guidance.value?.communication_guide);
 const letter = computed(() => guide.value?.message ?? plan.value?.communication_text ?? '');
 const sourceFacts = computed(() => {
-  if (props.sourceText?.trim()) return props.sourceText;
-  const facts = (props.response.case_facts ?? []).map(fact => `${fact.label}：${fact.value}`).join('\n');
-  return facts ? `咨询中整理的事实要点（并非原始证据，仍须核实）：\n${facts}` : '';
+  const parts: string[] = [];
+  if (props.sourceText?.trim()) {
+    parts.push(props.sourceText.trim());
+  }
+  const facts = (props.response.case_facts ?? [])
+    .filter(fact => fact.label?.trim() && fact.value?.trim())
+    .map(fact => `${fact.label}：${fact.value}`)
+    .join('\n');
+  if (facts) {
+    parts.push(`咨询中整理的事实要点（并非原始证据，仍须核实）：\n${facts}`);
+  }
+  return parts.join('\n\n');
 });
 const exportReview = useDocumentExportReview(() => [props.response.turn_id, letter.value, sourceFacts.value, guide.value?.required_before_send], () => ({
   title: '沟通文字', body: letter.value, requiredBeforeSend: guide.value?.required_before_send,
@@ -255,12 +265,8 @@ const showRetryButton = computed(() => {
 const copyStatus = ref('');
 async function copyLetter() {
   if (!exportReview.requireConfirmation()) return;
-  try {
-    await navigator.clipboard.writeText(letter.value);
-    copyStatus.value = '已复制正文。发送前请再次核对。';
-  } catch {
-    copyStatus.value = '无法复制，请手动选择下方文字。';
-  }
+  const ok = await copyTextToClipboard(letter.value);
+  copyStatus.value = ok ? '已复制正文。发送前请再次核对。' : '无法复制，请手动选择下方文字。';
 }
 </script>
 

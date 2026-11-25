@@ -407,6 +407,17 @@ def test_sidecar_hydrates_postgres_style_upload_and_confirm_response(
     assert confirmed.confirmed_text == "订单金额 399 元"
     assert _sidecar_files(project_attachment_temp_dir) == []
 
+    fetched = service.get(uploaded.id)
+    assert fetched.status == "confirmed"
+    assert fetched.confirmed_text == "订单金额 399 元"
+    assert fetched.extracted_blocks == ()
+
+    reconfirmed = service.confirm(uploaded.id, "订单金额 499 元（修订）")
+    assert reconfirmed.status == "confirmed"
+    assert reconfirmed.confirmed_text == "订单金额 499 元（修订）"
+    assert reconfirmed.extracted_blocks == ()
+    assert _sidecar_files(project_attachment_temp_dir) == []
+
 
 def test_missing_sidecar_does_not_confirm_postgres_style_record(
     tmp_path: Path,

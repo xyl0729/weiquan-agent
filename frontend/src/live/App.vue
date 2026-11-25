@@ -16,6 +16,7 @@ import { createCaseActions } from '@/composables/useCaseActions';
 import ActionsRecordModal from './ActionsRecordModal.vue';
 import ExportSummaryModal from './ExportSummaryModal.vue';
 import { createLetterDraft } from '@/composables/useLetterDraft';
+import { buildCaseSourceText } from '@/composables/useDocumentExportReview';
 import LetterDraftModal from './LetterDraftModal.vue';
 import { resolveSemanticContext } from './semanticContext';
 import ScenarioGrid, { type ScenarioItem } from '@/components/business/ScenarioGrid.vue';
@@ -27,6 +28,7 @@ import { attachmentFileError, createAttachmentPoller } from './attachments';
 import { consumeResetFragment } from './auth';
 import { openRecoveredSession } from './history';
 import { eligibleForRegeneration, regenerateLatest } from './regeneration';
+import { createQuotaResetScheduler } from './quotaReset';
 import {
   createCompositionTracker,
   shouldSubmitComposer,
@@ -72,6 +74,7 @@ const {
   working,
   stage,
   historyError,
+  sessionExpired,
   canUseHistory,
   latestPlan,
   latestResponse,
@@ -261,12 +264,38 @@ const currentUserId = computed(() => account.value?.user?.id ?? null);
 const maxLength = session.maxMessageLength;
 const draftLength = computed(() => Array.from(draft.value).length);
 const quotaText = computed(() => quotaLabel(identity.value, quota.value));
-watch([identity, quota], ([kind, current], _previous, onCleanup) => {
-  if (kind !== 'account' || !current || 'remaining_total' in current) return;
-  const resetsAt = Date.parse(current.day_resets_at);
-  if (!Number.isFinite(resetsAt)) return;
-  const timer = window.setTimeout(() => void session.refreshQuota(), Math.max(1000, resetsAt - Date.now() + 10));
-  onCleanup(() => window.clearTimeout(timer));
+const quotaDayResetsAt = computed(() => {
+  const current = quota.value;
+  if (identity.value !== 'account' || !current || 'remaining_total' in current) return null;
+  return current.day_resets_at ?? null;
+});
+const quotaResetScheduler = createQuotaResetScheduler({
+  refresh: () => session.refreshQuota(),
+  getDayResetsAt: () => quotaDayResetsAt.value,
+  isAccountActive: () => identity.value === 'account',
+});
+watch([identity, quotaDayResetsAt], ([kind, resetsAt]) => {
+  quotaResetScheduler.sync(kind === 'account' ? resetsAt : null);
+});
+watch(sessionExpired, expired => {
+  if (!expired) return;
+  poller.stop();
+  sharedMaterialStore.clear();
+  factsModalOpen.value = false;
+  caseManager.resetFacts();
+  actionsModalOpen.value = false;
+  exportModalOpen.value = false;
+  caseActions.resetAll();
+  letterModalOpen.value = false;
+  letterDraft.resetAll();
+  workbenchModalOpen.value = false;
+  overviewModalOpen.value = false;
+  reviewModalOpen.value = false;
+  modelDialogOpen.value = false;
+  drawer.value = null;
+  confirmation.value = null;
+  notice.value = '';
+  error.value = '登录状态已过期，请重新登录。当前未发送的草稿已保留。';
 });
 const hasConversation = computed(() => Boolean(turns.value.length || busy.value));
 const panels = usePanelWidths({ hasConversation: () => hasConversation.value });
@@ -407,6 +436,7 @@ watch(
 
 onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', refreshExpiredQuota);
+  quotaResetScheduler.stop();
   panels.destroy();
   poller.stop();
   resetSecret.value = '';
@@ -424,10 +454,8 @@ onMounted(async () => {
 });
 
 function refreshExpiredQuota() {
-  const current = quota.value;
-  if (document.visibilityState === 'visible' && identity.value === 'account'
-    && (!current || ('day_resets_at' in current && Date.parse(current.day_resets_at) <= Date.now()))) {
-    void session.refreshQuota();
+  if (document.visibilityState === 'visible') {
+    quotaResetScheduler.onVisibilityVisible();
   }
 }
 
@@ -442,7 +470,9 @@ async function perform(task: () => Promise<unknown>, fallback?: string): Promise
     return true;
   } catch (cause) {
     lastPerformError = cause;
-    error.value = safeMessage(cause, fallback);
+    error.value = sessionExpired.value
+      ? '登录状态已过期，请重新登录。当前未发送的草稿已保留。'
+      : safeMessage(cause, fallback);
     return false;
   }
 }
@@ -859,6 +889,7 @@ function openMobileTools() {
 }
 
 async function openSession(id: string) {
+  if (locked.value) return;
   if (currentView.value === 'tools') {
     if (toolsWorkspaceRef.value?.isDirty()) {
       confirmation.value = {
@@ -871,20 +902,21 @@ async function openSession(id: string) {
     }
     currentView.value = 'consultation';
   }
-  if (locked.value) return;
+  if (!recoveryNeeded.value && (draft.value.trim() || attachments.value.length)) {
+    error.value = '当前有未发送的内容或材料。请先发送，或点击「新咨询」确认清空后再切换记录。';
+    drawer.value = null;
+    return;
+  }
   clearQuickAnswers();
   factsModalOpen.value = false;
   caseManager.resetFacts();
   actionsModalOpen.value = false;
   exportModalOpen.value = false;
   caseActions.resetAll();
+  letterModalOpen.value = false;
+  letterDraft.resetAll();
   overviewModalOpen.value = false;
   drawer.value = null;
-  if (!recoveryNeeded.value && (draft.value.trim() || attachments.value.length)) {
-    error.value = '当前有未发送的内容或材料。请先发送，或点击「新咨询」确认清空后再切换记录。';
-    drawer.value = null;
-    return;
-  }
   sharedMaterialStore.clear();
   if (await perform(() => recoveryNeeded.value ? openRecoveredSession(session, id) : session.openSession(id))) {
     if (recoveryNeeded.value) {
@@ -933,6 +965,15 @@ function resumeEditingUnsubmitted() {
 
 function performNewCase() {
   clearQuickAnswers();
+  factsModalOpen.value = false;
+  caseManager.resetFacts();
+  actionsModalOpen.value = false;
+  exportModalOpen.value = false;
+  caseActions.resetAll();
+  letterModalOpen.value = false;
+  letterDraft.resetAll();
+  workbenchModalOpen.value = false;
+  overviewModalOpen.value = false;
   session.newCase();
   toolsGeneration.value++;
   sharedMaterialStore.clear();
@@ -960,14 +1001,6 @@ function requestNew() {
     }
     currentView.value = 'consultation';
   }
-  factsModalOpen.value = false;
-  caseManager.resetFacts();
-  actionsModalOpen.value = false;
-  exportModalOpen.value = false;
-  caseActions.resetAll();
-  letterModalOpen.value = false;
-  letterDraft.resetAll();
-  reviewModalOpen.value = false;
   if (draft.value.trim() || attachments.value.length) {
     confirmation.value = { kind: 'new' };
   } else {
@@ -1034,8 +1067,12 @@ async function confirmAction() {
     actionsModalOpen.value = false;
     exportModalOpen.value = false;
     caseActions.resetAll();
+    letterModalOpen.value = false;
+    letterDraft.resetAll();
     workbenchModalOpen.value = false;
     overviewModalOpen.value = false;
+    modelDialogOpen.value = false;
+    reviewModalOpen.value = false;
     ok = await perform(session.logout, '退出请求未确认；本页已清空，请刷新页面核实账户状态。');
     confirmation.value = null;
     drawer.value = null;
@@ -1070,7 +1107,7 @@ async function send(messageOverride?: string | Event) {
       notice.value = '本次服务受限或未完成材料绑定，已保留未绑定材料与草稿，可手动再次发送。';
     }
   } else {
-    if (requiresSubmissionRecovery(lastPerformError)) {
+    if (!sessionExpired.value && requiresSubmissionRecovery(lastPerformError)) {
       recoveryNeeded.value = true;
       historyChecked.value = false;
     }
@@ -1170,11 +1207,14 @@ async function regenerate() {
     historyChecked.value = false;
   }
 }
+function turnSourceText(index: number): string {
+  return buildCaseSourceText(turns.value.slice(0, index + 1));
+}
 </script>
 
 <template>
   <div class="live-app">
-    <a href="#live-message" class="live-skip">跳至输入框</a>
+    <a href="#live-main" class="live-skip">跳至主要内容</a>
 
     <!-- Top Header Bar -->
     <header class="live-header">
@@ -1675,6 +1715,7 @@ async function regenerate() {
                 <button
                   type="button"
                   class="live-button live-button-sm case-workbench-header-btn"
+                  :disabled="locked"
                   aria-label="打开办理工作台"
                   title="打开办理工作台（证据台账、办理提醒、文书版本、交接材料包）"
                   @click="workbenchModalOpen = true"
@@ -1711,7 +1752,7 @@ async function regenerate() {
                 />
                 <ResponseDocument
                   :response="turn.response"
-                  :source-text="turn.user_message"
+                  :source-text="turnSourceText(index)"
                   :answered="index < turns.length - 1"
                   :can-regenerate="index === turns.length - 1 && canUseHistory && eligibleForRegeneration(turn.response)"
                   :busy="locked"
@@ -1942,7 +1983,7 @@ async function regenerate() {
       />
 
       <!-- Column 3: Case Details Sidebar (Desktop >= 1200px) -->
-      <aside v-if="hasConversation && currentView === 'consultation'" class="live-details-sidebar desktop-details-col">
+      <aside v-if="hasConversation && currentView === 'consultation'" class="live-details-sidebar desktop-details-col" aria-label="案件资料">
         <CaseDetails
           :current-context="currentContext"
           :latest-response="latestResponse"

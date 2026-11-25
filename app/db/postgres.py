@@ -5,14 +5,16 @@ from app.db.case_progress import PostgresCaseProgressMixin
 from app.db.letter_drafts import PostgresLetterDraftMixin
 from app.db.workbench import PostgresWorkbenchMixin
 
+import hashlib
 import re
 from collections.abc import Callable, Mapping, Sequence
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import and_, delete, func, insert, or_, select, update
+from sqlalchemy import BigInteger, and_, cast, delete, func, insert, or_, select, update
+from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.engine import Engine, RowMapping
 
 from app.agent.errors import (
@@ -40,11 +42,13 @@ from app.db.contracts import (
 from app.db.models import (
     AttachmentRecord,
     AuditRecord,
+    RateLimitDailyRecord,
     SessionHistoryRecord,
     SessionHistoryTurnRecord,
     SessionListRecord,
     SessionRecord,
     TurnRecord,
+    UsageDailyRecord,
 )
 from app.db.tables import (
     consultation_attachments,
@@ -52,6 +56,7 @@ from app.db.tables import (
     consultation_sessions,
     consultation_turns,
     content_audit_records,
+    security_rate_limits,
 )
 from app.deletion.service import DeletionIntent
 
@@ -90,6 +95,15 @@ _PROCESSING_FAILURE_CODES = frozenset(
         "attachment_service_unavailable",
     }
 )
+_MAX_PG_INT32 = 2_147_483_647
+_COST_MICRO_USD_SCALE = 1_000_000
+_DAILY_RATE_LIMIT_ACTION = "daily_rate_limit"
+_USAGE_REQUESTS_ACTION = "usage_daily:requests"
+_USAGE_INPUT_TOKENS_ACTION = "usage_daily:input_tokens"
+_USAGE_OUTPUT_TOKENS_ACTION = "usage_daily:output_tokens"
+_USAGE_TOTAL_TOKENS_ACTION = "usage_daily:total_tokens"
+_USAGE_PRICED_REQUESTS_ACTION = "usage_daily:priced_requests"
+_USAGE_COST_ACTION_PREFIX = "usage_daily:cost:"
 
 
 class PostgresApplicationStore(PostgresWorkbenchMixin,PostgresLetterDraftMixin,PostgresCaseProgressMixin):
@@ -1571,6 +1585,315 @@ class PostgresApplicationStore(PostgresWorkbenchMixin,PostgresLetterDraftMixin,P
         if record.expires_at is not None and record.expires_at <= now:
             raise AttachmentNotFoundError()
 
+    def increment_rate_limit(
+        self,
+        *,
+        client_hash: str,
+        now: datetime | None = None,
+    ) -> RateLimitDailyRecord:
+        current = self._utc(now)
+        day = current.date()
+        window_started_at = _day_start_utc(day)
+        expires_at = window_started_at + timedelta(days=1)
+        normalized_client = _required_text(client_hash, 128)
+        key_digest = _daily_rate_limit_key_digest(normalized_client)
+        with self.engine.begin() as connection:
+            count = self._increment_counter(
+                connection,
+                action=_DAILY_RATE_LIMIT_ACTION,
+                key_digest=key_digest,
+                window_started_at=window_started_at,
+                expires_at=expires_at,
+                delta=1,
+            )
+        return RateLimitDailyRecord(
+            day=day,
+            client_hash=normalized_client,
+            request_count=count,
+            updated_at=current,
+        )
+
+    def get_rate_limit(
+        self,
+        *,
+        day: date,
+        client_hash: str,
+    ) -> RateLimitDailyRecord | None:
+        normalized_client = _required_text(client_hash, 128)
+        key_digest = _daily_rate_limit_key_digest(normalized_client)
+        window_started_at = _day_start_utc(day)
+        with self.engine.connect() as connection:
+            row = connection.execute(
+                select(
+                    security_rate_limits.c.request_count,
+                    security_rate_limits.c.window_started_at,
+                ).where(
+                    security_rate_limits.c.action == _DAILY_RATE_LIMIT_ACTION,
+                    security_rate_limits.c.key_digest == key_digest,
+                    security_rate_limits.c.window_started_at
+                    == window_started_at,
+                )
+            ).mappings().one_or_none()
+        if row is None:
+            return None
+        return RateLimitDailyRecord(
+            day=day,
+            client_hash=normalized_client,
+            request_count=int(row["request_count"]),
+            updated_at=row["window_started_at"],
+        )
+
+    def record_usage(
+        self,
+        *,
+        client_hash: str,
+        provider: str,
+        usage: UsageInfo,
+        now: datetime | None = None,
+    ) -> UsageDailyRecord:
+        current = self._utc(now)
+        day = current.date()
+        window_started_at = _day_start_utc(day)
+        expires_at = window_started_at + self.retention
+        normalized_client = _required_text(client_hash, 128)
+        normalized_provider = _required_text(provider, 50)
+        key_digest = _usage_key_digest(normalized_client, normalized_provider)
+        cost_action = _usage_cost_action(normalized_provider)
+        cost = usage.estimated_cost_usd
+
+        with self.engine.begin() as connection:
+            request_count = self._increment_counter(
+                connection,
+                action=_USAGE_REQUESTS_ACTION,
+                key_digest=key_digest,
+                window_started_at=window_started_at,
+                expires_at=expires_at,
+                delta=1,
+            )
+            input_tokens = self._increment_counter(
+                connection,
+                action=_USAGE_INPUT_TOKENS_ACTION,
+                key_digest=key_digest,
+                window_started_at=window_started_at,
+                expires_at=expires_at,
+                delta=usage.input_tokens,
+            )
+            output_tokens = self._increment_counter(
+                connection,
+                action=_USAGE_OUTPUT_TOKENS_ACTION,
+                key_digest=key_digest,
+                window_started_at=window_started_at,
+                expires_at=expires_at,
+                delta=usage.output_tokens,
+            )
+            total_tokens = self._increment_counter(
+                connection,
+                action=_USAGE_TOTAL_TOKENS_ACTION,
+                key_digest=key_digest,
+                window_started_at=window_started_at,
+                expires_at=expires_at,
+                delta=usage.total_tokens,
+            )
+            if cost is not None:
+                priced_request_count = self._increment_counter(
+                    connection,
+                    action=_USAGE_PRICED_REQUESTS_ACTION,
+                    key_digest=key_digest,
+                    window_started_at=window_started_at,
+                    expires_at=expires_at,
+                    delta=1,
+                )
+                cost_micro_usd = self._increment_counter(
+                    connection,
+                    action=cost_action,
+                    key_digest=key_digest,
+                    window_started_at=window_started_at,
+                    expires_at=expires_at,
+                    delta=max(0, int(round(cost * _COST_MICRO_USD_SCALE))),
+                )
+            else:
+                rows = connection.execute(
+                    select(
+                        security_rate_limits.c.action,
+                        security_rate_limits.c.request_count,
+                    ).where(
+                        security_rate_limits.c.action.in_(
+                            (_USAGE_PRICED_REQUESTS_ACTION, cost_action)
+                        ),
+                        security_rate_limits.c.key_digest == key_digest,
+                        security_rate_limits.c.window_started_at
+                        == window_started_at,
+                    )
+                ).mappings().all()
+                counts = {
+                    str(row["action"]): int(row["request_count"])
+                    for row in rows
+                }
+                priced_request_count = counts.get(
+                    _USAGE_PRICED_REQUESTS_ACTION,
+                    0,
+                )
+                cost_micro_usd = counts.get(cost_action, 0)
+
+        return UsageDailyRecord(
+            day=day,
+            client_hash=normalized_client,
+            provider=normalized_provider,
+            request_count=request_count,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            total_tokens=total_tokens,
+            priced_request_count=priced_request_count,
+            estimated_cost_usd=(
+                cost_micro_usd / _COST_MICRO_USD_SCALE
+                if priced_request_count > 0
+                else None
+            ),
+            updated_at=current,
+        )
+
+    def get_usage(
+        self,
+        *,
+        day: date,
+        client_hash: str,
+        provider: str,
+    ) -> UsageDailyRecord | None:
+        normalized_client = _required_text(client_hash, 128)
+        normalized_provider = _required_text(provider, 50)
+        key_digest = _usage_key_digest(normalized_client, normalized_provider)
+        cost_action = _usage_cost_action(normalized_provider)
+        window_started_at = _day_start_utc(day)
+        actions = (
+            _USAGE_REQUESTS_ACTION,
+            _USAGE_INPUT_TOKENS_ACTION,
+            _USAGE_OUTPUT_TOKENS_ACTION,
+            _USAGE_TOTAL_TOKENS_ACTION,
+            _USAGE_PRICED_REQUESTS_ACTION,
+            cost_action,
+        )
+        with self.engine.connect() as connection:
+            rows = connection.execute(
+                select(
+                    security_rate_limits.c.action,
+                    security_rate_limits.c.request_count,
+                ).where(
+                    security_rate_limits.c.action.in_(actions),
+                    security_rate_limits.c.key_digest == key_digest,
+                    security_rate_limits.c.window_started_at
+                    == window_started_at,
+                )
+            ).mappings().all()
+        if not rows:
+            return None
+        counts = {
+            str(row["action"]): int(row["request_count"])
+            for row in rows
+        }
+        if _USAGE_REQUESTS_ACTION not in counts:
+            return None
+        priced_request_count = counts.get(_USAGE_PRICED_REQUESTS_ACTION, 0)
+        cost_micro_usd = counts.get(cost_action, 0)
+        return UsageDailyRecord(
+            day=day,
+            client_hash=normalized_client,
+            provider=normalized_provider,
+            request_count=counts[_USAGE_REQUESTS_ACTION],
+            input_tokens=counts.get(_USAGE_INPUT_TOKENS_ACTION, 0),
+            output_tokens=counts.get(_USAGE_OUTPUT_TOKENS_ACTION, 0),
+            total_tokens=counts.get(_USAGE_TOTAL_TOKENS_ACTION, 0),
+            priced_request_count=priced_request_count,
+            estimated_cost_usd=(
+                cost_micro_usd / _COST_MICRO_USD_SCALE
+                if priced_request_count > 0
+                else None
+            ),
+            updated_at=window_started_at,
+        )
+
+    def daily_estimated_cost(
+        self,
+        day: date,
+        *,
+        provider: str | None = None,
+    ) -> float:
+        window_started_at = _day_start_utc(day)
+        conditions = [
+            security_rate_limits.c.window_started_at == window_started_at,
+        ]
+        if provider is not None:
+            conditions.append(
+                security_rate_limits.c.action
+                == _usage_cost_action(_required_text(provider, 50))
+            )
+        else:
+            conditions.append(
+                security_rate_limits.c.action.like(
+                    f"{_USAGE_COST_ACTION_PREFIX}%"
+                )
+            )
+        with self.engine.connect() as connection:
+            total_micro_usd = connection.execute(
+                select(
+                    func.coalesce(
+                        func.sum(
+                            cast(
+                                security_rate_limits.c.request_count,
+                                BigInteger,
+                            )
+                        ),
+                        0,
+                    )
+                ).where(*conditions)
+            ).scalar_one()
+        return float(total_micro_usd) / _COST_MICRO_USD_SCALE
+
+    @staticmethod
+    def _increment_counter(
+        connection: Any,
+        *,
+        action: str,
+        key_digest: str,
+        window_started_at: datetime,
+        expires_at: datetime,
+        delta: int,
+    ) -> int:
+        bounded_delta = min(max(int(delta), 0), _MAX_PG_INT32)
+        statement = (
+            postgresql_insert(security_rate_limits)
+            .values(
+                id=str(uuid4()),
+                action=action,
+                key_digest=key_digest,
+                window_started_at=window_started_at,
+                request_count=bounded_delta,
+                expires_at=expires_at,
+            )
+            .on_conflict_do_update(
+                index_elements=[
+                    security_rate_limits.c.action,
+                    security_rate_limits.c.key_digest,
+                    security_rate_limits.c.window_started_at,
+                ],
+                set_={
+                    "request_count": func.least(
+                        cast(
+                            security_rate_limits.c.request_count,
+                            BigInteger,
+                        )
+                        + bounded_delta,
+                        _MAX_PG_INT32,
+                    ),
+                    "expires_at": func.greatest(
+                        security_rate_limits.c.expires_at,
+                        expires_at,
+                    ),
+                },
+            )
+            .returning(security_rate_limits.c.request_count)
+        )
+        return int(connection.execute(statement).scalar_one())
+
     def _utc(self, value: datetime | None) -> datetime:
         current = value or self._now()
         if current.tzinfo is None:
@@ -1831,3 +2154,26 @@ def _audit_status(value: object) -> str:
     if normalized not in {"started", "ok", "error", "degraded"}:
         raise ValueError("未知审计状态")
     return normalized
+
+
+def _day_start_utc(day: date) -> datetime:
+    return datetime(day.year, day.month, day.day, tzinfo=UTC)
+
+
+def _daily_rate_limit_key_digest(client_hash: str) -> str:
+    return hashlib.sha256(
+        f"daily-rate-limit:{client_hash}".encode("utf-8")
+    ).hexdigest()
+
+
+def _usage_key_digest(client_hash: str, provider: str) -> str:
+    return hashlib.sha256(
+        f"usage-daily:{provider}\0{client_hash}".encode("utf-8")
+    ).hexdigest()
+
+
+def _usage_cost_action(provider: str) -> str:
+    if len(provider) <= 50 - len(_USAGE_COST_ACTION_PREFIX):
+        return f"{_USAGE_COST_ACTION_PREFIX}{provider}"
+    digest = hashlib.sha256(provider.encode("utf-8")).hexdigest()[:33]
+    return f"{_USAGE_COST_ACTION_PREFIX}{digest}"

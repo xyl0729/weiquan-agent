@@ -5,8 +5,9 @@
 
 【时效提示】
 {% if plan.time_limit %}
+{% set _time_limit_status_labels = {"active": "在期限内", "due_today": "今日到期", "expired": "已超过期限", "unknown": "待核对"} %}
 事项：{{ plan.time_limit.label }}
-状态：{{ plan.time_limit.status }}
+状态：{{ _time_limit_status_labels.get(plan.time_limit.status, "待核对") }}
 {% if plan.time_limit.start_date %}起算日：{{ plan.time_limit.start_date }}{% endif %}
 {% if plan.time_limit.deadline %}截止日：{{ plan.time_limit.deadline }}{% endif %}
 {% if plan.time_limit.remaining_days is not none %}剩余天数：{{ plan.time_limit.remaining_days }}{% endif %}

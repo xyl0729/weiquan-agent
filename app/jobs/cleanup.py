@@ -65,9 +65,19 @@ class PendingDeletionProcessor(Protocol):
     def resume_pending(self, *, limit: int) -> int: ...
 
 
+class StaleQuotaRecoverer(Protocol):
+    def recover_stale(
+        self,
+        *,
+        now: datetime | None = None,
+        limit: int = 100,
+    ) -> int: ...
+
+
 @dataclass(frozen=True, slots=True)
 class CleanupReport:
     pending_deletions: int = 0
+    stale_quota_reservations: int = 0
     consultations: int = 0
     attachments: int = 0
     auth_sessions: int = 0
@@ -88,6 +98,7 @@ class CleanupJob:
         *,
         store: CleanupStore,
         deletion_processor: PendingDeletionProcessor | None = None,
+        quota_service: StaleQuotaRecoverer | None = None,
         pending_user_ttl: timedelta = timedelta(hours=24),
         deletion_outbox_retention: timedelta = timedelta(days=35),
         now: Callable[[], datetime] | None = None,
@@ -98,6 +109,7 @@ class CleanupJob:
             raise ValueError("删除清单保留期必须大于零")
         self.store = store
         self.deletion_processor = deletion_processor
+        self.quota_service = quota_service
         self.pending_user_ttl = pending_user_ttl
         self.deletion_outbox_retention = deletion_outbox_retention
         self._now = now or (lambda: datetime.now(UTC))
@@ -110,8 +122,14 @@ class CleanupJob:
             if self.deletion_processor is not None
             else 0
         )
+        stale_quota = (
+            self.quota_service.recover_stale(now=current, limit=bounded)
+            if self.quota_service is not None
+            else 0
+        )
         return CleanupReport(
             pending_deletions=pending,
+            stale_quota_reservations=stale_quota,
             consultations=self.store.purge_expired_consultations(
                 cutoff=current,
                 limit=bounded,
@@ -384,6 +402,7 @@ def main(argv: list[str] | None = None) -> int:
     from app.db.engine import create_database_engine
     from app.db.postgres import PostgresApplicationStore
     from app.deps import build_deletion_service
+    from app.limits.reservations import PostgresQuotaStore, QuotaService
 
     settings = get_settings()
     if settings.deployment_mode != "production":
@@ -397,12 +416,19 @@ def main(argv: list[str] | None = None) -> int:
                 settings.attachment_draft_ttl_seconds
             ),
         )
+        quota_service = QuotaService(
+            PostgresQuotaStore(engine),
+            stale_after=timedelta(
+                seconds=settings.quota_reservation_stale_seconds
+            ),
+        )
         job = CleanupJob(
             store=PostgresCleanupStore(engine),
             deletion_processor=build_deletion_service(
                 settings,
                 repository,
             ),
+            quota_service=quota_service,
             pending_user_ttl=timedelta(
                 hours=settings.pending_registration_ttl_hours
             ),

@@ -31,7 +31,7 @@ class OpenAICompatibleProvider(DeepSeekProvider):
     name = "custom"
 
     def __init__(self, *, reasoning_enabled=False, **kwargs):
-        kwargs["max_retries"] = 0
+        kwargs.setdefault("max_retries", 0)
         super().__init__(**kwargs)
         self._host = urlsplit(kwargs.get("base_url", "")).hostname
         self._reasoning_enabled = bool(reasoning_enabled)
@@ -133,5 +133,6 @@ def build_custom_provider(profile, settings: Settings, *, executor=None, client=
         reasoning_enabled=profile.reasoning_enabled,
         timeout_seconds=settings.llm_timeout_seconds,
         total_timeout_seconds=settings.llm_total_timeout_seconds,
+        max_retries=0,
         executor=executor, client=client,
     )

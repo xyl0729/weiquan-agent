@@ -12,6 +12,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
+import httpx
 
 from app.agent.errors import SafeApplicationError
 from app.attachments.errors import AttachmentServiceUnavailableError
@@ -39,6 +40,7 @@ from app.auth.dependencies import initialize_auth_dependencies
 from app.config import Settings, get_settings
 from app.deps import (
     initialize_attachment_dependencies,
+    initialize_llm_http_client,
     initialize_trial_dependencies,
 )
 from app.observability.logging import configure_safe_json_logging
@@ -116,6 +118,7 @@ async def _lifespan(application: FastAPI) -> AsyncIterator[None]:
     initialize_auth_dependencies(application)
     _, quota = initialize_trial_dependencies(application)
     quota.recover_stale(limit=100)
+    initialize_llm_http_client(application)
     try:
         _, service = initialize_attachment_dependencies(application)
         recovery_ready = True
@@ -129,6 +132,10 @@ async def _lifespan(application: FastAPI) -> AsyncIterator[None]:
         )
         yield
     finally:
+        for attr in ("llm_http_client", "custom_llm_http_client"):
+            http_client = getattr(application.state, attr, None)
+            if isinstance(http_client, httpx.AsyncClient) and not http_client.is_closed:
+                await http_client.aclose()
         engine = getattr(application.state, "database_engine", None)
         if engine is not None:
             engine.dispose()
@@ -154,7 +161,7 @@ def create_app(
         CORSMiddleware,
         allow_origins=active_settings.allowed_origins,
         allow_credentials=True,
-        allow_methods=["GET", "POST", "PATCH", "DELETE"],
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
         allow_headers=["Content-Type", "X-CSRF-Token"],
     )
     application.add_middleware(

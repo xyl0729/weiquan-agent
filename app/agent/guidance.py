@@ -377,7 +377,7 @@ class GuidanceBuilder:
                     question='双方原先如何约定，对方是否实际拒绝交接或提供了损失依据？')
         if coverage.mode == "emergency_guidance":
             return self._emergency(coverage, profile, facts)
-        request = _render_fact(facts.get('request'))
+        request = _bounded_text(_render_fact(facts.get('request')), 500)
         if request:
             profile = replace(profile, objective=request)
         if request and information_only_request(message + '；' + request):
@@ -404,11 +404,11 @@ class GuidanceBuilder:
             coverage.topic_id == 'unknown' and re.search(r'送.{0,8}(?:修|维修)|送修|维修方|维修店|修理店|修(?!改|订|正|饰)[^。；;，,\n]{1,8}的[^。；;，,\n]{0,8}零件', context)
         )
         if repair:
-            request = str(facts.get('request') or '').strip()
+            request = _bounded_text(str(facts.get('request') or '').strip(), 420)
             profile = replace(profile,
                 recipient='接收送修物品的维修方或门店负责人',
                 channels=('原先联系维修的微信、短信或电子邮件等可留痕渠道', '门店当面沟通后以文字确认'),
-                objective=(f'请回应我的当前诉求：{request}；' if request else '') + '说明检测结果、维修及零件处理记录，确认物品现状和后续处理安排',
+                objective=_bounded_text((f'请回应我的当前诉求：{request}；' if request else '') + '说明检测结果、维修及零件处理记录，确认物品现状和后续处理安排', 500),
                 evidence=('保存送修单、维修协议、报价、授权确认和付款记录，区分报修与同意更换零件',
                           '保存维修方关于故障、旧零件去向和处理方案的完整原始回复；记录现有物品状态，不补造过去记录'),
                 actions=('要求维修方书面说明检测结果、已实施的维修、更换零件清单及授权依据，确认送修物品的当前状态',
@@ -574,9 +574,10 @@ class GuidanceBuilder:
         guide = _communication_guide(coverage, profile, facts)
         letter_request = communication_material_request(message)
         if letter_request and not information_only_request(message):
+            bounded_letter_request = _bounded_text(letter_request, 500)
             guide = guide.model_copy(update={
-                'objective': letter_request,
-                'message': f'请就本轮请求提供安排：{letter_request}。请说明负责提供材料的联系人和预计回复时间。',
+                'objective': bounded_letter_request,
+                'message': _bounded_text(f'请就本轮请求提供安排：{bounded_letter_request}。请说明负责提供材料的联系人和预计回复时间。', 3000),
                 'escalation': ['对方不回应时，先核对负责提供材料的联系人及预计回复时间。'],
             })
         return GuidanceResult(
@@ -676,11 +677,11 @@ def _communication_guide(
         # 再加固定尾句会在同一段里重复两次，因此只保留一句。
         message = f"{opening}{detail_sentence}我的当前请求是：{objective}。"
     return CommunicationGuide(
-        recipient=profile.recipient,
+        recipient=_bounded_text(profile.recipient, 200),
         channels=list(profile.channels),
-        when_to_send=when_to_send,
-        objective=objective,
-        message=message,
+        when_to_send=_bounded_text(when_to_send, 500),
+        objective=_bounded_text(objective, 500),
+        message=_bounded_text(message, 3000),
         after_sending=[
             "保存发送页面、邮件回执、工单编号或签收凭证",
             "记录每次回复的时间、人员和具体处理内容",
@@ -688,6 +689,13 @@ def _communication_guide(
         escalation=list(profile.escalation),
         required_before_send=[],
     )
+
+
+def _bounded_text(value: str, max_length: int) -> str:
+    cleaned = value.strip()
+    if len(cleaned) <= max_length:
+        return cleaned
+    return cleaned[:max_length].rstrip()
 
 
 def _confirmed_details(facts: dict[str, Any]) -> list[str]:

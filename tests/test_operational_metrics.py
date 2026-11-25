@@ -84,6 +84,7 @@ def test_internal_metrics_api_exposes_only_bounded_aggregates(
     assert set(body) == {
         "queue",
         "provider",
+        "providers",
         "mail",
         "captcha",
         "attachment",
@@ -97,6 +98,7 @@ def test_internal_metrics_api_exposes_only_bounded_aggregates(
         settings.deepseek_max_waiting
     )
     assert body["provider"]["status"] == "unknown"
+    assert body["providers"]["deepseek"]["status"] == "unknown"
     assert body["mail"]["success"] == 1
     assert body["captcha"]["rejected"] == 1
     assert body["consult_stream"]["failure"] == 1

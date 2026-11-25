@@ -4,7 +4,12 @@ import type { ConsultationState } from '@/composables/useConsultation';
 import { createCaseWorkbench, type DiffLine } from '@/composables/useCaseWorkbench';
 import { createWorkbenchTableExport } from '@/composables/useWorkbenchTableExport';
 import DocumentExportReview from '@/components/common/DocumentExportReview.vue';
-import { DOCUMENT_EXPORT_REVIEW_NOTICE, useDocumentExportReview } from '@/composables/useDocumentExportReview';
+import {
+  buildCaseSourceText,
+  DOCUMENT_EXPORT_REVIEW_NOTICE,
+  useDocumentExportReview,
+} from '@/composables/useDocumentExportReview';
+import { copyTextToClipboard } from '@/api/tools';
 import { formatVersionUsageConditions } from '@/api/workbench';
 import type { DocumentVersionItem, ClaimRelation } from '@/api/workbench-types';
 import type { TurnAttachment } from '@/api/types';
@@ -219,6 +224,10 @@ watch(
 );
 
 onBeforeUnmount(() => {
+  if (copyVersionTimer !== null) {
+    clearTimeout(copyVersionTimer);
+    copyVersionTimer = null;
+  }
   resetAll();
   disposeTableExport();
   clearRecoverConfirm();
@@ -297,6 +306,8 @@ async function confirmRecoverVersion(action?: 'save' | 'discard') {
 const versionViewMode = ref<'view' | 'diff'>('view');
 const viewingVersionId = ref<string | null>(null);
 const copyVersionSuccess = ref(false);
+const copyVersionError = ref('');
+let copyVersionTimer: ReturnType<typeof setTimeout> | null = null;
 
 const viewingVersion = computed<DocumentVersionItem | null>(() => {
   if (viewingVersionId.value) {
@@ -305,34 +316,59 @@ const viewingVersion = computed<DocumentVersionItem | null>(() => {
   return versions.value[0] || null;
 });
 
+const caseSourceText = computed(() => {
+  const facts = props.session.latestResponse?.value?.case_facts
+    ?? props.session.latestPlan?.value?.case_facts
+    ?? null;
+  return buildCaseSourceText(props.session.turns?.value ?? [], facts);
+});
+
 const savedMessageReview = useDocumentExportReview(
-  () => [viewingVersion.value?.id, viewingVersion.value?.body],
-  () => ({ title: viewingVersion.value?.title ?? '', body: viewingVersion.value?.body ?? '' }),
+  () => [
+    viewingVersion.value?.id,
+    viewingVersion.value?.title,
+    viewingVersion.value?.body,
+    viewingVersion.value?.metadata?.missing_fields,
+    caseSourceText.value,
+  ],
+  () => ({
+    title: viewingVersion.value?.title ?? '',
+    body: viewingVersion.value?.body ?? '',
+    missingFields: viewingVersion.value?.metadata?.missing_fields ?? undefined,
+  }),
   'communication',
 );
+
+watch(() => viewingVersion.value?.id, () => {
+  copyVersionError.value = '';
+  copyVersionSuccess.value = false;
+});
 
 function openVersionView(v: DocumentVersionItem) {
   viewingVersionId.value = v.id;
   versionViewMode.value = 'view';
+  copyVersionError.value = '';
 }
 
 async function copyVersionText(version: DocumentVersionItem) {
   if (version.metadata?.output_format === 'communication' && !savedMessageReview.requireConfirmation()) return;
-  try {
-    if (typeof navigator !== 'undefined' && navigator.clipboard) {
-      const text = version.body;
-      const conditions = formatVersionUsageConditions(version.metadata);
-      const fullText = version.metadata?.output_format === 'communication' ? text
-        : text.endsWith(DOCUMENT_EXPORT_REVIEW_NOTICE) && !conditions ? text
-        : [text, conditions, DOCUMENT_EXPORT_REVIEW_NOTICE].filter(Boolean).join('\n\n');
-      await navigator.clipboard.writeText(fullText);
-      copyVersionSuccess.value = true;
-      setTimeout(() => {
-        copyVersionSuccess.value = false;
-      }, 2000);
-    }
-  } catch {
-    // fallback
+  copyVersionError.value = '';
+  const text = version.body;
+  const conditions = formatVersionUsageConditions(version.metadata);
+  const fullText = version.metadata?.output_format === 'communication' ? text
+    : text.endsWith(DOCUMENT_EXPORT_REVIEW_NOTICE) && !conditions ? text
+    : [text, conditions, DOCUMENT_EXPORT_REVIEW_NOTICE].filter(Boolean).join('\n\n');
+  const ok = await copyTextToClipboard(fullText);
+  if (ok) {
+    copyVersionSuccess.value = true;
+    if (copyVersionTimer !== null) clearTimeout(copyVersionTimer);
+    copyVersionTimer = setTimeout(() => {
+      copyVersionSuccess.value = false;
+      copyVersionTimer = null;
+    }, 2000);
+  } else {
+    copyVersionSuccess.value = false;
+    copyVersionError.value = '复制失败，请手动选中下方正文内容进行复制。';
   }
 }
 
@@ -1225,11 +1261,17 @@ function downloadVersionText(v: DocumentVersionItem) {
                     </div>
                   </div>
 
+                  <div v-if="copyVersionError" class="version-copy-error" role="alert">
+                    <AlertCircle :size="13" aria-hidden="true" />
+                    <span>{{ copyVersionError }}</span>
+                  </div>
+
                   <DocumentExportReview
                     v-if="viewingVersion.metadata?.output_format === 'communication'"
                     mode="communication"
                     :title="viewingVersion.title"
                     :body="viewingVersion.body"
+                    :source-text="caseSourceText"
                     :missing-fields="viewingVersion.metadata.missing_fields ?? undefined"
                     :checks="savedMessageReview.checks"
                     :requested="savedMessageReview.requested.value"
@@ -2463,6 +2505,18 @@ function downloadVersionText(v: DocumentVersionItem) {
   border-radius: 4px;
   font-size: 11px;
   color: var(--ink-700, #1e3a5f);
+}
+
+.version-copy-error {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  background-color: var(--cinnabar-50, #fef5f5);
+  border: 1px solid var(--color-status-escalate-border, #f0cccc);
+  border-radius: 4px;
+  font-size: 12px;
+  color: var(--color-danger, #c83232);
 }
 
 .version-body-text {

@@ -605,11 +605,7 @@ class AttachmentService:
         *,
         owner_id: str,
     ) -> AttachmentRecord:
-        if (
-            record.status
-            not in {"review_required", "confirmed", "bound"}
-            or record.extracted_blocks
-        ):
+        if record.status != "review_required" or record.extracted_blocks:
             return record
         result = self.drafts.load(record.id, owner_id=owner_id)
         if result is None:

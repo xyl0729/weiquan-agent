@@ -38,7 +38,8 @@ def test_each_platform_http_attempt_accounts_tokens_even_when_output_fails(outco
     if outcome in {'ok', 'empty'}:
         assert status.used_tokens == 30 and status.reserved_tokens == 0
     else:
-        assert status.used_tokens == 0 and status.reserved_tokens > 0
+        assert status.used_tokens == 0 and status.reserved_tokens == 0
+        assert status.remaining_tokens == 100000
     assert quota.registered_status('two').remaining_tokens == 100000
 
 

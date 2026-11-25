@@ -28,9 +28,27 @@ def test_tracked_bundle_installs_and_queries_new_domains_without_network(tmp_pat
     with closing(sqlite3.connect(target)) as connection:
         row = connection.execute("SELECT content FROM statutes WHERE law_short='民法典' AND article_num=204").fetchone()
         assert row and '第一分编' not in row[0]
+        # Verify the 6 previously missing core statutes are present in the rebuilt bundle.
+        for law_short, article_no in (
+            ('民事诉讼法解释', '第九十条'),
+            ('民事诉讼法解释', '第九十一条'),
+            ('民事诉讼证据规定', '第九十五条'),
+            ('民法典合同编通则解释', '第六十四条'),
+            ('民法典合同编通则解释', '第六十五条'),
+            ('民法典合同编通则解释', '第六十六条'),
+        ):
+            found = connection.execute(
+                'SELECT 1 FROM statutes WHERE law_short = ? AND article_no = ?',
+                (law_short, article_no),
+            ).fetchone()
+            assert found is not None, f'missing {law_short}.{article_no}'
+        split_laws = connection.execute(
+            'SELECT law_name FROM statutes GROUP BY law_name HAVING count(DISTINCT law_short) > 1'
+        ).fetchall()
+        assert split_laws == []
     report = json.loads((BUNDLE / 'verification-report.json').read_text(encoding='utf-8'))
     assert report['source_candidate_articles'] == 6069
-    assert report['seed_articles'] == 97
+    assert report['seed_articles'] == 121
     assert report['checksum_deviations']
     assert not (BUNDLE / 'statutes.db').exists(), 'SQLite must be rebuilt, not committed'
 

@@ -45,6 +45,7 @@ export function createConsultation(client: ConsultationClient = network) {
   const stage = ref<StageEvent | null>(null);
   const historyError = ref<unknown>(null);
   const historyRequestVersion = ref(0);
+  const sessionExpired = ref(false);
   let context = 0;
   let selection = 0;
   let historyOptionsProvider: (() => ListSessionsOptions | undefined) | null = null;
@@ -92,7 +93,20 @@ export function createConsultation(client: ConsultationClient = network) {
     account.value = null;
     quota.value = null;
     sessions.value = [];
+    sessionExpired.value = false;
     clearConversation();
+  }
+
+  function expireAccountSession() {
+    context++;
+    selection++;
+    client.clearCsrfToken();
+    identity.value = 'guest';
+    account.value = null;
+    quota.value = null;
+    sessions.value = [];
+    sessionExpired.value = true;
+    // Preserve draft.value so users do not lose unsaved text when re-logging in.
   }
 
   async function refreshHistory(options?: ListSessionsOptions) {
@@ -111,6 +125,10 @@ export function createConsultation(client: ConsultationClient = network) {
       }
     } catch (error) {
       if (version === context && historyVersion === historyRequestVersion.value) {
+        if (identity.value === 'account' && status(error) === 401) {
+          expireAccountSession();
+          return;
+        }
         historyError.value = error;
       }
     }
@@ -118,6 +136,7 @@ export function createConsultation(client: ConsultationClient = network) {
 
   async function initialize() {
     initialized.value = false;
+    sessionExpired.value = false;
     const runtime = await client.getRuntimeConfig();
     inputLimits.value = {
       account: runtime.max_message_length ?? 4000,
@@ -142,14 +161,25 @@ export function createConsultation(client: ConsultationClient = network) {
     await refreshHistory();
   }
 
-  async function refreshQuota() {
-    if (identity.value !== 'account') return;
+  async function refreshQuota(): Promise<'ok' | 'expired' | 'error' | 'skipped'> {
+    if (identity.value !== 'account') return 'skipped';
     const version = context;
     try {
       const projection = await client.getCurrentAccount();
-      if (version === context) quota.value = projection.quota;
-    } catch {
-      if (version === context) quota.value = null;
+      if (version === context) {
+        account.value = projection;
+        quota.value = projection.quota;
+      }
+      return 'ok';
+    } catch (error) {
+      if (version === context) {
+        if (status(error) === 401) {
+          expireAccountSession();
+          return 'expired';
+        }
+        quota.value = null;
+      }
+      return 'error';
     }
   }
 
@@ -161,6 +191,7 @@ export function createConsultation(client: ConsultationClient = network) {
       privacyAccepted: true,
       captchaToken,
     });
+    sessionExpired.value = false;
     identity.value = 'trial';
     quota.value = result.quota;
   }
@@ -173,6 +204,7 @@ export function createConsultation(client: ConsultationClient = network) {
     sessions.value = [];
     clearConversation();
     draft.value = preservedDraft;
+    sessionExpired.value = false;
     account.value = projection;
     quota.value = projection.quota;
     identity.value = 'account';
@@ -297,7 +329,13 @@ export function createConsultation(client: ConsultationClient = network) {
       await refreshHistory();
       return result;
     } catch (error) {
-      if (version === context) await refreshQuota();
+      if (version === context) {
+        if (identity.value === 'account' && status(error) === 401) {
+          expireAccountSession();
+        } else {
+          await refreshQuota();
+        }
+      }
       throw error;
     } finally {
       busy.value = false;
@@ -382,6 +420,7 @@ export function createConsultation(client: ConsultationClient = network) {
     stage,
     historyError,
     historyRequestVersion,
+    sessionExpired,
     canUseHistory,
     latestPlan,
     latestResponse,

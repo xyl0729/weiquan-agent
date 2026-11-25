@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { onBeforeUnmount, ref, watch } from "vue";
 import type { CommunicationGuide } from "@/api/types";
+import { copyTextToClipboard } from "@/api/tools";
 import BaseButton from "@/components/common/BaseButton.vue";
 import DocumentExportReview from "@/components/common/DocumentExportReview.vue";
 import { useDocumentExportReview } from "@/composables/useDocumentExportReview";
-import { useToast } from "@/composables/useToast";
 import { Copy, Check } from "lucide-vue-next";
 
 interface Props {
@@ -18,26 +18,39 @@ const props = withDefaults(defineProps<Props>(), {
   sourceText: "",
 });
 
-const { showToast } = useToast();
 const copied = ref(false);
+const copyError = ref("");
+let copyTimer: ReturnType<typeof setTimeout> | null = null;
 const exportReview = useDocumentExportReview(() => [props.guide, props.sourceText], () => ({
   title: '沟通文字', body: props.guide.message, requiredBeforeSend: props.guide.required_before_send,
 }), 'communication');
 
+watch(() => props.guide.message, () => {
+  copied.value = false;
+  copyError.value = "";
+});
+
+onBeforeUnmount(() => {
+  if (copyTimer !== null) {
+    clearTimeout(copyTimer);
+    copyTimer = null;
+  }
+});
+
 const handleCopy = async () => {
   if (!exportReview.requireConfirmation()) return;
-  try {
-    if (navigator?.clipboard?.writeText) {
-      await navigator.clipboard.writeText(props.guide.message);
-      copied.value = true;
-      setTimeout(() => {
-        copied.value = false;
-      }, 2000);
-    } else {
-      throw new Error("Clipboard unavailable");
-    }
-  } catch {
-    showToast("复制失败，请手动选择文字", "warning", 3000);
+  copyError.value = "";
+  const ok = await copyTextToClipboard(props.guide.message);
+  if (ok) {
+    copied.value = true;
+    if (copyTimer !== null) clearTimeout(copyTimer);
+    copyTimer = setTimeout(() => {
+      copied.value = false;
+      copyTimer = null;
+    }, 2000);
+  } else {
+    copied.value = false;
+    copyError.value = "复制失败，请手动选择下方文字进行复制。";
   }
 };
 </script>
@@ -60,6 +73,7 @@ const handleCopy = async () => {
         {{ copied ? "已复制" : "复制正文" }}
       </BaseButton>
     </div>
+    <p v-if="copyError" class="letter-copy-error" role="alert">{{ copyError }}</p>
 
     <!-- 2-Column Meta Definition List (no background) -->
     <dl class="letter-meta-dl">
@@ -142,6 +156,13 @@ const handleCopy = async () => {
   color: var(--ink-900);
   margin: 0;
   letter-spacing: -0.01em;
+}
+
+.letter-copy-error {
+  margin: 0 0 var(--space-3) 0;
+  font-size: var(--text-xs);
+  color: var(--color-danger, #c83232);
+  line-height: var(--leading-normal);
 }
 
 .letter-meta-dl {

@@ -8,7 +8,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from app.agent.errors import ProviderError
+from app.agent.errors import ProviderError, ProviderOutputError
+from app.providers.structured_output import load_json_object
 
 
 ReviewCategory = Literal['unsupported_fact', 'role_reversal', 'unsupported_commitment',
@@ -740,6 +741,19 @@ def _source_excerpts(source: ReviewSource) -> list[dict[str, str]]:
             for i, text in enumerate(parts)]
 
 
+def review_response_schema() -> dict:
+    schema = _Assessment.model_json_schema()
+    unit_schema = schema['$defs']['_UnitAssessment']
+    unit_schema['required'].append('explanation')
+    unit_schema['properties']['explanation']['minLength'] = 1
+    for name in ('_Reference', '_UnresolvedNeed'):
+        ref_schema = schema['$defs'][name]
+        ref_schema['properties'].pop('quote')
+        ref_schema['properties']['excerpt_id'] = {'type': 'string', 'minLength': 1}
+        ref_schema['required'] = ['source_id', 'excerpt_id'] + (['category'] if name == '_UnresolvedNeed' else [])
+    return schema
+
+
 def review_payload(packet: ReviewPacket, *, repair_feedback=None) -> dict:
     data = asdict(packet)
     allowed = {sid for unit in packet.units for sid in unit.allowed_source_ids}
@@ -755,15 +769,7 @@ def review_payload(packet: ReviewPacket, *, repair_feedback=None) -> dict:
             '每项supported都须至少一条支持该项内容的引用，建议也须对应本轮诉求或批准动作；不能原样返回空引用或错误引用。'
             '返回前逐项检查allowed_source_ids和required_source_groups：引用只能在允许集合内，每组至少一条，包括收件人、formal_findings及法条关联的原始用户来源；approved_action不能替代原始来源。'
             'notice只是说明。即使上一稿标supported，也必须修复全部协议错误并检查实体内容。')
-    data['response_schema'] = _Assessment.model_json_schema()
-    unit_schema = data['response_schema']['$defs']['_UnitAssessment']
-    unit_schema['required'].append('explanation')
-    unit_schema['properties']['explanation']['minLength'] = 1
-    for name in ('_Reference', '_UnresolvedNeed'):
-        schema = data['response_schema']['$defs'][name]
-        schema['properties'].pop('quote')
-        schema['properties']['excerpt_id'] = {'type': 'string', 'minLength': 1}
-        schema['required'] = ['source_id', 'excerpt_id'] + (['category'] if name == '_UnresolvedNeed' else [])
+    data['response_schema'] = review_response_schema()
     instruction = ('\n本次采用原文片段选择协议：sources.excerpts按顺序包含完整原文，notice只是说明。'
         'references与unresolved_needs只返回source_id和excerpt_id（以及需要的category），不要返回quote。'
         '引用上文所说的原句时选择对应片段ID，可选择多个连续或不连续片段，但不可自行创建ID。'
@@ -772,16 +778,8 @@ def review_payload(packet: ReviewPacket, *, repair_feedback=None) -> dict:
         '\n每项explanation必须说明候选的关键断言与所选原文怎样对应，不能只写一致或支持。针对整个候选单元，不要仅解释一个正确句子；每个事实与法律结论都应有原文支持，区分事实真实性未知与法条已给的分类条件。仍返回全部units并保留所有required_source_groups。')
     return {'messages': [{'role': 'system', 'content': _SYSTEM_PROMPT + instruction},
         {'role': 'user', 'content': json.dumps(data, ensure_ascii=False)}],
+        'temperature': 0,
         'response_format': {'type': 'json_object'}, 'max_tokens': 8000}
-
-
-def _unique_object(pairs):
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError('duplicate review key')
-        result[key] = value
-    return result
 
 
 def parse_review(content: str, packet: ReviewPacket) -> None:
@@ -790,7 +788,13 @@ def parse_review(content: str, packet: ReviewPacket) -> None:
     active_unit = ''
     reference_fault = {}
     try:
-        assessment = _Assessment.model_validate(json.loads(content, object_pairs_hook=_unique_object))
+        try:
+            raw_assessment = load_json_object(content, allow_list_envelope=False)
+        except ProviderOutputError as exc:
+            if isinstance(exc.__cause__, json.JSONDecodeError):
+                raise ContentReviewProtocolError('invalid_review_json', '') from None
+            raise ContentReviewUnavailable() from None
+        assessment = _Assessment.model_validate(raw_assessment)
         sources = {source.source_id: source for source in packet.sources}
         excerpts = {source.source_id: {item['excerpt_id']: item['text']
                     for item in _source_excerpts(source)} for source in packet.sources}
@@ -999,24 +1003,41 @@ def parse_review(content: str, packet: ReviewPacket) -> None:
         if retry_reason and negative:
             # A protocol fault must not erase substantive concerns or prevent
             # repairing the candidate. Never reinterpret this as a pass.
+            collected: list[dict[str, str]] = []
+            seen_issues: set[tuple[str, str]] = set()
+
+            def add_issue(category: str, excerpt: str) -> None:
+                entry = issue(category, excerpt)
+                key = (entry['category'], entry['excerpt'])
+                if key not in seen_issues:
+                    seen_issues.add(key)
+                    collected.append(entry)
+
+            for existing_issue in issues:
+                key = (existing_issue['category'], existing_issue['excerpt'])
+                if key not in seen_issues:
+                    seen_issues.add(key)
+                    collected.append(existing_issue)
             for item in assessment.units:
                 if item.status in {'uncertain', 'unsupported', 'contradicted'} and item.unit_id in units:
-                    issues.append(issue(item.category or 'unsupported_fact', units[item.unit_id].text))
+                    add_issue(item.category or 'unsupported_fact', units[item.unit_id].text)
             targets = {row.comparison_id: row for row in packet.comparisons}
+            if retry_reason == 'candidate_relation_mismatch' and active_unit in targets:
+                add_issue('source_conflict', targets[active_unit].text)
             for row in assessment.comparisons:
                 if row.asserted_relation != 'none' and row.comparison_id in targets and any(getattr(row, axis) is not None
                         and getattr(row, axis).status != 'same' for axis in ('subject', 'object', 'stage', 'time')):
-                    issues.append(issue('source_conflict', targets[row.comparison_id].text))
+                    add_issue('source_conflict', targets[row.comparison_id].text)
             for need in assessment.unresolved_needs:
                 source = sources.get(need.source_id)
                 quote = (excerpts.get(need.source_id, {}).get(need.excerpt_id)
                          if need.excerpt_id is not None else need.quote)
                 if source is not None and quote and quote in source.text:
-                    issues.append(issue(need.category, quote))
-            if not issues:
+                    add_issue(need.category, quote)
+            if not collected:
                 raise ContentReviewUnavailable() from None
-            error = ContentReviewRequired(issues)
-            error.repair_feedback = {**feedback, 'issues': issues}
+            error = ContentReviewRequired(collected)
+            error.repair_feedback = {**feedback, 'issues': collected}
             if retry_reason in {'incomplete_review', 'incomplete_comparison_review'}:
                 error.repair_feedback['reviewed_findings'] = [
                     {'candidate_path': units[item.unit_id].path, 'category': item.category,
@@ -1025,10 +1046,6 @@ def parse_review(content: str, packet: ReviewPacket) -> None:
                          'role': sources[ref.source_id].role, 'quote': ref.quote} for ref in item.references]}
                     for item in assessment.units if item.status in {'uncertain', 'unsupported', 'contradicted'}]
             raise error from None
-        if retry_reason == 'candidate_relation_mismatch' and negative:
-            # This is a candidate defect, not permission to retry its verdict.
-            # Retain negative findings and send the whole candidate to repair.
-            raise ContentReviewRequired(issues + [issue('source_conflict', target.text)]) from None
         if retry_reason and not negative:
             error = ContentReviewProtocolError(retry_reason, active_unit)
             error.repair_feedback = feedback

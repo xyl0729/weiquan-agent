@@ -352,3 +352,67 @@ def test_manifest_is_last_exclusive_publication_commit_point(fixture, monkeypatc
     build(fixture)
     assert published[-1] == 'manifest.json'
     assert set(published) == {'manifest.json', 'verification-report.json', 'machine-statutes.jsonl', 'statutes.db'}
+
+
+@pytest.mark.parametrize(
+    ('text', 'expected'),
+    [
+        ('1', 1),
+        ('577', 577),
+        ('一', 1),
+        ('十', 10),
+        ('十一', 11),
+        ('二十', 20),
+        ('二〇四', 204),
+        ('一千二百零九', 1209),
+        ('一万零五', 10005),
+    ],
+)
+def test_number_parses_valid_arabic_and_chinese_numerals(text, expected):
+    assert api()._number(text) == expected
+
+
+@pytest.mark.parametrize(
+    'invalid',
+    ['5零1', '2百', '1十2', '3万', '', '-5', '+1', 'abc', '第1', '５零１', '1.5'],
+)
+def test_number_raises_value_error_not_key_error_on_mixed_or_invalid_numerals(invalid):
+    with pytest.raises(ValueError, match='invalid_article_number'):
+        api()._number(invalid)
+
+
+def test_word_with_mixed_numeral_article_is_excluded_cleanly_with_value_error(fixture):
+    source = fixture[0] / 'sources/law.docx'
+    with zipfile.ZipFile(source) as archive:
+        tree = ET.fromstring(archive.read('word/document.xml'))
+    for element in tree.iter():
+        if element.text == '第一条 正文。':
+            element.text = '第2百条 正文。'
+    with zipfile.ZipFile(source, 'w') as archive:
+        archive.writestr('word/document.xml', ET.tostring(tree))
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    fixture[3]['source_sha256'] = digest
+    dump(fixture[0] / 'documents.jsonl', fixture[3])
+    report = build(fixture)
+    assert report['activated_documents'] == 0
+    assert 'invalid_article_number' in report['documents'][0]['errors']
+
+
+def test_seed_canonical_law_short_is_unified_across_activated_articles(fixture):
+    fixture[1].write_text(
+        'statutes:\n'
+        '  - law_name: 测试法\n'
+        '    law_short: 测试法简称\n'
+        '    article_no: 第一条\n'
+        '    article_num: 1\n'
+        '    content: 第一条 正文。\n'
+        '    effective_date: 2021-01-01\n'
+        '    source_url: https://flk.npc.gov.cn/detail?id=abc\n',
+        encoding='utf-8',
+    )
+    report = build(fixture)
+    assert report['activated_documents'] == 1
+    assert report['total_articles'] == 2
+    rows = [json.loads(line) for line in (fixture[2] / 'machine-statutes.jsonl').read_text(encoding='utf-8').splitlines()]
+    assert {row['law_short'] for row in rows} == {'测试法简称'}
+    assert api().verify_machine_release(fixture[2])['valid'] is True

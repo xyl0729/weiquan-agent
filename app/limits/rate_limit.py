@@ -2,10 +2,27 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
+from typing import Protocol
 
 from app.agent.errors import RateLimitError
-from app.db.session import SessionStore
+from app.db.models import RateLimitDailyRecord
+
+
+class RateLimitRepository(Protocol):
+    def increment_rate_limit(
+        self,
+        *,
+        client_hash: str,
+        now: datetime | None = None,
+    ) -> RateLimitDailyRecord: ...
+
+    def get_rate_limit(
+        self,
+        *,
+        day: date,
+        client_hash: str,
+    ) -> RateLimitDailyRecord | None: ...
 
 
 def hash_client_identifier(identifier: str) -> str:
@@ -17,7 +34,7 @@ def hash_client_identifier(identifier: str) -> str:
 class DailyRateLimiter:
     def __init__(
         self,
-        store: SessionStore,
+        store: RateLimitRepository,
         *,
         limit: int,
         now: Callable[[], datetime] | None = None,

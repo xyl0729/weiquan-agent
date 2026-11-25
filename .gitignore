@@ -7,7 +7,10 @@
 
 # Generated databases and sensitive user data
 data/statutes.db
+data/law-library.db
 data/app.db
+data/*.db-wal
+data/*.db-shm
 logs/
 *.log
 

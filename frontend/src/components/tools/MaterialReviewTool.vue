@@ -1360,7 +1360,7 @@ defineExpose({
         <div class="form-field">
           <div class="field-header-row">
             <label for="material-paste-input" class="field-label">材料全文内容</label>
-            <div style="display: flex; align-items: center; gap: 8px;">
+            <div class="field-header-actions">
               <ReuseMaterialButton
                 :identity="identity"
                 :user-id="userId"
@@ -1575,8 +1575,8 @@ defineExpose({
               <table class="outline-table">
                 <thead>
                   <tr>
-                    <th scope="col" style="width: 50px;">序号</th>
-                    <th scope="col" style="width: 140px;">证据名称</th>
+                    <th scope="col" class="col-num-head">序号</th>
+                    <th scope="col" class="col-name-head">证据名称</th>
                     <th scope="col">拟证明事项（线索提示）</th>
                   </tr>
                 </thead>
@@ -2650,6 +2650,20 @@ defineExpose({
   justify-content: flex-end;
   gap: 8px;
   margin-top: 16px;
+}
+
+.field-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.col-num-head {
+  width: 50px;
+}
+
+.col-name-head {
+  width: 140px;
 }
 
 @media (max-width: 480px) {

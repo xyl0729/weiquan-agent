@@ -83,10 +83,10 @@ function confirmApply() {
       title="确认覆盖已有内容？"
       @close="confirmModalOpen = false"
     >
-      <p style="margin: 0 0 16px; font-size: 13px; color: var(--color-text-secondary, #4a5568); line-height: 1.5;">
+      <p class="reuse-confirm-text">
         当前已有正在编辑的内容，沿用上次材料将替换现有内容。是否继续？
       </p>
-      <div class="live-modal-actions">
+      <div class="live-dialog-actions">
         <button
           type="button"
           class="live-button"
@@ -129,5 +129,11 @@ function confirmApply() {
 .reuse-material-btn:disabled {
   opacity: 0.6;
   cursor: not-allowed;
+}
+.reuse-confirm-text {
+  margin: 0 0 16px;
+  font-size: 13px;
+  color: var(--color-text-secondary, #4a5568);
+  line-height: 1.5;
 }
 </style>

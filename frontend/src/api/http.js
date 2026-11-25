@@ -790,7 +790,7 @@ async function safeFetch(path, options) {
     throw new ApiError({
       code: "offline",
       message: "Network request failed",
-      userMessage: "无法连接本地服务，请确认服务正在运行后重试。",
+      userMessage: "网络连接异常，请检查网络后重试。",
       retryable: true,
     });
   }
@@ -871,6 +871,7 @@ async function responseError(response) {
     captcha_failed: "人机验证未通过，请重新验证。",
     mail_unavailable: "邮件暂时无法发送，请稍后重试。",
     token_invalid: "链接无效或已过期，请重新申请。",
+    verification_code_invalid: "邮箱验证码无效或已过期，请核对后重试或重新获取。",
     password_invalid: "密码长度必须为 8 至 128 个字符。",
     email_invalid: "请输入有效的邮箱地址。",
     privacy_acceptance_required: "请先确认当前隐私政策。",
@@ -880,6 +881,7 @@ async function responseError(response) {
     trial_quota_exceeded: "试用次数已经用完，注册后可继续使用。",
     trial_daily_capacity_exceeded: "今日匿名试用名额已用完，请明天再试。",
     daily_token_quota_exceeded: "今日剩余 token 不足以完成下一步模型调用，请在北京时间零点重置后继续。",
+    platform_token_quota_exceeded: "平台今日模型额度已用完，请在北京时间零点重置后再试，或在模型设置中使用自有API。",
     new_work_paused:
       "当前暂停新的咨询和附件上传，请稍后再试。",
     service_capacity_full: "当前咨询排队已满，请稍后再试。",
@@ -908,6 +910,8 @@ async function responseError(response) {
     provider_invalid_output: "生成结果未通过格式或内容核对，输入已保留，请重试。",
     provider_configuration: "模型服务配置或端点不正确，请核对参数。",
     provider_network: "模型服务网络连接异常，请稍后重试。",
+    circuit_tripped: "模型服务当前不稳定，已触发保护暂停，请稍后重试。",
+    invalid_provider: "所选模型服务暂不可用或不受支持，请重新选择模型后再试。",
   };
   if (Object.hasOwn(safeMessages, code)) {
     return new ApiError({
@@ -926,6 +930,7 @@ async function responseError(response) {
         "provider_busy",
         "provider_timeout",
         "provider_network",
+        "circuit_tripped",
       ].includes(code),
     });
   }
@@ -1586,7 +1591,7 @@ function validateReply(value) {
     throw invalidResponseError();
   }
   validateBoundedUniqueStringArray(reply.suggested_actions, 3);
-  validateBoundedUniqueStringArray(reply.citation_refs, 3);
+  validateBoundedUniqueStringArray(reply.citation_refs, 20);
 
   if (reply.new_case !== null) {
     const newCase = expectObject(reply.new_case);
@@ -1840,10 +1845,12 @@ function validateAttachmentReview(value) {
     throw invalidResponseError();
   }
 
-  const hasExtraction =
+  const hasExtractionMetadata =
     item.media_type !== null &&
     item.page_count !== null &&
-    item.extraction_method !== null &&
+    item.extraction_method !== null;
+  const hasExtraction =
+    hasExtractionMetadata &&
     item.blocks.length > 0;
   if (
     item.status === "processing" &&
@@ -1869,7 +1876,7 @@ function validateAttachmentReview(value) {
   if (
     ["confirmed", "bound"].includes(item.status) &&
     (
-      !hasExtraction ||
+      !hasExtractionMetadata ||
       !isNonBlankString(item.confirmed_text) ||
       item.error_code !== null
     )

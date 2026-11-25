@@ -10,7 +10,7 @@
   --ink-800: #262626;
   --ink-700: #3f3f46;
   --ink-600: #525252;
-  --ink-500: #737373;
+  --ink-500: #666666;
   --ink-300: #d4d4d4;
   --ink-200: #e5e5e5;
   --ink-100: #f2f2f2;
@@ -26,7 +26,7 @@
   --gray-800: #262626;
   --gray-700: #404040;
   --gray-600: #525252;
-  --gray-500: #737373;
+  --gray-500: #666666;
   --gray-400: #a3a3a3;
   --gray-300: #d4d4d4;
   --gray-200: #e5e5e5;
@@ -138,7 +138,7 @@
   --shadow-lg: var(--shadow-3);
 
   /* 焦点环 */
-  --focus-ring: 0 0 0 2px var(--white), 0 0 0 3.5px #a3a3a3;
+  --focus-ring: 0 0 0 2px var(--white), 0 0 0 4px #262626;
 
   /* 动效 */
   --duration-fast: 120ms;

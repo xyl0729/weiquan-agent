@@ -25,7 +25,12 @@ export function createAuthFlow(session: Pick<ConsultationState, 'login' | 'initi
     try {
       const address = email.value.trim();
       if (mode.value !== 'reset' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address)) throw new UiError('请填写有效邮箱。');
-      if (['login', 'register', 'reset'].includes(mode.value) && (password.value.length < (mode.value === 'login' ? 1 : 8) || password.value.length > 128)) throw new UiError('密码需为 8–128 位。');
+      if (mode.value === 'login') {
+        if (password.value.length < 1) throw new UiError('请输入密码。');
+        if (password.value.length > 128) throw new UiError('密码长度不能超过 128 位。');
+      } else if (['register', 'reset'].includes(mode.value) && (password.value.length < 8 || password.value.length > 128)) {
+        throw new UiError('密码需为 8–128 位。');
+      }
       if (mode.value === 'login') { await session.login(address, password.value); authenticated.value = true; password.value = ''; }
       else if (mode.value === 'register') {
         if (!input.accepted || !input.policy) throw new UiError('请阅读并同意隐私政策。');

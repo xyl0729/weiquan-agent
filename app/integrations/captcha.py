@@ -71,11 +71,12 @@ class AliyunCaptchaVerifier:
         if not token.strip():
             self._record("rejected")
             return False
-        request = captcha_models.VerifyCaptchaRequest(
+        request = captcha_models.VerifyIntelligentCaptchaRequest(
             captcha_verify_param=token,
+            scene_id=self._scene_id,
         )
         try:
-            response = self._client.verify_captcha(request)
+            response = self._client.verify_intelligent_captcha(request)
             body = response.body
             result = body.result if body is not None else None
             verified = bool(

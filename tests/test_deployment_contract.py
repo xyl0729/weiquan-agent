@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
@@ -14,6 +15,11 @@ ROOT = Path(__file__).resolve().parents[1]
 COMPOSE_PATH = ROOT / "deploy" / "compose.production.yml"
 SCRIPT_DIR = ROOT / "deploy" / "scripts"
 CI_PATH = ROOT / ".github" / "workflows" / "ci.yml"
+BASH_EXECUTABLE = shutil.which("bash")
+if BASH_EXECUTABLE is None and os.name == "nt":
+    git_bash = Path(r"C:\Program Files\Git\bin\bash.exe")
+    if git_bash.is_file():
+        BASH_EXECUTABLE = str(git_bash)
 
 
 def _source(path: Path) -> str:
@@ -80,6 +86,38 @@ def test_shell_scripts_are_checked_out_with_linux_line_endings() -> None:
             f"tests/fixtures/attachments/*.{extension} -text -diff"
             in attributes
         )
+
+
+def test_deploy_and_container_files_use_strict_lf_bytes() -> None:
+    targets: list[Path] = [
+        *sorted((ROOT / "deploy").rglob("*.sh")),
+        *sorted(
+            path
+            for path in (ROOT / "deploy" / "systemd").glob("*")
+            if path.is_file()
+        ),
+        *sorted(
+            path
+            for path in (ROOT / "deploy" / "nginx").glob("*")
+            if path.is_file()
+        ),
+        *sorted(
+            path
+            for path in (ROOT / "deploy" / "logrotate").glob("*")
+            if path.is_file()
+        ),
+        ROOT / "Dockerfile",
+        COMPOSE_PATH,
+        ROOT / ".env.example",
+    ]
+    unique_targets = sorted(set(targets))
+    assert unique_targets
+    crlf_files = [
+        path.relative_to(ROOT).as_posix()
+        for path in unique_targets
+        if b"\r" in path.read_bytes()
+    ]
+    assert crlf_files == [], f"Files contain CR (\\r) bytes: {crlf_files}"
 
 
 def test_clean_checkout_builds_statute_database_from_tracked_seed() -> None:
@@ -287,11 +325,11 @@ def test_deploy_and_rollback_are_ordered_pinned_and_content_free() -> None:
     assert "8000" not in deploy + rollback + smoke
 
 
-@pytest.mark.skipif(shutil.which("bash") is None, reason="bash unavailable")
+@pytest.mark.skipif(BASH_EXECUTABLE is None, reason="bash unavailable")
 def test_deployment_shell_scripts_parse() -> None:
     for name in ("preflight.sh", "deploy.sh", "rollback.sh", "smoke.sh"):
         result = subprocess.run(
-            ["bash", "-n", str(SCRIPT_DIR / name)],
+            [BASH_EXECUTABLE, "-n", str(SCRIPT_DIR / name)],
             capture_output=True,
             text=True,
             check=False,
@@ -336,13 +374,111 @@ def test_logrotate_does_not_require_an_undeclared_host_user() -> None:
     assert "copytruncate" in source
     assert "create 0600 weiquan weiquan" not in source
 
-def test_production_logs_omit_query_strings_and_compress_static_assets():
-    nginx = (ROOT / "deploy/nginx/weiquan.072988.xyz.conf").read_text(encoding="utf-8")
+def _extract_nginx_block(source: str, header: str) -> str:
+    pattern = re.compile(re.escape(header) + r"\s*\{")
+    match = pattern.search(source)
+    assert match is not None, f"Missing nginx block: {header}"
+    depth = 0
+    start = match.end()
+    for index in range(match.end() - 1, len(source)):
+        char = source[index]
+        if char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0:
+                return source[start:index]
+    raise AssertionError(f"Unclosed nginx block: {header}")
+
+
+def test_production_logs_omit_query_strings_and_compress_static_assets() -> None:
+    nginx = _source(ROOT / "deploy" / "nginx" / "weiquan.072988.xyz.conf")
+    assert nginx.count("{") == nginx.count("}")
     assert "log_format weiquan_safe" in nginx
     assert "$uri" in nginx.split("log_format weiquan_safe", 1)[1].split(";", 1)[0]
     assert "$request_uri" not in nginx.split("log_format weiquan_safe", 1)[1].split(";", 1)[0]
     assert "$request " not in nginx.split("log_format weiquan_safe", 1)[1].split(";", 1)[0]
     assert nginx.count("weiquan.access.log weiquan_safe;") == 2
-    assert "gzip_types application/javascript text/css" in nginx
-    compose = (ROOT / "deploy/compose.production.yml").read_text(encoding="utf-8")
+
+    https_server = nginx.split("listen 443 ssl http2;", 1)[1]
+    static_block = _extract_nginx_block(https_server, "location ^~ /static/")
+    root_block = _extract_nginx_block(https_server, "location /")
+    attachments_block = _extract_nginx_block(
+        https_server, "location ^~ /api/attachments"
+    )
+
+    assert "location ^~ /static/" not in root_block
+    assert "proxy_buffering off;" in root_block
+    assert "proxy_buffering on;" in static_block
+    for header in (
+        "proxy_pass http://127.0.0.1:8001;",
+        "proxy_http_version 1.1;",
+        "proxy_set_header Host $host;",
+        "proxy_set_header X-Real-IP $remote_addr;",
+        "proxy_set_header X-Forwarded-For $remote_addr;",
+        "proxy_set_header X-Forwarded-Proto https;",
+        'proxy_set_header Connection "";',
+    ):
+        assert header in static_block
+        assert header in attachments_block
+        assert header in root_block
+
+    assert "gzip on;" in static_block
+    assert "gzip_vary on;" in static_block
+    assert "gzip_proxied any;" in static_block
+    assert "gzip_min_length 1024;" in static_block
+    gzip_match = re.search(r"gzip_types\s+([^;]+);", static_block)
+    assert gzip_match is not None
+    gzip_mimes = set(gzip_match.group(1).split())
+    assert {
+        "text/javascript",
+        "application/javascript",
+        "text/css",
+        "image/svg+xml",
+        "application/json",
+    }.issubset(gzip_mimes)
+
+    assert 'add_header Strict-Transport-Security "max-age=31536000" always;' in https_server
+    assert "X-Content-Type-Options" not in nginx
+
+    assert "limit_req_zone $binary_remote_addr" in nginx
+    assert "limit_conn_zone $binary_remote_addr" in nginx
+    assert "limit_req_status 429;" in https_server
+    assert "limit_conn_status 429;" in https_server
+    for block in (static_block, attachments_block, root_block):
+        assert "limit_req zone=" in block
+        assert "limit_conn " in block
+
+    timeout_match = re.search(r"proxy_read_timeout\s+(\d+)s;", attachments_block)
+    assert timeout_match is not None
+    assert int(timeout_match.group(1)) >= 270
+
+    compose = _source(COMPOSE_PATH)
     assert "--no-access-log" in compose
+
+
+def test_repo_ignore_and_env_example_hygiene() -> None:
+    dockerignore = _source(ROOT / ".dockerignore").splitlines()
+    gitignore = _source(ROOT / ".gitignore").splitlines()
+    env_example = _source(ROOT / ".env.example")
+
+    assert not (ROOT / "patch_test.py").exists()
+    for entry in (
+        "timeoff*.md",
+        "data/law-library.db",
+        "data/*.db-wal",
+        "data/*.db-shm",
+        "web/",
+    ):
+        assert entry in dockerignore
+    for entry in (
+        "data/law-library.db",
+        "data/*.db-wal",
+        "data/*.db-shm",
+    ):
+        assert entry in gitignore
+
+    assert "LLM_TIMEOUT_SECONDS=45" in env_example
+    assert "LLM_TOTAL_TIMEOUT_SECONDS=60" in env_example
+    assert "LAW_LIBRARY_DB_PATH" in env_example
+    assert "TRUSTED_PROXY_CIDRS" in env_example

@@ -661,17 +661,6 @@ class ConsultationPipeline:
             )
             if emergency_coverage is not None:
                 run.finish()
-                run.begin("extraction")
-                extraction = await self._call_extraction(
-                    run=run,
-                    message=normalized_message,
-                    context=context,
-                    evidence=evidence,
-                    client_identifier=client_identifier,
-                    provider=provider,
-                    usage_controls=usage_controls,
-                )
-                run.finish()
                 run.begin("followup")
                 result = self._emergency_result(
                     session=run.session,
@@ -682,7 +671,7 @@ class ConsultationPipeline:
                     provider=provider,
                     turns=turns,
                     message=normalized_message,
-                    extraction=extraction,
+                    extraction=None,
                 )
                 run.finish()
                 return self._persist_success(
@@ -1142,17 +1131,11 @@ class ConsultationPipeline:
             )
         except ProviderError as exc:
             if getattr(provider, 'content_review_enabled', False):
-                from app.providers.content_review import ContentReviewRequired, ContentReviewUnavailable
                 failed_usage = getattr(exc, 'usage', None)
                 if isinstance(failed_usage, UsageInfo) and usage_controls is not None:
                     usage_controls.after_call(client_identifier, failed_usage)
                 self._persist_failure(run, audit_id, exc.code)
-                if isinstance(exc, (ContentReviewRequired, ContentReviewUnavailable)) or exc.code in {'provider_rejected', 'provider_network', 'provider_rate_limited'}:
-                    raise
-                error = ContentReviewUnavailable()
-                if isinstance(failed_usage, UsageInfo):
-                    error.usage = failed_usage
-                raise error from exc
+                raise
             if (
                 normalized_message is None
                 or provider is None
@@ -2689,9 +2672,15 @@ class ConsultationPipeline:
                 composition.request_id or base_request_id,
             )
         except SafeApplicationError as exc:
-            if exc.code == 'daily_token_quota_exceeded' or getattr(provider, 'content_review_enabled', False):
-                # A required review failure must reach the caller without
-                # publishing an unreviewed local fallback.
+            from app.limits.quota import QuotaExceededError
+
+            if (
+                isinstance(exc, QuotaExceededError)
+                or exc.code in {'daily_token_quota_exceeded', 'platform_token_quota_exceeded'}
+                or getattr(provider, 'content_review_enabled', False)
+            ):
+                # Quota limits and required review failures must reach the
+                # caller without publishing an unreviewed local fallback.
                 raise
             if composition_usage is None:
                 measured_usage = getattr(exc, "usage", None)
@@ -2834,6 +2823,10 @@ class ConsultationPipeline:
                     facts['request'] = '；'.join(dict.fromkeys(remedies))[:500]
             else:
                 facts['request'] = '；'.join(dict.fromkeys([*remedies, information_goal]))[:500]
+        if isinstance(facts.get('request'), str):
+            facts['request'] = facts['request'].strip()[:500]
+            if not facts['request']:
+                facts.pop('request', None)
         return facts
 
     @staticmethod
@@ -3147,22 +3140,26 @@ class ConsultationPipeline:
                 grounding_statutes.append(GroundingStatute.from_statute(item, basis_scope='general'))
         # message 作为草稿。模型只能在草稿基础上重写，不能凭空生成正文，
         # 因此 letter 缺失时三者一并为 None，_merged_letter 会拒绝任何正文。
-        letter_recipient = letter.recipient if letter is not None else None
-        letter_objective = letter.objective if letter is not None else None
-        letter_draft = letter.message if letter is not None else None
+        letter_recipient = letter.recipient.strip()[:200] if letter is not None and letter.recipient.strip() else None
+        letter_objective = letter.objective.strip()[:500] if letter is not None and letter.objective.strip() else None
+        letter_draft = letter.message.strip()[:1500] if letter is not None and letter.message.strip() else None
         if letter is None and requests_communication_draft(message, case_summary):
             # A formal follow-up can request a message without a new plan.
             letter_recipient = '与你就当前事项联系的争议对方'
             letter_objective = '回应用户本轮明确提出的沟通请求'
             letter_draft = '请就当前事项说明具体办理安排及所提条件的依据。'
+        bounded_summary = (case_summary or message).strip()[:2400]
+        bounded_goal = current_goal.strip()[:500] if isinstance(current_goal, str) and current_goal.strip() else None
+        bounded_next_question = next_question.strip()[:500] if isinstance(next_question, str) and next_question.strip() else None
+        bounded_direct_answer = direct_answer.strip()[:1200] if isinstance(direct_answer, str) and direct_answer.strip() else None
         return GroundingPacket(
-            current_message=message,
+            current_message=message[:4000],
             review_outputs=self._review_guide_outputs(letter) if letter is not None else [],
             turn_intent=intent,  # type: ignore[arg-type]
-            case_summary=case_summary or message,
+            case_summary=bounded_summary,
             confirmed_facts=dict(facts),
             saved_drafts=saved_drafts,
-            current_goal=current_goal,
+            current_goal=bounded_goal,
             completed_actions=completed_actions,
             coverage_mode=coverage.mode,
             topic_id=coverage.topic_id,
@@ -3173,8 +3170,8 @@ class ConsultationPipeline:
             verified_statutes=grounding_statutes,
             limitations=list(dict.fromkeys(limitations))[:12],
             previously_answered=previous_units,
-            one_allowed_next_question=next_question,
-            direct_answer_draft=direct_answer,
+            one_allowed_next_question=bounded_next_question,
+            direct_answer_draft=bounded_direct_answer,
             letter_recipient=letter_recipient,
             letter_objective=letter_objective,
             letter_draft=letter_draft,

@@ -221,7 +221,7 @@ def test_specific_relevant_article_not_only_law_name(library, message, expected)
 
 
 @pytest.mark.parametrize('message,expected', [
-    ('最高人民法院关于适用《中华人民共和国民事诉讼法》的解释第一条规定了什么？', '民诉法司法解释.第一条'),
+    ('最高人民法院关于适用《中华人民共和国民事诉讼法》的解释第一条规定了什么？', '民事诉讼法解释.第一条'),
     ('最高人民法院关于适用《中华人民共和国保险法》若干问题的解释（二）第一条规定了什么？', '保险法司法解释（二）.第一条'),
 ])
 def test_official_judicial_title_does_not_select_its_embedded_parent_law(library, message, expected):

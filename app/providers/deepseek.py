@@ -5,6 +5,7 @@ import json
 import logging
 import re
 from collections.abc import Awaitable, Callable, Mapping
+from contextvars import ContextVar
 from datetime import date
 from time import monotonic
 from typing import Any, TypeVar
@@ -26,6 +27,7 @@ from app.agent.models import (
     PolishingDraft,
     UsageInfo,
 )
+from app.limits.quota import QuotaExceededError
 from app.limits.reservations import QuotaService, active_token_quota
 from app.observability.request_context import current_request_id
 from app.agent.grounding import (
@@ -58,6 +60,62 @@ from app.providers.structured_output import load_json_object as _load_json_objec
 
 
 T = TypeVar("T")
+
+MAX_PROVIDER_RESPONSE_BYTES = 2 * 1024 * 1024
+_active_provider_deadline: ContextVar[float | None] = ContextVar(
+    "provider_deadline",
+    default=None,
+)
+
+
+async def _run_shielded_quota_call(
+    func: Callable[..., T],
+    *args: Any,
+    **kwargs: Any,
+) -> T:
+    task = asyncio.ensure_future(asyncio.to_thread(func, *args, **kwargs))
+    cancelled = False
+    while True:
+        try:
+            result = await asyncio.shield(task)
+            break
+        except asyncio.CancelledError:
+            cancelled = True
+    if cancelled:
+        raise asyncio.CancelledError()
+    return result
+
+
+async def _reserve_tokens_safe(
+    quota: QuotaService,
+    *,
+    user_id: str | None,
+    tokens: int,
+):
+    task = asyncio.ensure_future(
+        asyncio.to_thread(quota.reserve_tokens, user_id=user_id, tokens=tokens)
+    )
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        orphan = None
+        while not task.done():
+            try:
+                orphan = await asyncio.shield(task)
+            except asyncio.CancelledError:
+                continue
+            except Exception:
+                orphan = None
+                break
+        else:
+            if not task.cancelled() and task.exception() is None:
+                orphan = task.result()
+        if orphan is not None:
+            try:
+                await _run_shielded_quota_call(quota.refund, orphan.id)
+            except Exception:
+                pass
+        raise
 
 _STRUCTURED_OUTPUT_ATTEMPTS = 1
 _STRUCTURED_OUTPUT_RETRY_INSTRUCTION = (
@@ -141,6 +199,7 @@ class DeepSeekProvider:
         health_service: ProviderHealthService | None = None,
         content_review_enabled: bool = False,
         platform_quota: QuotaService | None = None,
+        health_provider_id: str | None = None,
     ) -> None:
         if isinstance(api_key, str):
             api_key = SecretStr(api_key.strip()) if api_key.strip() else None
@@ -156,7 +215,12 @@ class DeepSeekProvider:
         self._executor = executor
         self._health_service = health_service
         self._platform_quota = platform_quota
+        self._health_provider_id = health_provider_id
         self.content_review_enabled = content_review_enabled
+
+    @property
+    def health_key(self) -> str:
+        return self._health_provider_id or self.name
 
     def _json_response_format(self, schema, *, name):
         return {'type': 'json_object'}
@@ -1221,7 +1285,7 @@ actions/evidence可在allowed_actions/evidence_targets批准范围内，结合�
         if not self.content_review_enabled:
             return candidate
         from app.providers.content_review import (
-            build_review_packet, review_payload, parse_review,
+            build_review_packet, review_payload, review_response_schema, parse_review,
             ContentReviewRequired, ContentReviewUnavailable, ContentReviewProtocolError,
         )
         usage = candidate.usage
@@ -1229,8 +1293,16 @@ actions/evidence可在allowed_actions/evidence_targets批准范围内，结合�
             review = build_review_packet(task, packet, candidate)
             feedback = None
             previous_review = None
+            review_format = self._json_response_format(
+                review_response_schema(),
+                name='content_review',
+            )
             for attempt in range(2):
-                payload = {**review_payload(review, repair_feedback=feedback), 'model': self.model}
+                payload = {
+                    **review_payload(review, repair_feedback=feedback),
+                    'model': self.model,
+                    'response_format': review_format,
+                }
                 if previous_review is not None:
                     payload['messages'].extend([
                         {'role':'assistant','content':previous_review},
@@ -1254,9 +1326,12 @@ actions/evidence可在allowed_actions/evidence_targets批准范围内，结合�
         except asyncio.CancelledError as exc:
             exc.usage = usage
             raise
+        except QuotaExceededError as exc:
+            exc.usage = usage
+            raise
         except ProviderError as exc:
             extra = getattr(exc, 'usage', None)
-            if exc.code in {'provider_rejected', 'provider_network', 'provider_rate_limited'}:
+            if exc.code in {'provider_rejected', 'provider_network', 'provider_rate_limited', 'provider_busy'}:
                 exc.usage = _merge_usage(usage, extra) if isinstance(extra, UsageInfo) else usage
                 raise
             error = ContentReviewUnavailable()
@@ -1467,9 +1542,18 @@ actions/evidence可在allowed_actions/evidence_targets批准范围内，结合�
         )
         if total_timeout <= 0:
             raise ProviderError("provider_timeout", retryable=True)
+        deadline = started + total_timeout
+
+        async def timed_operation() -> T:
+            token = _active_provider_deadline.set(deadline)
+            try:
+                return await operation()
+            finally:
+                _active_provider_deadline.reset(token)
+
         try:
             if self._executor is None:
-                task = asyncio.create_task(operation())
+                task = asyncio.create_task(timed_operation())
                 try:
                     done, _ = await asyncio.wait(
                         {task},
@@ -1494,7 +1578,7 @@ actions/evidence可在allowed_actions/evidence_targets批准范围内，结合�
                 result = await task
             else:
                 result = await self._executor.run(
-                    operation,
+                    timed_operation,
                     total_timeout_seconds=total_timeout,
                 )
         except BoundedExecutionBusyError:
@@ -1518,7 +1602,15 @@ actions/evidence可在allowed_actions/evidence_targets批准范围内，结合�
                 usage=getattr(exc, 'usage', None),
             )
             raise
-        except BaseException:
+        except asyncio.CancelledError as exc:
+            if measured_usage and not isinstance(getattr(exc, "usage", None), UsageInfo):
+                exc.usage = measured_usage[-1]
+            raise
+        except QuotaExceededError as exc:
+            if measured_usage and not isinstance(getattr(exc, "usage", None), UsageInfo):
+                exc.usage = measured_usage[-1]
+            raise
+        except Exception:
             await self._record_health(
                 outcome="provider_error",
                 duration_ms=_duration_ms(started),
@@ -1556,7 +1648,7 @@ actions/evidence可在allowed_actions/evidence_targets批准范围内，结合�
         try:
             await asyncio.to_thread(
                 self._health_service.record,
-                provider=self.name,
+                provider=self.health_key,
                 model=self.model,
                 outcome=outcome,
                 duration_ms=duration_ms,
@@ -1594,11 +1686,17 @@ actions/evidence可在allowed_actions/evidence_targets批准范围内，结合�
         quota, user_id = quota_context if quota_context is not None else (self._platform_quota, None)
         for attempt in range(self._max_retries + 1):
             reservation = None
+            settled = False
             if quota is not None:
                 # UTF-8 bytes are a conservative reservation, not billed usage.
                 reserve = len(json.dumps(request_payload, ensure_ascii=False).encode('utf8')) + 2048
                 reserve += request_payload.get('max_completion_tokens', request_payload.get('max_tokens', 8192))
-                reservation = quota.reserve_tokens(user_id=user_id, tokens=reserve)
+                reservation = await _reserve_tokens_safe(
+                    quota,
+                    user_id=user_id,
+                    tokens=reserve,
+                )
+            retry_delay: float | None = None
             try:
                 response = await self._post(
                     headers=headers,
@@ -1608,20 +1706,129 @@ actions/evidence可在allowed_actions/evidence_targets批准范围内，结合�
                 parsed = self._parse_response(response, max_output_tokens=request_payload.get(
                     'max_completion_tokens', request_payload.get('max_tokens')))
                 if reservation is not None and parsed[1].accounting_complete:
-                    quota.settle_tokens(reservation.id, parsed[1].total_tokens)
+                    settled = True
+                    try:
+                        await _run_shielded_quota_call(
+                            quota.settle_tokens,
+                            reservation.id,
+                            parsed[1].total_tokens,
+                        )
+                    except Exception:
+                        settled = False
+                        raise
                 return parsed
             except ProviderError as exc:
                 measured = getattr(exc, 'usage', None)
                 if reservation is not None and isinstance(measured, UsageInfo) and measured.accounting_complete:
-                    quota.settle_tokens(reservation.id, measured.total_tokens)
+                    settled = True
+                    try:
+                        await _run_shielded_quota_call(
+                            quota.settle_tokens,
+                            reservation.id,
+                            measured.total_tokens,
+                        )
+                    except Exception:
+                        settled = False
                 last_error = exc
                 if not exc.retryable or attempt >= self._max_retries:
                     raise
-                await asyncio.sleep(min(0.05 * (attempt + 1), 0.2))
+                deadline = _active_provider_deadline.get()
+                if deadline is not None and deadline - monotonic() <= 0:
+                    raise
+                retry_delay = min(0.05 * (attempt + 1), 0.2)
+                if deadline is not None:
+                    retry_delay = min(retry_delay, max(0.0, deadline - monotonic()))
+            finally:
+                if quota is not None and reservation is not None and not settled:
+                    try:
+                        await _run_shielded_quota_call(
+                            quota.refund,
+                            reservation.id,
+                        )
+                    except Exception:
+                        logging.getLogger('weiquan.provider').warning(
+                            'provider.quota_refund_failed',
+                            extra={
+                                'request_id': current_request_id(),
+                                'provider': self.health_key,
+                            },
+                        )
+            if retry_delay is not None and retry_delay > 0:
+                await asyncio.sleep(retry_delay)
 
         if last_error is not None:
             raise last_error
         raise ProviderError("provider_unavailable")
+
+    def _effective_timeout(self) -> float:
+        deadline = _active_provider_deadline.get()
+        if deadline is None:
+            return self._timeout
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            raise ProviderError("provider_timeout", retryable=True)
+        return min(self._timeout, remaining)
+
+    @staticmethod
+    def _enforce_content_length(response: httpx.Response) -> None:
+        raw_length = response.headers.get("content-length")
+        if raw_length is None:
+            return
+        try:
+            declared = int(raw_length)
+        except ValueError:
+            return
+        if declared > MAX_PROVIDER_RESPONSE_BYTES:
+            raise ProviderOutputError("模型响应体积超过上限")
+
+    @classmethod
+    def _enforce_response_size(cls, response: httpx.Response) -> None:
+        cls._enforce_content_length(response)
+        if len(response.content) > MAX_PROVIDER_RESPONSE_BYTES:
+            raise ProviderOutputError("模型响应体积超过上限")
+
+    async def _post_with_client(
+        self,
+        client: httpx.AsyncClient,
+        *,
+        headers: Mapping[str, str],
+        payload: Mapping[str, Any],
+        timeout: float,
+    ) -> httpx.Response:
+        if not hasattr(client, "stream"):
+            response = await client.post(
+                self._endpoint,
+                headers=headers,
+                json=payload,
+                timeout=timeout,
+            )
+            self._enforce_response_size(response)
+            return response
+        async with client.stream(
+            "POST",
+            self._endpoint,
+            headers=headers,
+            json=payload,
+            timeout=timeout,
+        ) as response:
+            self._enforce_content_length(response)
+            chunks = bytearray()
+            async for chunk in response.aiter_bytes():
+                chunks.extend(chunk)
+                if len(chunks) > MAX_PROVIDER_RESPONSE_BYTES:
+                    raise ProviderOutputError("模型响应体积超过上限")
+            safe_headers = [
+                (key, value)
+                for key, value in response.headers.raw
+                if key.lower()
+                not in {b"content-encoding", b"transfer-encoding", b"content-length"}
+            ]
+            return httpx.Response(
+                status_code=response.status_code,
+                headers=safe_headers,
+                content=bytes(chunks),
+                request=response.request,
+            )
 
     async def _post(
         self,
@@ -1629,20 +1836,24 @@ actions/evidence可在allowed_actions/evidence_targets批准范围内，结合�
         headers: Mapping[str, str],
         payload: Mapping[str, Any],
     ) -> httpx.Response:
+        timeout = self._effective_timeout()
         try:
             if self._client is not None:
-                return await self._client.post(
-                    self._endpoint,
+                return await self._post_with_client(
+                    self._client,
                     headers=headers,
-                    json=payload,
-                    timeout=self._timeout,
+                    payload=payload,
+                    timeout=timeout,
                 )
-            async with httpx.AsyncClient() as client:
-                return await client.post(
-                    self._endpoint,
+            async with httpx.AsyncClient(
+                trust_env=False,
+                follow_redirects=False,
+            ) as client:
+                return await self._post_with_client(
+                    client,
                     headers=headers,
-                    json=payload,
-                    timeout=self._timeout,
+                    payload=payload,
+                    timeout=timeout,
                 )
         except httpx.TimeoutException as exc:
             raise ProviderError(
@@ -1677,6 +1888,7 @@ actions/evidence可在allowed_actions/evidence_targets批准范围内，结合�
         *,
         max_output_tokens: int | None = None,
     ) -> tuple[str, UsageInfo, str | None]:
+        self._enforce_response_size(response)
         try:
             body = response.json()
         except ValueError:

@@ -502,7 +502,7 @@ defineExpose({
     </header>
 
     <!-- Center Independent Workspace Area -->
-    <main class="tools-content-area" tabindex="-1">
+    <div class="tools-content-area" tabindex="-1">
       <div
         class="tools-content-inner"
         :class="{ 'is-comparison': activeTool === 'comparison' }"
@@ -638,7 +638,7 @@ defineExpose({
           @quota-refresh="emit('quota-refresh')"
         />
       </div>
-    </main>
+    </div>
   </div>
 </template>
 
@@ -672,6 +672,7 @@ defineExpose({
   display: flex;
   align-items: center;
   gap: 12px;
+  flex-shrink: 0;
 }
 
 .back-consult-btn {
@@ -711,7 +712,7 @@ defineExpose({
   gap: 2px;
 }
 
-@media (min-width: 641px) {
+@media (min-width: 901px) {
   .tools-tabs-nav.has-no-desktop-tabs {
     display: none;
   }
@@ -819,17 +820,18 @@ defineExpose({
   text-decoration: underline;
 }
 
-@media (max-width: 640px) {
+@media (max-width: 900px) {
   .tools-navbar {
-    padding: 6px 12px;
+    padding: 8px 16px;
     height: auto;
-    min-height: 44px;
+    min-height: 48px;
     flex-wrap: wrap;
-    gap: 6px;
+    gap: 8px;
   }
 
   .tools-tabs-nav {
     width: 100%;
+    min-width: 0;
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
     scrollbar-width: none;
@@ -845,6 +847,17 @@ defineExpose({
     flex: 0 0 auto;
     white-space: nowrap;
     justify-content: center;
+  }
+}
+
+@media (max-width: 640px) {
+  .tools-navbar {
+    padding: 6px 12px;
+    min-height: 44px;
+    gap: 6px;
+  }
+
+  .tool-tab-btn {
     padding: 5px 10px;
     font-size: 11px;
     gap: 4px;

@@ -1064,3 +1064,188 @@ def test_ocr_text_is_confined_to_attachment_columns(
 
     assert marker not in caplog.text
     assert result.attachments[0].confirmed_text == marker
+
+
+def test_history_preserves_verified_expanded_and_core_context_citations(
+    tmp_path: Path,
+) -> None:
+    from app.retrieval.database import rebuild_database
+    from app.retrieval.schema import SeedBundle, StatuteSeed
+
+    expanded_db = tmp_path / "expanded.db"
+    expanded_statute = StatuteSeed(
+        law_name="中华人民共和国旅游法",
+        law_short="旅游法",
+        article_no="第三十五条",
+        article_num=35,
+        content="第三十五条 旅行社不得以不合理的低价组织旅游活动。",
+        effective_date="2013-10-01",
+        source_url="https://flk.npc.gov.cn/detail?id=tour35",
+    )
+    rebuild_database(SeedBundle(statutes=[expanded_statute]), expanded_db)
+
+    store = SessionStore(tmp_path / "app.db")
+    store.initialize()
+    session = store.create_session()
+    store.update_session(
+        session.id,
+        scenario_id="deposit_deduction",
+        status="ready",
+    )
+    turn_id = str(uuid4())
+    citations = [
+        _citation(
+            "住房租赁条例.第十条",
+            law_name="住房租赁条例",
+            article_no="第十条",
+        ),
+        {
+            **_citation(
+                "住房租赁条例.第二条",
+                law_name="住房租赁条例",
+                article_no="第二条",
+            ),
+            "basis_scope": "general",
+            "applicability_notice": "适用条件说明。",
+        },
+        {
+            **_citation(
+                "民事诉讼法解释.第九十条",
+                law_name="最高人民法院关于适用《中华人民共和国民事诉讼法》的解释",
+                article_no="第九十条",
+            ),
+            "basis_scope": "general",
+            "applicability_notice": "举证责任一般规则。",
+        },
+        {
+            **_citation(
+                "民法典.第一千二百零九条",
+                law_name="中华人民共和国民法典",
+                article_no="第一千二百零九条",
+            ),
+            "basis_scope": "general",
+            "applicability_notice": "机动车使用人与所有人分离责任。",
+        },
+        {
+            "ref": "旅游法.第三十五条",
+            "law_name": expanded_statute.law_name,
+            "article_no": expanded_statute.article_no,
+            "content": expanded_statute.content,
+            "effective_date": "2013-10-01",
+            "source_url": str(expanded_statute.source_url),
+            "basis_scope": "general",
+            "applicability_notice": "这是该类纠纷的一般法律依据。",
+        },
+    ]
+    response = _plan_response(
+        session.id,
+        turn_id,
+        summary="含扩充库和上下文条文的方案",
+        citations=citations,
+        rendered_text="完整渲染文本必须保留",
+    )
+    response["turn_kind"] = "plan_update"
+    response["reply"] = {
+        "text": "请核对相关法条。",
+        "suggested_actions": [],
+        "citation_refs": [c["ref"] for c in citations],
+        "new_case": None,
+    }
+    store.add_turn(
+        session.id,
+        turn_id=turn_id,
+        user_message="请说明相关举证责任与扩展法条",
+        facts={},
+        rule_matches=[],
+        response=response,
+    )
+
+    detail = SessionHistoryService(
+        store,
+        _registry(),
+        statute_db_paths=[expanded_db],
+    ).get_session(
+        session.id,
+        owner_id=LOCAL_DEVELOPMENT_OWNER_ID,
+    )
+
+    restored = detail.turns[0].response
+    expected_refs = [c["ref"] for c in citations]
+    assert [c.ref for c in restored.citations] == expected_refs
+    assert restored.reply is not None
+    assert restored.reply.citation_refs == expected_refs
+    assert restored.plan is not None
+    assert restored.plan.rendered_text == "完整渲染文本必须保留"
+
+
+def test_history_rejects_tampered_expanded_citation_even_with_general_scope(
+    tmp_path: Path,
+) -> None:
+    from app.retrieval.database import rebuild_database
+    from app.retrieval.schema import SeedBundle, StatuteSeed
+
+    expanded_db = tmp_path / "expanded.db"
+    rebuild_database(
+        SeedBundle(
+            statutes=[
+                StatuteSeed(
+                    law_name="中华人民共和国旅游法",
+                    law_short="旅游法",
+                    article_no="第三十五条",
+                    article_num=35,
+                    content="第三十五条 旅行社不得以不合理的低价组织旅游活动。",
+                    effective_date="2013-10-01",
+                    source_url="https://flk.npc.gov.cn/detail?id=tour35",
+                )
+            ]
+        ),
+        expanded_db,
+    )
+    store = SessionStore(tmp_path / "app.db")
+    store.initialize()
+    session = store.create_session()
+    store.update_session(session.id, scenario_id="return_refused", status="ready")
+    turn_id = str(uuid4())
+    valid = _citation(
+        "消费者权益保护法.第二十四条",
+        law_name="中华人民共和国消费者权益保护法",
+        article_no="第二十四条",
+    )
+    tampered = {
+        "ref": "旅游法.第三十五条",
+        "law_name": "中华人民共和国旅游法",
+        "article_no": "第三十五条",
+        "content": "第三十五条 被篡改的虚假正文。",
+        "effective_date": "2013-10-01",
+        "source_url": "https://flk.npc.gov.cn/detail?id=tour35",
+        "basis_scope": "general",
+        "applicability_notice": "伪造说明。",
+    }
+    response = _plan_response(
+        session.id,
+        turn_id,
+        summary="混入被篡改扩展条文的方案",
+        citations=[valid, tampered],
+        rendered_text="应当被清空的旧文本",
+    )
+    store.add_turn(
+        session.id,
+        turn_id=turn_id,
+        user_message="商品质量有问题",
+        facts={},
+        rule_matches=[],
+        response=response,
+    )
+
+    restored = SessionHistoryService(
+        store,
+        _registry(),
+        statute_db_paths=[expanded_db],
+    ).get_session(
+        session.id,
+        owner_id=LOCAL_DEVELOPMENT_OWNER_ID,
+    ).turns[0].response
+
+    assert [c.ref for c in restored.citations] == ["消费者权益保护法.第二十四条"]
+    assert restored.plan is not None
+    assert restored.plan.rendered_text is None

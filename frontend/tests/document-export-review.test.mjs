@@ -117,6 +117,9 @@ test('saved communication keeps message and usage conditions through workbench c
     assert.equal(state.editedBody.value, body);
     assert.deepEqual(state.previewResult.value.missing_fields, ['报告发送时间']);
     await state.onCopy();
+    assert.equal(copied.length, 0, 'communication with missing_fields must require confirmation before copy');
+    state.exportReview.setCheck('missing', true);
+    await state.onCopy();
     assert.equal(copied.at(-1), body);
     state.editedBody.value = '请发完整报告。请提供发送日期。';
     await state.onSaveVersionToCase();
@@ -131,6 +134,10 @@ test('saved communication keeps message and usage conditions through workbench c
       session, canUseWorkbench: true, initialTab: 'versions', workbenchDisabled: false,
     });
     workbench.workbenchData.value = { ...restored, versions: [versions[1]] };
+    const beforeWorkbenchCopyCount = copied.length;
+    await workbench.copyVersionText(versions[1]);
+    assert.equal(copied.length, beforeWorkbenchCopyCount, 'workbench communication with missing_fields must require confirmation before copy');
+    workbench.savedMessageReview.setCheck('missing', true);
     await workbench.copyVersionText(versions[1]);
     assert.equal(copied.at(-1), '请发完整报告。请提供发送日期。');
     const component = (await server.ssrLoadModule('/src/live/CaseWorkbenchModal.vue')).default;
@@ -143,6 +150,7 @@ test('saved communication keeps message and usage conditions through workbench c
     URL.createObjectURL = value => { blobs.push(value); return 'blob:message'; };
     URL.revokeObjectURL = () => {};
     globalThis.document = { createElement: () => ({ click() {} }), body: { appendChild() {}, removeChild() {} } };
+    state.exportReview.setCheck('missing', true);
     state.onDownload();
     const text = await blobs[0].text();
     assert.ok(text.includes('请发完整报告。请提供发送日期。'));

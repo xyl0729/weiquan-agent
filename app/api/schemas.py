@@ -732,7 +732,7 @@ class LoginRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     email: str = Field(min_length=3, max_length=320)
-    password: SecretStr
+    password: SecretStr = Field(max_length=128)
 
 
 class ForgotPasswordRequest(BaseModel):
@@ -744,7 +744,7 @@ class ForgotPasswordRequest(BaseModel):
 class ResetPasswordRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    token: SecretStr
+    token: SecretStr = Field(max_length=256)
     new_password: SecretStr = Field(min_length=8, max_length=128)
 
 

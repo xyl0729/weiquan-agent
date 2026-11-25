@@ -282,8 +282,8 @@ const totalContractFindings = computed(() => {
         <table class="outline-table">
           <thead>
             <tr>
-              <th scope="col" style="width: 50px;">序号</th>
-              <th scope="col" style="width: 160px;">证据名称</th>
+              <th scope="col" class="col-num-head">序号</th>
+              <th scope="col" class="col-name-head">证据名称</th>
               <th scope="col">拟证明事项（AI提炼目的与核心线索）</th>
             </tr>
           </thead>
@@ -733,6 +733,14 @@ const totalContractFindings = computed(() => {
   background-color: #f8fafc;
   font-weight: 600;
   color: #475569;
+}
+
+.col-num-head {
+  width: 50px;
+}
+
+.col-name-head {
+  width: 160px;
 }
 
 .col-num {

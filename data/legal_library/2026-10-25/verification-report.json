@@ -1,6 +1,6 @@
 {
   "activated_documents": 61,
-  "added_articles": 5465,
+  "added_articles": 5442,
   "as_of": "2026-10-25",
   "authorization": "machine verification; original human status preserved",
   "checksum_deviations": [
@@ -19,7 +19,7 @@
   ],
   "documents": [
     {
-      "added_articles": 1208,
+      "added_articles": 1197,
       "article_count": 1260,
       "batch_id": "2026-10-25-batch-01",
       "corrected_headings": [
@@ -47,11 +47,17 @@
       "original_review_status": "pending_human_review",
       "outcome": "activated",
       "preserved_seed_references": [
+        "第十九条",
+        "第二十条",
+        "第二十一条",
         "第二百八十六条",
         "第二百八十八条",
+        "第四百六十九条",
+        "第四百九十条",
         "第四百九十六条",
         "第四百九十七条",
         "第五百零九条",
+        "第五百一十条",
         "第五百六十三条",
         "第五百六十五条",
         "第五百六十六条",
@@ -59,6 +65,7 @@
         "第五百七十八条",
         "第五百八十四条",
         "第五百八十五条",
+        "第五百九十二条",
         "第六百六十七条",
         "第六百七十五条",
         "第六百八十条",
@@ -74,7 +81,11 @@
         "第七百三十四条",
         "第七百七十条",
         "第七百八十一条",
+        "第七百八十三条",
+        "第七百八十四条",
         "第七百八十七条",
+        "第八百三十二条",
+        "第八百三十三条",
         "第九百四十二条",
         "第九百九十五条",
         "第一千零一十条",
@@ -371,7 +382,7 @@
       "version_id": "flkv-ff8081818a21dc13018b425303b7086d"
     },
     {
-      "added_articles": 47,
+      "added_articles": 45,
       "article_count": 50,
       "batch_id": "2026-10-25-batch-01",
       "corrected_headings": [],
@@ -390,9 +401,11 @@
       "original_review_status": "pending_human_review",
       "outcome": "activated",
       "preserved_seed_references": [
+        "第二条",
         "第十条",
         "第十一条",
-        "第三十五条"
+        "第三十五条",
+        "第五十条"
       ],
       "publication_date": "2025-07-16",
       "source_sha256": "4173fb67a6ff49384554497141fd7ecf615ea1b73a3800b3aaff333b66ae038c",
@@ -473,7 +486,7 @@
       "version_id": "flkv-ff80818198a7eafa0199329bcc11687f"
     },
     {
-      "added_articles": 69,
+      "added_articles": 66,
       "article_count": 69,
       "batch_id": "2026-10-25-batch-01",
       "corrected_headings": [],
@@ -491,7 +504,11 @@
       "original_quality_flags": [],
       "original_review_status": "pending_human_review",
       "outcome": "activated",
-      "preserved_seed_references": [],
+      "preserved_seed_references": [
+        "第六十四条",
+        "第六十五条",
+        "第六十六条"
+      ],
       "publication_date": "2023-12-04",
       "source_sha256": "d0ca784f5f3178633d6e3ffd91acf1e88f068f672acc3fc22ac4ef928b377bd4",
       "version_id": "flkv-ff8081818c24e05b018c814e6de45ab5"
@@ -521,7 +538,7 @@
       "version_id": "flkv-ff808081774c7a3d01776c41674315b2"
     },
     {
-      "added_articles": 27,
+      "added_articles": 22,
       "article_count": 27,
       "batch_id": "2026-10-25-batch-01",
       "corrected_headings": [],
@@ -539,7 +556,13 @@
       "original_quality_flags": [],
       "original_review_status": "pending_human_review",
       "outcome": "activated",
-      "preserved_seed_references": [],
+      "preserved_seed_references": [
+        "第一条",
+        "第十五条",
+        "第十八条",
+        "第十九条",
+        "第二十五条"
+      ],
       "publication_date": "2025-03-13",
       "source_sha256": "d41325542d391890443061afde9b20d4a302cf4697b263a1f5116280c448a773",
       "version_id": "flkv-ff808181927f0e7b0195d1a1c52d0287"
@@ -1017,7 +1040,7 @@
       "version_id": "flkv-ff808181799df4000179b095de1617d5"
     },
     {
-      "added_articles": 550,
+      "added_articles": 548,
       "article_count": 550,
       "batch_id": "2026-10-25-batch-02",
       "corrected_headings": [],
@@ -1035,7 +1058,10 @@
       "original_quality_flags": [],
       "original_review_status": "pending_human_review",
       "outcome": "activated",
-      "preserved_seed_references": [],
+      "preserved_seed_references": [
+        "第九十条",
+        "第九十一条"
+      ],
       "publication_date": "2022-04-01",
       "source_sha256": "a8dcb7894aa019b5acd3c5f8341cde6118548cd61e6149025831265fb9917698",
       "version_id": "flkv-ff80818181cdceb30181d801c31c4070"
@@ -2254,8 +2280,8 @@
     }
   ],
   "schema_version": 1,
-  "seed_articles": 97,
+  "seed_articles": 121,
   "source_candidate_articles": 6069,
   "source_documents": 83,
-  "total_articles": 5562
+  "total_articles": 5563
 }

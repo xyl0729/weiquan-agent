@@ -18,20 +18,33 @@ TRIAL_ID = "11111111-1111-4111-8111-111111111111"
 USER_ID = "22222222-2222-4222-8222-222222222222"
 
 
-def test_token_quota_settles_actual_usage_and_keeps_unknown_reservation():
+def test_token_quota_settles_actual_usage_and_recovers_stale_reservation():
     service = _service()
     first = service.reserve_tokens(user_id=USER_ID, tokens=30000)
     assert service.registered_status(USER_ID).remaining_tokens == 70000
     service.settle_tokens(first.id, 12000)
     service.settle_tokens(first.id, 12000)
     pending = service.reserve_tokens(user_id=USER_ID, tokens=20000)
-    service.recover_stale(now=NOW + timedelta(minutes=10))
-    status = service.registered_status(USER_ID)
-    assert (status.used_tokens, status.reserved_tokens, status.remaining_tokens) == (12000, 20000, 68000)
+    assert service.recover_stale(now=NOW + timedelta(minutes=2)) == 0
+    active = service.registered_status(USER_ID)
+    assert (active.used_tokens, active.reserved_tokens, active.remaining_tokens) == (12000, 20000, 68000)
     assert service.store.get_reservation(pending.id).status == 'reserved'
     with pytest.raises(QuotaExceededError):
         service.reserve_tokens(user_id=USER_ID, tokens=68001)
+    assert service.recover_stale(now=NOW + timedelta(minutes=10)) == 1
+    recovered = service.registered_status(USER_ID)
+    assert (recovered.used_tokens, recovered.reserved_tokens, recovered.remaining_tokens) == (12000, 0, 88000)
+    assert service.store.get_reservation(pending.id).status == 'refunded'
     assert service.registered_status('another-user').remaining_tokens == 100000
+
+
+def test_settle_tokens_rejects_negative_or_boolean_amounts():
+    service = _service()
+    reservation = service.reserve_tokens(user_id=USER_ID, tokens=5000)
+    for invalid in (-1, -500, True, False):
+        with pytest.raises(ValueError):
+            service.settle_tokens(reservation.id, invalid)  # type: ignore[arg-type]
+    assert service.store.get_reservation(reservation.id).status == 'reserved'
 
 
 def test_token_quota_preserves_actual_overrun_and_resets_at_beijing_midnight():

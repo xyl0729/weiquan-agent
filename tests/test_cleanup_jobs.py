@@ -130,6 +130,7 @@ def test_cleanup_job_bounds_every_operation_and_reports_counts() -> None:
     assert all(limit == 2 for _, limit, _ in store.calls)
     assert report.to_dict() == {
         "pending_deletions": 2,
+        "stale_quota_reservations": 0,
         "consultations": 2,
         "attachments": 2,
         "auth_sessions": 2,

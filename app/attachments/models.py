@@ -179,12 +179,12 @@ class AttachmentReviewPublic(BaseModel):
 
     @model_validator(mode="after")
     def status_data_is_consistent(self) -> "AttachmentReviewPublic":
-        has_extraction = (
+        has_extraction_metadata = (
             self.media_type is not None
             and self.page_count is not None
             and self.extraction_method is not None
-            and bool(self.blocks)
         )
+        has_extraction = has_extraction_metadata and bool(self.blocks)
         if self.status == "processing":
             if (
                 self.blocks
@@ -202,7 +202,7 @@ class AttachmentReviewPublic(BaseModel):
                 raise ValueError("待核对附件必须只包含可核对提取结果")
         elif self.status in {"confirmed", "bound"}:
             if (
-                not has_extraction
+                not has_extraction_metadata
                 or self.confirmed_text is None
                 or self.error_code is not None
             ):

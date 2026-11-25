@@ -193,14 +193,15 @@ def test_draft_keeps_legacy_communication_text_in_sync() -> None:
     )
 
 
-def test_fixed_templates_render_evidence_first_and_escape_input() -> None:
+def test_fixed_templates_render_evidence_first_without_html_entity_corruption() -> None:
     draft = _draft()
+    plain_message = '请核对 "A & B" 押金<2000>元并确认\'原件\'。'
     injected_guide = draft.plan.communication_guide.model_copy(
-        update={"message": "<script>alert(1)</script>"}
+        update={"message": plain_message}
     )
     injected = draft.plan.model_copy(
         update={
-            "communication_text": "<script>alert(1)</script>",
+            "communication_text": plain_message,
             "communication_guide": injected_guide,
         }
     )
@@ -215,8 +216,10 @@ def test_fixed_templates_render_evidence_first_and_escape_input() -> None:
     assert documents.plan_text.index("【立即保全证据】") < (
         documents.plan_text.index("【初步判断】")
     )
-    assert "<script>" not in documents.plan_text
-    assert "&lt;script&gt;" in documents.plan_text
+    assert plain_message in documents.plan_text
+    for entity in ("&amp;", "&#34;", "&#39;", "&lt;", "&gt;"):
+        assert entity not in documents.plan_text
+        assert entity not in documents.evidence_request_text
     assert "住房租赁条例第十条" in documents.plan_text
     assert '城镇国有土地' in documents.plan_text
     assert '适用条件：' in documents.plan_text
@@ -229,6 +232,43 @@ def test_fixed_templates_render_evidence_first_and_escape_input() -> None:
     assert documents.evidence_request_text.startswith(
         "材料核对清单：租房押金扣减"
     )
+
+
+@pytest.mark.parametrize(
+    ("raw_status", "expected_label"),
+    [
+        ("active", "在期限内"),
+        ("due_today", "今日到期"),
+        ("expired", "已超过期限"),
+        ("unknown", "待核对"),
+    ],
+)
+def test_consultation_plan_template_localizes_time_limit_status(
+    raw_status: str,
+    expected_label: str,
+) -> None:
+    from datetime import date
+    from app.jurisdiction.schema import TimeLimitResult
+
+    draft = _draft()
+    time_limit = TimeLimitResult(
+        label="劳动争议仲裁申请时效",
+        status=raw_status,  # type: ignore[arg-type]
+        start_date=date(2026, 1, 1) if raw_status != "unknown" else None,
+        deadline=date(2027, 1, 1) if raw_status != "unknown" else None,
+        remaining_days=10 if raw_status == "active" else (0 if raw_status == "due_today" else (-5 if raw_status == "expired" else None)),
+        legal_ref="劳动争议调解仲裁法.第二十七条",
+        reminder="请尽快核对起算日并保留凭证。",
+    )
+    updated = draft.model_copy(
+        update={"plan": draft.plan.model_copy(update={"time_limit": time_limit})}
+    )
+    renderer = PlanRenderer(PROJECT_ROOT / "app" / "rendering" / "templates")
+
+    text = renderer.render(updated).plan_text
+
+    assert f"状态：{expected_label}" in text
+    assert f"状态：{raw_status}" not in text
 
 
 def test_evidence_checklist_is_not_addressed_to_the_counterparty() -> None:

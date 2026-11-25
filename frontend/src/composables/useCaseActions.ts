@@ -28,7 +28,7 @@ export interface LocalActionEdit {
 export function sanitizeExportFilename(filename: string, fallbackSessionId: string): string {
   const trimmed = (filename || '').trim();
   // Safe ASCII pattern: letters, numbers, dash, underscore, dot. Must end with .md, no path separators
-  if (/^[a-zA-Z0-9_-]+\\.md$/.test(trimmed) && !trimmed.includes('/') && !trimmed.includes('\\')) {
+  if (/^[a-zA-Z0-9_-]+\.md$/.test(trimmed) && !trimmed.includes('/') && !trimmed.includes('\\')) {
     return trimmed;
   }
   return `weiquan-case-${fallbackSessionId}.md`;

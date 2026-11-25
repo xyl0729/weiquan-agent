@@ -126,7 +126,12 @@ GENERAL_BASIS_REFS: dict[str, tuple[str, ...]] = {
 # 必须单独并入白名单，否则会被「引用了依据包之外的法条」拦下。
 GENERAL_BASIS_REF_SET = frozenset(
     ref for refs in GENERAL_BASIS_REFS.values() for ref in refs
-) | {
+) | frozenset(PROCEDURE_BASIS_REFS) | {
+    "民法典.第十九条",
+    "民法典.第二十条",
+    "民法典.第二十一条",
+    "住房租赁条例.第二条",
+    "住房租赁条例.第五十条",
     "民法典.第五百七十八条",
     "民法典.第七百一十三条",
     "民法典.第七百零三条",
@@ -145,6 +150,7 @@ GENERAL_BASIS_REF_SET = frozenset(
     "民法典.第五百八十四条",
     "民法典.第五百九十二条",
     "民法典.第五百一十条",
+    "民法典.第一千二百零九条",
 }
 
 # 报修类问题落在出租人的维修义务上（第七百一十三条：可请求限期维修）。
@@ -812,7 +818,7 @@ class GroundingPacket(BaseModel):
     letter_objective: str | None = Field(
         default=None,
         min_length=1,
-        max_length=300,
+        max_length=500,
     )
     letter_draft: str | None = Field(
         default=None,

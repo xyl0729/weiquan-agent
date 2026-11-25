@@ -86,9 +86,16 @@ def _day(value):
 
 
 def _number(text):
+    if not isinstance(text, str) or not text:
+        raise ValueError('invalid_article_number')
     if text.isascii():
+        if not text.isdigit():
+            raise ValueError('invalid_article_number')
         return int(text)
     digits = dict(zip('零〇一二两三四五六七八九', [0, 0, 1, 2, 2, 3, 4, 5, 6, 7, 8, 9]))
+    units = {'十': 10, '百': 100, '千': 1000}
+    if any(c not in digits and c not in units and c != '万' for c in text):
+        raise ValueError('invalid_article_number')
     if not any(c in text for c in '十百千万'):
         return int(''.join(str(digits[c]) for c in text))
     total = section = digit = 0
@@ -98,7 +105,7 @@ def _number(text):
         elif char == '万':
             total += (section + digit) * 10000; section = digit = 0
         else:
-            section += (digit or 1) * {'十': 10, '百': 100, '千': 1000}[char]; digit = 0
+            section += (digit or 1) * units[char]; digit = 0
     return total + section + digit
 
 
@@ -401,16 +408,23 @@ def build_machine_release(batch_dirs: list[Path], seed_path: Path, output_dir: P
             selected[law] = (outcome, article_rows)
     keys = {(r['law_short'], r['article_no']): r for r in rows}
     names = {(r['law_name'], r['article_no']): r for r in rows}
+    seed_law_shorts = {
+        _compact(r['law_name']): r['law_short']
+        for r in rows[:len(seed.statutes)]
+    }
     for outcome, article_rows in selected.values():
         if not article_rows:
             continue
         duplicates = []
         conflict = False
-        seed_law_dates = {r['effective_date'] for r in rows[:len(seed.statutes)] if _compact(r['law_name']) == _compact(article_rows[0]['law_name'])}
+        law_key = _compact(article_rows[0]['law_name'])
+        canonical_short = seed_law_shorts.get(law_key)
+        seed_law_dates = {r['effective_date'] for r in rows[:len(seed.statutes)] if _compact(r['law_name']) == law_key}
         if seed_law_dates and seed_law_dates != {outcome['effective_date']}:
             outcome.update(outcome='excluded', errors=['seed_law_version_conflict']); continue
         for r in article_rows:
-            existing = keys.get((r['law_short'], r['article_no'])) or names.get((r['law_name'], r['article_no']))
+            short = canonical_short or r['law_short']
+            existing = keys.get((short, r['article_no'])) or keys.get((r['law_short'], r['article_no'])) or names.get((r['law_name'], r['article_no']))
             if existing:
                 if _content_key(existing['content']) != _content_key(r['content']) or existing['effective_date'] != r['effective_date']:
                     conflict = True; break
@@ -419,6 +433,8 @@ def build_machine_release(batch_dirs: list[Path], seed_path: Path, output_dir: P
             outcome.update(outcome='excluded', errors=['seed_or_release_reference_conflict']); continue
         for r in article_rows:
             if r['article_no'] not in duplicates:
+                if canonical_short and r['law_short'] != canonical_short:
+                    r = dict(r, law_short=canonical_short)
                 rows.append(r); keys[(r['law_short'], r['article_no'])] = r; names[(r['law_name'], r['article_no'])] = r
         outcome.update(outcome='activated', preserved_seed_references=duplicates, added_articles=len(article_rows) - len(duplicates))
     report.update(source_documents=len(report['documents']), source_candidate_articles=sum(len(_lines(_read(p / 'articles.jsonl', p))) for p in batches),

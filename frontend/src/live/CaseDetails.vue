@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, useId } from 'vue';
 import type { ConsultResponse } from '@/api/types';
 import { Plus, FileText, ListTodo, Download, CheckSquare, Briefcase } from 'lucide-vue-next';
 import { resolveSemanticContext, type SemanticContext } from './semanticContext';
@@ -219,11 +219,12 @@ const materialCount = computed(() => {
     : (props.latestPlan?.attachments?.length || 0);
   return boundCount + (props.pendingCount || 0);
 });
+const detailsId = useId();
 </script>
 
 <template>
-  <aside id="case-summary" class="live-case-details case-summary-panel" aria-label="案件资料面板">
-    <div id="summary-content" class="summary-content">
+  <div :id="`${detailsId}-panel`" class="live-case-details case-summary-panel" role="region" aria-label="案件资料面板">
+    <div :id="`${detailsId}-content`" class="summary-content">
       <!-- Panel Header -->
       <div v-if="!hideTitle" class="summary-header">
         <h3 class="panel-title">案件资料</h3>
@@ -400,7 +401,7 @@ const materialCount = computed(() => {
         <a href="tel:12348" class="hotline-link">公共法律服务热线 12348</a>
       </footer>
     </div>
-  </aside>
+  </div>
 </template>
 
 <style scoped>

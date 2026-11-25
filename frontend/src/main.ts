@@ -2,8 +2,9 @@
 import './styles/tokens.css';
 import './styles/base.css';
 
-// Preview data is an explicit, lazy-loaded branch; the default application is live.
-const preview = new URLSearchParams(window.location.search).get('preview') === '1';
+// Preview data is only available in development or explicit preview builds; production always loads live.
+const previewEnabled = import.meta.env.DEV || import.meta.env.VITE_ENABLE_PREVIEW === '1';
+const preview = previewEnabled && new URLSearchParams(window.location.search).get('preview') === '1';
 const application = preview ? import('./preview/PreviewApp.vue') : import('./live/App.vue');
 void application.then(({ default: App }) => createApp(App).mount('#root')).catch(() => {
   const root = document.getElementById('root');

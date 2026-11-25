@@ -98,9 +98,10 @@ class RegenerationService:
 
     async def regenerate(self, session_id, turn_id, *, owner_id, client_identifier, provider_override=None):
         from uuid import uuid4
-        from app.agent.errors import SafeApplicationError, ProviderOutputError, RequestInputError
+        from app.agent.errors import SafeApplicationError, ProviderError, ProviderOutputError, RequestInputError
         from app.agent.grounding import GroundingPacket, GroundedAnswerDraft, merge_grounded_answer
         from app.api.schemas import ConsultResponse
+        from app.limits.quota import QuotaExceededError
 
         pipeline = self.pipeline
         if provider_override is None:
@@ -174,16 +175,22 @@ class RegenerationService:
             error = "provider_timeout"
             replacement = None
             if getattr(provider, 'content_review_enabled', False):
-                from app.providers.content_review import ContentReviewUnavailable
-                review_error = ContentReviewUnavailable()
+                review_error = ProviderError("provider_timeout", retryable=True)
         except (SafeApplicationError, ValueError) as exc:
             error = exc.code if isinstance(exc, SafeApplicationError) else "provider_invalid_output"
             replacement = None
-            if error in {'content_review_required', 'content_review_unavailable', 'daily_token_quota_exceeded'}:
+            if (
+                isinstance(exc, QuotaExceededError)
+                or error in {
+                    'content_review_required',
+                    'content_review_unavailable',
+                    'daily_token_quota_exceeded',
+                    'platform_token_quota_exceeded',
+                }
+            ):
                 review_error = exc
             elif getattr(provider, 'content_review_enabled', False):
-                from app.providers.content_review import ContentReviewUnavailable
-                review_error = ContentReviewUnavailable()
+                review_error = exc if isinstance(exc, SafeApplicationError) else ProviderOutputError()
         except BaseException:
             # Cancellation/bugs release the claim, but never manufacture a successful answer.
             pipeline.store.finish_regeneration(session_id, turn_id, owner_id=owner_id, token=token,

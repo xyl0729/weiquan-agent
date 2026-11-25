@@ -31,7 +31,8 @@ class PlanRenderer:
         self.template_directory = resolved
         self._environment = SandboxedEnvironment(
             loader=FileSystemLoader(str(resolved), followlinks=False),
-            autoescape=True,
+            # Templates produce plain text; HTML escaping belongs in UI rendering.
+            autoescape=False,
             undefined=StrictUndefined,
             trim_blocks=True,
             lstrip_blocks=True,

@@ -1096,9 +1096,9 @@ def test_emergency_gate_calls_provider_and_keeps_local_safety_guidance(
     assert "不要为了取证" in result.guidance.limitations[0]
     assert result.provider_name == provider.name
     assert result.provider_model == provider.model
-    assert result.provider_request_id is not None
+    assert result.provider_request_id is None
     assert result.usage.total_tokens == 0
-    assert provider.extraction_calls == 1
+    assert provider.extraction_calls == 0
     assert provider.continuation_calls == 0
 
 
@@ -1126,8 +1126,8 @@ def test_repeated_emergency_returns_new_status_question_not_full_card(
     assert second.reply is not None
     assert "是否" in second.reply.text
     assert second.reply.text != first.guidance.next_question
-    assert second.provider_request_id is not None
-    assert provider.extraction_calls == 2
+    assert second.provider_request_id is None
+    assert provider.extraction_calls == 0
 
 
 def test_resolved_emergency_resumes_unverified_stage(
@@ -1159,7 +1159,7 @@ def test_resolved_emergency_resumes_unverified_stage(
     assert "紧急风险解除" in resumed.guidance.direct_answer
     assert "医疗服务纠纷" in resumed.guidance.direct_answer
     assert resumed.provider_request_id is not None
-    assert provider.extraction_calls == 3
+    assert provider.extraction_calls == 2
 
 
 def test_emergency_turn_preserves_existing_formal_case_state(
@@ -1209,7 +1209,7 @@ def test_emergency_turn_preserves_existing_formal_case_state(
     assert after.followup_round == before.followup_round
     assert after.status == before.status
     assert after.jurisdiction == before.jurisdiction
-    assert provider.extraction_calls == 2
+    assert provider.extraction_calls == 1
     assert provider.continuation_calls == 0
 
     continued = run(
@@ -2786,6 +2786,7 @@ def test_first_emergency_survives_invalid_provider_output_and_refunds_quota(
     tmp_path: Path,
 ) -> None:
     provider = FakeProvider(error=ProviderOutputError())
+    provider.content_review_enabled = True
     pipeline, store = make_pipeline(tmp_path, provider=provider)
     quota = QuotaService(InMemoryQuotaStore())
     subject_id = "55555555-5555-4555-8555-555555555555"
@@ -2810,19 +2811,15 @@ def test_first_emergency_survives_invalid_provider_output_and_refunds_quota(
     assert result.guidance is not None
     assert result.provider_request_id is None
     assert result.usage.total_tokens == 0
-    assert provider.extraction_calls == 1
-    assert controller.reservation_id is not None
-    assert quota.store.get_reservation(
-        controller.reservation_id
-    ).status == "refunded"
+    assert provider.extraction_calls == 0
+    assert controller.reservation_id is None
     assert quota.trial_status(subject_id).remaining_total == 5
-    extraction_audit = next(
-        record
+    stages = [
+        record.stage
         for record in store.list_audit_records(audit_id=result.audit_id)
-        if record.stage == "extraction"
-    )
-    assert extraction_audit.status == "degraded"
-    assert extraction_audit.error_category == "provider_invalid_output"
+    ]
+    assert "safety" in stages
+    assert "extraction" not in stages
 
 
 def test_repeated_provider_output_clarification_is_persisted(

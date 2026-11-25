@@ -132,6 +132,8 @@ class InMemoryQuotaStore:
     ) -> QuotaReservation:
         if target not in {"succeeded", "refunded"}:
             raise ValueError("配额预留目标状态无效")
+        if amount is not None and (isinstance(amount, bool) or amount < 0):
+            raise ValueError("配额结算数量不能为负数")
         current = _utc(now)
         with self._lock:
             existing = self._reservations[reservation_id]
@@ -177,7 +179,7 @@ class InMemoryQuotaStore:
                 for reservation in self._reservations.values()
                 if (
                     reservation.status == "reserved"
-                    and reservation.unit == 'calls'
+                    and reservation.unit in {"calls", "tokens"}
                     and reservation.created_at < stale_cutoff
                 )
             ][:limit]
@@ -359,6 +361,8 @@ class PostgresQuotaStore:
     ) -> QuotaReservation:
         if target not in {"succeeded", "refunded"}:
             raise ValueError("配额预留目标状态无效")
+        if amount is not None and (isinstance(amount, bool) or amount < 0):
+            raise ValueError("配额结算数量不能为负数")
         from app.db.tables import (
             quota_buckets,
             quota_reservation_buckets,
@@ -464,7 +468,7 @@ class PostgresQuotaStore:
                 select(quota_reservations.c.id)
                 .where(
                     quota_reservations.c.status == "reserved",
-                    quota_reservations.c.unit == 'calls',
+                    quota_reservations.c.unit.in_(("calls", "tokens")),
                     quota_reservations.c.created_at < _utc(cutoff),
                 )
                 .order_by(quota_reservations.c.created_at)
@@ -558,6 +562,11 @@ class QuotaService:
         )
         if any(limit < 1 for limit in limits):
             raise ValueError("配额上限必须大于零")
+        if platform_daily_token_limit is not None and (
+            isinstance(platform_daily_token_limit, bool)
+            or platform_daily_token_limit < 0
+        ):
+            raise ValueError("平台配额上限不能为负数")
         if stale_after <= timedelta(0):
             raise ValueError("孤立预留恢复时间必须大于零")
         self.store = store
@@ -626,6 +635,8 @@ class QuotaService:
         )
 
     def settle_tokens(self, reservation_id: str, tokens: int) -> QuotaReservation:
+        if isinstance(tokens, bool) or tokens < 0:
+            raise ValueError("结算 token 数不能为负数")
         return self.store.transition(reservation_id, target='succeeded', amount=tokens, now=_utc(self._now()))
 
     def succeed(self, reservation_id: str) -> QuotaReservation:

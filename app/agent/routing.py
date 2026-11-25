@@ -733,20 +733,51 @@ class TopicRegistry:
 
 class SafetySignalGate:
     _active_assault = re.compile(r"(?:正在|仍在)(?:(?:殴打|打|攻击)我(?:们)?|对我(?:们)?(?:进行)?(?:殴打|施暴|攻击))")
+    _clause_split = re.compile(r"[，,。；;！？!?\n]")
+    _hypothetical_prefix = re.compile(
+        r"如果|假如|假设|要是|万一|例如|比如|电影|小说|故事|台词"
+    )
+    _negation_prefix = re.compile(
+        r"(?:"
+        r"(?:并没有?|没有|并未|未曾|并非|不是|并不|不存在|不涉及|不属于|并无|毫无|暂无|没有人?|没人|无人)[^，,。；;！？!?\n还却又但而]{0,4}|"
+        r"(?:不|没|未|无)(?:任何|什么|发生|出现)?"
+        r")$"
+    )
+    _past_prefix = re.compile(
+        r"昨天|前天|去年|上个月|上周|当时|之前|以前|曾经|那天"
+    )
+    _present_prefix = re.compile(r"现在|今天|此刻|眼下|目前")
+    _resolved_suffix = re.compile(
+        r"^(?:已经?|早已?)?(?:解除|消除|过去|结束|不存在|没有了|没事了)"
+    )
 
     @classmethod
-    def _has_active_assault(cls, message: str) -> bool:
-        for clause in re.split(r"[，,。；;！？!?\n]", message):
-            for match in cls._active_assault.finditer(clause):
+    def _matches_active_clause(
+        cls,
+        message: str,
+        pattern: re.Pattern[str],
+    ) -> bool:
+        for clause in cls._clause_split.split(message):
+            for match in pattern.finditer(clause):
                 prefix = clause[:match.start()]
-                if re.search(r"如果|假如|假设|要是|万一|例如|比如|电影|小说|故事|台词", prefix):
+                suffix = clause[match.end():]
+                if cls._hypothetical_prefix.search(prefix):
                     continue
-                if re.search(r"(?:没有人?|没人|并非|不是|并不|无人).{0,4}$", prefix):
+                if cls._negation_prefix.search(prefix):
                     continue
-                if re.search(r"昨天|前天|去年|当时|之前|以前|曾经|那天", prefix) and not re.search(r"现在|今天|此刻|眼下|目前", prefix):
+                if (
+                    cls._past_prefix.search(prefix)
+                    and not cls._present_prefix.search(prefix)
+                ):
+                    continue
+                if cls._resolved_suffix.match(suffix):
                     continue
                 return True
         return False
+
+    @classmethod
+    def _has_active_assault(cls, message: str) -> bool:
+        return cls._matches_active_clause(message, cls._active_assault)
 
     _patterns: dict[RiskFlag, tuple[str, ...]] = {
         "immediate_danger": (
@@ -818,10 +849,13 @@ class SafetySignalGate:
         detected: set[RiskFlag] = set()
         normalized = "".join(message.casefold().split())
         for risk_flag, phrases in self._patterns.items():
-            if any(
-                "".join(phrase.casefold().split()) in normalized
-                for phrase in phrases
-            ):
+            pattern = re.compile(
+                "|".join(
+                    re.escape("".join(phrase.casefold().split()))
+                    for phrase in phrases
+                )
+            )
+            if self._matches_active_clause(normalized, pattern):
                 detected.add(risk_flag)
         if self._has_active_assault(normalized):
             detected.add("immediate_danger")

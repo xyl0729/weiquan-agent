@@ -9,6 +9,10 @@ QWEN_PLATFORM_MODELS = {
     "qwen_glm": "glm-5.3",
     "qwen_kimi": "kimi-k3",
 }
+_QWEN_MODEL_HEALTH_KEYS = {
+    model: provider_id
+    for provider_id, model in QWEN_PLATFORM_MODELS.items()
+}
 
 
 class QwenProvider(OpenAICompatibleProvider):
@@ -16,6 +20,12 @@ class QwenProvider(OpenAICompatibleProvider):
 
     def __init__(self, **kwargs):
         # Gateway thinking controls remain model-specific.
+        if kwargs.get("health_provider_id") is None:
+            model = str(kwargs.get("model", ""))
+            kwargs["health_provider_id"] = _QWEN_MODEL_HEALTH_KEYS.get(
+                model,
+                self.name,
+            )
         super().__init__(reasoning_enabled=False, **kwargs)
 
     def _prepare_request_payload(self, payload):
@@ -23,7 +33,7 @@ class QwenProvider(OpenAICompatibleProvider):
         if self._host == 'maas.qianwenaiapi.com' and self.model == 'glm-5.3':
             body['enable_thinking'] = True
             body['reasoning_effort'] = 'low'
-        if self.model == 'qwen3.8-flash' and 'temperature' in payload:
+        if self.model.startswith('qwen') and 'temperature' in payload:
             body['temperature'] = payload['temperature']
         return body
 

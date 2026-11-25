@@ -10,6 +10,12 @@ from urllib.parse import urlparse
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from app.security.network import (
+    DEFAULT_TRUSTED_PROXY_CIDRS,
+    IPNetwork,
+    parse_trusted_proxy_cidrs,
+)
+
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
@@ -200,6 +206,7 @@ class Settings(BaseSettings):
     jurisdiction_config_path: Path = Path("./app/jurisdiction/data.yaml")
     retrieval_mode: Literal["bm25", "hybrid"] = "bm25"
     cors_origins: str = "http://localhost:8000"
+    trusted_proxy_cidrs: str = DEFAULT_TRUSTED_PROXY_CIDRS
     session_ttl_hours: int = Field(default=72, gt=0)
     default_jurisdiction: str = ""
 
@@ -313,6 +320,19 @@ class Settings(BaseSettings):
     @property
     def custom_llm_hosts(self) -> tuple[str, ...]:
         return tuple(host for host in self.custom_llm_allowed_hosts.split(",") if host)
+
+    @field_validator("trusted_proxy_cidrs")
+    @classmethod
+    def validate_trusted_proxy_cidrs(cls, value: str) -> str:
+        try:
+            networks = parse_trusted_proxy_cidrs(value)
+        except ValueError as exc:
+            raise ValueError("TRUSTED_PROXY_CIDRS 包含无效的 IP 或 CIDR 网段") from exc
+        return ",".join(str(network) for network in networks)
+
+    @property
+    def trusted_proxy_networks(self) -> tuple[IPNetwork, ...]:
+        return parse_trusted_proxy_cidrs(self.trusted_proxy_cidrs)
 
     @field_validator("captcha_prefix")
     @classmethod

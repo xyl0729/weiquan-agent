@@ -182,27 +182,52 @@ class ProviderResolver:
                 health_service=health_service,
                 platform_quota=platform_quota,
                 content_review_enabled=True,
+                health_provider_id="deepseek",
             )
         if settings.qwen_api_key is not None:
-            providers["qwen"] = QwenProvider(api_key=settings.qwen_api_key, model=settings.qwen_model,
-                base_url=settings.qwen_base_url, timeout_seconds=settings.llm_timeout_seconds,
-                total_timeout_seconds=settings.llm_total_timeout_seconds, client=client,
-                executor=executor, health_service=health_service, platform_quota=platform_quota,
-                content_review_enabled=True)
+            providers["qwen"] = QwenProvider(
+                api_key=settings.qwen_api_key,
+                model=settings.qwen_model,
+                base_url=settings.qwen_base_url,
+                timeout_seconds=settings.llm_timeout_seconds,
+                total_timeout_seconds=settings.llm_total_timeout_seconds,
+                max_retries=settings.llm_max_retries,
+                client=client,
+                executor=executor,
+                health_service=health_service,
+                platform_quota=platform_quota,
+                content_review_enabled=True,
+                health_provider_id="qwen",
+            )
         if settings.qwen_api_key is not None:
             for provider_id, model in QWEN_PLATFORM_MODELS.items():
                 providers[provider_id] = QwenProvider(
-                    api_key=settings.qwen_api_key, model=model,
-                    base_url=settings.qwen_base_url, timeout_seconds=settings.llm_timeout_seconds,
-                    total_timeout_seconds=settings.llm_total_timeout_seconds, client=client,
-                    executor=executor, health_service=health_service, platform_quota=platform_quota,
-                    content_review_enabled=True)
+                    api_key=settings.qwen_api_key,
+                    model=model,
+                    base_url=settings.qwen_base_url,
+                    timeout_seconds=settings.llm_timeout_seconds,
+                    total_timeout_seconds=settings.llm_total_timeout_seconds,
+                    max_retries=settings.llm_max_retries,
+                    client=client,
+                    executor=executor,
+                    health_service=health_service,
+                    platform_quota=platform_quota,
+                    content_review_enabled=True,
+                    health_provider_id=provider_id,
+                )
         if settings.zhipu_api_key is not None:
-            providers['zhipu'] = ZhipuProvider(api_key=settings.zhipu_api_key,
+            providers['zhipu'] = ZhipuProvider(
+                api_key=settings.zhipu_api_key,
                 timeout_seconds=settings.llm_timeout_seconds,
-                total_timeout_seconds=settings.llm_total_timeout_seconds, client=client,
-                executor=executor, health_service=health_service, platform_quota=platform_quota,
-                content_review_enabled=True)
+                total_timeout_seconds=settings.llm_total_timeout_seconds,
+                max_retries=settings.llm_max_retries,
+                client=client,
+                executor=executor,
+                health_service=health_service,
+                platform_quota=platform_quota,
+                content_review_enabled=True,
+                health_provider_id="zhipu",
+            )
         return cls(catalog, providers)
 
     def resolve(self, provider_id: str | None = None) -> LLMProvider:

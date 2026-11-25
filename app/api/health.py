@@ -80,11 +80,12 @@ def health(
     ),
 ) -> dict[str, Any]:
     checks = _readiness_checks(request, settings)
+    active_provider: str | None = None
     if settings.llm_provider == "fake":
         checks["provider"] = "offline"
     else:
-        provider = "qwen" if settings.llm_provider in QWEN_PLATFORM_MODELS else settings.llm_provider
-        checks["provider"] = health_service.status(provider).status
+        active_provider = _health_provider_name(settings.llm_provider)
+        checks["provider"] = health_service.status(active_provider).status
 
     pipeline = getattr(
         request.app.state,
@@ -96,11 +97,12 @@ def health(
         "usage_controls_by_provider",
         None,
     )
-    controls = (
-        controls_by_provider.get("deepseek")
-        if isinstance(controls_by_provider, Mapping)
-        else None
-    )
+    controls = None
+    if isinstance(controls_by_provider, Mapping):
+        if active_provider is not None:
+            controls = controls_by_provider.get(active_provider)
+        if controls is None:
+            controls = controls_by_provider.get("deepseek")
     if controls is None:
         controls = getattr(pipeline, "usage_controls", None)
     if controls is not None and controls.enabled:
@@ -165,7 +167,16 @@ def internal_metrics(
         request.app.state.operational_metrics = operational
 
     queues: dict[str, dict[str, int | str]] = {}
-    for name in ("ocr", "deepseek"):
+    executor_names: list[str] = ["ocr", "deepseek"]
+    state_dict = getattr(request.app.state, "_state", None)
+    if isinstance(state_dict, Mapping):
+        for attr_name in sorted(state_dict):
+            if attr_name.endswith("_executor"):
+                queue_name = attr_name.removesuffix("_executor")
+                if queue_name and queue_name not in executor_names:
+                    executor_names.append(queue_name)
+
+    for name in executor_names:
         executor = getattr(
             request.app.state,
             f"{name}_executor",
@@ -181,9 +192,82 @@ def internal_metrics(
                 "max_waiting": snapshot.max_waiting,
             }
 
+    provider_names = _configured_health_providers(request, settings)
+    providers: dict[str, dict[str, Any]] = {
+        name: _provider_health_snapshot(health_service, name)
+        for name in provider_names
+    }
+    primary_provider_name = (
+        settings.llm_provider
+        if settings.llm_provider != "fake"
+        else provider_names[0]
+    )
+    provider = dict(
+        providers.get(primary_provider_name)
+        or _provider_health_snapshot(health_service, primary_provider_name)
+    )
+
+    return {
+        "queue": queues,
+        "provider": provider,
+        "providers": providers,
+        "consult_stream": operational.snapshot("consult_stream").to_dict(),
+        "mail": operational.snapshot("mail").to_dict(),
+        "captcha": operational.snapshot("captcha").to_dict(),
+        "attachment": attachment_temp_snapshot(
+            settings.attachment_temp_path
+        ).to_dict(),
+    }
+
+
+def _health_provider_name(provider_id: str) -> str:
+    if provider_id in QWEN_PLATFORM_MODELS:
+        return "qwen"
+    return provider_id
+
+
+def _configured_health_providers(
+    request: Request,
+    settings: Settings,
+) -> list[str]:
+    names: list[str] = []
+
+    def add(name: str) -> None:
+        normalized = name.strip()
+        if normalized and normalized != "fake" and normalized not in names:
+            names.append(normalized)
+
+    if settings.llm_provider != "fake":
+        add(settings.llm_provider)
+    if settings.deepseek_api_key is not None:
+        add("deepseek")
+    if settings.qwen_api_key is not None:
+        add("qwen")
+        for provider_id in QWEN_PLATFORM_MODELS:
+            add(provider_id)
+    if settings.zhipu_api_key is not None:
+        add("zhipu")
+
+    pipeline = getattr(request.app.state, "consultation_pipeline", None)
+    resolver = getattr(pipeline, "provider_resolver", None)
+    catalog = getattr(resolver, "catalog", None)
+    for entry in getattr(catalog, "entries", ()):
+        if getattr(entry, "available", False) and not getattr(entry, "offline", False):
+            add(str(entry.id))
+
+    if not names:
+        names.append("deepseek")
+    return names
+
+
+def _provider_health_snapshot(
+    health_service: ProviderHealthService,
+    provider_name: str,
+) -> dict[str, Any]:
     try:
-        provider_state = health_service.status("deepseek")
-        provider: dict[str, Any] = {
+        provider_state = health_service.status(provider_name)
+        return {
+            "name": provider_name,
             "status": provider_state.status,
             "sample_count": provider_state.sample_count,
             "failure_count": provider_state.failure_count,
@@ -194,23 +278,13 @@ def internal_metrics(
             ),
         }
     except Exception:
-        provider = {
+        return {
+            "name": provider_name,
             "status": "unavailable",
             "sample_count": 0,
             "failure_count": 0,
             "last_result_at": None,
         }
-
-    return {
-        "queue": queues,
-        "provider": provider,
-        "consult_stream": operational.snapshot("consult_stream").to_dict(),
-        "mail": operational.snapshot("mail").to_dict(),
-        "captcha": operational.snapshot("captcha").to_dict(),
-        "attachment": attachment_temp_snapshot(
-            settings.attachment_temp_path
-        ).to_dict(),
-    }
 
 
 def _readiness_checks(

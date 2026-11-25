@@ -191,7 +191,8 @@ def test_semantic_review_uses_raw_roles_and_reviews_every_delivered_field():
     assert not any(source.text in {'我已同意赔偿。', '用户同意赔偿。', '我承诺赔偿。'}
                    for source in review.sources)
     payload = review_payload(review)
-    assert set(payload) == {'messages', 'response_format', 'max_tokens'}
+    assert set(payload) == {'messages', 'response_format', 'max_tokens', 'temperature'}
+    assert payload['temperature'] == 0
     assert payload['messages'][0]['role'] == 'system'
     assert payload['messages'][1]['role'] == 'user'
     assert json.loads(payload['messages'][1]['content'])['task'] == 'consultation'

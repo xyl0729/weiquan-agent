@@ -4,10 +4,20 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from time import monotonic
-from typing import TypeVar
+from typing import Any, TypeVar
 
 
 T = TypeVar("T")
+
+
+async def _cancel_and_await(task: asyncio.Future[Any]) -> None:
+    task.cancel()
+    while not task.done():
+        try:
+            await asyncio.shield(task)
+        except BaseException:
+            if not task.done():
+                task.cancel()
 
 
 class BoundedExecutionBusyError(RuntimeError):
@@ -114,6 +124,7 @@ class BoundedExecutor:
                         else min(timeout, remaining)
                     )
                 async def wait_for_slot() -> None:
+                    nonlocal acquired, queued
                     async with self._condition:
                         await self._condition.wait_for(
                             lambda: self._running
@@ -121,6 +132,8 @@ class BoundedExecutor:
                         )
                         self._waiting -= 1
                         self._running += 1
+                        queued = False
+                        acquired = True
 
                 waiter = asyncio.create_task(wait_for_slot())
                 try:
@@ -129,18 +142,10 @@ class BoundedExecutor:
                         timeout=timeout,
                     )
                 except BaseException:
-                    waiter.cancel()
-                    await asyncio.gather(
-                        waiter,
-                        return_exceptions=True,
-                    )
+                    await _cancel_and_await(waiter)
                     raise
                 if not done:
-                    waiter.cancel()
-                    await asyncio.gather(
-                        waiter,
-                        return_exceptions=True,
-                    )
+                    await _cancel_and_await(waiter)
                     if (
                         total_timeout_seconds is not None
                         and monotonic() - started
@@ -153,8 +158,6 @@ class BoundedExecutor:
                         "queue_timeout"
                     ) from None
                 await waiter
-                acquired = True
-                queued = False
 
             remaining_budget: float | None = None
             if total_timeout_seconds is not None:
@@ -166,23 +169,48 @@ class BoundedExecutor:
             pending = operation()
             if remaining_budget is None:
                 return await pending
-            task = asyncio.create_task(pending)
-            done, _ = await asyncio.wait(
-                {task},
-                timeout=remaining_budget,
-            )
+            task = asyncio.ensure_future(pending)
+            try:
+                done, _ = await asyncio.wait(
+                    {task},
+                    timeout=remaining_budget,
+                )
+            except BaseException:
+                await _cancel_and_await(task)
+                raise
             if not done:
-                task.cancel()
-                await asyncio.gather(task, return_exceptions=True)
+                await _cancel_and_await(task)
                 raise BoundedExecutionTimeoutError(
                     "total_timeout"
                 ) from None
             return await task
         finally:
-            if queued:
-                async with self._condition:
+            if queued or acquired:
+                await self._release_slot(
+                    queued=queued,
+                    acquired=acquired,
+                )
+
+    async def _release_slot(
+        self,
+        *,
+        queued: bool,
+        acquired: bool,
+    ) -> None:
+        async def release() -> None:
+            async with self._condition:
+                if queued:
                     self._waiting -= 1
-            if acquired:
-                async with self._condition:
+                if acquired:
                     self._running -= 1
                     self._condition.notify(1)
+
+        release_task = asyncio.ensure_future(release())
+        cancelled = False
+        while not release_task.done():
+            try:
+                await asyncio.shield(release_task)
+            except asyncio.CancelledError:
+                cancelled = True
+        if cancelled:
+            raise asyncio.CancelledError()
