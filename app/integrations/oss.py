@@ -56,12 +56,18 @@ class AliyunPrivateObjectStore:
         access_key_secret: str,
         endpoint: str,
         bucket_name: str,
+        connect_timeout: int = 10,
     ) -> "AliyunPrivateObjectStore":
         try:
             import oss2
 
             auth = oss2.Auth(access_key_id, access_key_secret)
-            bucket = oss2.Bucket(auth, endpoint, bucket_name)
+            bucket = oss2.Bucket(
+                auth,
+                endpoint,
+                bucket_name,
+                connect_timeout=connect_timeout,
+            )
         except Exception as exc:
             raise ObjectStorageError() from exc
         return cls(bucket)

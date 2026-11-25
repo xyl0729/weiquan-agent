@@ -704,7 +704,7 @@ function reminderStatus(dateStr: string): 'overdue' | 'today' | 'upcoming' {
 }
 .summary-badge-overdue.has-count {
   background: var(--cinnabar-50);
-  border-color: #fca5a5;
+  border-color: var(--color-danger-border);
   color: var(--cinnabar-700);
 }
 .summary-badge-overdue.has-count strong {
@@ -771,7 +771,7 @@ function reminderStatus(dateStr: string): 'overdue' | 'today' | 'upcoming' {
 .overview-error-box {
   color: var(--cinnabar-700);
   background: var(--cinnabar-50);
-  border: 1px solid #fecaca;
+  border: 1px solid var(--color-danger-border);
   border-radius: var(--radius-sm);
   padding: 20px 16px;
 }
@@ -920,7 +920,7 @@ function reminderStatus(dateStr: string): 'overdue' | 'today' | 'upcoming' {
 }
 .reminder-status-badge.status-overdue {
   background: var(--cinnabar-50);
-  border: 1px solid #fca5a5;
+  border: 1px solid var(--color-danger-border);
   color: var(--cinnabar-700);
 }
 .reminder-status-badge.status-today {

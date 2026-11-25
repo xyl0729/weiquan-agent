@@ -6,6 +6,16 @@ from tests.e2e.test_v2_production_ui import OUT,local,vue_entry,browser,playwrig
 from tests.e2e.test_v2_case_management import history_panel,facts_dialog
 
 
+def confirm_export_review(dialog):
+    review=dialog.locator('.document-export-review')
+    details=review.locator('> details')
+    if details.count() and details.get_attribute('open') is None:
+        details.locator('> summary').click()
+    for box in review.locator('input[type=checkbox]').all():
+        if not box.is_checked():
+            box.check()
+
+
 def open_letter(page):
     button=page.get_by_role('button',name='协商文书',exact=True).filter(visible=True)
     if not button.count():
@@ -76,6 +86,10 @@ def test_letter_save_preview_download_discard_and_refresh_preserve_consultation(
         box=download.bounding_box();container=dialog.bounding_box()
         assert box['y']+box['height']<=min(height,container['y']+container['height'])+1
         page.screenshot(path=str(OUT/f'letter-preview-{width}.png'),animations='disabled')
+        download.click()
+        expect(dialog.locator('.document-export-review [role="alert"]')).to_be_visible()
+        assert not downloads
+        confirm_export_review(dialog)
         with page.expect_download() as pending:download.click()
         result=pending.value
         assert re.fullmatch(r'[A-Za-z0-9_-]+\.txt',result.suggested_filename)
@@ -190,6 +204,8 @@ def test_saved_historical_letter_is_explicitly_readonly_after_fact_correction(lo
         plan=saved.value.json()['plan_turn_id']
         expect(dialog.get_by_role('button',name='关闭对话框',exact=True)).to_be_enabled()
         page.keyboard.press('Escape');expect(dialog).to_have_count(0)
+        # Keep an unsent draft in the composer so saving fact corrections does not auto-trigger a fresh plan yet.
+        page.locator('#live-message').fill('待发送的新问题草稿')
         facts=facts_dialog(page)
         facts.locator('.fact-field-card').filter(has_text='扣款金额').locator('input[type=number]').fill('300')
         facts.get_by_role('button',name='改动预览',exact=True).click()
@@ -205,6 +221,7 @@ def test_saved_historical_letter_is_explicitly_readonly_after_fact_correction(lo
         save=dialog.get_by_role('button',name='保存草稿',exact=True)
         assert not save.count() or not save.is_enabled()
         dialog.get_by_role('button',name='预览文书',exact=True).click()
+        confirm_export_review(dialog)
         with page.expect_download() as pending:dialog.get_by_role('button',name='下载TXT',exact=True).click()
         result=pending.value;file=tmp_path/result.suggested_filename;result.save_as(file)
         text=file.read_text(encoding='utf-8-sig')

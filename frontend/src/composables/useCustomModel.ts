@@ -275,16 +275,21 @@ export function createCustomModelManager(options?: {
     testSuccess.value = '';
   }
 
-  function getSnapshot(): CustomProviderRequest | null {
+  const snapshot = computed<CustomProviderRequest | null>(() => {
     if (providerType.value !== 'custom' || !activeCustomProfile.value) {
       return null;
     }
     return { ...activeCustomProfile.value };
+  });
+
+  function getSnapshot(): CustomProviderRequest | null {
+    return snapshot.value ? { ...snapshot.value } : null;
   }
 
   return {
     providerType,
     activeCustomProfile,
+    snapshot,
     isCustomActive,
     shortLabel,
     compactLabel,

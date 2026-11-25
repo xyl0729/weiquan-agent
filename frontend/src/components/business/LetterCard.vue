@@ -161,7 +161,7 @@ const handleCopy = async () => {
 .letter-copy-error {
   margin: 0 0 var(--space-3) 0;
   font-size: var(--text-xs);
-  color: var(--color-danger, #c83232);
+  color: var(--color-danger);
   line-height: var(--leading-normal);
 }
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Request, Response
@@ -101,7 +102,7 @@ async def trial_consult(
         get_trial_conversation_store
     ),
 ) -> ConsultResponse:
-    runner = _prepare_trial_consult(
+    runner = await _prepare_trial_consult(
         payload,
         request,
         settings=settings,
@@ -132,7 +133,7 @@ async def trial_consult_stream(
     ),
 ) -> StreamingResponse:
     # 前置检查在开始推送之前完成，失败时仍按普通 JSON 错误返回。
-    runner = _prepare_trial_consult(
+    runner = await _prepare_trial_consult(
         payload,
         request,
         settings=settings,
@@ -149,7 +150,7 @@ async def trial_consult_stream(
     )
 
 
-def _prepare_trial_consult(
+async def _prepare_trial_consult(
     payload: TrialConsultRequest,
     request: Request,
     *,
@@ -159,9 +160,10 @@ def _prepare_trial_consult(
     pipeline: ConsultationPipeline,
     conversations: InMemoryTrialConversationStore,
 ) -> ConsultRunner:
-    require_new_work_capacity(settings)
-    identity = manager.authenticate(
-        request.cookies.get(settings.trial_cookie_name)
+    await asyncio.to_thread(require_new_work_capacity, settings)
+    identity = await asyncio.to_thread(
+        manager.authenticate,
+        request.cookies.get(settings.trial_cookie_name),
     )
     if identity is None:
         raise TrialIdentityRequiredError()
@@ -175,7 +177,7 @@ def _prepare_trial_consult(
         )
 
     platform_provider = pipeline.platform_provider(payload.provider_id) if payload.provider_id is not None else None
-    manager.activate_for_consult(identity)
+    await asyncio.to_thread(manager.activate_for_consult, identity)
     quota_call = QuotaCallController(
         quota,
         kind="trial",
@@ -202,9 +204,11 @@ def _prepare_trial_consult(
             progress=progress,
         )
         public_payload = result.public_payload()
-        public_payload["quota"] = quota.trial_status(
-            identity.id
-        ).model_dump(mode="json")
+        trial_status = await asyncio.to_thread(
+            quota.trial_status,
+            identity.id,
+        )
+        public_payload["quota"] = trial_status.model_dump(mode="json")
         return ConsultResponse.model_validate(public_payload)
 
     return run

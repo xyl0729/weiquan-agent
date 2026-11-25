@@ -32,9 +32,8 @@ router = APIRouter(prefix="/api/sessions", tags=["consultation history"])
 
 
 @router.get('/{session_id}/letter',response_model=LetterResponse)
-def get_case_letter(session_id:UUID,response:Response,plan_turn_id:UUID|None=None,
+def get_case_letter(session_id:UUID,plan_turn_id:UUID|None=None,
     principal:Principal=Depends(require_read_principal),service:SessionHistoryService=Depends(get_session_history_service)):
-    response.headers['Cache-Control']='no-store'
     try:
         return LetterDraftService(service).read(str(session_id),owner_id=principal.user_id,plan_turn_id=str(plan_turn_id) if plan_turn_id else None)
     except SessionNotFoundError:
@@ -42,9 +41,8 @@ def get_case_letter(session_id:UUID,response:Response,plan_turn_id:UUID|None=Non
 
 
 @router.patch('/{session_id}/letter',response_model=LetterResponse)
-def save_case_letter(session_id:UUID,payload:LetterSaveRequest,response:Response,
+def save_case_letter(session_id:UUID,payload:LetterSaveRequest,
     principal:Principal=Depends(require_write_principal),service:SessionHistoryService=Depends(get_session_history_service)):
-    response.headers['Cache-Control']='no-store'
     try:
         return LetterDraftService(service).save(str(session_id),owner_id=principal.user_id,payload=payload)
     except SessionNotFoundError:
@@ -52,10 +50,9 @@ def save_case_letter(session_id:UUID,payload:LetterSaveRequest,response:Response
 
 
 @router.get('/{session_id}/actions', response_model=CaseActionsResponse)
-def get_case_actions(session_id: UUID, response: Response,
+def get_case_actions(session_id: UUID,
     principal: Principal = Depends(require_read_principal),
     service: SessionHistoryService = Depends(get_session_history_service)):
-    response.headers['Cache-Control'] = 'no-store'
     try:
         return CaseProgressService(service).read(str(session_id),owner_id=principal.user_id)
     except SessionNotFoundError:
@@ -63,10 +60,9 @@ def get_case_actions(session_id: UUID, response: Response,
 
 
 @router.patch('/{session_id}/actions', response_model=CaseActionsResponse)
-def update_case_actions(session_id: UUID, payload: CaseActionPatch, response: Response,
+def update_case_actions(session_id: UUID, payload: CaseActionPatch,
     principal: Principal = Depends(require_write_principal),
     service: SessionHistoryService = Depends(get_session_history_service)):
-    response.headers['Cache-Control'] = 'no-store'
     try:
         return CaseProgressService(service).apply(str(session_id),owner_id=principal.user_id,payload=payload)
     except SessionNotFoundError:
@@ -74,10 +70,9 @@ def update_case_actions(session_id: UUID, payload: CaseActionPatch, response: Re
 
 
 @router.get('/{session_id}/export', response_model=CaseExportResponse)
-def export_case_summary(session_id: UUID, response: Response,
+def export_case_summary(session_id: UUID,
     principal: Principal = Depends(require_read_principal),
     service: SessionHistoryService = Depends(get_session_history_service)):
-    response.headers['Cache-Control'] = 'no-store'
     try:
         return CaseExportService(service).read(str(session_id),owner_id=principal.user_id)
     except SessionNotFoundError:
@@ -88,15 +83,21 @@ def export_case_summary(session_id: UUID, response: Response,
 def list_sessions(
     q: str = Query(default="", max_length=100),
     archived: Literal["active", "archived", "all"] = "active",
+    limit: int | None = Query(default=None, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
     principal: Principal = Depends(require_read_principal),
     service: SessionHistoryService = Depends(get_session_history_service),
 ) -> SessionListResponse:
+    items = service.list_sessions(
+        owner_id=principal.user_id, q=q, archived=archived,
+    )
+    if offset or limit is not None:
+        end = offset + limit if limit is not None else None
+        items = items[offset:end]
     return SessionListResponse(
         sessions=[
             SessionSummaryResponse.model_validate(item)
-            for item in service.list_sessions(
-                owner_id=principal.user_id, q=q, archived=archived,
-            )
+            for item in items
         ]
     )
 

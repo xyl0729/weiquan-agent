@@ -34,6 +34,9 @@ class CaseExportService:
 
     def read(self, session_id, *, owner_id):
         session, records = self.progress.snapshot(session_id,owner_id=owner_id)
+        return self.render_snapshot(session_id, owner_id=owner_id, session=session, records=records)
+
+    def render_snapshot(self, session_id, *, owner_id, session, records):
         progress = self.progress.render_snapshot(session_id,owner_id,session,records)
         facts = self.progress.review.render_snapshot(session_id,session,records)
         plan_record = active_plan(records)
@@ -102,7 +105,10 @@ class CaseExportService:
         else:
             guidance = latest.response.get('guidance') or {}
             if guidance:
-                lines += ['', '## 本轮一般指导（未形成正式方案）','',literal(guidance['direct_answer'])]
+                lines += ['', '## 本轮一般指导（未形成正式方案）', '']
+                direct_answer = guidance.get('direct_answer')
+                if direct_answer:
+                    lines.append(literal(direct_answer))
                 for heading, key in [('建议行动','actions'), ('建议保留的材料','evidence_now')]:
                     lines += ['', f'## {heading}','']
                     lines += [f'- {literal(text)}' for text in guidance.get(key, [])]

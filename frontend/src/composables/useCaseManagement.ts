@@ -1,4 +1,4 @@
-import { computed, ref, watch } from 'vue';
+import { computed, getCurrentScope, onScopeDispose, ref, watch } from 'vue';
 import type { ConsultationState } from '@/composables/useConsultation';
 import * as network from '@/api/client';
 import type {
@@ -309,7 +309,8 @@ export function createCaseManager(
     factsSessionId.value = null;
   }
 
-  // Watch for session switches to discard temporary fact editing and isolate asynchronous requests
+  // Watch for session switches to discard temporary fact editing and isolate asynchronous requests.
+  // Facts are loaded lazily when the user opens FactsReviewModal to avoid redundant GET /facts on every session switch.
   watch(
     () => session.sessionId.value,
     (newId, oldId) => {
@@ -317,9 +318,6 @@ export function createCaseManager(
         currentFactsSaveId++;
         currentFactsLoadId++;
         resetFacts();
-        if (newId && (session.identity.value === 'account' || session.identity.value === 'local')) {
-          loadFacts(newId).catch(() => {});
-        }
       }
     },
     { flush: 'sync' }
@@ -348,6 +346,20 @@ export function createCaseManager(
     { flush: 'sync' }
   );
 
+  function dispose() {
+    currentSearchId++;
+    currentFactsSaveId++;
+    currentFactsLoadId++;
+    if (debounceTimer) {
+      clearTimeout(debounceTimer);
+      debounceTimer = null;
+    }
+  }
+
+  if (getCurrentScope()) {
+    onScopeDispose(dispose);
+  }
+
   return {
     searchQuery,
     archivedFilter,
@@ -368,6 +380,7 @@ export function createCaseManager(
     loadFacts,
     saveFactUpdates,
     resetFacts,
+    dispose,
   };
 }
 

@@ -20,6 +20,7 @@ import {
 import DocumentComparisonResults from './DocumentComparisonResults.vue';
 import { createToolWorkbenchSave } from '@/composables/useToolWorkbenchSave';
 import { formatComparisonReportAsText } from '@/api/document-comparison';
+import { formatToolError as sharedFormatToolError } from '@/utils/toolHelpers';
 import {
   GitCompare,
   RotateCcw,
@@ -103,16 +104,8 @@ const workbenchSave = createToolWorkbenchSave({
   generation: () => props.generation,
 });
 
-function formatToolError(err: any, fallbackMessage: string): string {
-  const msg = err?.userMessage || err?.message || '';
-  if (
-    err?.name === 'TimeoutError' ||
-    /timeout|timed out|超时/i.test(msg) ||
-    err?.code === 'ECONNABORTED'
-  ) {
-    return '请求超时，请检查网络后重试。用户输入已保留。';
-  }
-  return msg || fallbackMessage;
+function formatToolError(err: unknown, fallbackMessage: string): string {
+  return sharedFormatToolError(err, fallbackMessage);
 }
 
 
@@ -1179,13 +1172,13 @@ defineExpose({
   margin: 0;
   font-size: var(--text-xl, 20px);
   font-weight: 600;
-  color: var(--color-text, #0f172a);
+  color: var(--color-text);
 }
 
 .tool-subtitle {
   margin: 0;
   font-size: var(--text-sm, 13px);
-  color: var(--color-text-secondary, #64748b);
+  color: var(--color-text-secondary);
   line-height: 1.5;
 }
 
@@ -1201,8 +1194,8 @@ defineExpose({
   flex-direction: column;
   gap: 12px;
   padding: 16px;
-  background: var(--color-surface, #ffffff);
-  border: 1px solid var(--color-border, #e2e8f0);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-md, 8px);
   min-width: 0;
 }
@@ -1214,21 +1207,21 @@ defineExpose({
   flex-wrap: wrap;
   gap: 8px;
   padding-bottom: 8px;
-  border-bottom: 1px solid var(--color-border, #f1f5f9);
+  border-bottom: 1px solid var(--color-border);
 }
 
 .panel-title {
   margin: 0;
   font-size: var(--text-base, 15px);
   font-weight: 600;
-  color: var(--color-text, #0f172a);
+  color: var(--color-text);
 }
 
 .mode-segmented-toggle {
   display: inline-flex;
   align-items: center;
   padding: 2px;
-  background: #f1f5f9;
+  background: var(--color-surface-sunken);
   border-radius: 6px;
   gap: 2px;
 }
@@ -1242,14 +1235,14 @@ defineExpose({
   background: transparent;
   border-radius: 4px;
   font-size: 12px;
-  color: var(--color-text-secondary, #64748b);
+  color: var(--color-text-secondary);
   cursor: pointer;
   transition: all var(--duration-fast, 150ms) ease;
 }
 
 .mode-toggle-btn.is-active {
-  background: #ffffff;
-  color: var(--color-text, #0f172a);
+  background: var(--color-surface);
+  color: var(--color-text);
   font-weight: 500;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
 }
@@ -1271,16 +1264,16 @@ defineExpose({
 .field-label {
   font-size: var(--text-xs, 12px);
   font-weight: 500;
-  color: var(--color-text-secondary, #475569);
+  color: var(--color-text-secondary);
 }
 
 .char-count-hint {
   font-size: 11px;
-  color: var(--color-text-secondary, #94a3b8);
+  color: var(--color-text-secondary);
 }
 
 .is-limit-warning {
-  color: #dc2626;
+  color: var(--color-danger);
   font-weight: 600;
 }
 
@@ -1329,11 +1322,11 @@ defineExpose({
 .attachment-loading {
   padding: 24px 16px;
   text-align: center;
-  background: #fafaf9;
-  border: 1px dashed var(--color-border, #cbd5e1);
+  background: var(--color-surface-subtle);
+  border: 1px dashed var(--color-border);
   border-radius: var(--radius-sm, 6px);
   font-size: var(--text-xs, 12px);
-  color: var(--color-text-secondary, #64748b);
+  color: var(--color-text-secondary);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1357,21 +1350,21 @@ defineExpose({
   align-items: center;
   gap: 10px;
   padding: 8px 12px;
-  border: 1px solid var(--color-border, #e2e8f0);
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-sm, 6px);
-  background: #ffffff;
+  background: var(--color-surface);
   cursor: pointer;
   transition: all var(--duration-fast, 150ms) ease;
 }
 
 .attachment-option-card:hover {
-  border-color: #cbd5e1;
-  background: #fafaf9;
+  border-color: var(--color-border-strong);
+  background: var(--color-surface-subtle);
 }
 
 .attachment-option-card.is-selected {
-  border-color: var(--color-primary, #C4633F);
-  background: #fffbf9;
+  border-color: var(--color-primary);
+  background: var(--color-surface-subtle);
 }
 
 .attachment-radio {
@@ -1387,12 +1380,12 @@ defineExpose({
 .att-filename {
   font-size: var(--text-sm, 13px);
   font-weight: 500;
-  color: var(--color-text, #0f172a);
+  color: var(--color-text);
 }
 
 .att-meta-chip {
   font-size: 11px;
-  color: var(--color-text-secondary, #64748b);
+  color: var(--color-text-secondary);
 }
 
 .compare-action-footer {
@@ -1402,8 +1395,8 @@ defineExpose({
   flex-wrap: wrap;
   gap: 12px;
   padding: 14px 16px;
-  background: var(--color-surface, #ffffff);
-  border: 1px solid var(--color-border, #e2e8f0);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-md, 8px);
 }
 
@@ -1417,7 +1410,7 @@ defineExpose({
 
 .rule-hint-text {
   font-size: var(--text-xs, 12px);
-  color: var(--color-text-secondary, #64748b);
+  color: var(--color-text-secondary);
 }
 
 .error-msg-pill {
@@ -1425,11 +1418,11 @@ defineExpose({
   align-items: center;
   gap: 6px;
   padding: 4px 10px;
-  background: #fef2f2;
-  border: 1px solid #fecaca;
+  background: var(--color-danger-soft);
+  border: 1px solid var(--color-danger-border);
   border-radius: 4px;
   font-size: var(--text-xs, 12px);
-  color: #991b1b;
+  color: var(--color-danger-text);
 }
 
 @media (max-width: 768px) {

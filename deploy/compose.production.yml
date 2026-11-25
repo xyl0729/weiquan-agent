@@ -12,7 +12,7 @@ services:
     restart: unless-stopped
     init: true
     env_file:
-      - /etc/weiquan/weiquan.env
+      - /etc/weiquan/app.env
     environment:
       ATTACHMENT_TEMP_DIR: /app/.runtime/attachments
       BACKUP_STAGING_DIR: /srv/weiquan/backup-staging
@@ -33,7 +33,7 @@ services:
       - --no-access-log
       - --proxy-headers
       - --forwarded-allow-ips
-      - "*"
+      - "127.0.0.1,::1"
     ports:
       - "127.0.0.1:8001:8001"
     volumes:
@@ -78,7 +78,7 @@ services:
     container_name: weiquan-postgres
     restart: unless-stopped
     env_file:
-      - /etc/weiquan/weiquan.env
+      - /etc/weiquan/postgres.env
     command:
       - postgres
       - -c
@@ -104,6 +104,40 @@ services:
       timeout: 3s
       retries: 20
       start_period: 20s
+    networks:
+      - backend
+
+  backup:
+    image: ${IMAGE_REF:-weiquan-agent:0.0.0-local}
+    profiles:
+      - backup
+    container_name: weiquan-backup
+    user: "10001:10001"
+    read_only: true
+    restart: "no"
+    init: true
+    env_file:
+      - /etc/weiquan/backup.env
+    environment:
+      BACKUP_STAGING_DIR: /srv/weiquan/backup-staging
+    command:
+      - /app/deploy/backup/backup-postgres.sh
+    volumes:
+      - type: bind
+        source: /srv/weiquan/backup-staging
+        target: /srv/weiquan/backup-staging
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    shm_size: 256m
+    mem_limit: 512m
+    pids_limit: 128
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    depends_on:
+      postgres:
+        condition: service_healthy
     networks:
       - backend
 

@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from threading import RLock
 from typing import Protocol
 from uuid import UUID, uuid4
@@ -745,8 +745,45 @@ class InMemoryAuthStore:
 
 
 class PostgresAuthStore:
-    def __init__(self, engine: Engine) -> None:
+    def __init__(
+        self,
+        engine: Engine,
+        *,
+        capacity_limit: int | None = None,
+    ) -> None:
+        if capacity_limit is not None and capacity_limit < 1:
+            raise ValueError("注册容量必须大于 0")
         self.engine = engine
+        self.capacity_limit = capacity_limit
+
+    def sync_registration_capacity(
+        self,
+        capacity_limit: int,
+        *,
+        now: datetime | None = None,
+    ) -> int:
+        normalized = int(capacity_limit)
+        if normalized < 1:
+            raise ValueError("注册容量必须大于 0")
+        current = (now or datetime.now(UTC)).astimezone(UTC)
+        with self.engine.begin() as connection:
+            connection.execute(
+                postgresql_insert(registration_capacity)
+                .values(
+                    id=1,
+                    capacity_limit=normalized,
+                    updated_at=current,
+                )
+                .on_conflict_do_update(
+                    index_elements=[registration_capacity.c.id],
+                    set_={
+                        "capacity_limit": normalized,
+                        "updated_at": current,
+                    },
+                )
+            )
+        self.capacity_limit = normalized
+        return normalized
 
     def register_pending(
         self,
@@ -766,8 +803,22 @@ class PostgresAuthStore:
                 .where(registration_capacity.c.id == 1)
                 .with_for_update()
             ).mappings().one()
+            stored_limit = int(capacity["capacity_limit"])
+            if (
+                self.capacity_limit is not None
+                and stored_limit != self.capacity_limit
+            ):
+                connection.execute(
+                    update(registration_capacity)
+                    .where(registration_capacity.c.id == 1)
+                    .values(
+                        capacity_limit=self.capacity_limit,
+                        updated_at=now,
+                    )
+                )
+                stored_limit = self.capacity_limit
             effective_limit = _effective_capacity_limit(
-                int(capacity["capacity_limit"]),
+                stored_limit,
                 capacity_limit,
             )
             connection.execute(
@@ -904,6 +955,20 @@ class PostgresAuthStore:
                 .where(registration_capacity.c.id == 1)
                 .with_for_update()
             ).mappings().one()
+            stored_limit = int(capacity["capacity_limit"])
+            if (
+                self.capacity_limit is not None
+                and stored_limit != self.capacity_limit
+            ):
+                connection.execute(
+                    update(registration_capacity)
+                    .where(registration_capacity.c.id == 1)
+                    .values(
+                        capacity_limit=self.capacity_limit,
+                        updated_at=now,
+                    )
+                )
+                stored_limit = self.capacity_limit
             connection.execute(
                 update(users)
                 .where(
@@ -942,7 +1007,7 @@ class PostgresAuthStore:
                     )
                 )
             ).scalar_one()
-            if used >= capacity["capacity_limit"]:
+            if used >= stored_limit:
                 return RegistrationDecision(status="capacity_full")
             connection.execute(
                 insert(users).values(
@@ -1053,11 +1118,17 @@ class PostgresAuthStore:
         now: datetime,
         expires_at: datetime,
     ) -> None:
+        normalized_user_id = _uuid(user_id)
         with self.engine.begin() as connection:
+            connection.execute(
+                select(users.c.id)
+                .where(users.c.id == normalized_user_id)
+                .with_for_update()
+            ).scalar_one_or_none()
             connection.execute(
                 update(auth_tokens)
                 .where(
-                    auth_tokens.c.user_id == _uuid(user_id),
+                    auth_tokens.c.user_id == normalized_user_id,
                     auth_tokens.c.purpose == purpose,
                     auth_tokens.c.consumed_at.is_(None),
                     auth_tokens.c.invalidated_at.is_(None),
@@ -1067,7 +1138,7 @@ class PostgresAuthStore:
             connection.execute(
                 insert(auth_tokens).values(
                     id=str(uuid4()),
-                    user_id=_uuid(user_id),
+                    user_id=normalized_user_id,
                     purpose=purpose,
                     token_digest=token_digest,
                     created_at=now,
@@ -1389,7 +1460,7 @@ class PostgresAuthStore:
         normalized_user_id = _uuid(user_id)
         session_id = str(uuid4())
         with self.engine.begin() as connection:
-            connection.execute(
+            updated = connection.execute(
                 update(users)
                 .where(
                     users.c.id == normalized_user_id,
@@ -1397,6 +1468,8 @@ class PostgresAuthStore:
                 )
                 .values(password_hash=password_hash, updated_at=now)
             )
+            if updated.rowcount != 1:
+                raise ValueError("用户不存在或未激活")
             connection.execute(
                 update(auth_sessions)
                 .where(

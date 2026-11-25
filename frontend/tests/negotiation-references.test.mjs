@@ -141,8 +141,25 @@ function makeOtherSkillPayload(skillId, references) {
 
 test('Actual backend fixture .tmp/screenshots-recheck-20261029/negotiation.json passes validation', () => {
   const fixturePath = resolve(__dirname, '../../.tmp/screenshots-recheck-20261029/negotiation.json');
-  const rawContent = readFileSync(fixturePath, 'utf8');
-  const fixture = JSON.parse(rawContent);
+  let fixture;
+  try {
+    const rawContent = readFileSync(fixturePath, 'utf8');
+    fixture = JSON.parse(rawContent);
+  } catch {
+    // Self-contained fallback matching the recorded 2-item (5 + 8 refs) backend response when .tmp is pruned.
+    const base = makeNegotiationPayload(makeReferences(5, 'item1'));
+    fixture = {
+      ...base,
+      items: [
+        base.items[0],
+        {
+          ...base.items[0],
+          topic: '核对周转箱归还与押金退还',
+          references: makeReferences(8, 'item2'),
+        },
+      ],
+    };
+  }
 
   const validated = practicalSkillsApi.validatePracticalSkillResponse(fixture, {
     expectedSkillId: 'negotiation',

@@ -350,14 +350,14 @@ function handleClose() {
   width: 100%;
   max-width: 100%;
   box-sizing: border-box;
-  color: #0f172a;
+  color: var(--color-text);
   overflow-x: hidden;
 }
 
 .target-case-card {
   padding: 12px 14px;
-  background-color: #f8fafc;
-  border: 1px solid #e2e8f0;
+  background-color: var(--color-surface-muted);
+  border: 1px solid var(--color-border);
   border-radius: 8px;
   box-sizing: border-box;
 }
@@ -373,9 +373,9 @@ function handleClose() {
 .target-case-tag {
   font-size: 11px;
   font-weight: 700;
-  color: #1e40af;
-  background-color: #eff6ff;
-  border: 1px solid #bfdbfe;
+  color: var(--color-info-text);
+  background-color: var(--color-info-soft);
+  border: 1px solid var(--color-info-border);
   padding: 1px 6px;
   border-radius: 4px;
 }
@@ -384,7 +384,7 @@ function handleClose() {
   margin: 0 0 4px;
   font-size: 14px;
   font-weight: 700;
-  color: #172554;
+  color: var(--color-text);
   white-space: normal;
   word-break: break-word;
   overflow-wrap: break-word;
@@ -394,7 +394,7 @@ function handleClose() {
 .target-case-desc {
   margin: 0;
   font-size: 12px;
-  color: #475569;
+  color: var(--color-text-secondary);
   line-height: 1.4;
 }
 
@@ -409,11 +409,11 @@ function handleClose() {
   align-items: center;
   gap: 6px;
   padding: 6px 10px;
-  background-color: #eff6ff;
-  border: 1px solid #bfdbfe;
+  background-color: var(--color-info-soft);
+  border: 1px solid var(--color-info-border);
   border-radius: 6px;
   font-size: 12px;
-  color: #1e40af;
+  color: var(--color-info-text);
 }
 
 .conflict-alert-box {
@@ -422,10 +422,10 @@ function handleClose() {
   justify-content: space-between;
   gap: 10px;
   padding: 10px 12px;
-  background-color: #fefce8;
-  border: 1px solid #fde047;
+  background-color: var(--color-warning-soft);
+  border: 1px solid var(--color-warning-border);
   border-radius: 6px;
-  color: #854d0e;
+  color: var(--color-warning-text);
   font-size: 12px;
   flex-wrap: wrap;
 }
@@ -449,10 +449,10 @@ function handleClose() {
   align-items: center;
   gap: 8px;
   padding: 8px 12px;
-  background-color: #fef2f2;
-  border: 1px solid #fecaca;
+  background-color: var(--color-danger-soft);
+  border: 1px solid var(--color-danger-border);
   border-radius: 6px;
-  color: #991b1b;
+  color: var(--color-danger-text);
   font-size: 12px;
 }
 
@@ -477,7 +477,7 @@ function handleClose() {
   align-items: center;
   justify-content: space-between;
   padding-bottom: 4px;
-  border-bottom: 1px solid #e2e8f0;
+  border-bottom: 1px solid var(--color-border);
 }
 
 .section-title-left {
@@ -487,19 +487,19 @@ function handleClose() {
 }
 
 .section-icon {
-  color: #1e40af;
+  color: var(--color-info-text);
 }
 
 .section-heading {
   margin: 0;
   font-size: 13px;
   font-weight: 700;
-  color: #1e293b;
+  color: var(--color-text);
 }
 
 .selected-counter {
   font-size: 12px;
-  color: #64748b;
+  color: var(--color-text-tertiary);
 }
 
 .clue-nature-banner {
@@ -507,15 +507,15 @@ function handleClose() {
   align-items: center;
   gap: 6px;
   padding: 4px 8px;
-  background-color: #f1f5f9;
+  background-color: var(--color-surface-sunken);
   border-radius: 4px;
   font-size: 11px;
-  color: #475569;
+  color: var(--color-text-secondary);
 }
 
 .empty-candidate-hint {
   font-size: 12px;
-  color: #94a3b8;
+  color: var(--color-text-tertiary);
   padding: 8px 0;
 }
 
@@ -530,16 +530,16 @@ function handleClose() {
   flex-direction: column;
   gap: 8px;
   padding: 10px 12px;
-  background-color: #ffffff;
-  border: 1px solid #cbd5e1;
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border-strong);
   border-radius: 6px;
   box-sizing: border-box;
   transition: border-color 0.15s, background-color 0.15s;
 }
 
 .candidate-item-card.is-checked {
-  border-color: #2563eb;
-  background-color: #f8faff;
+  border-color: var(--color-primary);
+  background-color: var(--color-surface-subtle);
 }
 
 .candidate-checkbox-row {
@@ -556,7 +556,7 @@ function handleClose() {
   cursor: pointer;
   font-size: 13px;
   font-weight: 600;
-  color: #1e3a8a;
+  color: var(--color-info-text);
 }
 
 .candidate-checkbox {
@@ -570,8 +570,8 @@ function handleClose() {
   align-items: center;
   gap: 4px;
   font-size: 11px;
-  color: #475569;
-  background-color: #f1f5f9;
+  color: var(--color-text-secondary);
+  background-color: var(--color-surface-sunken);
   padding: 2px 6px;
   border-radius: 4px;
 }
@@ -580,30 +580,30 @@ function handleClose() {
   font-size: 11px;
   font-family: monospace;
   font-weight: 700;
-  color: #1e40af;
-  background-color: #dbeafe;
+  color: var(--color-info-text);
+  background-color: var(--color-info-soft);
   padding: 2px 6px;
   border-radius: 4px;
 }
 
 .candidate-bound-pill {
   font-size: 11px;
-  color: #64748b;
+  color: var(--color-text-tertiary);
   line-height: 1.3;
 }
 
 .date-quote-row {
   font-size: 12px;
-  color: #334155;
-  background-color: #f8fafc;
+  color: var(--color-text-secondary);
+  background-color: var(--color-surface-muted);
   padding: 4px 8px;
   border-radius: 4px;
-  border-left: 3px solid #94a3b8;
+  border-left: 3px solid var(--color-border-strong);
   word-break: break-word;
 }
 
 .quote-tag {
-  color: #64748b;
+  color: var(--color-text-tertiary);
 }
 
 .import-field-group {
@@ -614,7 +614,7 @@ function handleClose() {
 
 .field-sublabel {
   font-size: 11px;
-  color: #64748b;
+  color: var(--color-text-tertiary);
 }
 
 .import-input {
@@ -622,7 +622,7 @@ function handleClose() {
   box-sizing: border-box;
   font-size: 12px;
   padding: 5px 8px;
-  border: 1px solid #cbd5e1;
+  border: 1px solid var(--color-border-strong);
   border-radius: 4px;
 }
 
@@ -638,8 +638,8 @@ function handleClose() {
 .original-paragraphs-box {
   margin-top: 4px;
   padding: 6px 8px;
-  background-color: #f8fafc;
-  border: 1px dashed #cbd5e1;
+  background-color: var(--color-surface-muted);
+  border: 1px dashed var(--color-border-strong);
   border-radius: 4px;
   display: flex;
   flex-direction: column;
@@ -649,12 +649,12 @@ function handleClose() {
 .box-header-label {
   font-size: 11px;
   font-weight: 700;
-  color: #475569;
+  color: var(--color-text-secondary);
 }
 
 .para-line {
   font-size: 11px;
-  color: #334155;
+  color: var(--color-text-secondary);
   display: flex;
   gap: 6px;
   align-items: flex-start;
@@ -662,7 +662,7 @@ function handleClose() {
 }
 
 .para-tag {
-  color: #1e40af;
+  color: var(--color-info-text);
   font-weight: 600;
   white-space: nowrap;
 }
@@ -678,7 +678,7 @@ function handleClose() {
   justify-content: flex-end;
   gap: 10px;
   padding-top: 10px;
-  border-top: 1px solid #e2e8f0;
+  border-top: 1px solid var(--color-border);
 }
 
 .confirm-import-btn {

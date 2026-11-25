@@ -115,6 +115,7 @@ const RUNTIME_IDENTITY_MODES = new Set([
 ]);
 const RUNTIME_CONFIG_FIELDS = new Set(["identity_mode"]);
 const CONSULT_TIMEOUT_MS = 75_000;
+const REGENERATE_TIMEOUT_MS = 255_000;
 let csrfToken = "";
 
 export const SAFE_VALIDATION_CODES = new Set([
@@ -689,11 +690,11 @@ export async function consult({
   );
 }
 
-async function requestConsultJson(path, options) {
+async function requestConsultJson(path, options, timeoutMs = CONSULT_TIMEOUT_MS) {
   const controller = new AbortController();
   const timeoutId = setTimeout(
     () => controller.abort(),
-    CONSULT_TIMEOUT_MS,
+    timeoutMs,
   );
   try {
     return await requestJson(
@@ -2286,9 +2287,8 @@ export async function regenerateTurn(sessionId, turnId, payload) {
   const result = await requestConsultJson(
     '/api/sessions/' + encodeURIComponent(sessionId) + '/turns/' + encodeURIComponent(turnId) + '/regenerate',
     options,
+    REGENERATE_TIMEOUT_MS,
   );
   if (result.session_id !== sessionId || result.turn_id !== turnId) throw invalidResponseError();
   return result;
 }
-
-export * from './workbench';

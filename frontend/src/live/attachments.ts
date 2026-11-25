@@ -27,10 +27,13 @@ export function createAttachmentPoller(session: PollState, options: {
   function reset() { stop(); attempts.clear(); notice.value = ''; start(); }
   return { notice, start, stop, reset };
 }
+export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+
 export function attachmentFileError(file: Pick<File, 'name' | 'type' | 'size'>): string {
   const extension = /\.(pdf|png|jpe?g)$/i.test(file.name);
   const mime = !file.type || ['application/pdf', 'image/png', 'image/jpeg'].includes(file.type);
   if (!extension || !mime) return '只支持 PDF、PNG 或 JPEG 材料。';
   if (!file.size) return '文件为空，请重新选择。';
+  if (file.size > MAX_ATTACHMENT_BYTES) return '单个文件不能超过 10MB，请压缩或拆分后重新上传。';
   return '';
 }

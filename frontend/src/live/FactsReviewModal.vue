@@ -569,12 +569,12 @@ function onSubmit() {
 
 .fact-field-card.is-edited {
   border-color: var(--ink-500);
-  background-color: #fafbfd;
+  background-color: var(--color-surface-subtle);
 }
 
 .fact-field-card.has-error {
-  border-color: var(--cinnabar-500);
-  background-color: #fffbfa;
+  border-color: var(--color-danger);
+  background-color: var(--color-surface-subtle);
 }
 
 .field-card-header {
@@ -614,8 +614,8 @@ function onSubmit() {
 }
 
 .state-confirmed {
-  background-color: #e6f4ea;
-  color: #137333;
+  background-color: var(--color-success-soft);
+  color: var(--color-success);
 }
 
 .state-unconfirmed {
@@ -631,8 +631,8 @@ function onSubmit() {
 
 .field-modified-badge {
   font-size: 10px;
-  background-color: #fef7e0;
-  color: #b06000;
+  background-color: var(--color-warning-soft);
+  color: var(--color-warning);
   padding: 1px 5px;
   border-radius: var(--radius-xs);
 }

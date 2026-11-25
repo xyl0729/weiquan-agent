@@ -53,6 +53,29 @@ const buttonText: Record<AuthMode, string> = {
 
 const remaining = computed(() => Math.max(0, Math.ceil((resendAt.value - now.value) / 1000)));
 
+function stopClock() {
+  if (clock !== undefined) {
+    clearInterval(clock);
+    clock = undefined;
+  }
+}
+
+function syncClock() {
+  now.value = Date.now();
+  if (resendAt.value > now.value) {
+    if (clock === undefined) {
+      clock = setInterval(() => {
+        now.value = Date.now();
+        if (resendAt.value <= now.value) {
+          stopClock();
+        }
+      }, 1000);
+    }
+  } else {
+    stopClock();
+  }
+}
+
 function updateCapsLock(event: KeyboardEvent) {
   if (typeof event.getModifierState === 'function') {
     capsLockOn.value = event.getModifierState('CapsLock');
@@ -89,14 +112,16 @@ watch(mode, () => {
   accepted.value = false;
 });
 
+watch(resendAt, () => {
+  syncClock();
+});
+
 onMounted(() => {
-  clock = setInterval(() => {
-    now.value = Date.now();
-  }, 1000);
+  syncClock();
 });
 
 onBeforeUnmount(() => {
-  if (clock) clearInterval(clock);
+  stopClock();
   showPassword.value = false;
   capsLockOn.value = false;
   flow.dispose();

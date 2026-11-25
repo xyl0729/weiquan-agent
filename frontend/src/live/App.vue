@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { createConsultation } from '@/composables/useConsultation';
 import type { SessionSummary, Quota } from '@/api/types';
 import BrandMark from '@/components/common/BrandMark.vue';
@@ -11,13 +11,10 @@ import ResponseDocument from './ResponseDocument.vue';
 import HistoryList from './HistoryList.vue';
 import CaseDetails from './CaseDetails.vue';
 import { createCaseManager } from '@/composables/useCaseManagement';
-import FactsReviewModal from './FactsReviewModal.vue';
 import { createCaseActions } from '@/composables/useCaseActions';
-import ActionsRecordModal from './ActionsRecordModal.vue';
 import ExportSummaryModal from './ExportSummaryModal.vue';
 import { createLetterDraft } from '@/composables/useLetterDraft';
 import { buildCaseSourceText } from '@/composables/useDocumentExportReview';
-import LetterDraftModal from './LetterDraftModal.vue';
 import { resolveSemanticContext } from './semanticContext';
 import ScenarioGrid, { type ScenarioItem } from '@/components/business/ScenarioGrid.vue';
 import UserMessage from '@/components/business/UserMessage.vue';
@@ -29,6 +26,7 @@ import { consumeResetFragment } from './auth';
 import { openRecoveredSession } from './history';
 import { eligibleForRegeneration, regenerateLatest } from './regeneration';
 import { createQuotaResetScheduler } from './quotaReset';
+import { createUrlStateSync, type UrlAppState } from './urlState';
 import {
   createCompositionTracker,
   shouldSubmitComposer,
@@ -43,20 +41,25 @@ import {
   applyQuickAnswerToDraft,
 } from './followupQuestion';
 import { resolveVerdictLabel } from '@/utils/labels';
-import ToolsWorkspace, { type ToolType } from '@/components/tools/ToolsWorkspace.vue';
-import { ArrowLeft, FileText, ChevronLeft, ChevronRight, Plus, BookOpen, FileCheck, FileEdit, MessageSquare, Briefcase, LayoutGrid, GitCompare, Handshake } from 'lucide-vue-next';
-import { isMaterialsGroup, isCommunicationGroup, isDocumentsGroup, isPracticalSkill } from '@/utils/workspace-groups';
+import { defineAsyncPanel } from '@/utils/asyncComponent';
+import type { RecoverableDocumentVersion, ToolsWorkspaceHandle } from '@/utils/toolHelpers';
+import { ArrowLeft, FileText, ChevronLeft, ChevronRight, Plus, BookOpen, FileCheck, FileEdit, MessageSquare, Briefcase, LayoutGrid, Handshake } from 'lucide-vue-next';
+import { isMaterialsGroup, isCommunicationGroup, isDocumentsGroup, isPracticalSkill, type ToolType } from '@/utils/workspace-groups';
 import { sharedMaterialStore } from '@/utils/shared-material';
 import { createCustomModelManager } from '@/composables/useCustomModel';
 import { usePanelWidths } from '@/composables/usePanelWidths';
 import { createPlatformModelsManager } from '@/composables/usePlatformModels';
 import { resolveEffectiveToolProviderId } from './toolProviderSelection';
-import ModelDialog from './ModelDialog.vue';
 import ModelPicker from '@/components/business/ModelPicker.vue';
 import './live.css';
 
-const CaseWorkbenchModal = defineAsyncComponent(() => import('./CaseWorkbenchModal.vue'));
-const CaseOverviewModal = defineAsyncComponent(() => import('./CaseOverviewModal.vue'));
+const ToolsWorkspace = defineAsyncPanel(() => import('@/components/tools/ToolsWorkspace.vue'));
+const LetterDraftModal = defineAsyncPanel(() => import('./LetterDraftModal.vue'));
+const FactsReviewModal = defineAsyncPanel(() => import('./FactsReviewModal.vue'));
+const ModelDialog = defineAsyncPanel(() => import('./ModelDialog.vue'));
+const ActionsRecordModal = defineAsyncPanel(() => import('./ActionsRecordModal.vue'));
+const CaseWorkbenchModal = defineAsyncPanel(() => import('./CaseWorkbenchModal.vue'));
+const CaseOverviewModal = defineAsyncPanel(() => import('./CaseOverviewModal.vue'));
 
 const session = createConsultation();
 const {
@@ -92,7 +95,10 @@ const drawer = ref<'history' | 'details' | null>(null);
 const currentView = ref<'consultation' | 'tools'>('consultation');
 const activeTool = ref<ToolType>('laws');
 const toolsGeneration = ref(0);
-const toolsWorkspaceRef = ref<InstanceType<typeof ToolsWorkspace> | null>(null);
+const toolsWorkspaceRef = ref<ToolsWorkspaceHandle | null>(null);
+const pendingRecoverVersion = ref<RecoverableDocumentVersion | null>(null);
+const attachmentDraftTexts = ref<Record<string, string>>({});
+const attachmentPreviewFiles = ref<Record<string, File>>({});
 const confirmation = ref<{
   kind: 'delete' | 'new' | 'logout' | 'leave-tool';
   session?: SessionSummary;
@@ -104,6 +110,7 @@ const reviewModalOpen = ref(false);
 const composer = ref<HTMLTextAreaElement>();
 const fileInput = ref<HTMLInputElement>();
 const pendingMessage = ref('');
+const pendingSentAt = ref('');
 const recoveryNeeded = ref(false);
 const historyChecked = ref(false);
 const regenerating = ref(false);
@@ -112,6 +119,7 @@ const compositionTracker = createCompositionTracker();
 const isComposing = ref(false);
 
 const customModel = createCustomModelManager();
+const customModelSnapshot = computed(() => customModel.snapshot.value);
 const platformModels = createPlatformModelsManager();
 const effectiveToolProviderId = computed(() =>
   resolveEffectiveToolProviderId(
@@ -420,12 +428,97 @@ watch(
   }
 );
 
+const urlStateSync = createUrlStateSync();
+let isApplyingPopstate = false;
+let urlSyncReady = false;
+
+function currentUrlAppState(): UrlAppState {
+  return {
+    view: currentView.value,
+    tool: currentView.value === 'tools' ? activeTool.value : null,
+    caseId: sessionId.value,
+  };
+}
+
+watch(
+  [currentView, activeTool, sessionId],
+  () => {
+    if (!urlSyncReady || isApplyingPopstate) return;
+    urlStateSync.sync(currentUrlAppState(), sessionExpired.value ? 'replace' : 'push');
+  }
+);
+
+async function handlePopState(target: UrlAppState) {
+  if (locked.value) {
+    urlStateSync.sync(currentUrlAppState(), 'replace');
+    return;
+  }
+  const changingToolOrLeavingTools =
+    currentView.value === 'tools' &&
+    (target.view !== 'tools' || (target.tool && target.tool !== activeTool.value));
+  if (changingToolOrLeavingTools && toolsWorkspaceRef.value?.isDirty()) {
+    urlStateSync.sync(currentUrlAppState(), 'replace');
+    confirmation.value = {
+      kind: 'leave-tool',
+      targetView: target.view,
+      targetTool: target.tool ?? undefined,
+      pendingAction:
+        target.view === 'consultation' && target.caseId && target.caseId !== sessionId.value
+          ? () => openSession(target.caseId!)
+          : target.view === 'consultation' && !target.caseId && sessionId.value
+            ? () => {
+                performNewCase();
+              }
+            : undefined,
+    };
+    return;
+  }
+  const changingCase = target.caseId !== sessionId.value;
+  if (changingCase && !recoveryNeeded.value && (draft.value.trim() || attachments.value.length)) {
+    urlStateSync.sync(currentUrlAppState(), 'replace');
+    error.value = '当前有未发送的内容或材料，已保留当前页面。请先发送或清空后再切换。';
+    return;
+  }
+  isApplyingPopstate = true;
+  try {
+    drawer.value = null;
+    if (target.view === 'tools') {
+      currentView.value = 'tools';
+      if (target.tool) activeTool.value = target.tool;
+    } else {
+      currentView.value = 'consultation';
+    }
+    if (changingCase) {
+      if (target.caseId && canUseHistory.value) {
+        clearQuickAnswers();
+        factsModalOpen.value = false;
+        caseManager.resetFacts();
+        actionsModalOpen.value = false;
+        exportModalOpen.value = false;
+        caseActions.resetAll();
+        letterModalOpen.value = false;
+        letterDraft.resetAll();
+        overviewModalOpen.value = false;
+        sharedMaterialStore.clear();
+        await perform(() => session.openSession(target.caseId!));
+      } else if (!target.caseId && sessionId.value) {
+        performNewCase();
+      }
+    }
+  } finally {
+    isApplyingPopstate = false;
+    urlStateSync.sync(currentUrlAppState(), 'replace');
+  }
+}
+
 watch(
   [() => identity.value, () => account.value?.user?.id, () => sessionId.value],
   () => {
     sharedMaterialStore.clear();
     toolsGeneration.value++;
     toolsWorkspaceRef.value?.resetAllTools();
+    attachmentDraftTexts.value = {};
+    attachmentPreviewFiles.value = {};
     if (confirmation.value?.kind === 'leave-tool') {
       confirmation.value = null;
     }
@@ -436,9 +529,11 @@ watch(
 
 onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', refreshExpiredQuota);
+  urlStateSync.stop();
   quotaResetScheduler.stop();
   panels.destroy();
   poller.stop();
+  caseManager.dispose();
   resetSecret.value = '';
   compositionTracker.destroy();
   customModel.clearSecrets();
@@ -447,9 +542,27 @@ onBeforeUnmount(() => {
 onMounted(async () => {
   document.addEventListener('visibilitychange', refreshExpiredQuota);
   resetSecret.value = consumeResetFragment(window.location, window.history);
+  const initialUrl = urlStateSync.readCurrent();
+  if (initialUrl.view === 'tools') {
+    currentView.value = 'tools';
+    activeTool.value = initialUrl.tool ?? 'laws';
+  }
   void customModel.loadConfig();
   void platformModels.loadProviders();
   await initialize();
+  if (initialUrl.caseId && canUseHistory.value && !sessionId.value) {
+    isApplyingPopstate = true;
+    try {
+      await perform(() => session.openSession(initialUrl.caseId!));
+    } finally {
+      isApplyingPopstate = false;
+    }
+  }
+  urlSyncReady = true;
+  urlStateSync.sync(currentUrlAppState(), 'replace');
+  urlStateSync.start((target) => {
+    void handlePopState(target);
+  });
   if (resetSecret.value && initialized.value && identity.value !== 'local') authOpen.value = true;
 });
 
@@ -774,7 +887,7 @@ function onOpenWorkbenchFromTools(): void {
   }
 }
 
-function onRecoverVersionFromWorkbench(version: { title: string; body: string; kind?: string }) {
+function onRecoverVersionFromWorkbench(version: RecoverableDocumentVersion) {
   if (locked.value) return;
   if (currentView.value === 'tools' && activeTool.value !== 'documents' && toolsWorkspaceRef.value?.isDirty()) {
     workbenchModalOpen.value = false;
@@ -782,11 +895,9 @@ function onRecoverVersionFromWorkbench(version: { title: string; body: string; k
     return;
   }
   workbenchModalOpen.value = false;
+  pendingRecoverVersion.value = version;
   currentView.value = 'tools';
   activeTool.value = 'documents';
-  nextTick(() => {
-    toolsWorkspaceRef.value?.recoverDocumentVersion(version);
-  });
 }
 
 async function onFactsSubmit(updates: Record<string, string | number | boolean | null>) {
@@ -1092,6 +1203,7 @@ async function send(messageOverride?: string | Event) {
   if (blockReason.value) return;
   clearQuickAnswers();
   pendingMessage.value = draft.value.trim();
+  pendingSentAt.value = new Date().toISOString();
   recoveryNeeded.value = false;
   historyChecked.value = false;
   const snapshot = customModel.getSnapshot();
@@ -1101,17 +1213,32 @@ async function send(messageOverride?: string | Event) {
     '未收到完整答复。草稿已保留，请先查看历史记录，避免重复发送。'
   );
   pendingMessage.value = '';
+  pendingSentAt.value = '';
   if (ok) {
+    attachmentDraftTexts.value = {};
+    attachmentPreviewFiles.value = {};
     await jumpToTurn(turns.value.at(-1)?.turn_id);
     if (session.draft.value && session.attachments.value.length) {
       notice.value = '本次服务受限或未完成材料绑定，已保留未绑定材料与草稿，可手动再次发送。';
     }
   } else {
-    if (!sessionExpired.value && requiresSubmissionRecovery(lastPerformError)) {
+    const isUserAbort =
+      lastPerformError instanceof DOMException && lastPerformError.name === 'AbortError'
+        || (typeof lastPerformError === 'object' && lastPerformError !== null && (lastPerformError as { name?: string }).name === 'AbortError');
+    if (isUserAbort) {
+      error.value = '';
+      notice.value = '已停止等待本次响应。服务端可能仍在处理，草稿已保留，请先核对历史记录，避免重复发送。';
+      recoveryNeeded.value = true;
+      historyChecked.value = false;
+    } else if (!sessionExpired.value && requiresSubmissionRecovery(lastPerformError)) {
       recoveryNeeded.value = true;
       historyChecked.value = false;
     }
   }
+}
+
+function cancelSend() {
+  session.cancelSend();
 }
 
 function shortcut(event: KeyboardEvent) {
@@ -1154,7 +1281,14 @@ async function upload(event: Event) {
   localBusy.value = true;
   try {
     for (const file of files) {
-      if (!await perform(() => session.upload(file), '上传未完成，请检查文件后重试。')) break;
+      let uploadedId: string | null = null;
+      if (!await perform(async () => {
+        const uploaded = await session.upload(file);
+        uploadedId = uploaded.id;
+      }, '上传未完成，请检查文件后重试。')) break;
+      if (uploadedId) {
+        attachmentPreviewFiles.value = { ...attachmentPreviewFiles.value, [uploadedId]: file };
+      }
     }
     if (hasConversation.value) {
       reviewModalOpen.value = true;
@@ -1164,12 +1298,27 @@ async function upload(event: Event) {
   }
 }
 
+function updateAttachmentDraftText(id: string, text: string) {
+  attachmentDraftTexts.value = { ...attachmentDraftTexts.value, [id]: text };
+}
+
 async function confirmAttachment(id: string, text: string) {
-  if (!locked.value) await perform(() => session.confirmAttachment(id, text));
+  if (!locked.value && await perform(() => session.confirmAttachment(id, text))) {
+    const nextDrafts = { ...attachmentDraftTexts.value };
+    delete nextDrafts[id];
+    attachmentDraftTexts.value = nextDrafts;
+  }
 }
 
 async function removeAttachment(id: string) {
-  if (!locked.value) await perform(() => session.removeAttachment(id));
+  if (!locked.value && await perform(() => session.removeAttachment(id))) {
+    const nextDrafts = { ...attachmentDraftTexts.value };
+    delete nextDrafts[id];
+    attachmentDraftTexts.value = nextDrafts;
+    const nextFiles = { ...attachmentPreviewFiles.value };
+    delete nextFiles[id];
+    attachmentPreviewFiles.value = nextFiles;
+  }
 }
 
 async function refreshAttachment(id: string) {
@@ -1457,15 +1606,17 @@ function turnSourceText(index: number): string {
           :current-session-title="caseTitle"
           :active-model-label="customModel.isCustomActive.value ? customModel.shortLabel.value : platformModels.shortLabel.value"
           :is-custom-model="customModel.isCustomActive.value"
-          :custom-model-snapshot="customModel.getSnapshot()"
+          :custom-model-snapshot="customModelSnapshot"
           :selected-provider-id="effectiveToolProviderId"
           :active-provider="platformModels.activeProvider.value"
+          :pending-recover-version="pendingRecoverVersion"
           @select-tool="onSelectTool"
           @back-to-consultation="onBackToConsultation"
           @login-request="openAuth"
           @quota-update="onQuotaUpdate"
           @quota-refresh="session.refreshQuota"
           @open-workbench="onOpenWorkbenchFromTools"
+          @recovered-version-consumed="pendingRecoverVersion = null"
         />
 
         <template v-else>
@@ -1660,6 +1811,9 @@ function turnSourceText(index: number): string {
                 :key="attachment.id"
                 :attachment="attachment"
                 :busy="locked"
+                :draft-text="attachmentDraftTexts[attachment.id] ?? null"
+                :preview-file="attachmentPreviewFiles[attachment.id] ?? null"
+                @update:draft-text="updateAttachmentDraftText"
                 @confirm="confirmAttachment"
                 @remove="removeAttachment(attachment.id)"
                 @refresh="refreshAttachment(attachment.id)"
@@ -1768,9 +1922,9 @@ function turnSourceText(index: number): string {
                 <UserMessage
                   v-if="pendingMessage"
                   :message="pendingMessage"
-                  :time="new Date().toISOString()"
+                  :time="pendingSentAt"
                 />
-                <LiveProgress :stage="stage" />
+                <LiveProgress :stage="stage" :can-cancel="busy" @cancel="cancelSend" />
               </div>
             </div>
           </div>
@@ -2159,6 +2313,9 @@ function turnSourceText(index: number): string {
             :key="attachment.id"
             :attachment="attachment"
             :busy="locked"
+            :draft-text="attachmentDraftTexts[attachment.id] ?? null"
+            :preview-file="attachmentPreviewFiles[attachment.id] ?? null"
+            @update:draft-text="updateAttachmentDraftText"
             @confirm="confirmAttachment"
             @remove="removeAttachment(attachment.id)"
             @refresh="refreshAttachment(attachment.id)"

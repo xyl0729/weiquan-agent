@@ -849,7 +849,6 @@ class ConsultationPipeline:
                     usage_controls=usage_controls,
                     extraction=extraction,
                 )
-                run.finish()
                 return self._persist_success(
                     run,
                     result,
@@ -975,7 +974,6 @@ class ConsultationPipeline:
                         usage_controls=usage_controls,
                         extraction=extraction,
                     )
-                run.finish()
                 return self._persist_success(
                     run,
                     result,
@@ -1057,7 +1055,6 @@ class ConsultationPipeline:
                     client_identifier=client_identifier,
                     clarification=bool(clarification_specs),
                 )
-                run.finish()
                 return self._persist_success(
                     run,
                     result,
@@ -1862,6 +1859,7 @@ class ConsultationPipeline:
             ),
             turn_intent=classify_turn_intent(message),
         )
+        run.finish()
         draft, usage, request_id = await self._compose_grounded_answer(
             run=run,
             packet=packet,
@@ -1880,7 +1878,6 @@ class ConsultationPipeline:
                 citation.ref for citation in reply_citations
             ),
         )
-        run.begin("followup")
         result = PipelineResult(
             session_id=run.session.id,
             turn_id=turn_id,
@@ -1901,7 +1898,6 @@ class ConsultationPipeline:
             reply=reply,
             reply_citations=reply_citations,
         )
-        run.finish(citations=reply.citation_refs)
         consume_quota = True
         if not run.attachment_ids and find_duplicate(
             project_response(result.public_payload()),
@@ -3365,6 +3361,7 @@ class ConsultationPipeline:
             next_question = base_guidance.next_question
             direct_answer = extraction.bounded_answer
 
+        run.finish()
         run.begin("retrieval")
         try:
             statutes = self._retrieve_general_statutes(
@@ -3402,7 +3399,6 @@ class ConsultationPipeline:
             base_request_id=extraction.request_id,
         )
         citations = self._grounded_citations(packet, draft)
-        run.begin("followup")
         return PipelineResult(
             session_id=session.id,
             turn_id=turn_id,
@@ -3637,7 +3633,6 @@ class ConsultationPipeline:
             usage_controls=usage_controls,
             extraction=extraction,
         )
-        run.finish()
         return self._persist_success(
             run,
             result,
@@ -3737,6 +3732,7 @@ class ConsultationPipeline:
             message=guidance_message,
             case_context=guidance_context,
         )
+        run.finish()
         run.begin("retrieval")
         try:
             statutes = self._retrieve_general_statutes(
@@ -3789,7 +3785,6 @@ class ConsultationPipeline:
                 ),
             }
         )
-        run.begin("followup")
         return PipelineResult(
             session_id=session.id,
             turn_id=turn_id,
@@ -4014,7 +4009,11 @@ class ConsultationPipeline:
                 'direct_reply': '这条回答可能对应多个问题，请在下面写明它对应哪一项；目前没有据此填写金额。',
             })
             usage, request_id = extraction.usage, extraction.request_id
+            if callable(getattr(run, "finish", None)):
+                run.finish()
         else:
+            if callable(getattr(run, "finish", None)):
+                run.finish()
             draft, usage, request_id = await self._compose_grounded_answer(
                 run=run,
                 packet=packet,
@@ -4028,7 +4027,6 @@ class ConsultationPipeline:
         reply_draft = draft.model_copy(update={"next_question": None})
         limitations = tuple(dict.fromkeys([*limitations, *draft.limitations,
             '结论取决于现有陈述和待核实材料；内容尚未经法律专业人员复核，不能仅凭程序或模型核对视为正确。']))
-        run.begin("followup")
         return PipelineResult(
             session_id=session.id,
             turn_id=turn_id,

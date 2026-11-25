@@ -1,6 +1,12 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, ref } from 'vue';
-import DocumentDraftTool from './DocumentDraftTool.vue';
+import { computed, ref } from 'vue';
+import { defineAsyncPanel } from '@/utils/asyncComponent';
+import {
+  isToolHandleDirty,
+  type DocumentToolHandle,
+  type RecoverableDocumentVersion,
+  type ToolHandle,
+} from '@/utils/toolHelpers';
 import type { SkillAction } from '@/api/skills';
 import type { PracticalSkillId } from '@/api/practical-skills';
 import type { CustomProviderRequest, ProviderItem, Quota } from '@/api/types';
@@ -18,7 +24,6 @@ import {
   FileCheck,
   FileEdit,
   ArrowLeft,
-  Wrench,
   LayoutGrid,
   FileStack,
   CalendarClock,
@@ -31,12 +36,13 @@ import {
 
 export type { ToolType } from '@/utils/workspace-groups';
 
-const LawSearchTool = defineAsyncComponent(() => import('./LawSearchTool.vue'));
-const MaterialReviewTool = defineAsyncComponent(() => import('./MaterialReviewTool.vue'));
-const SkillsCenter = defineAsyncComponent(() => import('./SkillsCenter.vue'));
-const MaterialCrosscheckTool = defineAsyncComponent(() => import('./MaterialCrosscheckTool.vue'));
-const PracticalSkillTool = defineAsyncComponent(() => import('./PracticalSkillTool.vue'));
-const DocumentComparisonTool = defineAsyncComponent(() => import('./DocumentComparisonTool.vue'));
+const DocumentDraftTool = defineAsyncPanel(() => import('./DocumentDraftTool.vue'));
+const LawSearchTool = defineAsyncPanel(() => import('./LawSearchTool.vue'));
+const MaterialReviewTool = defineAsyncPanel(() => import('./MaterialReviewTool.vue'));
+const SkillsCenter = defineAsyncPanel(() => import('./SkillsCenter.vue'));
+const MaterialCrosscheckTool = defineAsyncPanel(() => import('./MaterialCrosscheckTool.vue'));
+const PracticalSkillTool = defineAsyncPanel(() => import('./PracticalSkillTool.vue'));
+const DocumentComparisonTool = defineAsyncPanel(() => import('./DocumentComparisonTool.vue'));
 
 const props = withDefaults(
   defineProps<{
@@ -51,6 +57,7 @@ const props = withDefaults(
     activeProvider?: ProviderItem | null;
     currentSessionId?: string | null;
     currentSessionTitle?: string;
+    pendingRecoverVersion?: RecoverableDocumentVersion | null;
   }>(),
   {
     activeTool: 'skills',
@@ -62,6 +69,7 @@ const props = withDefaults(
     customModelSnapshot: null,
     selectedProviderId: null,
     activeProvider: null,
+    pendingRecoverVersion: null,
   }
 );
 
@@ -72,6 +80,7 @@ const emit = defineEmits<{
   'quota-update': [quota: Quota];
   'quota-refresh': [];
   'open-workbench': [];
+  'recovered-version-consumed': [];
 }>();
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -101,11 +110,11 @@ const displaySessionTitle = computed(() => {
   return raw;
 });
 
-const materialToolRef = ref<InstanceType<typeof MaterialReviewTool> | null>(null);
-const documentToolRef = ref<InstanceType<typeof DocumentDraftTool> | null>(null);
-const crosscheckToolRef = ref<InstanceType<typeof MaterialCrosscheckTool> | null>(null);
-const practicalSkillToolRef = ref<InstanceType<typeof PracticalSkillTool> | null>(null);
-const comparisonToolRef = ref<InstanceType<typeof DocumentComparisonTool> | null>(null);
+const materialToolRef = ref<ToolHandle | null>(null);
+const documentToolRef = ref<DocumentToolHandle | null>(null);
+const crosscheckToolRef = ref<ToolHandle | null>(null);
+const practicalSkillToolRef = ref<ToolHandle | null>(null);
+const comparisonToolRef = ref<ToolHandle | null>(null);
 
 function isPracticalSkill(tool?: string): tool is PracticalSkillId {
   return (
@@ -117,67 +126,21 @@ function isPracticalSkill(tool?: string): tool is PracticalSkillId {
   );
 }
 
-function getPracticalSkillTabLabel(tool: PracticalSkillId): string {
-  switch (tool) {
-    case 'timeline':
-      return '时间线';
-    case 'issues':
-      return '争议焦点';
-    case 'evidence-gaps':
-      return '证据缺口';
-    case 'reply-analysis':
-      return '答复分析';
-    case 'negotiation':
-      return '协商准备';
-  }
-}
-
-function getPracticalSkillTabIcon(tool: PracticalSkillId) {
-  switch (tool) {
-    case 'timeline':
-      return CalendarClock;
-    case 'issues':
-      return Target;
-    case 'evidence-gaps':
-      return FileQuestion;
-    case 'reply-analysis':
-      return MessageSquareReply;
-    case 'negotiation':
-      return Handshake;
-  }
+function getActiveToolHandle(): ToolHandle | null {
+  if (props.activeTool === 'materials') return materialToolRef.value;
+  if (props.activeTool === 'documents') return documentToolRef.value;
+  if (props.activeTool === 'crosscheck') return crosscheckToolRef.value;
+  if (props.activeTool === 'comparison') return comparisonToolRef.value;
+  if (isPracticalSkill(props.activeTool)) return practicalSkillToolRef.value;
+  return null;
 }
 
 function isDirty(): boolean {
-  if (props.activeTool === 'materials') {
-    return materialToolRef.value?.isDirty ?? false;
-  }
-  if (props.activeTool === 'documents') {
-    return documentToolRef.value?.isDirty ?? false;
-  }
-  if (props.activeTool === 'crosscheck') {
-    return crosscheckToolRef.value?.isDirty() ?? false;
-  }
-  if (props.activeTool === 'comparison') {
-    return comparisonToolRef.value?.isDirty() ?? false;
-  }
-  if (isPracticalSkill(props.activeTool)) {
-    return practicalSkillToolRef.value?.isDirty() ?? false;
-  }
-  return false;
+  return isToolHandleDirty(getActiveToolHandle());
 }
 
 function resetActiveTool(): void {
-  if (props.activeTool === 'materials') {
-    materialToolRef.value?.reset();
-  } else if (props.activeTool === 'documents') {
-    documentToolRef.value?.reset();
-  } else if (props.activeTool === 'crosscheck') {
-    crosscheckToolRef.value?.reset();
-  } else if (props.activeTool === 'comparison') {
-    comparisonToolRef.value?.reset();
-  } else if (isPracticalSkill(props.activeTool)) {
-    practicalSkillToolRef.value?.reset();
-  }
+  getActiveToolHandle()?.reset();
 }
 
 function resetAllTools(): void {
@@ -188,7 +151,7 @@ function resetAllTools(): void {
   practicalSkillToolRef.value?.reset();
 }
 
-function recoverDocumentVersion(version: { title: string; body: string; kind?: string }): void {
+function recoverDocumentVersion(version: RecoverableDocumentVersion): void {
   documentToolRef.value?.recoverVersion(version);
 }
 
@@ -633,9 +596,11 @@ defineExpose({
           :custom-model-snapshot="customModelSnapshot"
           :selected-provider-id="selectedProviderId"
           :active-provider="activeProvider"
+          :pending-recover-version="pendingRecoverVersion"
           @login-request="emit('login-request')"
           @quota-update="emit('quota-update', $event)"
           @quota-refresh="emit('quota-refresh')"
+          @recovered-version-consumed="emit('recovered-version-consumed')"
         />
       </div>
     </div>

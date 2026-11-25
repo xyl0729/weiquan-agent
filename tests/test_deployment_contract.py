@@ -31,6 +31,13 @@ def test_docker_image_is_pinned_non_root_and_runtime_ready() -> None:
 
     assert re.search(r"^FROM python:3\.11\.\d+-slim-bookworm(?:@sha256:[0-9a-f]{64})?$", source, re.M)
     assert "ARG POSTGRESQL_MAJOR=16" in source
+    assert "ARG LEGAL_LIBRARY_AS_OF=2026-10-25" in source
+    assert "COPY data/legal_library/${LEGAL_LIBRARY_AS_OF} /app/data/legal_library/${LEGAL_LIBRARY_AS_OF}" in source
+    assert "--bundle data/legal_library/${LEGAL_LIBRARY_AS_OF}" in source
+    assert "--as-of ${LEGAL_LIBRARY_AS_OF}" in source
+    assert "/app/.runtime/attachments" in source
+    assert "HEALTHCHECK" in source
+    assert "http://127.0.0.1:8001/live" in source
     assert "apt.postgresql.org/pub/repos/apt" in source
     assert "postgresql-client-${POSTGRESQL_MAJOR}" in source
     assert not re.search(r"^\s*postgresql-client\s*\\?$", source, re.M)
@@ -51,6 +58,7 @@ def test_docker_image_is_pinned_non_root_and_runtime_ready() -> None:
     assert "USER 10001:10001" in source
     assert 'CMD ["python", "-m", "uvicorn"' in source
     assert '"--workers", "1"' in source
+    assert '"--forwarded-allow-ips", "127.0.0.1,::1"' in source
     assert "--reload" not in source
 
 
@@ -109,6 +117,9 @@ def test_deploy_and_container_files_use_strict_lf_bytes() -> None:
         ROOT / "Dockerfile",
         COMPOSE_PATH,
         ROOT / ".env.example",
+        ROOT / ".env.production.example",
+        CI_PATH,
+        ROOT / ".github" / "dependabot.yml",
     ]
     unique_targets = sorted(set(targets))
     assert unique_targets
@@ -165,7 +176,7 @@ def test_production_compose_is_loopback_only_and_resource_bounded() -> None:
     document = yaml.safe_load(source)
     services = document["services"]
 
-    assert set(services) == {"app", "postgres"}
+    assert set(services) == {"app", "postgres", "backup"}
 
     app = services["app"]
     assert app["ports"] == ["127.0.0.1:8001:8001"]
@@ -173,8 +184,11 @@ def test_production_compose_is_loopback_only_and_resource_bounded() -> None:
     assert app["read_only"] is True
     assert app["user"] == "10001:10001"
     assert app["restart"] == "unless-stopped"
+    assert app["env_file"] == ["/etc/weiquan/app.env"]
     assert "--workers" in app["command"]
     assert app["command"][app["command"].index("--workers") + 1] == "1"
+    assert "--forwarded-allow-ips" in app["command"]
+    assert app["command"][app["command"].index("--forwarded-allow-ips") + 1] == "127.0.0.1,::1"
     assert "/live" in str(app["healthcheck"]["test"])
     attachment_target = "/app/.runtime/attachments"
     assert app["environment"]["ATTACHMENT_TEMP_DIR"] == attachment_target
@@ -198,6 +212,7 @@ def test_production_compose_is_loopback_only_and_resource_bounded() -> None:
     assert "ports" not in postgres
     assert postgres["mem_limit"] == "512m"
     assert postgres["restart"] == "unless-stopped"
+    assert postgres["env_file"] == ["/etc/weiquan/postgres.env"]
     assert "pg_isready" in str(postgres["healthcheck"]["test"])
     assert any(
         mount["target"] == "/etc/postgresql/postgresql.conf"
@@ -206,7 +221,17 @@ def test_production_compose_is_loopback_only_and_resource_bounded() -> None:
         if isinstance(mount, dict)
     )
 
-    assert "/etc/weiquan/weiquan.env" in source
+    backup = services["backup"]
+    assert backup["profiles"] == ["backup"]
+    assert "ports" not in backup
+    assert backup["env_file"] == ["/etc/weiquan/backup.env"]
+    assert backup["read_only"] is True
+    assert backup["user"] == "10001:10001"
+    assert backup["restart"] == "no"
+    assert backup["cap_drop"] == ["ALL"]
+    assert "/app/deploy/backup/backup-postgres.sh" in backup["command"]
+
+    assert "/etc/weiquan/weiquan.env" not in source
     assert "POSTGRES_PASSWORD:" not in source
     assert "DEEPSEEK_API_KEY:" not in source
     assert "8000:" not in source
@@ -345,7 +370,10 @@ def test_deployment_runbook_and_readme_cover_operator_boundaries() -> None:
 
     for marker in (
         "127.0.0.1:8001",
-        "/etc/weiquan/weiquan.env",
+        "/etc/weiquan/postgres.env",
+        "/etc/weiquan/app.env",
+        "/etc/weiquan/backup.env",
+        ".env.production.example",
         "IMAGE_REF",
         "preflight.sh",
         "deploy.sh",
@@ -354,6 +382,7 @@ def test_deployment_runbook_and_readme_cover_operator_boundaries() -> None:
         "ICP",
         "HTTPS",
         "DeepSeek",
+        "Qwen",
         "8000",
         "IMAGE_SOURCE",
         "/srv/weiquan/current",
@@ -366,6 +395,10 @@ def test_deployment_runbook_and_readme_cover_operator_boundaries() -> None:
         assert marker in runbook
     assert "deploy/compose.production.yml" in readme
     assert "deployment-and-rollback.md" in readme
+    assert ".env.production.example" in readme
+    assert "build_machine_statutes.py" in readme
+    assert "5,563" in readme
+    assert "121" in readme
 
 
 def test_logrotate_does_not_require_an_undeclared_host_user() -> None:
@@ -482,3 +515,53 @@ def test_repo_ignore_and_env_example_hygiene() -> None:
     assert "LLM_TOTAL_TIMEOUT_SECONDS=60" in env_example
     assert "LAW_LIBRARY_DB_PATH" in env_example
     assert "TRUSTED_PROXY_CIDRS" in env_example
+
+
+def test_ci_and_dependabot_cover_legal_library_npm_and_docker() -> None:
+    ci_source = _source(CI_PATH)
+    ci_doc = yaml.safe_load(ci_source)
+    assert "build_machine_statutes.py" in ci_source
+    assert "--verify data/legal_library/2026-10-25" in ci_source
+    assert "--as-of 2026-10-25" in ci_source
+    assert "npm audit --omit=dev --audit-level=high" in ci_source
+    assert "playwright install --with-deps chromium" in ci_source
+    assert "/etc/weiquan/app.env" in ci_source
+    assert "/etc/weiquan/postgres.env" in ci_source
+    assert "/etc/weiquan/backup.env" in ci_source
+    assert "--profile backup" in ci_source
+    assert "docker-build" in ci_doc["jobs"]
+    assert "docker build" in ci_source
+
+    dependabot = yaml.safe_load(_source(ROOT / ".github" / "dependabot.yml"))
+    ecosystems = {
+        (entry["package-ecosystem"], entry["directory"])
+        for entry in dependabot["updates"]
+    }
+    assert ("pip", "/") in ecosystems
+    assert ("github-actions", "/") in ecosystems
+    assert ("npm", "/frontend") in ecosystems
+    assert ("docker", "/") in ecosystems
+
+
+def test_production_env_example_and_scripts_follow_secret_isolation_and_parity() -> None:
+    prod_env = _source(ROOT / ".env.production.example")
+    for marker in (
+        "/etc/weiquan/postgres.env",
+        "/etc/weiquan/app.env",
+        "/etc/weiquan/backup.env",
+        "POSTGRES_PASSWORD=CHANGE_ME_",
+        "SESSION_SECRET=CHANGE_ME_",
+        "DEEPSEEK_API_KEY=CHANGE_ME_",
+        "QWEN_API_KEY=CHANGE_ME_",
+        "AGE_BACKUP_RECIPIENT=CHANGE_ME_",
+    ):
+        assert marker in prod_env
+    assert not re.search(r"\bsk-[A-Za-z0-9]{16,}\b", prod_env)
+
+    create_admin = _source(ROOT / "scripts" / "create_admin.py")
+    invite_user = _source(ROOT / "scripts" / "invite_user.py")
+    serve_demo = _source(ROOT / "scripts" / "serve_v2_demo.py")
+    assert "Settings(_env_file=None)" in create_admin
+    assert "Settings(_env_file=None)" in invite_user
+    assert "law_library_db_path=" in serve_demo
+    assert "law-library.db" in serve_demo

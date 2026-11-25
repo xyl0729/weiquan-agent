@@ -455,7 +455,7 @@ function onRetry() {
 }
 
 .meta-unsaved {
-  color: #b45309;
+  color: var(--color-warning-text);
   font-weight: var(--weight-medium);
 }
 

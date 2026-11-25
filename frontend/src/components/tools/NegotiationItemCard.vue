@@ -204,7 +204,7 @@ function handleCopyDraft() {
 
 <style scoped>
 .negotiation-card {
-  border-left: 3px solid var(--color-primary, #2563eb);
+  border-left: 3px solid var(--color-primary);
 }
 
 .neg-title-wrap {
@@ -215,15 +215,15 @@ function handleCopyDraft() {
 }
 
 .neg-badge {
-  background: #eff6ff;
-  color: var(--color-primary, #2563eb);
+  background: var(--color-info-soft);
+  color: var(--color-primary);
 }
 
 .neg-topic {
   margin: 0;
   font-size: var(--text-sm, 14px);
   font-weight: 600;
-  color: var(--color-text, #0f172a);
+  color: var(--color-text);
 }
 
 .to-confirm-list {
@@ -240,23 +240,23 @@ function handleCopyDraft() {
   align-items: flex-start;
   gap: 6px;
   font-size: var(--text-xs, 12px);
-  color: var(--color-text, #334155);
+  color: var(--color-text);
   line-height: 1.5;
-  background: var(--color-surface-sunken, #f8fafc);
+  background: var(--color-surface-sunken);
   padding: 6px 10px;
   border-radius: 4px;
-  border: 1px solid var(--color-border, #e2e8f0);
+  border: 1px solid var(--color-border);
 }
 
 .tc-icon {
-  color: #ea580c;
+  color: var(--color-warning);
   flex-shrink: 0;
   margin-top: 2px;
 }
 
 .editable-draft-field {
-  background: #fffdfa;
-  border: 1px solid #fed7aa;
+  background: var(--color-surface-subtle);
+  border: 1px solid var(--color-warning-border);
   border-radius: 6px;
   padding: 10px 12px;
 }
@@ -282,24 +282,24 @@ function handleCopyDraft() {
 }
 
 .draft-status-badge.modified {
-  background: #ffedd5;
-  color: #c2410c;
-  border: 1px solid #fdba74;
+  background: var(--color-warning-soft);
+  color: var(--color-warning-text);
+  border: 1px solid var(--color-warning-border);
 }
 
 .draft-status-badge.original {
-  background: #f1f5f9;
-  color: #64748b;
-  border: 1px solid #e2e8f0;
+  background: var(--color-surface-sunken);
+  color: var(--color-text-tertiary);
+  border: 1px solid var(--color-border);
 }
 
 .draft-char-count {
   font-size: 11px;
-  color: #94a3b8;
+  color: var(--color-text-tertiary);
 }
 
 .draft-char-count.is-overflow {
-  color: #ef4444;
+  color: var(--color-danger);
   font-weight: 600;
 }
 
@@ -307,9 +307,9 @@ function handleCopyDraft() {
   width: 100%;
   box-sizing: border-box;
   font-size: var(--text-xs, 13px);
-  color: var(--color-text, #0f172a);
-  background: #ffffff;
-  border: 1px solid #cbd5e1;
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border-strong);
   border-radius: 6px;
   padding: 8px 10px;
   line-height: 1.5;
@@ -319,7 +319,7 @@ function handleCopyDraft() {
 }
 
 .draft-textarea:focus {
-  border-color: var(--color-primary, #2563eb);
+  border-color: var(--color-primary);
 }
 
 .draft-actions-bar {
@@ -333,7 +333,7 @@ function handleCopyDraft() {
 
 .draft-hint-text {
   font-size: 11px;
-  color: #64748b;
+  color: var(--color-text-tertiary);
   line-height: 1.4;
   flex: 1;
   min-width: 200px;
@@ -347,15 +347,15 @@ function handleCopyDraft() {
 }
 
 .copy-draft-btn.is-copied {
-  background: #dcfce7 !important;
-  color: #15803d !important;
-  border-color: #86efac !important;
+  background: var(--color-success-soft) !important;
+  color: var(--color-success) !important;
+  border-color: var(--color-success-border) !important;
 }
 
 .copy-draft-btn.is-failed {
-  background: #fee2e2 !important;
-  color: #b91c1c !important;
-  border-color: #fca5a5 !important;
+  background: var(--color-danger-soft) !important;
+  color: var(--color-danger-text) !important;
+  border-color: var(--color-danger-border) !important;
 }
 
 .copy-draft-btn:disabled {
@@ -364,8 +364,8 @@ function handleCopyDraft() {
 }
 
 .item-card {
-  background: var(--color-surface, #ffffff);
-  border: 1px solid var(--color-border, #e2e8f0);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
   border-radius: 8px;
   padding: 14px 16px;
   display: flex;
@@ -379,7 +379,7 @@ function handleCopyDraft() {
   justify-content: space-between;
   gap: 8px;
   padding-bottom: 8px;
-  border-bottom: 1px solid var(--color-surface-sunken, #f1f5f9);
+  border-bottom: 1px solid var(--color-surface-sunken);
 }
 
 .item-index-badge {
@@ -396,29 +396,29 @@ function handleCopyDraft() {
   width: 26px;
   height: 26px;
   border-radius: 4px;
-  border: 1px solid var(--color-border, #e2e8f0);
-  background: var(--color-surface-sunken, #f8fafc);
-  color: var(--color-text-secondary, #64748b);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface-sunken);
+  color: var(--color-text-secondary);
   cursor: pointer;
   transition: all 0.15s ease;
   flex-shrink: 0;
 }
 
 .item-copy-btn:hover {
-  background: #e2e8f0;
-  color: var(--color-text, #0f172a);
+  background: var(--color-surface-hover);
+  color: var(--color-text);
 }
 
 .item-copy-btn.is-copied {
-  background: #dcfce7;
-  color: #15803d;
-  border-color: #86efac;
+  background: var(--color-success-soft);
+  color: var(--color-success);
+  border-color: var(--color-success-border);
 }
 
 .item-copy-btn.is-failed {
-  background: #fee2e2;
-  color: #b91c1c;
-  border-color: #fca5a5;
+  background: var(--color-danger-soft);
+  color: var(--color-danger-text);
+  border-color: var(--color-danger-border);
 }
 
 .item-body {
@@ -436,27 +436,27 @@ function handleCopyDraft() {
 .field-label {
   font-size: 11px;
   font-weight: 600;
-  color: var(--color-text-secondary, #64748b);
+  color: var(--color-text-secondary);
 }
 
 .field-value {
   margin: 0;
   font-size: var(--text-xs, 12px);
-  color: var(--color-text, #0f172a);
+  color: var(--color-text);
   line-height: 1.5;
 }
 
 .highlight-tip {
-  color: #b45309;
-  background: #fffbeb;
+  color: var(--color-warning-text);
+  background: var(--color-warning-soft);
   padding: 6px 10px;
   border-radius: 4px;
-  border: 1px solid #fef3c7;
+  border: 1px solid var(--color-warning-soft);
 }
 
 .item-references-box {
-  background: #f8fafc;
-  border-left: 3px solid #94a3b8;
+  background: var(--color-surface-muted);
+  border-left: 3px solid var(--color-border-strong);
   padding: 8px 12px;
   border-radius: 0 4px 4px 0;
 }
@@ -464,7 +464,7 @@ function handleCopyDraft() {
 .references-title {
   font-size: 11px;
   font-weight: 600;
-  color: #475569;
+  color: var(--color-text-secondary);
   margin-bottom: 4px;
 }
 
@@ -486,12 +486,12 @@ function handleCopyDraft() {
 }
 
 .ref-source-tag {
-  color: var(--color-primary, #2563eb);
+  color: var(--color-primary);
   font-weight: 500;
 }
 
 .ref-quote {
-  color: #475569;
+  color: var(--color-text-secondary);
   font-style: italic;
 }
 </style>

@@ -1,14 +1,19 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from pathlib import Path
 import sqlite3
+import threading
 from typing import Any
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
-from sqlalchemy import text
 
 from app.config import Settings
+from app.db.engine import (
+    SUPPORTED_DATABASE_REVISIONS,
+    probe_database,
+)
 from app.providers.qwen import QWEN_PLATFORM_MODELS
 from app.db.session import SessionStore
 from app.deps import (
@@ -29,6 +34,15 @@ from app.observability.metrics import (
 
 
 router = APIRouter(tags=["health"])
+
+_STATIC_CHECK_LOCK = threading.Lock()
+_STATIC_CHECK_CACHE: dict[tuple[object, ...], str] = {}
+_STATIC_CHECK_CACHE_MAX = 64
+
+
+def clear_readiness_cache() -> None:
+    with _STATIC_CHECK_LOCK:
+        _STATIC_CHECK_CACHE.clear()
 
 
 @router.get("/live")
@@ -287,6 +301,51 @@ def _provider_health_snapshot(
         }
 
 
+def _file_fingerprint(path: Path) -> tuple[str, int, int] | None:
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    return (str(path), st.st_mtime_ns, st.st_size)
+
+
+def _dir_fingerprint(
+    directory: Path,
+    *,
+    pattern: str | None = None,
+) -> tuple[str, tuple[tuple[str, int, int], ...]] | None:
+    try:
+        entries = (
+            directory.glob(pattern)
+            if pattern is not None
+            else directory.iterdir()
+        )
+        items: list[tuple[str, int, int]] = []
+        for entry in sorted(entries, key=lambda p: p.name):
+            if entry.is_file():
+                st = entry.stat()
+                items.append((entry.name, st.st_mtime_ns, st.st_size))
+    except OSError:
+        return None
+    return (str(directory), tuple(items))
+
+
+def _cached_static_check(
+    cache_key: tuple[object, ...],
+    evaluator: Callable[[], str],
+) -> str:
+    with _STATIC_CHECK_LOCK:
+        cached = _STATIC_CHECK_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
+    value = evaluator()
+    with _STATIC_CHECK_LOCK:
+        if len(_STATIC_CHECK_CACHE) >= _STATIC_CHECK_CACHE_MAX:
+            _STATIC_CHECK_CACHE.clear()
+        _STATIC_CHECK_CACHE[cache_key] = value
+    return value
+
+
 def _readiness_checks(
     request: Request,
     settings: Settings,
@@ -300,8 +359,10 @@ def _readiness_checks(
 
                 engine = create_database_engine(settings)
                 request.app.state.database_engine = engine
-            with engine.connect() as connection:
-                connection.execute(text("SELECT 1")).scalar_one()
+            probe_database(
+                engine,
+                supported_revisions=set(SUPPORTED_DATABASE_REVISIONS),
+            )
         else:
             store = SessionStore(
                 settings.database_path,
@@ -312,55 +373,126 @@ def _readiness_checks(
     except Exception:
         checks["session_database"] = "unavailable"
 
-    try:
-        connection = connect_database(settings.statute_database_path)
-        try:
-            metadata = get_metadata(connection)
-        finally:
-            connection.close()
-        checks["statute_database"] = (
-            "ok"
-            if metadata.get("placeholder_data") == "false"
-            else "unverified"
-        )
-    except Exception:
-        checks["statute_database"] = "unavailable"
+    statute_fp = _file_fingerprint(settings.statute_database_path)
 
-    if settings.law_library_db_path is not None:
+    def _check_statute_database() -> str:
         try:
-            path = settings.law_library_database_path
-            connection = sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)
+            connection = connect_database(settings.statute_database_path)
             try:
-                metadata = dict(connection.execute('SELECT key,value FROM metadata'))
-                count = connection.execute('SELECT count(*) FROM statutes').fetchone()[0]
+                metadata = get_metadata(connection)
             finally:
                 connection.close()
-            checks['law_library'] = ('ok' if count > 0
-                and metadata.get('placeholder_data') == 'false'
-                and metadata.get('verification_mode') == 'machine_verified' else 'unverified')
+            return (
+                "ok"
+                if metadata.get("placeholder_data") == "false"
+                else "unverified"
+            )
         except Exception:
-            checks['law_library'] = 'unavailable'
+            return "unavailable"
 
-    try:
-        registry = PlaybookRegistry.from_directory(
-            settings.playbooks_path
+    checks["statute_database"] = _cached_static_check(
+        (
+            "statute_database",
+            str(settings.statute_database_path),
+            statute_fp,
+            id(connect_database),
+            id(get_metadata),
+        ),
+        _check_statute_database,
+    )
+
+    if settings.law_library_db_path is not None:
+        law_lib_path = settings.law_library_database_path
+        law_lib_fp = _file_fingerprint(law_lib_path)
+
+        def _check_law_library() -> str:
+            try:
+                connection = sqlite3.connect(
+                    law_lib_path.as_uri() + "?mode=ro",
+                    uri=True,
+                )
+                try:
+                    metadata = dict(
+                        connection.execute("SELECT key,value FROM metadata")
+                    )
+                    count = connection.execute(
+                        "SELECT count(*) FROM statutes"
+                    ).fetchone()[0]
+                finally:
+                    connection.close()
+                return (
+                    "ok"
+                    if count > 0
+                    and metadata.get("placeholder_data") == "false"
+                    and metadata.get("verification_mode") == "machine_verified"
+                    else "unverified"
+                )
+            except Exception:
+                return "unavailable"
+
+        checks["law_library"] = _cached_static_check(
+            ("law_library", str(law_lib_path), law_lib_fp),
+            _check_law_library,
         )
-        registry.verify_references(settings.statute_database_path)
-        checks["playbooks"] = "ok"
-    except Exception:
-        checks["playbooks"] = "invalid"
 
-    try:
-        JurisdictionRegistry.from_path(settings.jurisdiction_path)
-        checks["jurisdiction"] = "ok"
-    except Exception:
-        checks["jurisdiction"] = "invalid"
+    playbooks_fp = _dir_fingerprint(settings.playbooks_path, pattern="*.yaml")
 
-    try:
-        PlanRenderer(settings.templates_path)
-        checks["templates"] = "ok"
-    except Exception:
-        checks["templates"] = "invalid"
+    def _check_playbooks() -> str:
+        try:
+            registry = PlaybookRegistry.from_directory(settings.playbooks_path)
+            registry.verify_references(settings.statute_database_path)
+            return "ok"
+        except Exception:
+            return "invalid"
+
+    checks["playbooks"] = _cached_static_check(
+        (
+            "playbooks",
+            str(settings.playbooks_path),
+            playbooks_fp,
+            statute_fp,
+            id(PlaybookRegistry),
+        ),
+        _check_playbooks,
+    )
+
+    jurisdiction_fp = _file_fingerprint(settings.jurisdiction_path)
+
+    def _check_jurisdiction() -> str:
+        try:
+            JurisdictionRegistry.from_path(settings.jurisdiction_path)
+            return "ok"
+        except Exception:
+            return "invalid"
+
+    checks["jurisdiction"] = _cached_static_check(
+        (
+            "jurisdiction",
+            str(settings.jurisdiction_path),
+            jurisdiction_fp,
+            id(JurisdictionRegistry),
+        ),
+        _check_jurisdiction,
+    )
+
+    templates_fp = _dir_fingerprint(settings.templates_path)
+
+    def _check_templates() -> str:
+        try:
+            PlanRenderer(settings.templates_path)
+            return "ok"
+        except Exception:
+            return "invalid"
+
+    checks["templates"] = _cached_static_check(
+        (
+            "templates",
+            str(settings.templates_path),
+            templates_fp,
+            id(PlanRenderer),
+        ),
+        _check_templates,
+    )
 
     checks["temporary_storage"] = (
         "ok" if temp_directory_ready(settings) else "unavailable"

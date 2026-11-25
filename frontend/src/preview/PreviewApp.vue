@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted } from "vue";
+import { ref, computed, onMounted, onBeforeUnmount } from "vue";
 import HomeView from "@/views/HomeView.vue";
 import CaseView from "@/views/CaseView.vue";
 import ToastRegion from "@/components/common/ToastRegion.vue";
@@ -47,6 +47,10 @@ const readUrlParams = () => {
 onMounted(() => {
   readUrlParams();
   window.addEventListener("popstate", readUrlParams);
+});
+
+onBeforeUnmount(() => {
+  window.removeEventListener("popstate", readUrlParams);
 });
 
 const activeOptionKey = computed(() => {

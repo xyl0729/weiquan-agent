@@ -8,12 +8,12 @@ html {
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
   scrollbar-width: thin;
-  scrollbar-color: #dcdcdc transparent;
+  scrollbar-color: var(--color-border) transparent;
 }
 
 * {
   scrollbar-width: thin;
-  scrollbar-color: #dcdcdc transparent;
+  scrollbar-color: var(--color-border) transparent;
 }
 
 body {

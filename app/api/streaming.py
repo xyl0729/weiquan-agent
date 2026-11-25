@@ -70,6 +70,24 @@ _BACKGROUND_CONSULTS: set[asyncio.Task[None]] = set()
 _logger = logging.getLogger("weiquan.consult_stream")
 
 
+async def drain_background_consults(timeout: float = 5.0) -> None:
+    """Wait briefly for in-flight detached consultations, then cancel and join."""
+    loop = asyncio.get_running_loop()
+    pending = [
+        task
+        for task in list(_BACKGROUND_CONSULTS)
+        if task.get_loop() is loop and not task.done()
+    ]
+    if not pending:
+        return
+    _, still_pending = await asyncio.wait(pending, timeout=max(0.0, timeout))
+    if not still_pending:
+        return
+    for task in still_pending:
+        task.cancel()
+    await asyncio.gather(*still_pending, return_exceptions=True)
+
+
 def consult_event_stream(
     runner: ConsultRunner,
     *,

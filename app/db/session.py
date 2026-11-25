@@ -352,13 +352,15 @@ class SessionStore(SQLiteWorkbenchMixin,SQLiteLetterDraftMixin,SQLiteCaseProgres
     ) -> None:
         if ttl_hours <= 0:
             raise ValueError("ttl_hours 必须大于 0")
-        self.path = path.resolve()
+        self._is_memory = str(path) == ":memory:"
+        self.path = path if self._is_memory else path.resolve()
         self.ttl = timedelta(hours=ttl_hours)
         self.retain_expired = retain_expired
         self._now = now or (lambda: datetime.now(UTC))
 
     def initialize(self) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+        if not self._is_memory:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
         connection = sqlite3.connect(self.path, timeout=5)
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
@@ -369,6 +371,8 @@ class SessionStore(SQLiteWorkbenchMixin,SQLiteLetterDraftMixin,SQLiteCaseProgres
             )
             if version > SCHEMA_VERSION:
                 raise RuntimeError("数据库 schema 版本高于当前程序")
+            if not self._is_memory:
+                connection.execute("PRAGMA journal_mode = WAL")
             if version == SCHEMA_VERSION:
                 return
             if version == 0 and self._has_user_tables(connection):
@@ -418,7 +422,7 @@ class SessionStore(SQLiteWorkbenchMixin,SQLiteLetterDraftMixin,SQLiteCaseProgres
         safe_facts = dict(facts or {})
         facts_json = _json(safe_facts)
         expires_at = created_at + self.ttl
-        with self._connect() as connection:
+        with self.transaction(immediate=True) as connection:
             connection.execute(
                 """
                 INSERT INTO sessions (
@@ -521,6 +525,37 @@ class SessionStore(SQLiteWorkbenchMixin,SQLiteLetterDraftMixin,SQLiteCaseProgres
                 (normalized_owner_id, self.retain_expired, _iso(self._utc(now))),
             ).fetchall()
         return [_session_list_from_row(row) for row in rows]
+
+    def find_session_ids_matching_turn_text(
+        self,
+        *,
+        owner_id: str = LOCAL_DEVELOPMENT_OWNER_ID,
+        session_ids: Sequence[str],
+        query: str,
+        now: datetime | None = None,
+    ) -> set[str]:
+        del now
+        needle = query.strip().casefold()
+        normalized_ids = tuple(_uuid(sid) for sid in session_ids)
+        if not needle or not normalized_ids:
+            return set()
+        normalized_owner_id = _uuid(owner_id)
+        placeholders = ", ".join("?" for _ in normalized_ids)
+        with self._connect() as connection:
+            rows = connection.execute(
+                f"""
+                SELECT session_id, user_message
+                FROM turns
+                WHERE owner_id = ?
+                  AND session_id IN ({placeholders})
+                """,
+                (normalized_owner_id, *normalized_ids),
+            ).fetchall()
+        return {
+            str(row["session_id"])
+            for row in rows
+            if needle in str(row["user_message"]).casefold()
+        }
 
     def update_case_metadata(self, session_id, *, owner_id, expected_revision, changes):
         from app.cases.metadata import changed_metadata
@@ -630,7 +665,7 @@ class SessionStore(SQLiteWorkbenchMixin,SQLiteLetterDraftMixin,SQLiteCaseProgres
     ) -> bool:
         normalized_id = _uuid(session_id)
         normalized_owner_id = _uuid(owner_id)
-        with self._connect() as connection:
+        with self.transaction(immediate=True) as connection:
             cursor = connection.execute(
                 """
                 DELETE FROM sessions
@@ -655,7 +690,7 @@ class SessionStore(SQLiteWorkbenchMixin,SQLiteLetterDraftMixin,SQLiteCaseProgres
         normalized_id = _uuid(session_id)
         normalized_owner_id = _uuid(owner_id)
         current = self._utc(now)
-        with self._connect() as connection:
+        with self.transaction(immediate=True) as connection:
             row = connection.execute(
                 """
                 SELECT * FROM sessions
@@ -747,7 +782,7 @@ class SessionStore(SQLiteWorkbenchMixin,SQLiteLetterDraftMixin,SQLiteCaseProgres
         facts_json = _json(dict(facts))
         matches_json = _json([dict(item) for item in rule_matches])
         response_json = _json(dict(response))
-        with self._connect() as connection:
+        with self.transaction(immediate=True) as connection:
             self._require_active(
                 connection,
                 normalized_session_id,
@@ -1003,7 +1038,22 @@ class SessionStore(SQLiteWorkbenchMixin,SQLiteLetterDraftMixin,SQLiteCaseProgres
     ) -> list[TurnRecord]:
         normalized_session_id = _uuid(session_id)
         normalized_owner_id = _uuid(owner_id)
+        current = self._utc(None)
         with self._connect() as connection:
+            active = connection.execute(
+                """
+                SELECT 1 FROM sessions
+                WHERE id = ? AND owner_id = ? AND (? OR expires_at > ?)
+                """,
+                (
+                    normalized_session_id,
+                    normalized_owner_id,
+                    self.retain_expired,
+                    _iso(current),
+                ),
+            ).fetchone()
+            if active is None:
+                return []
             rows = connection.execute(
                 """
                 SELECT * FROM turns
@@ -1043,7 +1093,7 @@ class SessionStore(SQLiteWorkbenchMixin,SQLiteLetterDraftMixin,SQLiteCaseProgres
             raise ValueError("duration_ms 不能小于 0")
         citations_json = _json([_required_text(ref, 200) for ref in citations])
 
-        with self._connect() as connection:
+        with self.transaction(immediate=True) as connection:
             self._require_active(
                 connection,
                 normalized_session_id,
@@ -1135,7 +1185,7 @@ class SessionStore(SQLiteWorkbenchMixin,SQLiteLetterDraftMixin,SQLiteCaseProgres
         normalized_client = _required_text(client_hash, 128)
         normalized_provider = _required_text(provider, 50)
         cost = usage.estimated_cost_usd
-        with self._connect() as connection:
+        with self.transaction(immediate=True) as connection:
             connection.execute(
                 """
                 INSERT INTO usage_daily (
@@ -1225,7 +1275,7 @@ class SessionStore(SQLiteWorkbenchMixin,SQLiteLetterDraftMixin,SQLiteCaseProgres
         current = self._utc(now)
         day = current.date().isoformat()
         normalized_client = _required_text(client_hash, 128)
-        with self._connect() as connection:
+        with self.transaction(immediate=True) as connection:
             connection.execute(
                 """
                 INSERT INTO rate_limit_daily (
@@ -1265,7 +1315,7 @@ class SessionStore(SQLiteWorkbenchMixin,SQLiteLetterDraftMixin,SQLiteCaseProgres
     def purge_expired(self, *, now: datetime | None = None) -> int:
         # Local saved history is purged only by explicit maintenance, never reads.
         current = self._utc(now)
-        with self._connect() as connection:
+        with self.transaction(immediate=True) as connection:
             return self._purge(connection, current)
 
     @contextmanager
@@ -1344,6 +1394,7 @@ class SessionStore(SQLiteWorkbenchMixin,SQLiteLetterDraftMixin,SQLiteCaseProgres
                 SELECT id
                 FROM attachments
                 WHERE session_id IS NULL
+                  AND reservation_id IS NULL
                   AND expires_at <= ?
                 ORDER BY expires_at, id
                 LIMIT ?

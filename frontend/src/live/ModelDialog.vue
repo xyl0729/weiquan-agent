@@ -340,8 +340,8 @@ function clearKeyInput() {
   gap: 1.25rem;
 }
 .live-notice-box {
-  background: var(--bg-surface-elevated, #f8fafc);
-  border: 1px solid var(--border-subtle, #e2e8f0);
+  background: var(--color-surface-muted);
+  border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-md, 8px);
   padding: 1rem 1.25rem;
 }
@@ -349,13 +349,13 @@ function clearKeyInput() {
   margin: 0 0 0.5rem 0;
   font-size: 1rem;
   font-weight: 600;
-  color: var(--text-primary, #0f172a);
+  color: var(--color-text);
 }
 .live-notice-box p {
   margin: 0;
   font-size: 0.875rem;
   line-height: 1.5;
-  color: var(--text-secondary, #475569);
+  color: var(--color-text-secondary);
 }
 
 .live-model-type-tabs {
@@ -444,15 +444,15 @@ function clearKeyInput() {
   display: block;
   font-size: 0.8125rem;
   font-weight: 600;
-  color: var(--text-primary, #0f172a);
+  color: var(--color-text);
   margin-bottom: 0.375rem;
 }
 .required-star {
-  color: #dc2626;
+  color: var(--color-danger);
 }
 .form-hint {
   font-size: 0.75rem;
-  color: var(--text-tertiary, #64748b);
+  color: var(--color-text-tertiary);
   margin: 0.25rem 0 0 0;
   line-height: 1.4;
 }
@@ -517,14 +517,14 @@ function clearKeyInput() {
   margin-bottom: 0.75rem;
 }
 .consent-group {
-  background: #fefce8;
-  border: 1px solid #fef08a;
+  background: var(--color-warning-soft);
+  border: 1px solid var(--color-warning-border);
   padding: 0.625rem 0.75rem;
   border-radius: var(--radius-sm, 6px);
 }
 .consent-group span {
   font-size: 0.8125rem;
-  color: #854d0e;
+  color: var(--color-warning-text);
   line-height: 1.4;
 }
 
@@ -535,14 +535,14 @@ function clearKeyInput() {
   border-radius: var(--radius-sm, 6px);
 }
 .live-notice.test-feedback {
-  background: #f0fdf4;
-  border: 1px solid #bbf7d0;
-  color: #166534;
+  background: var(--color-success-soft);
+  border: 1px solid var(--color-success-border);
+  color: var(--color-success-text);
 }
 .live-error-block.test-feedback {
-  background: #fef2f2;
-  border: 1px solid #fecaca;
-  color: #991b1b;
+  background: var(--color-danger-soft);
+  border: 1px solid var(--color-danger-border);
+  color: var(--color-danger-text);
 }
 
 .model-dialog-actions {
@@ -551,7 +551,7 @@ function clearKeyInput() {
   gap: 0.75rem;
   margin-top: 1.25rem;
   padding-top: 1rem;
-  border-top: 1px solid var(--border-subtle, #e2e8f0);
+  border-top: 1px solid var(--color-border-subtle);
 }
 .test-conn-btn {
   margin-right: auto;

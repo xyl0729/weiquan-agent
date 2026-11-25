@@ -1,7 +1,11 @@
 <script setup lang="ts">
 import type { StageEvent } from '@/api/types';
 import { PROGRESS_STEPS } from '@/api/types';
-defineProps<{ stage: StageEvent | null }>();
+withDefaults(
+  defineProps<{ stage: StageEvent | null; canCancel?: boolean }>(),
+  { canCancel: false }
+);
+const emit = defineEmits<{ cancel: [] }>();
 </script>
 
 <template>
@@ -11,6 +15,14 @@ defineProps<{ stage: StageEvent | null }>();
       <p class="live-progress-status" role="status" aria-live="polite">
         {{ stage?.label || '正在等待服务响应' }}…
       </p>
+      <button
+        v-if="canCancel"
+        type="button"
+        class="live-text-button live-progress-cancel-btn"
+        @click="emit('cancel')"
+      >
+        停止等待
+      </button>
     </div>
     <ol class="live-progress-steps">
       <li

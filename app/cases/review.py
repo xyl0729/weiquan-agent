@@ -87,9 +87,13 @@ class CaseReviewService:
         self.registry = history.registry
 
     def _snapshot(self, session_id, owner_id):
-        # Load ownership/retention through the same repository boundary as history.
-        self.history.get_session(session_id, owner_id=owner_id)
-        snapshot = self.store.get_session_history(session_id, owner_id=owner_id)
+        # Load ownership/retention through the same repository boundary as history once.
+        loader = getattr(self.history, "get_session_snapshot", None)
+        if callable(loader):
+            snapshot = loader(session_id, owner_id=owner_id)
+        else:
+            self.history.get_session(session_id, owner_id=owner_id)
+            snapshot = self.store.get_session_history(session_id, owner_id=owner_id)
         if snapshot is None or not snapshot.turns:
             raise SessionNotFoundError()
         return snapshot.session, snapshot.turns

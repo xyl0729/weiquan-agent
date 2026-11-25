@@ -683,7 +683,7 @@ defineExpose({
   gap: 16px;
   flex-wrap: wrap;
   padding-bottom: 16px;
-  border-bottom: 1px solid var(--color-border, #e2e8f0);
+  border-bottom: 1px solid var(--color-border);
 }
 
 .results-header-left {
@@ -714,7 +714,7 @@ defineExpose({
   margin: 4px 0 0 0;
   font-size: var(--text-lg, 18px);
   font-weight: 600;
-  color: var(--color-text, #0f172a);
+  color: var(--color-text);
 }
 
 .results-model-info {
@@ -722,12 +722,12 @@ defineExpose({
   align-items: center;
   gap: 6px;
   font-size: var(--text-xs, 12px);
-  color: var(--color-text-secondary, #64748b);
+  color: var(--color-text-secondary);
   flex-wrap: wrap;
 }
 
 .dot-separator {
-  color: #cbd5e1;
+  color: var(--color-text-tertiary);
 }
 
 .results-actions {
@@ -748,23 +748,23 @@ defineExpose({
   align-items: center;
   gap: 8px;
   padding: 8px 12px;
-  background: #fef2f2;
-  border: 1px solid #fecaca;
+  background: var(--color-danger-soft);
+  border: 1px solid var(--color-danger-border);
   border-radius: 6px;
-  color: #b91c1c;
+  color: var(--color-danger-text);
   font-size: var(--text-xs, 12px);
   line-height: 1.4;
 }
 
 .copy-alert-icon {
-  color: #dc2626;
+  color: var(--color-danger);
   flex-shrink: 0;
 }
 
 .summary-card {
-  background: var(--color-surface, #ffffff);
-  border: 1px solid var(--color-border, #e2e8f0);
-  border-left: 4px solid var(--color-primary, #2563eb);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-left: 4px solid var(--color-primary);
   border-radius: 8px;
   padding: 14px 16px;
   display: flex;
@@ -776,7 +776,7 @@ defineExpose({
   display: flex;
   align-items: center;
   gap: 6px;
-  color: var(--color-primary, #2563eb);
+  color: var(--color-primary);
 }
 
 .summary-card-title h4 {
@@ -788,7 +788,7 @@ defineExpose({
 .summary-text {
   margin: 0;
   font-size: var(--text-sm, 13px);
-  color: var(--color-text, #1e293b);
+  color: var(--color-text);
   line-height: 1.6;
 }
 
@@ -808,7 +808,7 @@ defineExpose({
   margin: 0;
   font-size: var(--text-md, 15px);
   font-weight: 600;
-  color: var(--color-text, #0f172a);
+  color: var(--color-text);
   display: flex;
   align-items: center;
   gap: 8px;
@@ -818,10 +818,10 @@ defineExpose({
   font-size: 11px;
   font-weight: 500;
   padding: 1px 7px;
-  background: var(--color-surface-sunken, #f1f5f9);
-  color: var(--color-text-secondary, #64748b);
+  background: var(--color-surface-sunken);
+  color: var(--color-text-secondary);
   border-radius: 9999px;
-  border: 1px solid var(--color-border, #e2e8f0);
+  border: 1px solid var(--color-border);
 }
 
 .items-empty-box {
@@ -830,16 +830,16 @@ defineExpose({
   align-items: center;
   justify-content: center;
   padding: 24px 16px;
-  background: var(--color-surface-sunken, #f8fafc);
-  border: 1px dashed var(--color-border, #cbd5e1);
+  background: var(--color-surface-sunken);
+  border: 1px dashed var(--color-border);
   border-radius: 8px;
-  color: var(--color-text-secondary, #64748b);
+  color: var(--color-text-secondary);
   gap: 8px;
   text-align: center;
 }
 
 .empty-icon {
-  color: #94a3b8;
+  color: var(--color-text-tertiary);
 }
 
 .empty-text {
@@ -858,8 +858,8 @@ defineExpose({
 }
 
 .item-card {
-  background: var(--color-surface, #ffffff);
-  border: 1px solid var(--color-border, #e2e8f0);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
   border-radius: 8px;
   padding: 14px 16px;
   display: flex;
@@ -882,13 +882,13 @@ defineExpose({
 }
 
 .item-icon {
-  color: var(--color-primary, #2563eb);
+  color: var(--color-primary);
 }
 
 .timeline-date {
   font-size: var(--text-sm, 13px);
   font-weight: 600;
-  color: var(--color-text, #0f172a);
+  color: var(--color-text);
 }
 
 .certainty-badge {
@@ -899,26 +899,26 @@ defineExpose({
 }
 
 .badge-recorded {
-  background: #ecfdf5;
-  color: #047857;
-  border: 1px solid #a7f3d0;
+  background: var(--color-success-soft);
+  color: var(--color-success-text);
+  border: 1px solid var(--color-success-border);
 }
 
 .badge-statement {
-  background: #fffbeb;
-  color: #b45309;
-  border: 1px solid #fde68a;
+  background: var(--color-warning-soft);
+  color: var(--color-warning-text);
+  border: 1px solid var(--color-warning-border);
 }
 
 .badge-verify {
-  background: #fef2f2;
-  color: #b91c1c;
-  border: 1px solid #fecaca;
+  background: var(--color-danger-soft);
+  color: var(--color-danger-text);
+  border: 1px solid var(--color-danger-border);
 }
 
 .badge-default {
-  background: #f1f5f9;
-  color: #475569;
+  background: var(--color-surface-sunken);
+  color: var(--color-text-secondary);
 }
 
 .item-copy-btn {
@@ -930,26 +930,26 @@ defineExpose({
   background: transparent;
   border: 1px solid transparent;
   border-radius: 4px;
-  color: var(--color-text-secondary, #64748b);
+  color: var(--color-text-secondary);
   cursor: pointer;
   transition: all 0.15s ease;
   flex-shrink: 0;
 }
 
 .item-copy-btn:hover {
-  background: var(--color-surface-sunken, #f1f5f9);
-  color: var(--color-text, #0f172a);
+  background: var(--color-surface-sunken);
+  color: var(--color-text);
 }
 
 .item-copy-btn.is-failed {
-  color: #dc2626;
-  background: #fee2e2;
+  color: var(--color-danger);
+  background: var(--color-danger-soft);
 }
 
 .item-main-text {
   margin: 0;
   font-size: var(--text-sm, 13px);
-  color: var(--color-text, #1e293b);
+  color: var(--color-text);
   line-height: 1.6;
 }
 
@@ -966,15 +966,15 @@ defineExpose({
   font-size: 11px;
   font-weight: 600;
   padding: 2px 7px;
-  background: var(--color-surface-sunken, #f1f5f9);
-  color: var(--color-primary, #2563eb);
+  background: var(--color-surface-sunken);
+  color: var(--color-primary);
   border-radius: 4px;
   flex-shrink: 0;
 }
 
 .reply-badge {
-  background: #fef3c7;
-  color: #92400e;
+  background: var(--color-warning-soft);
+  color: var(--color-warning-text);
 }
 
 .issue-question,
@@ -982,14 +982,14 @@ defineExpose({
   margin: 0;
   font-size: var(--text-sm, 13px);
   font-weight: 600;
-  color: var(--color-text, #0f172a);
+  color: var(--color-text);
 }
 
 .reply-statement {
   margin: 0;
   font-size: var(--text-sm, 13px);
   font-weight: 600;
-  color: #92400e;
+  color: var(--color-warning-text);
 }
 
 .item-body {
@@ -1007,37 +1007,37 @@ defineExpose({
 .field-label {
   font-size: 11px;
   font-weight: 600;
-  color: var(--color-text-secondary, #64748b);
+  color: var(--color-text-secondary);
 }
 
 .field-value {
   margin: 0;
   font-size: var(--text-xs, 12px);
-  color: var(--color-text, #1e293b);
+  color: var(--color-text);
   line-height: 1.5;
 }
 
 .highlight-verify {
-  color: #b91c1c;
-  background: #fff1f2;
+  color: var(--color-danger-text);
+  background: var(--color-danger-soft);
   padding: 4px 8px;
   border-radius: 4px;
-  border-left: 2px solid #e11d48;
+  border-left: 2px solid var(--color-danger);
 }
 
 .highlight-tip {
-  color: #065f46;
-  background: #f0fdf4;
+  color: var(--color-success-text);
+  background: var(--color-success-soft);
   padding: 4px 8px;
   border-radius: 4px;
-  border-left: 2px solid #059669;
+  border-left: 2px solid var(--color-success);
 }
 
 .interpretation-box {
-  background: #f8fafc;
+  background: var(--color-surface-muted);
   padding: 6px 10px;
   border-radius: 4px;
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--color-border);
 }
 
 .positions-pill-list {
@@ -1051,11 +1051,11 @@ defineExpose({
 
 .position-item {
   font-size: var(--text-xs, 12px);
-  color: var(--color-text, #334155);
-  background: var(--color-surface-sunken, #f8fafc);
+  color: var(--color-text);
+  background: var(--color-surface-sunken);
   padding: 3px 8px;
   border-radius: 4px;
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--color-border);
 }
 
 .needed-materials-list {
@@ -1072,22 +1072,22 @@ defineExpose({
   align-items: center;
   gap: 6px;
   font-size: var(--text-xs, 12px);
-  color: #854d0e;
-  background: #fefce8;
+  color: var(--color-warning-text);
+  background: var(--color-warning-soft);
   padding: 4px 8px;
   border-radius: 4px;
-  border: 1px solid #fef08a;
+  border: 1px solid var(--color-warning-border);
 }
 
 .mat-icon {
-  color: #ca8a04;
+  color: var(--color-warning);
   flex-shrink: 0;
 }
 
 .item-references-box {
   margin-top: 4px;
   padding-top: 8px;
-  border-top: 1px dashed #e2e8f0;
+  border-top: 1px dashed var(--color-border);
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -1096,7 +1096,7 @@ defineExpose({
 .references-title {
   font-size: 11px;
   font-weight: 600;
-  color: var(--color-text-secondary, #64748b);
+  color: var(--color-text-secondary);
 }
 
 .references-list {
@@ -1112,28 +1112,28 @@ defineExpose({
   display: flex;
   flex-direction: column;
   gap: 2px;
-  background: var(--color-surface-sunken, #f8fafc);
+  background: var(--color-surface-sunken);
   padding: 6px 8px;
   border-radius: 4px;
-  border-left: 3px solid #94a3b8;
+  border-left: 3px solid var(--color-border-strong);
 }
 
 .ref-source-tag {
   font-size: 11px;
   font-weight: 600;
-  color: #475569;
+  color: var(--color-text-secondary);
 }
 
 .ref-quote {
   font-size: 11px;
-  color: #334155;
+  color: var(--color-text-secondary);
   font-style: italic;
   line-height: 1.4;
 }
 
 .next-steps-card {
-  background: var(--color-surface, #ffffff);
-  border: 1px solid var(--color-border, #e2e8f0);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
   border-radius: 8px;
   padding: 14px 16px;
   display: flex;
@@ -1145,14 +1145,14 @@ defineExpose({
   margin: 0;
   font-size: var(--text-sm, 13px);
   font-weight: 600;
-  color: var(--color-text, #0f172a);
+  color: var(--color-text);
   display: flex;
   align-items: center;
   gap: 6px;
 }
 
 .steps-icon {
-  color: #10b981;
+  color: var(--color-success);
 }
 
 .next-steps-list {
@@ -1165,7 +1165,7 @@ defineExpose({
 
 .next-step-item {
   font-size: var(--text-xs, 12px);
-  color: var(--color-text, #1e293b);
+  color: var(--color-text);
   line-height: 1.5;
 }
 
@@ -1174,16 +1174,16 @@ defineExpose({
   align-items: center;
   gap: 8px;
   font-size: 11px;
-  color: var(--color-text-secondary, #64748b);
+  color: var(--color-text-secondary);
   line-height: 1.5;
   padding: 8px 12px;
-  background: var(--color-surface-sunken, #f8fafc);
+  background: var(--color-surface-sunken);
   border-radius: 6px;
-  border: 1px solid var(--color-border, #e2e8f0);
+  border: 1px solid var(--color-border);
 }
 
 .disclaimer-icon {
-  color: var(--color-primary, #2563eb);
+  color: var(--color-primary);
   flex-shrink: 0;
 }
 </style>

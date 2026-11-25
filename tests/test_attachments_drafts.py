@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import os
+import time
 from pathlib import Path
 from uuid import uuid4
 
@@ -93,6 +95,17 @@ def test_cleanup_orphans_removes_invalid_and_temporary_sidecars(
             result.model_dump(mode="json"),
         ),
     )
+    stale_epoch = time.time() - 600
+    os.utime(temporary_path, (stale_epoch, stale_epoch))
+    fresh_temp_path = root / f"{uuid4().hex}.ocr.tmp"
+    _write_json(
+        fresh_temp_path,
+        _envelope(
+            live_attachment_id,
+            owner_id,
+            result.model_dump(mode="json"),
+        ),
+    )
     unrelated_path = root / "keep.txt"
     unrelated_path.write_text("unmanaged", encoding="utf-8")
 
@@ -110,6 +123,7 @@ def test_cleanup_orphans_removes_invalid_and_temporary_sidecars(
     assert not invalid_path.exists()
     assert not orphan_path.exists()
     assert not temporary_path.exists()
+    assert fresh_temp_path.exists()
     assert unrelated_path.exists()
 
 

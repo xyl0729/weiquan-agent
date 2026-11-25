@@ -189,8 +189,9 @@ class DeletionService:
         return completed
 
     def _complete_intent(self, intent: DeletionIntent) -> None:
-        current = _utc(self._now())
         active = intent
+        deleted_at = _utc(active.deleted_at)
+        current = max(_utc(self._now()), deleted_at)
         if active.completed_at is not None:
             return
         if active.manifest_uploaded_at is None:
@@ -230,24 +231,27 @@ class DeletionService:
                     attempted_at=current,
                 )
                 raise DeletionUnavailableError() from exc
+        completed_at = max(current, _utc(active.deleted_at))
+        if active.manifest_uploaded_at is not None:
+            completed_at = max(completed_at, _utc(active.manifest_uploaded_at))
         try:
             completed = self.repository.complete_session_deletion(
                 active.session_id,
                 deleted_at=active.deleted_at,
-                completed_at=current,
+                completed_at=completed_at,
             )
         except Exception as exc:
             self._record_failure(
                 active,
                 category="storage_failed",
-                attempted_at=current,
+                attempted_at=completed_at,
             )
             raise DeletionUnavailableError() from exc
         if not completed:
             self._record_failure(
                 active,
                 category="storage_failed",
-                attempted_at=current,
+                attempted_at=completed_at,
             )
             raise DeletionUnavailableError()
 

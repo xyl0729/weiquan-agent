@@ -75,8 +75,8 @@ class SQLiteWorkbenchMixin:
                 json_extract(w.data_json, '$.evidence') AS evidence_json
                 FROM case_workbench w JOIN sessions s
                   ON s.owner_id=w.owner_id AND s.id=w.session_id
-                WHERE w.owner_id=? AND s.expires_at>?''',
-                (_id(owner_id), self._utc(None).isoformat())).fetchall()
+                WHERE w.owner_id=? AND (? OR s.expires_at>?)''',
+                (_id(owner_id), self.retain_expired, self._utc(None).isoformat())).fetchall()
             return [dict(session_id=r['session_id'], reminders=json.loads(r['reminders_json']),
                          evidence=json.loads(r['evidence_json'])) for r in rows]
 
@@ -116,7 +116,7 @@ class PostgresWorkbenchMixin:
 
     def get_case_workbench(self, session_id, *, owner_id):
         sid, owner = _id(session_id), _id(owner_id)
-        with self.engine.begin() as c:
+        with self.engine.connect() as c:
             self._lock_action_case(c, sid, owner, lock=False)
             return _public(c.execute(select(case_workbench).where(case_workbench.c.owner_id==owner,
                 case_workbench.c.session_id==sid)).mappings().one_or_none())

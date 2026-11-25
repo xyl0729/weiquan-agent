@@ -570,7 +570,7 @@ const totalContractFindings = computed(() => {
   flex-wrap: wrap;
   gap: 12px;
   padding-bottom: 12px;
-  border-bottom: 1px solid var(--color-border, #e2e8f0);
+  border-bottom: 1px solid var(--color-border);
 }
 
 .result-title-group {
@@ -601,7 +601,7 @@ const totalContractFindings = computed(() => {
   margin: 0;
   font-size: var(--text-base, 15px);
   font-weight: 600;
-  color: var(--color-text, #0f172a);
+  color: var(--color-text);
 }
 
 .result-actions-group {
@@ -613,7 +613,7 @@ const totalContractFindings = computed(() => {
 
 .no-case-guide-tip {
   font-size: var(--text-xs, 12px);
-  color: var(--color-text-secondary, #64748b);
+  color: var(--color-text-secondary);
 }
 
 .ai-meta-bar {
@@ -622,11 +622,11 @@ const totalContractFindings = computed(() => {
   flex-wrap: wrap;
   gap: 16px;
   padding: 8px 12px;
-  background-color: #f8fafc;
-  border: 1px solid #e2e8f0;
+  background-color: var(--color-surface-muted);
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-sm, 6px);
   font-size: 12px;
-  color: #475569;
+  color: var(--color-text-secondary);
 }
 
 .meta-item {
@@ -636,27 +636,27 @@ const totalContractFindings = computed(() => {
 }
 
 .meta-icon {
-  color: #64748b;
+  color: var(--color-text-tertiary);
 }
 
 .meta-label {
-  color: #64748b;
+  color: var(--color-text-tertiary);
 }
 
 .meta-val {
-  color: #0f172a;
+  color: var(--color-text);
 }
 
 .meta-sub {
-  color: #94a3b8;
+  color: var(--color-text-tertiary);
   font-size: 11px;
 }
 
 .summary-card {
   padding: 14px 16px;
-  background-color: #ffffff;
-  border: 1px solid #cbd5e1;
-  border-left: 4px solid var(--color-primary, #1e3a8a);
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border-strong);
+  border-left: 4px solid var(--color-primary);
   border-radius: var(--radius-md, 8px);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
 }
@@ -669,21 +669,21 @@ const totalContractFindings = computed(() => {
 }
 
 .summary-icon {
-  color: var(--color-primary, #1e3a8a);
+  color: var(--color-primary);
 }
 
 .summary-title {
   margin: 0;
   font-size: 14px;
   font-weight: 600;
-  color: #0f172a;
+  color: var(--color-text);
 }
 
 .summary-text {
   margin: 0;
   font-size: 13px;
   line-height: 1.6;
-  color: #334155;
+  color: var(--color-text-secondary);
 }
 
 .section-title-row {
@@ -694,19 +694,19 @@ const totalContractFindings = computed(() => {
 }
 
 .section-icon {
-  color: var(--color-primary, #1e3a8a);
+  color: var(--color-primary);
 }
 
 .section-title {
   margin: 0 0 10px 0;
   font-size: 14px;
   font-weight: 600;
-  color: #0f172a;
+  color: var(--color-text);
 }
 
 .evidence-outline-card {
-  background-color: #ffffff;
-  border: 1px solid #e2e8f0;
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-md, 8px);
   padding: 14px;
 }
@@ -726,13 +726,13 @@ const totalContractFindings = computed(() => {
 .outline-table th,
 .outline-table td {
   padding: 8px 10px;
-  border-bottom: 1px solid #e2e8f0;
+  border-bottom: 1px solid var(--color-border);
 }
 
 .outline-table th {
-  background-color: #f8fafc;
+  background-color: var(--color-surface-muted);
   font-weight: 600;
-  color: #475569;
+  color: var(--color-text-secondary);
 }
 
 .col-num-head {
@@ -745,17 +745,17 @@ const totalContractFindings = computed(() => {
 
 .col-num {
   text-align: center;
-  color: #64748b;
+  color: var(--color-text-tertiary);
   font-weight: 500;
 }
 
 .col-name {
   font-weight: 600;
-  color: #0f172a;
+  color: var(--color-text);
 }
 
 .col-desc {
-  color: #334155;
+  color: var(--color-text-secondary);
   line-height: 1.5;
 }
 
@@ -770,8 +770,8 @@ const totalContractFindings = computed(() => {
   flex-direction: column;
   gap: 10px;
   padding: 14px;
-  background-color: #ffffff;
-  border: 1px solid #e2e8f0;
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-md, 8px);
 }
 
@@ -790,36 +790,36 @@ const totalContractFindings = computed(() => {
 }
 
 .kind-fact {
-  background-color: #e0f2fe;
-  color: #0369a1;
+  background-color: var(--color-info-soft);
+  color: var(--color-info-text);
 }
 
 .kind-dispute {
-  background-color: #fef3c7;
-  color: #92400e;
+  background-color: var(--color-warning-soft);
+  color: var(--color-warning-text);
 }
 
 .kind-missing {
-  background-color: #ffedd5;
-  color: #9a3412;
+  background-color: var(--color-warning-soft);
+  color: var(--color-warning-text);
 }
 
 .kind-clause {
-  background-color: #f1f5f9;
-  color: #334155;
+  background-color: var(--color-surface-sunken);
+  color: var(--color-text-secondary);
 }
 
 .finding-title-text {
   font-size: 14px;
   font-weight: 600;
-  color: #0f172a;
+  color: var(--color-text);
   flex: 1;
 }
 
 .finding-loc {
   font-size: 11px;
-  color: #64748b;
-  background-color: #f1f5f9;
+  color: var(--color-text-tertiary);
+  background-color: var(--color-surface-sunken);
   padding: 2px 6px;
   border-radius: 4px;
 }
@@ -834,18 +834,18 @@ const totalContractFindings = computed(() => {
 .box-label {
   font-weight: 600;
   font-size: 12px;
-  color: #475569;
+  color: var(--color-text-secondary);
 }
 
 .box-text {
   margin: 0;
   line-height: 1.5;
-  color: #334155;
+  color: var(--color-text-secondary);
 }
 
 .quote-box {
-  background-color: #f8fafc;
-  border-left: 3px solid #94a3b8;
+  background-color: var(--color-surface-muted);
+  border-left: 3px solid var(--color-border-strong);
   padding: 8px 10px;
   border-radius: 0 var(--radius-sm, 4px) var(--radius-sm, 4px) 0;
 }
@@ -853,14 +853,14 @@ const totalContractFindings = computed(() => {
 .quote-text {
   margin: 0;
   font-size: 13px;
-  color: #334155;
+  color: var(--color-text-secondary);
   font-style: italic;
   line-height: 1.5;
 }
 
 .suggestion-box {
-  background-color: #f0fdf4;
-  border: 1px solid #bbf7d0;
+  background-color: var(--color-success-soft);
+  border: 1px solid var(--color-success-border);
   border-radius: var(--radius-sm, 6px);
   padding: 10px 12px;
 }
@@ -877,21 +877,21 @@ const totalContractFindings = computed(() => {
 }
 
 .copy-btn.is-copy-failed {
-  color: #b91c1c;
-  border-color: #fca5a5;
-  background-color: #fef2f2;
+  color: var(--color-danger-text);
+  border-color: var(--color-danger-border);
+  background-color: var(--color-danger-soft);
 }
 
 .statutes-box {
   margin-top: 4px;
   padding-top: 8px;
-  border-top: 1px dashed #e2e8f0;
+  border-top: 1px dashed var(--color-border);
 }
 
 .statutes-label {
   font-size: 12px;
   font-weight: 600;
-  color: #475569;
+  color: var(--color-text-secondary);
   margin-bottom: 6px;
   display: block;
 }
@@ -906,8 +906,8 @@ const totalContractFindings = computed(() => {
 }
 
 .statute-item {
-  background-color: #f8fafc;
-  border: 1px solid #e2e8f0;
+  background-color: var(--color-surface-muted);
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-sm, 6px);
   padding: 8px 10px;
 }
@@ -922,7 +922,7 @@ const totalContractFindings = computed(() => {
 
 .statute-name {
   font-size: 12px;
-  color: var(--color-primary, #1e3a8a);
+  color: var(--color-primary);
 }
 
 .statute-link {
@@ -930,24 +930,24 @@ const totalContractFindings = computed(() => {
   align-items: center;
   gap: 3px;
   font-size: 11px;
-  color: #2563eb;
+  color: var(--color-info-text);
   text-decoration: underline;
 }
 
 .statute-link:hover {
-  color: #1d4ed8;
+  color: var(--color-info-text);
 }
 
 .statute-content {
   margin: 0;
   font-size: 12px;
-  color: #475569;
+  color: var(--color-text-secondary);
   line-height: 1.45;
 }
 
 .contract-source-card {
-  background-color: #ffffff;
-  border: 1px solid #e2e8f0;
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-md, 8px);
   padding: 14px;
   display: flex;
@@ -973,8 +973,8 @@ const totalContractFindings = computed(() => {
 .source-origin-badge {
   font-size: 11px;
   font-weight: 600;
-  color: #475569;
-  background-color: #e2e8f0;
+  color: var(--color-text-secondary);
+  background-color: var(--color-surface-hover);
   padding: 2px 6px;
   border-radius: 4px;
 }
@@ -983,13 +983,13 @@ const totalContractFindings = computed(() => {
   margin: 0;
   font-size: 14px;
   font-weight: 600;
-  color: #0f172a;
+  color: var(--color-text);
 }
 
 .findings-count-pill {
   font-size: 11px;
-  color: #64748b;
-  background-color: #f1f5f9;
+  color: var(--color-text-tertiary);
+  background-color: var(--color-surface-sunken);
   padding: 2px 6px;
   border-radius: 9999px;
 }
@@ -999,23 +999,23 @@ const totalContractFindings = computed(() => {
   align-items: center;
   gap: 8px;
   padding: 12px;
-  background-color: #f8fafc;
-  border: 1px solid #e2e8f0;
+  background-color: var(--color-surface-muted);
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-sm, 6px);
   font-size: 13px;
-  color: #475569;
+  color: var(--color-text-secondary);
   line-height: 1.5;
 }
 
 .hint-icon {
-  color: #64748b;
+  color: var(--color-text-tertiary);
   flex-shrink: 0;
 }
 
 .next-steps-card {
   padding: 14px;
-  background-color: #f8fafc;
-  border: 1px solid #e2e8f0;
+  background-color: var(--color-surface-muted);
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-md, 8px);
 }
 
@@ -1023,7 +1023,7 @@ const totalContractFindings = computed(() => {
   margin: 0 0 8px 0;
   font-size: 14px;
   font-weight: 600;
-  color: #0f172a;
+  color: var(--color-text);
 }
 
 .next-steps-list {
@@ -1033,13 +1033,13 @@ const totalContractFindings = computed(() => {
   flex-direction: column;
   gap: 6px;
   font-size: 13px;
-  color: #334155;
+  color: var(--color-text-secondary);
   line-height: 1.5;
 }
 
 .source-detail-card {
-  background-color: #ffffff;
-  border: 1px solid #e2e8f0;
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-md, 8px);
   padding: 12px 14px;
 }
@@ -1047,7 +1047,7 @@ const totalContractFindings = computed(() => {
 .paragraphs-drawer {
   margin-top: 10px;
   padding: 10px;
-  background-color: #f8fafc;
+  background-color: var(--color-surface-muted);
   border-radius: var(--radius-sm, 6px);
   display: flex;
   flex-direction: column;
@@ -1063,14 +1063,14 @@ const totalContractFindings = computed(() => {
 }
 
 .p-index {
-  color: #64748b;
+  color: var(--color-text-tertiary);
   font-weight: 600;
   flex-shrink: 0;
 }
 
 .p-text {
   margin: 0;
-  color: #334155;
+  color: var(--color-text-secondary);
   line-height: 1.5;
 }
 
@@ -1079,16 +1079,16 @@ const totalContractFindings = computed(() => {
   align-items: flex-start;
   gap: 8px;
   padding: 10px 12px;
-  background-color: #fffbeb;
-  border: 1px solid #fde68a;
+  background-color: var(--color-warning-soft);
+  border: 1px solid var(--color-warning-border);
   border-radius: var(--radius-sm, 6px);
   font-size: 12px;
-  color: #78350f;
+  color: var(--color-warning-strong);
   line-height: 1.5;
 }
 
 .notice-icon {
-  color: #d97706;
+  color: var(--color-warning);
   flex-shrink: 0;
   margin-top: 1px;
 }

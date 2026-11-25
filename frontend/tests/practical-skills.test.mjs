@@ -1232,7 +1232,7 @@ test('App saved-version viewing preserves tool drafts and recovery cannot discar
       state.activeTool.value = 'documents';
       state.onRecoverVersionFromWorkbench(version);
       await nextTick();
-      assert.equal(recovered, version);
+      assert.deepEqual(state.pendingRecoverVersion.value, version);
       } catch (cause) {
         failure = cause;
       }

@@ -43,6 +43,7 @@ def switch_tool_account(page, email):
     policy = page.get_by_role('dialog', name='隐私政策', exact=True)
     expect(policy).to_be_visible(); policy.get_by_role('checkbox').check()
     policy.get_by_role('button', name='同意并继续', exact=True).click()
+    expect(policy).to_have_count(0)
 
 
 def open_tool(page, name):
@@ -178,6 +179,24 @@ def test_material_review_locates_original_paragraphs_and_downloads_catalogue(
         context.close()
 
 
+def open_free_template_button(region):
+    button = region.get_by_role('button', name=re.compile('免费模板起草'))
+    if not button.is_visible():
+        region.locator('details.extra-elements-details > summary').click()
+    expect(button).to_be_visible()
+    return button
+
+
+def confirm_export_review(container):
+    review = container.locator('.document-export-review')
+    details = review.locator('> details')
+    if details.count() and details.get_attribute('open') is None:
+        details.locator('> summary').click()
+    for box in review.locator('input[type=checkbox]').all():
+        if not box.is_checked():
+            box.check()
+
+
 @pytest.mark.parametrize('width,height', [(1440, 900), (390, 844), (324, 700)])
 def test_document_drafting_previews_edits_and_downloads_current_text(
     local_full_test_server, browser, tmp_path, width, height,
@@ -191,8 +210,9 @@ def test_document_drafting_previews_edits_and_downloads_current_text(
         assert region.locator('#draft-facts').bounding_box()['y'] < height * 0.7, 'the primary facts input must be accessible in the first screen'
         region.locator('#draft-facts').fill('我已付款299元，请核对订单。')
         geometry(page, region, 'document-form', width)
+        template_btn = open_free_template_button(region)
         with page.expect_response(lambda r: r.url.endswith('/api/tools/documents/preview')) as response:
-            region.get_by_role('button', name=re.compile('免费模板起草')).click()
+            template_btn.click()
         assert response.value.status == 200
         body = region.locator('#doc-edit-body')
         expect(body).to_have_value(re.compile('我已付款299元'))
@@ -201,8 +221,12 @@ def test_document_drafting_previews_edits_and_downloads_current_text(
         edited = '我自己编辑的正文。\n<script>window.TOOL_SCRIPT=1</script>'
         body.fill(edited)
         geometry(page, region, 'document-preview', width)
+        download_btn = region.get_by_role('button', name='下载 TXT', exact=True)
+        download_btn.click()
+        expect(region.locator('.document-export-review [role="alert"]')).to_be_visible()
+        confirm_export_review(region)
         with page.expect_download() as pending:
-            region.get_by_role('button', name='下载 TXT', exact=True).click()
+            download_btn.click()
         download = pending.value
         assert re.fullmatch(r'[A-Za-z0-9_-]+\.txt', download.suggested_filename)
         target = tmp_path/download.suggested_filename; download.save_as(target)
@@ -344,15 +368,15 @@ def test_document_return_to_elements_does_not_silently_discard_user_edits(local_
         page.goto(local.BASE_URL); expect(page.locator('#live-message')).to_be_enabled()
         region = open_tool(page, '文书起草')
         region.locator('#draft-facts').fill('已知事实需要保留。')
-        region.get_by_role('button', name=re.compile('免费模板起草')).click()
+        open_free_template_button(region).click()
         body = region.locator('#doc-edit-body'); expect(body).to_be_visible()
         body.fill('USER EDIT MUST SURVIVE CANCEL')
-        region.get_by_role('button', name='返回修改要素', exact=True).click()
+        region.get_by_role('button', name='修改输入', exact=True).click()
         confirmation = page.get_by_role('dialog', name=re.compile('未保存的文书修改'))
         expect(confirmation).to_be_visible()
         confirmation.get_by_role('button', name='继续编辑', exact=True).click()
         expect(body).to_have_value('USER EDIT MUST SURVIVE CANCEL')
-        region.get_by_role('button', name='返回修改要素', exact=True).click()
+        region.get_by_role('button', name='修改输入', exact=True).click()
         confirmation.get_by_role('button', name='确定放弃', exact=True).click()
         expect(region.locator('#draft-facts')).to_have_value('已知事实需要保留。')
     finally:
@@ -474,7 +498,7 @@ def test_switching_account_during_document_generation_unblocks_the_new_owner(pub
         region = open_tool(page, '文书起草')
         region.locator('#draft-facts').fill('OWNER A PRIVATE FACTS')
         page.route('**/api/tools/documents/preview', lambda route: pending.append(route))
-        region.get_by_role('button', name=re.compile('免费模板起草')).click()
+        open_free_template_button(region).click()
         for _ in range(50):
             if pending:
                 break
@@ -493,8 +517,9 @@ def test_switching_account_during_document_generation_unblocks_the_new_owner(pub
         expect(region).not_to_contain_text('OWNER A PRIVATE FACTS')
         region.locator('#draft-facts').fill('OWNER B CURRENT FACTS')
         page.unroute('**/api/tools/documents/preview')
+        template_btn = open_free_template_button(region)
         with page.expect_response(lambda r: r.url.endswith('/api/tools/documents/preview')) as response:
-            region.get_by_role('button', name=re.compile('免费模板起草')).click()
+            template_btn.click()
         assert response.value.status == 200
         expect(region.locator('#doc-edit-body')).to_have_value(re.compile('OWNER B CURRENT FACTS'))
     finally:

@@ -115,16 +115,16 @@ function confirmApply() {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  background-color: var(--color-surface, #ffffff);
-  border-color: var(--color-border, #d1d5db);
-  color: var(--color-text, #1f2937);
+  background-color: var(--color-surface);
+  border-color: var(--color-border);
+  color: var(--color-text);
   font-weight: 500;
   transition: all 150ms ease;
 }
 .reuse-material-btn:hover {
-  background-color: var(--ink-50, #f8fafc);
-  border-color: var(--ink-300, #94a3b8);
-  color: var(--ink-700, #0f172a);
+  background-color: var(--ink-50);
+  border-color: var(--ink-300);
+  color: var(--ink-700);
 }
 .reuse-material-btn:disabled {
   opacity: 0.6;
@@ -133,7 +133,7 @@ function confirmApply() {
 .reuse-confirm-text {
   margin: 0 0 16px;
   font-size: 13px;
-  color: var(--color-text-secondary, #4a5568);
+  color: var(--color-text-secondary);
   line-height: 1.5;
 }
 </style>

@@ -49,6 +49,7 @@ export function createConsultation(client: ConsultationClient = network) {
   let context = 0;
   let selection = 0;
   let historyOptionsProvider: (() => ListSessionsOptions | undefined) | null = null;
+  let activeSendController: AbortController | null = null;
 
   const canUseHistory = computed(() => identity.value === 'local' || identity.value === 'account');
   const latestPlan = computed(() => [...turns.value].reverse().find(turn => turn.response.plan || turn.response.verdict)?.response ?? null);
@@ -85,9 +86,20 @@ export function createConsultation(client: ConsultationClient = network) {
     stage.value = null;
   }
 
+  function cancelSend(): boolean {
+    if (!activeSendController || !busy.value) return false;
+    activeSendController.abort();
+    activeSendController = null;
+    return true;
+  }
+
   function resetIdentity() {
     context++;
     selection++;
+    if (activeSendController) {
+      activeSendController.abort();
+      activeSendController = null;
+    }
     client.clearCsrfToken();
     identity.value = 'guest';
     account.value = null;
@@ -289,6 +301,8 @@ export function createConsultation(client: ConsultationClient = network) {
     stage.value = { step: 'understand', index: 0, label: '理解你的描述' };
     const sentAttachments = [...attachments.value];
     const version = context;
+    const controller = new AbortController();
+    activeSendController = controller;
     try {
       const result = await client.consultStream(
         {
@@ -300,6 +314,7 @@ export function createConsultation(client: ConsultationClient = network) {
         },
         {
           trial: identity.value === 'trial',
+          signal: controller.signal,
           onStage: value => {
             if (version === context) stage.value = value;
           },
@@ -338,6 +353,9 @@ export function createConsultation(client: ConsultationClient = network) {
       }
       throw error;
     } finally {
+      if (activeSendController === controller) {
+        activeSendController = null;
+      }
       busy.value = false;
       stage.value = null;
     }
@@ -357,11 +375,24 @@ export function createConsultation(client: ConsultationClient = network) {
     const payload: { custom_provider?: CustomProviderRequest | null; provider_id?: string | null } = {};
     if (options.custom_provider) payload.custom_provider = options.custom_provider;
     if (options.provider_id) payload.provider_id = options.provider_id;
+    const version = context;
     const result = await client.regenerateTurn(
       id,
       latest.turn_id,
       Object.keys(payload).length > 0 ? payload : undefined
-    ).catch(async error => { await refreshQuota(); throw error; });
+    ).catch(async error => {
+      if (version === context) {
+        if (identity.value === 'account' && status(error) === 401) {
+          expireAccountSession();
+        } else {
+          await refreshQuota();
+        }
+      }
+      throw error;
+    });
+    if (version !== context || sessionId.value !== id) {
+      throw failure('账户或会话状态已改变，请重新查看记录。');
+    }
     if (result.session_id !== id || result.turn_id !== latest.turn_id) {
       throw failure('答复记录不一致，请刷新历史记录。');
     }
@@ -429,6 +460,7 @@ export function createConsultation(client: ConsultationClient = network) {
     refreshQuota,
     newCase,
     send,
+    cancelSend,
     regenerateLatest: exclusive(regenerateLatest),
     initialize: exclusive(initialize),
     beginTrial: exclusive(beginTrial),

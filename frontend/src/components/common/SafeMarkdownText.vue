@@ -57,7 +57,7 @@ const blocks = computed(() => parseSafeMarkdown(props.content));
 <style scoped>
 .safe-markdown-body {
   font-size: 15px;
-  color: var(--color-text, #1f2937);
+  color: var(--color-text);
   line-height: 1.75;
   word-break: break-word;
 }
@@ -78,7 +78,7 @@ const blocks = computed(() => parseSafeMarkdown(props.content));
 .safe-md-heading {
   font-weight: 600;
   font-size: 16px;
-  color: var(--color-text, #111827);
+  color: var(--color-text);
   margin: 12px 0 6px;
 }
 
@@ -104,6 +104,6 @@ const blocks = computed(() => parseSafeMarkdown(props.content));
 
 strong {
   font-weight: 600;
-  color: var(--color-text, #111827);
+  color: var(--color-text);
 }
 </style>

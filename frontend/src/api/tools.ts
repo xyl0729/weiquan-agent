@@ -1,5 +1,6 @@
 ﻿import { safeFetch, responseError, ApiError } from './http.js';
 import { DOCUMENT_EXPORT_REVIEW_NOTICE } from '@/composables/useDocumentExportReview';
+import { downloadBlob } from '@/utils/download';
 import type {
   CustomProviderRequest,
   PlatformProviderId,
@@ -643,14 +644,7 @@ export function generateSafeDownloadFilename(prefix: string): string {
 export function downloadTextFile(filename: string, content: string): void {
   const fullText = content.endsWith(DOCUMENT_EXPORT_REVIEW_NOTICE) ? content : `${content}\n\n${DOCUMENT_EXPORT_REVIEW_NOTICE}`;
   const blob = new Blob([fullText], { type: 'text/plain;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = filename;
-  document.body.appendChild(anchor);
-  anchor.click();
-  document.body.removeChild(anchor);
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  downloadBlob(blob, filename);
 }
 
 export function formatEvidenceOutlineAsText(

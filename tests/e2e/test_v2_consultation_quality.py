@@ -38,16 +38,20 @@ def test_short_replies_follow_current_question_without_rewriting_draft(local_ful
         field=page.locator('#live-message');field.fill('我也可以继续描述其他事实，不需要固定格式。')
         expect(field).to_have_value('我也可以继续描述其他事实，不需要固定格式。')
         assert len(posts)==1
-        # 补上押金总额后先给出有条件的方案，不再逐项卡住追问。
+        # 同时追问两项金额时，裸数字不瞎猜归属；明确标注押金总额后先给出有条件方案，不再逐项卡住追问。
         send(page,'2000',2)
         expect(page.locator('.live-response')).to_have_count(2,timeout=15000)
+        expect(page.locator('.live-response').last).to_have_attribute('data-status','need_more_facts')
+        expect(page.locator('.live-response').last).to_contain_text('这条回答可能对应多个问题')
+        send(page,'押金总额：2000元',3)
+        expect(page.locator('.live-response')).to_have_count(3,timeout=15000)
         expect(page.locator('.live-response').last).to_have_attribute('data-status','ready')
         expect(page.locator('#live-pending-question-dock')).to_have_count(0)
-        send(page,'500元',3)
+        send(page,'500元',4)
         expect(page.locator('.live-response').last).to_have_attribute('data-status','ready')
         dock=page.locator('#live-composer-dock')
         assert '房东准备扣减或拒绝返还多少元？' not in (dock.inner_text()+(field.get_attribute('placeholder') or ''))
-        assert len(posts)==3
+        assert len(posts)==4
         assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
         output=Path('.tmp/consultation-quality-browser');output.mkdir(parents=True,exist_ok=True)
         page.screenshot(path=str(output/f'short-replies-{width}.png'))

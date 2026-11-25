@@ -1,30 +1,26 @@
 """Explicit AI material calls with existing privacy, budget and usage policy."""
+import asyncio
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Request
-from pydantic import field_validator, model_validator
+from pydantic import Field, field_validator, model_validator
 
-from app.agent.errors import DataIntegrityError, ProviderUnavailableError
-from app.agent.models import UsageInfo
+from app.agent.errors import DataIntegrityError
 from app.agent.pipeline import ConsultationPipeline
+from app.api._ai_tool_runner import execute_ai_tool_call, prepare_ai_tool_provider
 from app.api.providers import resolve_custom_provider
 from app.api.schemas import CustomProviderRequest
 from app.api.tools import material_sources
 from app.auth.dependencies import get_auth_service, require_write_principal
-from app.auth.errors import PrivacyRequiredError
-from app.auth.principal import Principal, RegisteredPrincipal
+from app.auth.principal import Principal
 from app.auth.service import AuthService
 from app.config import Settings
-from app.deps import get_active_settings, get_attachment_service, get_consultation_pipeline, get_quota_service, request_client_ip
-from app.health.system import require_new_work_capacity
-from app.limits.rate_limit import DailyRateLimiter
-from app.limits.reservations import QuotaService, token_quota_scope
-from app.limits.usage import UsageTracker
+from app.deps import get_active_settings, get_attachment_service, get_consultation_pipeline, get_quota_service
+from app.limits.reservations import QuotaService
 from app.providers.material_analysis import AnalysisStatute
 from app.retrieval.consultation import retrieve_expanded_statutes
 from app.tools.ai_materials import prepare_material_analysis, build_analysis_response
 from app.tools.schemas import MaterialReviewRequest, clean_text
-from pydantic import Field
 
 router = APIRouter(prefix='/api/tools', tags=['tools'])
 
@@ -47,21 +43,31 @@ class MaterialAnalysisRequest(MaterialReviewRequest):
 
 
 async def _analyze(task, payload, request, principal, settings, pipeline, auth, quota, attachments):
-    require_new_work_capacity(settings)
-    if isinstance(principal, RegisteredPrincipal) and auth.requires_privacy_acceptance(user_id=principal.user_id, context='consultation'):
-        raise PrivacyRequiredError()
-    custom = resolve_custom_provider(payload.custom_provider, request, settings)
-    provider = custom if custom is not None else pipeline.platform_provider(payload.provider_id)
-    if provider.name == 'fake' or not callable(getattr(provider, 'analyze_materials', None)):
-        raise ProviderUnavailableError('当前模型不支持AI材料审阅，请选择在线模型或使用快速规则提取')
-    sources = material_sources(payload, principal, attachments)
+    resolved = await prepare_ai_tool_provider(
+        request=request,
+        principal=principal,
+        settings=settings,
+        pipeline=pipeline,
+        auth=auth,
+        provider_id=payload.provider_id,
+        custom_provider=payload.custom_provider,
+        provider_method='analyze_materials',
+        unavailable_message='当前模型不支持AI材料审阅，请选择在线模型或使用快速规则提取',
+        custom_provider_resolver=resolve_custom_provider,
+    )
+    sources = await asyncio.to_thread(material_sources, payload, principal, attachments)
     # Validate the complete input before accounting an attempted model call.
     packet, local = prepare_material_analysis(sources, task=task, focus=payload.focus)
     query = payload.focus+'\n'+'\n'.join(s['text'] for s in sources)
     law_unavailable = False
     try:
-        laws = retrieve_expanded_statutes(settings.law_library_database_path, query, limit=6,
-            require_machine_verification=settings.law_library_db_path is not None)
+        laws = await asyncio.to_thread(
+            retrieve_expanded_statutes,
+            settings.law_library_database_path,
+            query,
+            limit=6,
+            require_machine_verification=settings.law_library_db_path is not None,
+        )
     except DataIntegrityError:
         # No unverifiable text is supplied to the model; factual review remains usable.
         laws = []
@@ -69,38 +75,27 @@ async def _analyze(task, payload, request, principal, settings, pipeline, auth, 
     packet = packet.model_copy(update={'statutes': [
         AnalysisStatute(**{
             key:getattr(law,key) for key in ('ref','law_name','article_no','content','source_url','effective_date')}) for law in laws]})
-    DailyRateLimiter(pipeline.store, limit=settings.document_generation_attempt_limit_per_day).check_and_increment(
-        f'material-analysis:{principal.user_id}')
-    controls = pipeline.regeneration_usage_controls(provider) if custom is None else None
-    client_id = request_client_ip(request)
-    usage_recorded = False
-
-    def record_usage(usage):
-        if controls is not None:
-            usage = controls.after_call(client_id, usage)
-        if custom is None and (controls is None or not getattr(controls, 'enabled', True)):
-            UsageTracker(pipeline.store).record(client_identifier=client_id, provider=provider.name, usage=usage)
-        return usage
-
-    try:
-        if controls is not None:
-            controls.before_call(client_id)
-        with token_quota_scope(quota, principal.user_id if isinstance(principal, RegisteredPrincipal) and custom is None else None):
-            composition = await provider.analyze_materials(packet)
-        usage = record_usage(composition.usage)
-        usage_recorded = True
-        result = build_analysis_response(local, composition, packet)
-        if law_unavailable:
-            result['law_notice'] = '法规库暂不可用或未通过核验，本次未向AI提供法条，仅整理材料内容与待核对问题。'
-        result.update(provider_id=provider.name, model=provider.model, usage=usage.model_dump(), quota=None)
-        if isinstance(principal, RegisteredPrincipal):
-            result['quota'] = quota.registered_status(principal.user_id).model_dump()
-        return result
-    except BaseException as exc:
-        measured = getattr(exc, 'usage', None)
-        if not usage_recorded and isinstance(measured, UsageInfo):
-            record_usage(measured)
-        raise
+    run_result = await execute_ai_tool_call(
+        request=request,
+        principal=principal,
+        settings=settings,
+        pipeline=pipeline,
+        quota=quota,
+        resolved=resolved,
+        rate_limit_key=f'material-analysis:{principal.user_id}',
+        invoke=lambda provider: provider.analyze_materials(packet),
+        assemble=lambda composition: build_analysis_response(local, composition, packet),
+    )
+    result = run_result.output
+    if law_unavailable:
+        result['law_notice'] = '法规库暂不可用或未通过核验，本次未向AI提供法条，仅整理材料内容与待核对问题。'
+    result.update(
+        provider_id=run_result.provider_id,
+        model=run_result.model,
+        usage=run_result.usage.model_dump(),
+        quota=run_result.quota.model_dump() if run_result.quota is not None else None,
+    )
+    return result
 
 
 @router.post('/materials/analyze')

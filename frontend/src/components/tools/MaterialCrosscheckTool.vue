@@ -43,6 +43,7 @@ import {
   FolderPlus,
 } from 'lucide-vue-next';
 import { createToolWorkbenchSave } from '@/composables/useToolWorkbenchSave';
+import { formatToolError as sharedFormatToolError } from '@/utils/toolHelpers';
 
 interface CardInput {
   id: string;
@@ -109,17 +110,8 @@ const workbenchSave = createToolWorkbenchSave({
   generation: () => props.generation,
 });
 
-function formatToolError(err: any, fallbackMessage: string): string {
-  const msg = err?.userMessage || err?.message || '';
-  if (err?.code === 'content_review_required' || err?.code === 'content_review_unavailable') return msg || fallbackMessage;
-  if (
-    err?.name === 'TimeoutError' ||
-    /timeout|timed out|超时/i.test(msg) ||
-    err?.code === 'ECONNABORTED'
-  ) {
-    return '请求超时，请检查网络后重试。用户输入已保留。';
-  }
-  return msg || fallbackMessage;
+function formatToolError(err: unknown, fallbackMessage: string): string {
+  return sharedFormatToolError(err, fallbackMessage);
 }
 
 let activeAbortController: AbortController | null = null;
@@ -1371,7 +1363,7 @@ defineExpose({
 
 .model-status-pill {
   font-size: var(--text-xs, 12px);
-  color: var(--color-text-secondary, #64748b);
+  color: var(--color-text-secondary);
   display: flex;
   align-items: center;
   gap: 4px;
@@ -1379,11 +1371,11 @@ defineExpose({
 
 .model-status-value {
   font-weight: 500;
-  color: var(--color-text, #0f172a);
+  color: var(--color-text);
 }
 
 .model-status-value.is-fake {
-  color: #dc2626;
+  color: var(--color-danger);
 }
 
 .tool-title-group {
@@ -1399,20 +1391,20 @@ defineExpose({
 }
 
 .tool-title-icon {
-  color: var(--color-primary, #2563eb);
+  color: var(--color-primary);
 }
 
 .tool-title {
   margin: 0;
   font-size: var(--text-lg, 18px);
   font-weight: 600;
-  color: var(--color-text, #0f172a);
+  color: var(--color-text);
 }
 
 .tool-desc {
   margin: 0;
   font-size: var(--text-sm, 13px);
-  color: var(--color-text-secondary, #64748b);
+  color: var(--color-text-secondary);
   line-height: var(--leading-normal, 1.5);
 }
 
@@ -1421,15 +1413,15 @@ defineExpose({
   align-items: flex-start;
   gap: 8px;
   padding: 10px 14px;
-  background: var(--color-surface-sunken, #f8fafc);
-  border: 1px solid var(--color-border, #e2e8f0);
+  background: var(--color-surface-sunken);
+  border: 1px solid var(--color-border);
   border-radius: 6px;
   font-size: var(--text-xs, 12px);
-  color: var(--color-text-secondary, #64748b);
+  color: var(--color-text-secondary);
 }
 
 .disclaimer-icon {
-  color: var(--color-primary, #2563eb);
+  color: var(--color-primary);
   margin-top: 1px;
   flex-shrink: 0;
 }
@@ -1437,10 +1429,10 @@ defineExpose({
 .mode-tabs-nav {
   display: flex;
   gap: 6px;
-  background: var(--color-surface-sunken, #f1f5f9);
+  background: var(--color-surface-sunken);
   padding: 3px;
   border-radius: 8px;
-  border: 1px solid var(--color-border, #e2e8f0);
+  border: 1px solid var(--color-border);
 }
 
 .mode-tab-btn {
@@ -1455,14 +1447,14 @@ defineExpose({
   border-radius: 6px;
   font-size: var(--text-xs, 12px);
   font-weight: 500;
-  color: var(--color-text-secondary, #64748b);
+  color: var(--color-text-secondary);
   cursor: pointer;
   transition: all 0.15s ease;
 }
 
 .mode-tab-btn.is-active {
-  background: var(--color-surface, #ffffff);
-  color: var(--color-primary, #2563eb);
+  background: var(--color-surface);
+  color: var(--color-primary);
   font-weight: 600;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
 }
@@ -1478,7 +1470,7 @@ defineExpose({
   align-items: center;
   justify-content: space-between;
   font-size: var(--text-xs, 12px);
-  color: var(--color-text-secondary, #64748b);
+  color: var(--color-text-secondary);
 }
 
 .cards-stat-tags {
@@ -1487,7 +1479,7 @@ defineExpose({
 }
 
 .stat-tag.is-limit {
-  color: #dc2626;
+  color: var(--color-danger);
   font-weight: 600;
 }
 
@@ -1498,8 +1490,8 @@ defineExpose({
 }
 
 .material-card-item {
-  background: var(--color-surface, #ffffff);
-  border: 1px solid var(--color-border, #e2e8f0);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
   border-radius: 8px;
   padding: 14px;
   display: flex;
@@ -1533,11 +1525,11 @@ defineExpose({
 .card-name-input {
   flex: 1;
   padding: 4px 8px;
-  border: 1px solid var(--color-border, #e2e8f0);
+  border: 1px solid var(--color-border);
   border-radius: 6px;
   font-size: var(--text-xs, 12px);
   font-weight: 500;
-  color: var(--color-text, #0f172a);
+  color: var(--color-text);
 }
 
 .card-remove-btn {
@@ -1547,22 +1539,22 @@ defineExpose({
   padding: 4px 8px;
   border: none;
   background: transparent;
-  color: #94a3b8;
+  color: var(--color-text-tertiary);
   font-size: 11px;
   cursor: pointer;
   border-radius: 4px;
 }
 
 .card-remove-btn:hover {
-  color: #ef4444;
-  background: #fee2e2;
+  color: var(--color-danger);
+  background: var(--color-danger-soft);
 }
 
 .card-text-area {
   width: 100%;
   font-size: var(--text-sm, 13px);
   padding: 8px 10px;
-  border: 1px solid var(--color-border, #e2e8f0);
+  border: 1px solid var(--color-border);
   border-radius: 6px;
   resize: vertical;
   box-sizing: border-box;
@@ -1572,7 +1564,7 @@ defineExpose({
   display: flex;
   justify-content: flex-end;
   font-size: 11px;
-  color: var(--color-text-secondary, #94a3b8);
+  color: var(--color-text-secondary);
 }
 
 .add-card-wrapper {
@@ -1593,27 +1585,27 @@ defineExpose({
   align-items: center;
   text-align: center;
   padding: 32px 16px;
-  background: var(--color-surface, #ffffff);
-  border: 1px dashed var(--color-border, #e2e8f0);
+  background: var(--color-surface);
+  border: 1px dashed var(--color-border);
   border-radius: 8px;
   gap: 6px;
 }
 
 .empty-icon {
-  color: #94a3b8;
+  color: var(--color-text-tertiary);
   margin-bottom: 4px;
 }
 
 .empty-title {
   font-size: var(--text-sm, 13px);
   font-weight: 600;
-  color: var(--color-text, #0f172a);
+  color: var(--color-text);
   margin: 0;
 }
 
 .empty-desc {
   font-size: var(--text-xs, 12px);
-  color: var(--color-text-secondary, #64748b);
+  color: var(--color-text-secondary);
   margin: 0;
   max-width: 480px;
 }
@@ -1625,7 +1617,7 @@ defineExpose({
   gap: 8px;
   padding: 28px;
   font-size: var(--text-xs, 12px);
-  color: var(--color-text-secondary, #64748b);
+  color: var(--color-text-secondary);
 }
 
 .attachments-selector-box {
@@ -1637,7 +1629,7 @@ defineExpose({
 .selector-hint {
   margin: 0;
   font-size: var(--text-xs, 12px);
-  color: var(--color-text-secondary, #64748b);
+  color: var(--color-text-secondary);
 }
 
 .attachments-checklist {
@@ -1650,8 +1642,8 @@ defineExpose({
   display: flex;
   align-items: center;
   gap: 12px;
-  background: var(--color-surface, #ffffff);
-  border: 1px solid var(--color-border, #e2e8f0);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
   border-radius: 6px;
   padding: 10px 14px;
   cursor: pointer;
@@ -1659,12 +1651,12 @@ defineExpose({
 }
 
 .attachment-check-card:hover {
-  border-color: #cbd5e1;
+  border-color: var(--color-border-strong);
 }
 
 .attachment-check-card.is-selected {
-  border-color: var(--color-primary, #2563eb);
-  background: #f8fafc;
+  border-color: var(--color-primary);
+  background: var(--color-surface-muted);
 }
 
 .attachment-info-col {
@@ -1677,20 +1669,20 @@ defineExpose({
 .attachment-filename {
   font-size: var(--text-xs, 12px);
   font-weight: 600;
-  color: var(--color-text, #0f172a);
+  color: var(--color-text);
 }
 
 .attachment-snippet {
   font-size: 11px;
-  color: var(--color-text-secondary, #64748b);
+  color: var(--color-text-secondary);
 }
 
 .attachment-status-badge {
   font-size: 11px;
   padding: 2px 6px;
   border-radius: 4px;
-  background: #ecfdf5;
-  color: #047857;
+  background: var(--color-success-soft);
+  color: var(--color-success-text);
 }
 
 .focus-field {
@@ -1708,16 +1700,16 @@ defineExpose({
 .field-label {
   font-size: var(--text-xs, 12px);
   font-weight: 600;
-  color: var(--color-text, #0f172a);
+  color: var(--color-text);
 }
 
 .char-count {
   font-size: 11px;
-  color: var(--color-text-secondary, #64748b);
+  color: var(--color-text-secondary);
 }
 
 .char-count.is-limit {
-  color: #dc2626;
+  color: var(--color-danger);
   font-weight: 600;
 }
 
@@ -1725,7 +1717,7 @@ defineExpose({
   width: 100%;
   font-size: var(--text-sm, 13px);
   padding: 8px 10px;
-  border: 1px solid var(--color-border, #e2e8f0);
+  border: 1px solid var(--color-border);
   border-radius: 6px;
   resize: vertical;
   box-sizing: border-box;
@@ -1759,15 +1751,15 @@ defineExpose({
 }
 
 .error-banner {
-  background: #fef2f2;
-  border: 1px solid #fecaca;
-  color: #991b1b;
+  background: var(--color-danger-soft);
+  border: 1px solid var(--color-danger-border);
+  color: var(--color-danger-text);
 }
 
 .notice-banner {
-  background: #f0fdf4;
-  border: 1px solid #bbf7d0;
-  color: #166534;
+  background: var(--color-success-soft);
+  border: 1px solid var(--color-success-border);
+  color: var(--color-success-text);
 }
 
 .crosscheck-results-section {
@@ -1775,7 +1767,7 @@ defineExpose({
   flex-direction: column;
   gap: 16px;
   padding-top: 12px;
-  border-top: 1px solid var(--color-border, #e2e8f0);
+  border-top: 1px solid var(--color-border);
 }
 
 .results-header-bar {
@@ -1796,7 +1788,7 @@ defineExpose({
   margin: 0;
   font-size: var(--text-md, 15px);
   font-weight: 600;
-  color: var(--color-text, #0f172a);
+  color: var(--color-text);
 }
 
 .issues-count-tag {
@@ -1819,11 +1811,11 @@ defineExpose({
   align-items: flex-start;
   gap: 8px;
   padding: 10px 14px;
-  background: #fffbeb;
-  border: 1px solid #fde68a;
+  background: var(--color-warning-soft);
+  border: 1px solid var(--color-warning-border);
   border-radius: 6px;
   font-size: var(--text-xs, 12px);
-  color: #92400e;
+  color: var(--color-warning-text);
 }
 
 .partial-icon {
@@ -1832,8 +1824,8 @@ defineExpose({
 }
 
 .summary-card {
-  background: var(--color-surface, #ffffff);
-  border: 1px solid var(--color-border, #e2e8f0);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
   border-radius: 8px;
   padding: 14px 16px;
   display: flex;
@@ -1845,7 +1837,7 @@ defineExpose({
   margin: 0;
   font-size: var(--text-xs, 12px);
   font-weight: 600;
-  color: var(--color-text-secondary, #64748b);
+  color: var(--color-text-secondary);
   text-transform: uppercase;
   letter-spacing: 0.5px;
 }
@@ -1853,7 +1845,7 @@ defineExpose({
 .summary-body {
   margin: 0;
   font-size: var(--text-sm, 13px);
-  color: var(--color-text, #0f172a);
+  color: var(--color-text);
   line-height: var(--leading-normal, 1.5);
 }
 
@@ -1868,11 +1860,11 @@ defineExpose({
   align-items: center;
   gap: 8px;
   padding: 16px;
-  background: var(--color-surface, #ffffff);
-  border: 1px solid var(--color-border, #e2e8f0);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
   border-radius: 8px;
   font-size: var(--text-xs, 12px);
-  color: var(--color-text-secondary, #64748b);
+  color: var(--color-text-secondary);
 }
 
 .no-issues-icon {
@@ -1886,8 +1878,8 @@ defineExpose({
 }
 
 .issue-card {
-  background: var(--color-surface, #ffffff);
-  border: 1px solid var(--color-border, #e2e8f0);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
   border-radius: 8px;
   padding: 16px;
   display: flex;
@@ -1934,13 +1926,13 @@ defineExpose({
   margin: 0;
   font-size: var(--text-sm, 14px);
   font-weight: 600;
-  color: var(--color-text, #0f172a);
+  color: var(--color-text);
 }
 
 .issue-explanation {
   margin: 0;
   font-size: var(--text-xs, 12px);
-  color: #334155;
+  color: var(--color-text-secondary);
   line-height: var(--leading-normal, 1.5);
 }
 
@@ -1948,8 +1940,8 @@ defineExpose({
   display: flex;
   flex-direction: column;
   gap: 6px;
-  background: var(--color-surface-sunken, #f8fafc);
-  border: 1px solid var(--color-border, #e2e8f0);
+  background: var(--color-surface-sunken);
+  border: 1px solid var(--color-border);
   border-radius: 6px;
   padding: 10px 12px;
 }
@@ -1957,7 +1949,7 @@ defineExpose({
 .ref-box-title {
   font-size: 11px;
   font-weight: 600;
-  color: var(--color-text-secondary, #64748b);
+  color: var(--color-text-secondary);
 }
 
 .references-grid {
@@ -1970,8 +1962,8 @@ defineExpose({
   display: flex;
   flex-direction: column;
   gap: 4px;
-  background: #ffffff;
-  border: 1px solid var(--color-border, #e2e8f0);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
   border-radius: 4px;
   padding: 8px 10px;
 }
@@ -1984,20 +1976,20 @@ defineExpose({
 
 .ref-source-name {
   font-weight: 600;
-  color: var(--color-primary, #2563eb);
+  color: var(--color-primary);
 }
 
 .ref-para {
-  color: var(--color-text-secondary, #94a3b8);
+  color: var(--color-text-secondary);
 }
 
 .ref-quote {
   margin: 0;
   font-size: 11px;
-  color: #334155;
+  color: var(--color-text-secondary);
   line-height: 1.4;
   font-style: italic;
-  border-left: 2px solid var(--color-border, #cbd5e1);
+  border-left: 2px solid var(--color-border);
   padding-left: 6px;
 }
 
@@ -2009,11 +2001,11 @@ defineExpose({
 }
 
 .question-row {
-  color: #b45309;
+  color: var(--color-warning-text);
 }
 
 .suggestion-row {
-  color: #1e40af;
+  color: var(--color-info-text);
 }
 
 .qa-label {
@@ -2038,9 +2030,9 @@ defineExpose({
   align-items: center;
   gap: 4px;
   padding: 2px 6px;
-  border: 1px solid #bfdbfe;
-  background: #eff6ff;
-  color: #1d4ed8;
+  border: 1px solid var(--color-info-border);
+  background: var(--color-info-soft);
+  color: var(--color-info-text);
   font-size: 11px;
   border-radius: 4px;
   cursor: pointer;
@@ -2048,12 +2040,12 @@ defineExpose({
 }
 
 .copy-suggestion-link:hover {
-  background: #dbeafe;
+  background: var(--color-info-soft);
 }
 
 .next-steps-card {
-  background: var(--color-surface, #ffffff);
-  border: 1px solid var(--color-border, #e2e8f0);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
   border-radius: 8px;
   padding: 14px 16px;
   display: flex;
@@ -2065,7 +2057,7 @@ defineExpose({
   margin: 0;
   font-size: var(--text-xs, 12px);
   font-weight: 600;
-  color: var(--color-text-secondary, #64748b);
+  color: var(--color-text-secondary);
 }
 
 .next-steps-list {
@@ -2075,7 +2067,7 @@ defineExpose({
   flex-direction: column;
   gap: 4px;
   font-size: var(--text-xs, 12px);
-  color: var(--color-text, #0f172a);
+  color: var(--color-text);
 }
 
 .results-meta-footer {
@@ -2083,13 +2075,13 @@ defineExpose({
   justify-content: space-between;
   flex-wrap: wrap;
   font-size: 11px;
-  color: var(--color-text-secondary, #94a3b8);
+  color: var(--color-text-secondary);
   padding: 8px 0;
 }
 
 .modal-dialog-body {
   font-size: var(--text-sm, 13px);
-  color: var(--color-text-secondary, #64748b);
+  color: var(--color-text-secondary);
   line-height: var(--leading-normal, 1.5);
   margin-bottom: 16px;
 }

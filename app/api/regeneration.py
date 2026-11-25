@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from uuid import UUID
 from fastapi import APIRouter, Depends, Request
 
@@ -30,9 +31,11 @@ async def regenerate(
     auth: AuthService = Depends(get_auth_service),
     quota: QuotaService = Depends(get_quota_service),
 ) -> ConsultResponse:
-    require_new_work_capacity(settings)
-    if isinstance(principal, RegisteredPrincipal) and auth.requires_privacy_acceptance(
-        user_id=principal.user_id, context="consultation"
+    await asyncio.to_thread(require_new_work_capacity, settings)
+    if isinstance(principal, RegisteredPrincipal) and await asyncio.to_thread(
+        auth.requires_privacy_acceptance,
+        user_id=principal.user_id,
+        context="consultation",
     ):
         raise PrivacyRequiredError()
     custom_provider = resolve_custom_provider(profile.custom_provider if profile else None, request, settings)
@@ -41,8 +44,13 @@ async def regenerate(
         payload = await RegenerationService(pipeline).regenerate(str(session_id), str(turn_id),
             owner_id=principal.user_id, client_identifier=request_client_ip(request),
             provider_override=custom_provider if custom_provider is not None else platform_provider)
-    payload["attachments"] = [attachment_turn_public(record).model_dump(mode="json")
-        for record in pipeline.attachments.list_for_turn(str(turn_id), owner_id=principal.user_id)]
+    records = await asyncio.to_thread(
+        pipeline.attachments.list_for_turn,
+        str(turn_id),
+        owner_id=principal.user_id,
+    )
+    payload["attachments"] = [attachment_turn_public(record).model_dump(mode="json") for record in records]
     if isinstance(principal, RegisteredPrincipal):
-        payload["quota"] = quota.registered_status(principal.user_id).model_dump(mode="json")
+        quota_status = await asyncio.to_thread(quota.registered_status, principal.user_id)
+        payload["quota"] = quota_status.model_dump(mode="json")
     return ConsultResponse.model_validate(payload)

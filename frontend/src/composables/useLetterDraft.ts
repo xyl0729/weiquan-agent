@@ -2,6 +2,7 @@ import { computed, ref, watch } from 'vue';
 import { DOCUMENT_EXPORT_REVIEW_NOTICE } from '@/composables/useDocumentExportReview';
 import type { ConsultationState } from '@/composables/useConsultation';
 import * as network from '@/api/client';
+import { downloadBlob } from '@/utils/download';
 import type {
   LetterResponse,
   SaveLetterRequest,
@@ -41,17 +42,7 @@ export function generateSafeTxtFilename(customGenerator?: () => string): string 
 }
 
 export function defaultDownloadAdapter(blob: Blob, filename: string): void {
-  if (typeof window === 'undefined' || !window.URL || !window.document) {
-    return;
-  }
-  const url = window.URL.createObjectURL(blob);
-  const a = window.document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  window.document.body.appendChild(a);
-  a.click();
-  window.document.body.removeChild(a);
-  window.URL.revokeObjectURL(url);
+  downloadBlob(blob, filename);
 }
 
 export async function defaultClipboardAdapter(text: string): Promise<boolean> {

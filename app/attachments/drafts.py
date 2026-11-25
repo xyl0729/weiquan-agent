@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 from collections.abc import Callable
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -16,6 +17,7 @@ from app.db.contracts import LOCAL_DEVELOPMENT_OWNER_ID
 _DRAFT_NAME = re.compile(r"^[0-9a-f]{32}\.ocr\.json$")
 _TEMP_NAME = re.compile(r"^[0-9a-f]{32}\.ocr\.tmp$")
 _DEFAULT_MAX_BYTES = 8 * 1024 * 1024
+_DEFAULT_TEMP_GRACE_SECONDS = 300.0
 
 
 class OcrDraftStore:
@@ -26,11 +28,17 @@ class OcrDraftStore:
         root: Path,
         *,
         max_bytes: int = _DEFAULT_MAX_BYTES,
+        temp_grace_seconds: float = _DEFAULT_TEMP_GRACE_SECONDS,
+        clock: Callable[[], float] | None = None,
     ) -> None:
         if max_bytes <= 0:
             raise ValueError("sidecar 大小上限必须大于 0")
+        if temp_grace_seconds < 0:
+            raise ValueError("临时文件宽限期不能为负数")
         self.root = Path(root).resolve()
         self.max_bytes = int(max_bytes)
+        self.temp_grace_seconds = float(temp_grace_seconds)
+        self._clock = clock or time.time
         self._paths: dict[tuple[str, str], Path] = {}
         _validate_root(self.root)
 
@@ -96,9 +104,22 @@ class OcrDraftStore:
         owner_id: str = LOCAL_DEVELOPMENT_OWNER_ID,
     ) -> ExtractionResult | None:
         key = (_uuid(owner_id), _uuid(attachment_id))
+        cached = self._paths.get(key)
+        if cached is not None:
+            envelope = self._read_envelope(cached)
+            if (
+                envelope is not None
+                and envelope["owner_id"] == key[0]
+                and envelope["attachment_id"] == key[1]
+            ):
+                validated = self._validated_result(envelope)
+                if validated is not None:
+                    return validated
+            self._paths.pop(key, None)
         for path in self._matching_paths(*key):
             envelope = self._read(path)
             if envelope is not None:
+                self._paths[key] = path
                 return envelope
         return None
 
@@ -138,16 +159,31 @@ class OcrDraftStore:
         exists: Callable[[str, str], bool],
         *,
         limit: int = 100,
+        min_temp_age_seconds: float | None = None,
     ) -> int:
         """Remove malformed or unreferenced sidecars without following links."""
         if limit <= 0:
             raise ValueError("limit 必须大于 0")
+        temp_grace = (
+            self.temp_grace_seconds
+            if min_temp_age_seconds is None
+            else float(min_temp_age_seconds)
+        )
+        if temp_grace < 0:
+            raise ValueError("临时文件宽限期不能为负数")
         self._ensure_root()
         removed = 0
+        now_epoch = self._clock()
         for path in self._candidate_paths(include_temporary=True):
             if removed >= limit:
                 break
             if _TEMP_NAME.fullmatch(path.name) is not None:
+                if temp_grace > 0:
+                    try:
+                        if path.stat().st_mtime > now_epoch - temp_grace:
+                            continue
+                    except OSError:
+                        continue
                 if _safe_unlink(path, self.root):
                     removed += 1
                 continue

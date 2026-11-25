@@ -475,8 +475,8 @@ test('App.vue integration contract: wires leftmost icon rail, pending actions, a
   const appVue = await readFile(new URL('../src/live/App.vue', import.meta.url), 'utf8');
   const liveCss = await readFile(new URL('../src/live/live.css', import.meta.url), 'utf8');
 
-  // 1. App.vue imports ToolsWorkspace
-  assert.match(appVue, /import\s+ToolsWorkspace/);
+  // 1. App.vue loads ToolsWorkspace (eager or async code-split)
+  assert.match(appVue, /(?:import\s+ToolsWorkspace|const\s+ToolsWorkspace\s*=\s*defineAsync(?:Component|Panel)\(\(\)\s*=>\s*import\(['"]@\/components\/tools\/ToolsWorkspace\.vue['"]\)\))/);
 
   // 2. Icon rail feature navigation entries
   assert.match(appVue, /class="[^"]*sidebar-feature-nav[^"]*"/);

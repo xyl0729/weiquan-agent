@@ -17,6 +17,7 @@ import type {
 } from '@/api/workbench-types';
 import { ApiError } from '@/api/http.js';
 import { isValidHappenedOnDate } from '@/api/workbench';
+import { downloadBlob } from '@/utils/download';
 
 export interface CaseWorkbenchClient {
   getWorkbench(sessionId: string, signal?: AbortSignal): Promise<WorkbenchResponse>;
@@ -50,15 +51,7 @@ export function generateUuid(customGenerator?: () => string): string {
 }
 
 export function defaultDownloadAdapter(blob: Blob, filename: string): void {
-  if (typeof window === 'undefined' || !window.URL || !window.document) return;
-  const url = window.URL.createObjectURL(blob);
-  const a = window.document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  window.document.body.appendChild(a);
-  a.click();
-  window.document.body.removeChild(a);
-  window.URL.revokeObjectURL(url);
+  downloadBlob(blob, filename);
 }
 
 export interface DiffLine {

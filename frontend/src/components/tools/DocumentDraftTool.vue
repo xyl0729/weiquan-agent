@@ -62,6 +62,7 @@ const props = withDefaults(
     selectedProviderId?: string | null;
     activeProvider?: ProviderItem | null;
     sessionId?: string | null;
+    pendingRecoverVersion?: { title: string; body: string; kind?: string; metadata?: DocumentVersionMetadata | null } | null;
   }>(),
   {
     userId: null,
@@ -71,6 +72,7 @@ const props = withDefaults(
     customModelSnapshot: null,
     selectedProviderId: null,
     activeProvider: null,
+    pendingRecoverVersion: null,
   }
 );
 
@@ -79,6 +81,7 @@ const emit = defineEmits<{
   'login-request': [];
   'quota-update': [quota: Quota];
   'quota-refresh': [];
+  'recovered-version-consumed': [];
 }>();
 
 const selectedKind = ref<DocumentKind>('refund_request');
@@ -150,6 +153,7 @@ let saveVersionEpoch = 0;
 
 let isMounted = true;
 let wordExportEpoch = 0;
+let copyFeedbackTimer: ReturnType<typeof setTimeout> | null = null;
 
 const isAuthenticated = computed(() => {
   return props.identity === 'account' || props.identity === 'local';
@@ -659,8 +663,10 @@ async function onCopy() {
   if (ok) {
     copySuccess.value = true;
     notice.value = exportMode.value === 'communication' ? '消息已复制，请核对后发送。' : '文书草稿已复制到剪贴板。';
-    setTimeout(() => {
+    if (copyFeedbackTimer !== null) clearTimeout(copyFeedbackTimer);
+    copyFeedbackTimer = setTimeout(() => {
       copySuccess.value = false;
+      copyFeedbackTimer = null;
     }, 2500);
   } else {
     error.value = '复制失败，请手动选中文本复制。';
@@ -978,6 +984,10 @@ function reset() {
   editedBody.value = '';
   error.value = '';
   notice.value = '';
+  if (copyFeedbackTimer !== null) {
+    clearTimeout(copyFeedbackTimer);
+    copyFeedbackTimer = null;
+  }
   copySuccess.value = false;
   unsavedModalOpen.value = false;
   pendingDiscardAction.value = null;
@@ -1024,9 +1034,24 @@ watch(effectiveModelKey, (newVal, oldVal) => {
   loadingAction.value = null;
 });
 
+watch(
+  () => props.pendingRecoverVersion,
+  (version) => {
+    if (version) {
+      recoverVersion(version);
+      emit('recovered-version-consumed');
+    }
+  },
+  { immediate: true }
+);
+
 onBeforeUnmount(() => {
   isMounted = false;
   wordExportEpoch++;
+  if (copyFeedbackTimer !== null) {
+    clearTimeout(copyFeedbackTimer);
+    copyFeedbackTimer = null;
+  }
   reset();
 });
 
@@ -1778,8 +1803,8 @@ defineExpose({
 .disclaimer-body {
   margin-top: 6px;
   padding: 8px 10px;
-  background: #ffffff;
-  border: 1px solid var(--color-border, #e2e6ed);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
   border-radius: 4px;
   font-size: 11px;
   line-height: 1.5;
@@ -1789,8 +1814,8 @@ defineExpose({
 .auth-required-card {
   text-align: center;
   padding: 40px 20px;
-  background: var(--color-surface, #ffffff);
-  border: 1px dashed var(--color-border, #e2e6ed);
+  background: var(--color-surface);
+  border: 1px dashed var(--color-border);
   border-radius: 8px;
   display: flex;
   flex-direction: column;
@@ -1845,8 +1870,8 @@ defineExpose({
 
 .purpose-pill-btn {
   padding: 6px 14px;
-  background: var(--color-surface, #ffffff);
-  border: 1px solid var(--color-border, #e2e6ed);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
   border-radius: 6px;
   font-size: var(--text-xs, 12px);
   font-weight: 500;
@@ -1856,14 +1881,14 @@ defineExpose({
 }
 
 .purpose-pill-btn:hover:not(:disabled) {
-  background: var(--color-surface-hover, #f1f4f9);
+  background: var(--color-surface-hover);
   color: var(--color-text);
 }
 
 .purpose-pill-btn.is-selected {
-  background: var(--ink-50, #f2f6fa);
-  border-color: var(--ink-300, #93b3d5);
-  color: var(--ink-700, #1e3a5f);
+  background: var(--ink-50);
+  border-color: var(--ink-300);
+  color: var(--ink-700);
   font-weight: 600;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
 }
@@ -1876,8 +1901,8 @@ defineExpose({
 
 .template-pill-btn {
   padding: 6px 14px;
-  background: var(--color-surface, #ffffff);
-  border: 1px solid var(--color-border, #e2e6ed);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
   border-radius: 6px;
   font-size: var(--text-xs, 12px);
   font-weight: 500;
@@ -1887,14 +1912,14 @@ defineExpose({
 }
 
 .template-pill-btn:hover:not(:disabled) {
-  background: var(--color-surface-hover, #f1f4f9);
+  background: var(--color-surface-hover);
   color: var(--color-text);
 }
 
 .template-pill-btn.is-selected {
-  background: var(--ink-50, #f2f6fa);
-  border-color: var(--ink-300, #93b3d5);
-  color: var(--ink-700, #1e3a5f);
+  background: var(--ink-50);
+  border-color: var(--ink-300);
+  color: var(--ink-700);
   font-weight: 600;
 }
 
@@ -1941,12 +1966,12 @@ defineExpose({
   gap: 4px;
   padding: 2px 6px;
   border-radius: 4px;
-  background: var(--ink-50, #f2f6fa);
-  border: 1px solid var(--ink-200, #c5d5e6);
+  background: var(--ink-50);
+  border: 1px solid var(--ink-200);
 }
 
 .seed-btn:hover {
-  background: var(--ink-100, #e2ecf5);
+  background: var(--ink-100);
 }
 
 .field-label {
@@ -1965,12 +1990,12 @@ defineExpose({
 
 .field-sub-hint {
   font-size: 11px;
-  color: var(--color-text-tertiary, #64748b);
+  color: var(--color-text-tertiary);
 }
 
 .required-label::after {
   content: ' *';
-  color: #dc2626;
+  color: var(--color-danger);
 }
 
 .char-count {
@@ -1979,7 +2004,7 @@ defineExpose({
 }
 
 .char-count.is-limit {
-  color: #dc2626;
+  color: var(--color-danger);
   font-weight: 600;
 }
 
@@ -1987,9 +2012,9 @@ defineExpose({
 .base-textarea {
   width: 100%;
   padding: 8px 12px;
-  border: 1px solid var(--color-border, #e2e6ed);
+  border: 1px solid var(--color-border);
   border-radius: 6px;
-  background: var(--color-surface, #ffffff);
+  background: var(--color-surface);
   color: var(--color-text);
   font-size: var(--text-sm, 13px);
   font-family: inherit;
@@ -2009,7 +2034,7 @@ defineExpose({
 }
 
 .extra-elements-details {
-  border-top: 1px solid var(--color-border, #e2e6ed);
+  border-top: 1px solid var(--color-border);
   padding-top: 10px;
 }
 
@@ -2062,8 +2087,8 @@ defineExpose({
 
 .tone-pill-btn {
   padding: 4px 10px;
-  background: var(--color-surface, #ffffff);
-  border: 1px solid var(--color-border, #e2e6ed);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
   border-radius: 4px;
   font-size: 11px;
   color: var(--color-text-secondary);
@@ -2071,9 +2096,9 @@ defineExpose({
 }
 
 .tone-pill-btn.is-selected {
-  background: var(--ink-50, #f2f6fa);
-  border-color: var(--ink-300, #93b3d5);
-  color: var(--ink-700, #1e3a5f);
+  background: var(--ink-50);
+  border-color: var(--ink-300);
+  color: var(--ink-700);
   font-weight: 600;
 }
 
@@ -2176,14 +2201,14 @@ defineExpose({
 
 .missing-fields-banner {
   padding: 8px 12px;
-  background: #fefce8;
-  border: 1px solid #fef08a;
+  background: var(--color-warning-soft);
+  border: 1px solid var(--color-warning-border);
   border-radius: 6px;
   display: flex;
   flex-direction: column;
   gap: 6px;
   font-size: var(--text-xs, 12px);
-  color: #854d0e;
+  color: var(--color-warning-text);
   overflow-wrap: anywhere;
 }
 
@@ -2201,7 +2226,7 @@ defineExpose({
 
 .missing-field-tag {
   padding: 2px 6px;
-  background: #fef08a;
+  background: var(--color-warning-border);
   border-radius: 3px;
   font-weight: 500;
 }
@@ -2238,13 +2263,13 @@ defineExpose({
 }
 
 .save-version-btn {
-  background: var(--ink-50, #f2f6fa);
-  color: var(--ink-700, #1e3a5f);
-  border: 1px solid var(--ink-200, #c5d5e6);
+  background: var(--ink-50);
+  color: var(--ink-700);
+  border: 1px solid var(--ink-200);
 }
 
 .save-version-btn:hover:not(:disabled) {
-  background: var(--ink-100, #e2ecf5);
+  background: var(--ink-100);
 }
 
 .body-editor-textarea {
@@ -2263,15 +2288,15 @@ defineExpose({
 }
 
 .error-banner {
-  background-color: var(--color-status-escalate-soft, #fef2f2);
-  border: 1px solid var(--color-status-escalate-border, #fca5a5);
-  color: var(--color-status-escalate, #dc2626);
+  background-color: var(--color-status-escalate-soft);
+  border: 1px solid var(--color-status-escalate-border);
+  color: var(--color-status-escalate);
 }
 
 .notice-banner {
-  background-color: var(--ink-50, #f2f6fa);
-  border: 1px solid var(--ink-200, #c5d5e6);
-  color: var(--ink-700, #1e3a5f);
+  background-color: var(--ink-50);
+  border: 1px solid var(--ink-200);
+  color: var(--ink-700);
 }
 
 /* Seed modal */
@@ -2300,8 +2325,8 @@ defineExpose({
 
 .seed-preview-card {
   padding: 12px;
-  background: var(--color-surface-sunken, #f8fafc);
-  border: 1px solid var(--color-border, #e2e6ed);
+  background: var(--color-surface-sunken);
+  border: 1px solid var(--color-border);
   border-radius: 6px;
   display: flex;
   flex-direction: column;
@@ -2313,7 +2338,7 @@ defineExpose({
   align-items: center;
   gap: 6px;
   font-size: 11px;
-  color: var(--ink-600, #244673);
+  color: var(--ink-600);
 }
 
 .seed-field-group {
@@ -2336,8 +2361,8 @@ defineExpose({
   max-height: 200px;
   overflow-y: auto;
   padding: 6px 8px;
-  background: #ffffff;
-  border: 1px solid var(--color-border, #e2e6ed);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
   border-radius: 4px;
 }
 
@@ -2346,7 +2371,7 @@ defineExpose({
   align-items: center;
   gap: 6px;
   font-size: 11px;
-  color: #b45309;
+  color: var(--color-warning-text);
 }
 
 @media (max-width: 640px) {

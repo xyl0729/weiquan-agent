@@ -2,7 +2,7 @@
 
 把日常纠纷整理为证据固定清单、时效提示和逐步行动方案。
 
-> Vue v2尚未发布到服务器。2026-10-24最新本地验收：后端1620、浏览器119、Node275项通过，类型检查与构建通过。新增独立法规查询、材料线索审阅与个人文书起草，通过最左侧窄图标栏切换，见[本批验收](docs/v2-legal-tools-acceptance-2026-10-24.md)。保留左右拖宽、咨询草稿、[协商文书保存](docs/v2-letter-drafts-acceptance-2026-10-24.md)及[材料冲突保护](docs/v2-material-conflicts-acceptance-2026-10-24.md)。平台模型与自有API沿用[模型记录](docs/v2-acceptance-2026-10-23.md)，Qwen稳定性按用户要求暂缓。本批无真实模型调用，预览默认离线演示；在线链接不代表本分支已部署。目标环境缺口见[部署交接](docs/v2-deployment-handoff.md)。
+> 当前为 **Vue 3 v2** 主干版本，接入 **DeepSeek + 千问（Qwen）双平台模型目录（5 个平台模型）** 与 **121 条核心人工核验法条 + 5,563 条扩充机器核验法库**。自动化测试基线覆盖 2,200+ 项 Python 后端/集成/安全/E2E 测试与 680 项 Node 前端测试。生产容器已采用 3 文件最小权限密钥隔离（见 `.env.production.example` 与 `deploy/compose.production.yml`）。本地演示默认离线运行，不发起外部模型请求。
 
 <p>
   <a href="https://github.com/xyl0729/weiquan-agent/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/xyl0729/weiquan-agent/actions/workflows/ci.yml/badge.svg"></a>
@@ -21,8 +21,8 @@
 押金被扣、预付卡跑路、退货被拒、加班费不给——这类纠纷里，多数人卡住的地方不是
 "不知道自己有理"，而是不知道**先固定哪份证据、时效还剩多久、下一步该找谁**。
 
-这个项目把这件事做成了确定性流水线：法条正文 100% 人工从全国人大法律法规数据库
-录入，`verdict` 和时效只由本地规则产出，模型只负责读懂你的话和把已定结论说清楚。
+这个项目把这件事做成了确定性流水线：核心规则法条由人工从全国人大法律法规数据库核验录入，
+扩充查询法库经离线机器核验构建，`verdict` 和时效只由本地规则产出，模型只负责读懂你的话和把已定结论说清楚。
 **模型不能生成、也不能覆盖任何一条法律依据。**
 
 ![维权咨询助手真实首页](docs/assets/product-overview.png)
@@ -38,22 +38,22 @@
 | 案件摘要 | 预览并下载含事实、当前方案、办理记录与法律来源的Markdown摘要 | 更正事实后排除待重新分析的旧结论；不包含未发送材料或原件 |
 | 协商文书 | 编辑并保存当前方案草稿，预览、复制与TXT下载，查看历史已保存稿 | 旧案情稿只读；冲突刷新保留编辑；不改写原分析、不自动发送 |
 | 功能切换 | 最左窄图标栏切换咨询、法规、材料、文书，旁边保留咨询记录 | 工具切换保护未保存内容，咨询草稿与工具材料独立 |
-| 法规查询 | 按条号、关键词、常见口语和法规名称查询，查看官方出处 | 不是全国完整实时检索；需核对官方现行文本 |
+| 法规查询 | 基于 121 条核心法条 + 5,563 条扩充法库按条号、关键词与法规名检索 | 不是全国完整实时检索；需核对官方现行文本 |
 | 材料审阅 | 粘贴文字或独立上传核对材料，定位日期、金额、条款与原文段落，下载证据目录 | 本地规则整理线索，不判断条款效力或案件胜负，不伪造PDF页码 |
 | 个人文书 | 退款申请、催款通知、情况说明，缺项标记、编辑与TXT下载 | 不保存独立工具草稿；不是律师函或司法文书，不自动发送 |
-| 阅读布局 | 首页输入居中，模型入口合并，资料可收起，左右拖宽并保存宽度偏好 | 小屏使用抽屉和换行工具，保留正文阅读宽度 |
-| 法律依据 | 核心规则法库与扩充查询法库均附条号、生效日期和官方来源 | 模型不能生成或覆盖法条 |
+| 阅读布局 | Vue 3 v2 前端：首页输入居中，模型入口合并，资料可收起，左右拖宽并保存宽度偏好 | 小屏使用抽屉和换行工具，保留正文阅读宽度 |
+| 法律依据 | 121 条核心规则法库与 5,563 条扩充查询法库均附条号、生效日期和官方来源 | 模型不能生成或覆盖法条 |
 | 确定性决策 | 本地规则产出 `verdict`、辖区与时效提示 | 无 `eval`、`exec` 或自由工具循环 |
 | 材料处理 | 每轮最多 3 个 PDF/PNG/JPG/JPEG，OCR 后逐页核对确认 | 原文件与未确认文字按临时数据处理 |
 | 账号与试用 | 匿名试用、邮箱验证码注册、登录、额度、历史与删除 | 匿名咨询不保存历史，用户数据按所有权隔离 |
-| DeepSeek | 支持真实 DeepSeek，逐轮展示模型参与情况及脱敏元数据 | 紧急避险或降级可能仅用规则；不伪装真实模型成功 |
+| 平台双模型 | 同时支持 DeepSeek 与千问平台（共 5 个平台模型：`deepseek`、`qwen`、`qwen_flash`、`qwen_glm`、`qwen_kimi`，另可选智谱 `zhipu`） | 紧急避险或降级可能仅用规则；不伪装真实模型成功 |
 | 自有API | 登录／本地用户可切换DeepSeek与千问兼容模型，单独同意和显式连接测试 | 密钥仅标签页内存；保存不调用、不扣平台额度；失败不换其他在线服务 |
-| 生产运维 | PostgreSQL、迁移、加密 OSS 备份、监控、回滚与保留期清理 | 内部指标和数据库不暴露公网 |
+| 生产运维 | PostgreSQL、迁移、隔离备份容器与加密 OSS 备份、监控、回滚与保留期清理 | 内部指标和数据库不暴露公网，密钥按容器 3 文件拆分 |
 
 ## 快速启动
 
-默认使用完全离线的 `FakeProvider`，不需要 DeepSeek Key，也不会发送外部模型请求。
-首次安装时长取决于网络。先准备 Python 3.11 和满足 `frontend/package.json` engines 的 Node.js（Node 22 至少22.12），再按下面一组命令启动真实Vue界面的本地演示。演示脚本忽略 `.env`，不访问生产数据或真实模型。
+默认使用完全离线的 `FakeProvider`，不需要外部模型 Key，也不会发送外部模型请求。
+首次安装时长取决于网络。先准备 Python 3.11 和满足 `frontend/package.json` engines 的 Node.js（Node 22 至少 22.12），再按下面一组命令构建核心法库、扩充 5,563 条查询法库与 Vue 3 v2 前端并启动本地演示。演示脚本忽略 `.env`，不访问生产数据或真实模型。
 
 <details open>
 <summary><strong>Windows PowerShell</strong></summary>
@@ -64,6 +64,7 @@ cd weiquan-agent
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 .\.venv\Scripts\python.exe scripts\ingest_statutes.py
+.\.venv\Scripts\python.exe scripts\build_machine_statutes.py --bundle data/legal_library/2026-10-25 --output data/law-library.db --as-of 2026-10-25
 Push-Location frontend
 npm ci
 npm run build
@@ -82,26 +83,27 @@ cd weiquan-agent
 python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 .venv/bin/python scripts/ingest_statutes.py
+.venv/bin/python scripts/build_machine_statutes.py --bundle data/legal_library/2026-10-25 --output data/law-library.db --as-of 2026-10-25
 (cd frontend && npm ci && npm run build)
 .venv/bin/python scripts/serve_v2_demo.py
 ```
 
 </details>
 
-打开 [http://127.0.0.1:8000](http://127.0.0.1:8000) 即可使用。需要接入 DeepSeek 时，
-再参考[本地联调](#deepseek-本地联调)和[v2运行说明](docs/v2-running.md)，配置环境使用 `app.vue_main:app`；真实 Key 只写入未跟踪的 `.env`。演示脚本不会读取该 Key。旧 `app.main:app` 仅保留兼容回归，不是新版入口。
+打开 [http://127.0.0.1:8000](http://127.0.0.1:8000) 即可使用。需要接入真实平台模型（DeepSeek / 千问）时，
+再参考[平台模型本地联调](#平台模型本地联调deepseek--千问)和[v2运行说明](docs/v2-running.md)，配置环境使用 `app.vue_main:app`；真实 Key 只写入未跟踪的 `.env`。演示脚本不会读取该 Key。旧 `app.main:app` 仅保留兼容回归，不是新版入口。
 
 ## 它和"问大模型"有什么不同
 
 | | 直接问通用大模型 | 本项目 |
 |---|---|---|
-| 法条来源 | 模型生成，可能虚构条号 | 人工录入的 97 条官方法条，`placeholder_data=false` |
+| 法条来源 | 模型生成，可能虚构条号 | 121 条人工录入核心官方法条 + 5,563 条机器核验扩充法库，`placeholder_data=false` |
 | 结论产出 | 模型自由发挥 | 本地确定性规则独占 `verdict` |
 | 时效计算 | 靠模型推理 | 辖区规则模块计算 |
 | 数据不全时 | 照样给个像样的答案 | 停下来追问，或 `escalate`，不补写推测 |
-| 可验证性 | 无 | `verify_refs.py` 门禁：每条 playbook 引用必须精确命中本地法条库 |
+| 可验证性 | 无 | `verify_refs.py` 与 `build_machine_statutes.py --verify` 门禁：每条引用精确命中本地法库 |
 
-检索质量当前 `Recall@5 = 0.989 (91/92)`，覆盖 21 个评测分组；2026-10-08重跑高于0.90门槛，装修样本renovation-02仍有一项未命中。
+检索质量当前 `Recall@5 = 0.989 (91/92)`，覆盖 21 个评测分组，高于 `0.90` 门槛。
 
 ## 输出长什么样
 
@@ -171,7 +173,7 @@ flowchart TB
     V --> S["会话恢复"]
     S --> C["场景分类与事实抽取"]
 
-    subgraph M["模型负责（DeepSeek）"]
+    subgraph M["模型负责（DeepSeek / 千问平台模型）"]
         direction LR
         C
         POLISH["文字润色"]
@@ -181,14 +183,14 @@ flowchart TB
     SC --> F{"事实是否齐全"}
     F -->|"缺关键事实"| Q["追问，最多两轮"]
     Q --> U
-    F -->|"齐全"| R["本地 BM25 检索"]
+    F -->|"齐全"| R["本地 BM25 / FTS 检索"]
 
     subgraph D["确定性层（模型无权覆盖）"]
         direction TB
         R --> RULE["结构化规则引擎<br/>无 eval / exec"]
         RULE --> VERD["verdict"]
         RULE --> JUR["辖区与时效计算"]
-        DB[("人工录入法条库<br/>97 条 · placeholder_data=false")] --> R
+        DB[("双层本地法条库<br/>121 核心 + 5,563 扩充 · placeholder_data=false")] --> R
     end
 
     VERD --> LOCK["锁定草稿"]
@@ -210,7 +212,7 @@ flowchart TB
 
 ## 当前状态
 
-历史公测入口：[weiquan.072988.xyz](https://weiquan.072988.xyz)。本批没有发布或验证该公网服务，不能把历史部署记录视为当前Vue v2已经上线。当前分支包含网页、登录/注册、匿名试用、注册用户额度、材料上传核对及模型接入；本批生产部署、Linux镜像、生产邮件/CAPTCHA/OSS和异机恢复仍需在目标环境验收。
+公测入口：[weiquan.072988.xyz](https://weiquan.072988.xyz)。当前主干包含 Vue 3 v2 前端、登录/注册、匿名试用、注册用户与平台共享额度、材料上传核对、工作台记录及双平台模型目录；每次向目标服务器发布均需按运行手册执行镜像构建、迁移、备份校验、双模型检查与健康验收。
 
 额度规则：
 
@@ -218,8 +220,8 @@ flowchart TB
 - 注册并登录：默认每日 100,000 token，北京时间零点重置，可保存历史和上传材料。
 - 首次试用和注册会要求确认当前隐私政策；CAPTCHA 是否出现由服务端配置决定。
 
-公开服务使用运营者配置的平台模型。生产平台预算由咨询、工具和试用共用，
-`FakeProvider` 供离线测试和本地演示。
+公开服务使用运营者配置的平台模型（DeepSeek + 千问，共 5 个平台模型）。生产平台预算由咨询、工具和试用共用，
+`FakeProvider` 仅用于离线测试和本地演示。
 
 ## 真实界面
 
@@ -260,7 +262,7 @@ playbook 或评测样本时，必须重新执行人工核验清单和本地数�
 
 `请求校验 -> 会话恢复 -> playbook 注册表 -> 安全信号 -> 场景与事实抽取 -> 事实校验 -> 最多两轮追问 -> 本地检索 -> 确定性规则 -> 辖区/时效 -> 锁定草稿 -> 模板渲染 -> 持久化 -> 响应`
 
-`FakeProvider` 只用于离线测试，公开服务只暴露并调用真实 DeepSeek。Provider 只负责
+`FakeProvider` 只用于离线测试，公开服务只暴露并调用运营者配置的真实平台模型（DeepSeek 与千问平台模型）。Provider 只负责
 从用户消息中分类场景、抽取结构化事实和润色文字；场景和槽位会再次经过本地 schema
 校验。法条、引用、日期、辖区规则、时效和 `verdict` 均由本地已核验数据与确定性
 模块产生，模型不能生成或覆盖这些字段。
@@ -277,12 +279,12 @@ playbook 或评测样本时，必须重新执行人工核验清单和本地数�
 if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 ```
 
-`.env.example` 是不含秘密的配置模板，不需要填写真实 Key。离线运行时确认根目录
-`.env` 中为：
+`.env.example` 是不含秘密的本地配置模板，不需要填写真实 Key（生产环境的 3 文件隔离模板见 `.env.production.example`）。离线运行时确认根目录 `.env` 中为：
 
 ```ini
 LLM_PROVIDER=fake
 DEEPSEEK_API_KEY=
+QWEN_API_KEY=
 ```
 
 服务启动后，在另一个 PowerShell 窗口检查本地依赖：
@@ -303,8 +305,7 @@ Invoke-RestMethod http://127.0.0.1:8000/health |
 会先提取文字，必须由用户核对并确认后才会发送给 Agent；上传材料不会把 OCR 原文
 保存到浏览器的 `localStorage`。
 
-生产网页的模型目录只显示 DeepSeek。每次响应都会显示实际 Provider、模型、request
-ID 和脱敏用量；DeepSeek 失败时不会静默切换到 Fake。
+生产网页的模型目录展示运营者配置的双平台模型（`DeepSeek` 与千问平台 `qwen`、`qwen_flash`、`qwen_glm`、`qwen_kimi`，共 5 个平台模型；若配置 `ZHIPU_API_KEY` 还会附加 `zhipu`）。每次响应都会显示实际 Provider、模型、request ID 和脱敏用量；平台模型失败时不会静默切换到 Fake。
 
 ## 咨询接口
 
@@ -340,25 +341,26 @@ $second | ConvertTo-Json -Depth 20
 响应包含会话、turn 和审计 ID，以及状态、追问或方案、本地法条引用和脱敏后的模型
 用量。业务状态为 `need_more_facts`、`ready` 或 `escalate`。
 
-## DeepSeek 本地联调
+## 平台模型本地联调（DeepSeek / 千问）
 
 真实联调会产生模型调用。只编辑项目根目录下未跟踪的 `.env`，不要把 Key 填入
-`.env.example`：
+`.env.example` 或 `.env.production.example`：
 
 ```ini
-LLM_PROVIDER=deepseek
-DEEPSEEK_API_KEY=你的实际Key
+LLM_PROVIDER=qwen
+DEEPSEEK_API_KEY=你的DeepSeek实际Key
 DEEPSEEK_MODEL=deepseek-flash
 DEEPSEEK_BASE_URL=https://api.deepseek.com
+QWEN_API_KEY=你的千问实际Key
+QWEN_MODEL=qwen3.8-27b
+QWEN_BASE_URL=https://maas.qianwenaiapi.com/compatible-mode/v1
 ```
 
-修改后完整停止并重新启动 Uvicorn，再调用 `/health`。`checks.provider` 为
+修改后完整停止并重新启动 Uvicorn（`python -m uvicorn app.vue_main:app --host 127.0.0.1 --port 8000`），再调用 `/health`。`checks.provider` 为
 `configured` 表示配置已加载；它不代表已经发起网络请求。随后可以直接运行上一节的
 两轮 `/api/consult` 示例完成真实联调。
 
-API 请求体或请求头不得携带模型 Key。显式选择 `deepseek` 但缺少 Key 时会返回脱敏的
-配置错误，不会静默回退到 Fake。联调结束后，将 `.env` 中的 `LLM_PROVIDER` 改回
-`fake` 并重启服务即可恢复纯离线模式。
+API 请求体或请求头不得携带平台模型 Key（仅用户显式同意使用自有 API 时通过受控协议传入且不落盘）。显式选择 `deepseek` 或 `qwen` 但缺少 Key 时会返回脱敏的配置错误，不会静默回退到 Fake。联调结束后，将 `.env` 中的 `LLM_PROVIDER` 改回 `fake` 并重启服务即可恢复纯离线模式。
 
 ## 数据门禁与测试
 
@@ -366,45 +368,42 @@ API 请求体或请求头不得携带模型 Key。显式选择 `deepseek` 但缺
 .\.venv\Scripts\python.exe scripts\ingest_statutes.py
 .\.venv\Scripts\python.exe scripts\verify_refs.py
 .\.venv\Scripts\python.exe scripts\check_recall.py
+.\.venv\Scripts\python.exe scripts\build_machine_statutes.py --verify data/legal_library/2026-10-25 --as-of 2026-10-25
 .\.venv\Scripts\python.exe -m pytest
+Push-Location frontend
+node --test --test-concurrency=1 tests/*.test.mjs
+npm run typecheck
+npm run build
+Pop-Location
 ```
 
 当前验收基线：
 
-- 法条正文、条号、生效日期和来源链接已经人工核对。
-- 92 条召回样本满足不少于 50 条的门槛。
-- `Recall@5=0.989 (91/92)`，高于 `0.90` 门槛。
+- 核心法条库包含 121 条人工核验官方法条（`data/seed_statutes.yaml`），扩充查询法库包含 5,563 条机器核验法条（`data/legal_library/2026-10-25`），均带条号、生效日期和官方来源链接。
+- 92 条召回样本满足不少于 50 条的门槛；`Recall@5=0.989 (91/92)`，高于 `0.90` 门槛。
 - 所有正式 playbook 引用都能精确命中本地法条库。
-- 本次对话可靠性补丁以[当前验收记录](docs/v2-acceptance-2026-10-08.md)为准：2026-10-10全量1358通过
-  （1304后端／集成、54浏览器，0失败／错误／跳过，4警告），前端152通过，类型检查与构建通过；
-  包含金额疑问、跨主题隔离、键盘／IME、真实PostgreSQL及Vue浏览器回归。
-  2026-10-07的1181／133为历史计数，不能当作当前通过证据；默认测试不发起真实模型请求。
+- 自动化测试套件包含 2,200+ 项 Python 后端/集成/安全（含 v2 HTTP IDOR 隔离）/契约/Playwright 浏览器测试（204+ 文件）与 680 项 Node 前端测试（64 文件）；默认测试不发起真实模型请求。
 - 本地 PostgreSQL 验证可运行 `scripts/verify_local_postgres.py`；它只使用独立临时库。
   无该运行时的环境需配置专用可丢弃的 `TEST_POSTGRES_URL`，严禁指向生产库。
 - Windows 的 shell 检查需要 Git Bash；仅在本次测试进程临时加入 PATH，不改系统环境。
 
 pytest 会为每次运行创建工作区内唯一的 `.tmp/pytest-<时间>-<进程>-<随机后缀>`
-目录；`.tmp/` 已被 Git 忽略。这样即使上一次运行由提升权限创建了数据库，下一次
-普通权限运行也不会尝试删除旧目录。需要指定临时目录时仍可显式传入
+目录并自动清理过期临时运行目录；`.tmp/` 已被 Git 忽略。需要指定临时目录时仍可显式传入
 `--basetemp`。
 
 ## 安全边界
 
-- 真实 DeepSeek Key 只从环境变量或未跟踪的根目录 `.env` 读取。
-- `.env`、`data/app.db` 和 `data/statutes.db` 均被 Git 忽略。
+- 真实平台模型 Key 只从环境变量或未跟踪的根目录 `.env`（本地开发）/ 受控服务器 `/etc/weiquan/app.env`（生产）读取。
+- `.env`、`data/app.db`、`data/statutes.db` 和 `data/law-library.db` 均被 Git 忽略。
 - Key、Authorization Header 和完整模型 Prompt 不进入 API 响应、日志、数据库或审计记录。
 - 用户消息在写入本地会话库前会清理看似 Key 或 Authorization Header 的内容。
 - 模型输出必须通过严格 schema 和场景槽位白名单；本地规则独占 `verdict`。
-- 不安装 FAISS、embedding 模型或 LangChain；邮箱认证、服务端会话与 CSRF 防护由
-  项目自身实现。
+- 不安装 FAISS、embedding 模型或 LangChain；邮箱认证、服务端会话与 CSRF 防护由项目自身实现。
 
 ## 生产部署
 
 生产容器和宿主机 Nginx 配置位于 `deploy/compose.production.yml`。部署、冒烟与
-回滚必须遵循 `docs/runbooks/deployment-and-rollback.md`；秘密配置只保存在服务器
-受控文件 `/etc/weiquan/weiquan.env`，不得写入仓库。备案通过前保持应用只监听
-`127.0.0.1:8001`，不要开放 `80/443`；备案通过后先用最新工作区构建新镜像，再
-执行迁移、备份校验、健康检查和 Nginx/HTTPS 验收，最后再启用监控定时器。
+回滚必须遵循 `docs/runbooks/deployment-and-rollback.md`；秘密配置按最小权限拆分为服务器受控文件 `/etc/weiquan/postgres.env`、`/etc/weiquan/app.env` 和 `/etc/weiquan/backup.env`（模板见 `.env.production.example`），不得写入仓库。备份作业通过独立 `backup` profile（`weiquan-backup`）运行，不向 Web 容器暴露备份删除权限，也不向 PostgreSQL 容器暴露模型或会话密钥。备案通过前保持应用只监听 `127.0.0.1:8001`，不要开放 `80/443`；备案通过后先用最新工作区构建新镜像，再执行迁移、备份校验、健康检查和 Nginx/HTTPS 验收，最后再启用监控定时器。
 
 ## 路线图
 

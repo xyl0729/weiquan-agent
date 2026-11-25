@@ -764,8 +764,8 @@ onBeforeUnmount(() => {
 .corpus-details-body {
   margin-top: 6px;
   padding: 6px 8px;
-  background: var(--color-surface, #ffffff);
-  border: 1px solid var(--color-border, #e2e6ed);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
   border-radius: 4px;
   display: flex;
   flex-direction: column;
@@ -781,12 +781,12 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 8px;
   padding: 8px 12px;
-  background-color: #fffbeb;
-  border: 1px solid #fef3c7;
-  border-left: 3px solid #f59e0b;
+  background-color: var(--color-warning-soft);
+  border: 1px solid var(--color-warning-soft);
+  border-left: 3px solid var(--color-warning);
   border-radius: 4px;
   font-size: var(--text-xs, 12px);
-  color: #92400e;
+  color: var(--color-warning-text);
 }
 
 .law-error-banner {
@@ -794,10 +794,10 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 8px;
   padding: 10px 14px;
-  background-color: var(--color-status-escalate-soft, #fef2f2);
-  border: 1px solid var(--color-status-escalate-border, #fca5a5);
+  background-color: var(--color-status-escalate-soft);
+  border: 1px solid var(--color-status-escalate-border);
   border-radius: 6px;
-  color: var(--color-status-escalate, #dc2626);
+  color: var(--color-status-escalate);
   font-size: var(--text-sm, 13px);
 }
 
@@ -859,9 +859,9 @@ onBeforeUnmount(() => {
   width: 100%;
   height: 36px;
   padding: 6px 12px;
-  border: 1px solid var(--color-border, #e2e6ed);
+  border: 1px solid var(--color-border);
   border-radius: 6px;
-  background: var(--color-surface, #ffffff);
+  background: var(--color-surface);
   color: var(--color-text);
   font-size: var(--text-sm, 13px);
   box-sizing: border-box;
@@ -881,9 +881,9 @@ onBeforeUnmount(() => {
   width: 100%;
   height: 36px;
   padding: 6px 10px;
-  border: 1px solid var(--color-border, #e2e6ed);
+  border: 1px solid var(--color-border);
   border-radius: 6px;
-  background: var(--color-surface, #ffffff);
+  background: var(--color-surface);
   color: var(--color-text);
   font-size: var(--text-sm, 13px);
   box-sizing: border-box;
@@ -931,8 +931,8 @@ onBeforeUnmount(() => {
   padding: 4px 6px;
   flex-wrap: wrap;
   gap: 8px;
-  background-color: var(--color-surface-sunken, #f8fafc);
-  border: 1px solid var(--color-border, #e2e6ed);
+  background-color: var(--color-surface-sunken);
+  border: 1px solid var(--color-border);
   border-radius: 6px;
   scroll-margin-top: 16px;
 }
@@ -991,14 +991,14 @@ onBeforeUnmount(() => {
 
 .law-item-card {
   padding: 14px 16px;
-  background-color: var(--color-surface, #ffffff);
-  border: 1px solid var(--color-border, #e2e6ed);
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border);
   border-radius: 8px;
   transition: border-color var(--duration-fast, 150ms) ease;
 }
 
 .law-item-card:hover {
-  border-color: var(--ink-300, #93b3d5);
+  border-color: var(--ink-300);
 }
 
 .law-item-header {
@@ -1027,10 +1027,10 @@ onBeforeUnmount(() => {
 .law-chapter-badge {
   font-size: 11px;
   color: var(--color-primary);
-  background-color: var(--color-primary-soft, #f0f4f8);
+  background-color: var(--color-primary-soft);
   padding: 1px 6px;
   border-radius: 4px;
-  border: 1px solid var(--color-border, #e2e6ed);
+  border: 1px solid var(--color-border);
 }
 
 .law-meta-wrap {
@@ -1046,7 +1046,7 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  color: var(--color-link, #1e3a5f);
+  color: var(--color-link);
   text-decoration: none;
   font-weight: 500;
 }
@@ -1062,27 +1062,27 @@ onBeforeUnmount(() => {
   padding: 2px 8px;
   font-size: 11px;
   color: var(--color-text-secondary);
-  background: var(--color-surface-sunken, #f8fafc);
-  border: 1px solid var(--color-border, #e2e6ed);
+  background: var(--color-surface-sunken);
+  border: 1px solid var(--color-border);
   border-radius: 4px;
   cursor: pointer;
   transition: all var(--duration-fast, 150ms) ease;
 }
 
 .law-copy-btn:hover {
-  background: #ffffff;
+  background: var(--color-surface);
   border-color: var(--color-primary);
   color: var(--color-primary);
 }
 
 .law-copy-btn.is-copied {
-  background: #ecfdf5;
-  border-color: #6ee7b7;
-  color: #065f46;
+  background: var(--color-success-soft);
+  border-color: var(--color-success-border);
+  color: var(--color-success-text);
 }
 
 .copy-icon-success {
-  color: #059669;
+  color: var(--color-success);
 }
 
 .law-item-body {
@@ -1105,8 +1105,8 @@ onBeforeUnmount(() => {
   justify-content: center;
   padding: 48px 16px;
   text-align: center;
-  background-color: var(--color-surface, #ffffff);
-  border: 1px dashed var(--color-border, #e2e6ed);
+  background-color: var(--color-surface);
+  border: 1px dashed var(--color-border);
   border-radius: 8px;
 }
 
@@ -1135,7 +1135,7 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 12px;
   padding: 16px 0 24px;
-  border-top: 1px solid var(--color-border, #e2e6ed);
+  border-top: 1px solid var(--color-border);
   margin-top: 8px;
 }
 
@@ -1171,8 +1171,8 @@ onBeforeUnmount(() => {
   justify-content: center;
   font-size: 12px;
   font-weight: 500;
-  background: var(--color-surface, #ffffff);
-  border: 1px solid var(--color-border, #e2e6ed);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
   border-radius: 4px;
   color: var(--color-text);
   cursor: pointer;
@@ -1185,9 +1185,9 @@ onBeforeUnmount(() => {
 }
 
 .page-number-btn.is-active {
-  background: var(--color-primary, #1e3a5f);
-  border-color: var(--color-primary, #1e3a5f);
-  color: #ffffff;
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+  color: var(--color-text-inverse);
   cursor: default;
 }
 

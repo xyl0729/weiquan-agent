@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import StreamingResponse
 
@@ -47,7 +49,7 @@ async def consult(
     auth: AuthService = Depends(get_auth_service),
     quota: QuotaService = Depends(get_quota_service),
 ) -> ConsultResponse:
-    runner = _prepare_consult(
+    runner = await _prepare_consult(
         payload,
         request,
         principal=principal,
@@ -74,7 +76,7 @@ async def consult_stream(
     quota: QuotaService = Depends(get_quota_service),
 ) -> StreamingResponse:
     # 前置检查在开始推送之前完成，失败时仍按普通 JSON 错误返回。
-    runner = _prepare_consult(
+    runner = await _prepare_consult(
         payload,
         request,
         principal=principal,
@@ -91,7 +93,7 @@ async def consult_stream(
     )
 
 
-def _prepare_consult(
+async def _prepare_consult(
     payload: ConsultRequest,
     request: Request,
     *,
@@ -101,13 +103,14 @@ def _prepare_consult(
     auth: AuthService,
     quota: QuotaService,
 ) -> ConsultRunner:
-    require_new_work_capacity(settings)
+    await asyncio.to_thread(require_new_work_capacity, settings)
     if len(payload.message) > settings.max_message_length:
         raise RequestInputError(
             f"message 长度不能超过 {settings.max_message_length}"
         )
     if isinstance(principal, RegisteredPrincipal):
-        if auth.requires_privacy_acceptance(
+        if await asyncio.to_thread(
+            auth.requires_privacy_acceptance,
             user_id=principal.user_id,
             context="consultation",
         ):
@@ -137,9 +140,11 @@ def _prepare_consult(
             )
         public_payload = result.public_payload()
         if not isinstance(principal, LocalPrincipal):
-            public_payload["quota"] = quota.registered_status(
-                principal.user_id
-            ).model_dump(mode="json")
+            quota_status = await asyncio.to_thread(
+                quota.registered_status,
+                principal.user_id,
+            )
+            public_payload["quota"] = quota_status.model_dump(mode="json")
         return ConsultResponse.model_validate(public_payload)
 
     return run

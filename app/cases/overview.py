@@ -1,8 +1,10 @@
 """Read-only, owner-scoped overview of explicitly saved personal work."""
 from datetime import date, datetime
+import sqlite3
 
 from pydantic import ValidationError
-from app.agent.errors import DataIntegrityError
+from sqlalchemy.exc import SQLAlchemyError
+from app.agent.errors import DataIntegrityError, StorageUnavailableError
 from app.cases.workbench_schemas import WorkbenchData
 
 
@@ -32,6 +34,8 @@ class CaseOverviewService:
                                       updated_at=case.updated_at.isoformat(), reminders=reminders, missing_evidence=missing))
         except (ValidationError, ValueError, TypeError) as exc:
             raise DataIntegrityError('case_overview_integrity', '案件待办记录未通过完整性检查，请稍后重试') from exc
+        except (OSError, sqlite3.Error, SQLAlchemyError) as exc:
+            raise StorageUnavailableError() from exc
         items.sort(key=lambda x: (x['reminders'][0]['date'] if x['reminders'] else '9999-12-31',
                                   -datetime.fromisoformat(x['updated_at']).timestamp(), x['session_id']))
         summary = dict(cases=len(items), overdue=0, today=0, upcoming=0,

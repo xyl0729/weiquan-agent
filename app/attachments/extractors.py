@@ -215,6 +215,7 @@ class LocalDocumentExtractor:
         self._reject_active_pdf_content(reader)
 
         direct_pages: list[tuple[str, ...] | None] = []
+        direct_total_chars = 0
         for page in reader.pages:
             try:
                 text = page.extract_text() or ""
@@ -227,18 +228,29 @@ class LocalDocumentExtractor:
                 for char in paragraph
                 if char.isalnum()
             )
-            direct_pages.append(
-                paragraphs
-                if meaningful_chars >= self.min_direct_text_chars
-                else None
-            )
+            if meaningful_chars >= self.min_direct_text_chars:
+                direct_total_chars += sum(
+                    len(paragraph) for paragraph in paragraphs
+                )
+                if direct_total_chars > self.max_extracted_chars:
+                    raise AttachmentResourceLimitError(
+                        "attachment_extracted_text_too_long"
+                    )
+                direct_pages.append(paragraphs)
+            else:
+                direct_pages.append(None)
 
         ocr_indexes = [
             index
             for index, paragraphs in enumerate(direct_pages)
             if paragraphs is None
         ]
-        ocr_pages = self._ocr_pdf_pages(path, page_count, ocr_indexes)
+        ocr_pages = self._ocr_pdf_pages(
+            path,
+            page_count,
+            ocr_indexes,
+            initial_chars=direct_total_chars,
+        )
 
         blocks: list[ExtractionBlock] = []
         total_chars = 0
@@ -350,6 +362,8 @@ class LocalDocumentExtractor:
         path: Path,
         expected_page_count: int,
         page_indexes: Sequence[int],
+        *,
+        initial_chars: int = 0,
     ) -> dict[int, tuple[ExtractionBlock, ...]]:
         if not page_indexes:
             return {}
@@ -359,14 +373,20 @@ class LocalDocumentExtractor:
             raise AttachmentInputError("attachment_corrupt") from None
 
         results: dict[int, tuple[ExtractionBlock, ...]] = {}
+        running_chars = initial_chars
         try:
             if len(document) != expected_page_count:
                 raise AttachmentInputError("attachment_corrupt")
             for page_index in page_indexes:
-                results[page_index] = self._ocr_pdf_page(
+                page_blocks = self._ocr_pdf_page(
                     document,
                     page_index,
                 )
+                running_chars = self._checked_character_total(
+                    running_chars,
+                    page_blocks,
+                )
+                results[page_index] = page_blocks
         except AttachmentError:
             raise
         except Exception:

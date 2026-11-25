@@ -11,6 +11,7 @@ import {
 } from '@/composables/useDocumentExportReview';
 import { copyTextToClipboard } from '@/api/tools';
 import { formatVersionUsageConditions } from '@/api/workbench';
+import { downloadBlob } from '@/utils/download';
 import type { DocumentVersionItem, ClaimRelation } from '@/api/workbench-types';
 import type { TurnAttachment } from '@/api/types';
 import Modal from './Modal.vue';
@@ -374,28 +375,18 @@ async function copyVersionText(version: DocumentVersionItem) {
 
 function downloadVersionText(v: DocumentVersionItem) {
   if (v.metadata?.output_format === 'communication' && !savedMessageReview.requireConfirmation()) return;
-  if (typeof window === 'undefined' || !window.URL || !window.document) return;
   const conditions = formatVersionUsageConditions(v.metadata);
   const fullText = v.body.endsWith(DOCUMENT_EXPORT_REVIEW_NOTICE) && !conditions ? v.body
     : [v.body, conditions, DOCUMENT_EXPORT_REVIEW_NOTICE].filter(Boolean).join('\n\n');
   const blob = new Blob([fullText], { type: 'text/plain;charset=utf-8' });
   const filename = `${v.title.replace(/[\\/:*?"<>|]/g, '_').slice(0, 30) || 'version'}.txt`;
-  const url = window.URL.createObjectURL(blob);
-  const a = window.document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  window.document.body.appendChild(a);
-  a.click();
-  window.document.body.removeChild(a);
-  window.URL.revokeObjectURL(url);
+  downloadBlob(blob, filename);
 }
 </script>
 
 <template>
   <Modal
     title="案件办理工作台"
-    role="dialog"
-    aria-label="案件办理工作台"
     :busy="loading || saving"
     @close="handleRequestClose"
   >
@@ -1515,14 +1506,14 @@ function downloadVersionText(v: DocumentVersionItem) {
 .recover-dirty-warning {
   margin: 10px 0;
   padding: 8px 12px;
-  background-color: var(--color-warning-surface, #fffbeb);
-  border: 1px solid var(--color-warning-border, #fef3c7);
+  background-color: var(--color-warning-soft);
+  border: 1px solid var(--color-warning-border);
   border-radius: var(--radius-sm, 4px);
 }
 
 .dirty-warn-text {
   font-size: 13px;
-  color: var(--color-warning-text, #92400e);
+  color: var(--color-warning-text);
   margin: 0;
   line-height: 1.5;
 }
@@ -1538,8 +1529,8 @@ function downloadVersionText(v: DocumentVersionItem) {
 .workbench-prerequisite-card {
   padding: 36px 20px;
   text-align: center;
-  background: var(--color-surface, #ffffff);
-  border: 1px dashed var(--color-border, #e2e6ed);
+  background: var(--color-surface);
+  border: 1px dashed var(--color-border);
   border-radius: 8px;
   display: flex;
   flex-direction: column;
@@ -1574,7 +1565,7 @@ function downloadVersionText(v: DocumentVersionItem) {
 
 /* Tabs Header */
 .workbench-tabs-header {
-  border-bottom: 1px solid var(--color-border, #e2e6ed);
+  border-bottom: 1px solid var(--color-border);
   padding-bottom: 8px;
 }
 
@@ -1593,8 +1584,8 @@ function downloadVersionText(v: DocumentVersionItem) {
   font-size: var(--text-xs, 12px);
   font-weight: 500;
   color: var(--color-text-secondary);
-  background-color: var(--color-surface-sunken, #f8fafc);
-  border: 1px solid var(--color-border, #e2e6ed);
+  background-color: var(--color-surface-sunken);
+  border: 1px solid var(--color-border);
   border-radius: 6px;
   cursor: pointer;
   white-space: nowrap;
@@ -1602,14 +1593,14 @@ function downloadVersionText(v: DocumentVersionItem) {
 }
 
 .wb-tab-btn:hover:not(.is-active) {
-  background-color: var(--color-surface-hover, #f1f4f9);
+  background-color: var(--color-surface-hover);
   color: var(--color-text);
 }
 
 .wb-tab-btn.is-active {
-  background-color: var(--ink-50, #f2f6fa);
-  border-color: var(--ink-300, #93b3d5);
-  color: var(--ink-700, #1e3a5f);
+  background-color: var(--ink-50);
+  border-color: var(--ink-300);
+  color: var(--ink-700);
   font-weight: 600;
 }
 
@@ -1617,13 +1608,13 @@ function downloadVersionText(v: DocumentVersionItem) {
   font-size: 11px;
   padding: 1px 6px;
   border-radius: 10px;
-  background-color: var(--color-border, #e2e6ed);
+  background-color: var(--color-border);
   color: var(--color-text-secondary);
 }
 
 .tab-count-pill.is-dirty {
-  background-color: #fef08a;
-  color: #854d0e;
+  background-color: var(--color-warning-border);
+  color: var(--color-warning-text);
   font-weight: 600;
 }
 
@@ -1638,15 +1629,15 @@ function downloadVersionText(v: DocumentVersionItem) {
 }
 
 .error-banner {
-  background-color: var(--color-status-escalate-soft, #fef2f2);
-  border: 1px solid var(--color-status-escalate-border, #fca5a5);
-  color: var(--color-status-escalate, #dc2626);
+  background-color: var(--color-status-escalate-soft);
+  border: 1px solid var(--color-status-escalate-border);
+  color: var(--color-status-escalate);
 }
 
 .notice-banner {
-  background-color: var(--ink-50, #f2f6fa);
-  border: 1px solid var(--ink-200, #c5d5e6);
-  color: var(--ink-700, #1e3a5f);
+  background-color: var(--ink-50);
+  border: 1px solid var(--ink-200);
+  color: var(--ink-700);
 }
 
 .wb-refresh-baseline-btn {
@@ -1668,8 +1659,8 @@ function downloadVersionText(v: DocumentVersionItem) {
   flex-wrap: wrap;
   gap: 8px;
   padding: 8px 12px;
-  background-color: var(--color-surface-sunken, #f8fafc);
-  border: 1px solid var(--color-border, #e2e6ed);
+  background-color: var(--color-surface-sunken);
+  border: 1px solid var(--color-border);
   border-radius: 6px;
 }
 
@@ -1690,8 +1681,8 @@ function downloadVersionText(v: DocumentVersionItem) {
 .empty-list-box {
   padding: 36px 20px;
   text-align: center;
-  background: var(--color-surface, #ffffff);
-  border: 1px dashed var(--color-border, #e2e6ed);
+  background: var(--color-surface);
+  border: 1px dashed var(--color-border);
   border-radius: 8px;
   color: var(--color-text-secondary);
   font-size: var(--text-xs, 12px);
@@ -1720,8 +1711,8 @@ function downloadVersionText(v: DocumentVersionItem) {
 .timeline-item-card,
 .claim-item-card {
   padding: 12px;
-  background: var(--color-surface, #ffffff);
-  border: 1px solid var(--color-border, #e2e6ed);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
   border-radius: 6px;
   display: flex;
   flex-direction: column;
@@ -1759,15 +1750,15 @@ function downloadVersionText(v: DocumentVersionItem) {
 }
 
 .status-toggle-pill.is-collected {
-  background-color: var(--color-status-ready-soft, #f0fdf4);
-  border-color: var(--color-status-ready-border, #bbf7d0);
-  color: var(--color-status-ready, #15803d);
+  background-color: var(--color-status-ready-soft);
+  border-color: var(--color-status-ready-border);
+  color: var(--color-status-ready);
 }
 
 .status-toggle-pill.is-missing {
-  background-color: var(--color-status-need-soft, #fffbeb);
-  border-color: var(--color-status-need-border, #fde68a);
-  color: var(--color-status-need, #b45309);
+  background-color: var(--color-status-need-soft);
+  border-color: var(--color-status-need-border);
+  color: var(--color-status-need);
 }
 
 .status-dot {
@@ -1781,7 +1772,7 @@ function downloadVersionText(v: DocumentVersionItem) {
   font-size: 11px;
   padding: 1px 6px;
   border-radius: 4px;
-  background-color: var(--color-surface-sunken, #f1f5f9);
+  background-color: var(--color-surface-sunken);
   color: var(--color-text-tertiary);
 }
 
@@ -1795,7 +1786,7 @@ function downloadVersionText(v: DocumentVersionItem) {
 }
 
 .delete-item-btn:hover {
-  color: var(--color-status-escalate, #dc2626);
+  color: var(--color-status-escalate);
 }
 
 .form-row-2 {
@@ -1824,16 +1815,16 @@ function downloadVersionText(v: DocumentVersionItem) {
 
 .field-label.required::after {
   content: ' *';
-  color: var(--color-status-escalate, #dc2626);
+  color: var(--color-status-escalate);
 }
 
 .base-input {
   height: 32px;
   padding: 4px 8px;
-  border: 1px solid var(--color-border, #e2e6ed);
+  border: 1px solid var(--color-border);
   border-radius: 4px;
   font-size: var(--text-xs, 12px);
-  background: var(--color-surface, #ffffff);
+  background: var(--color-surface);
   color: var(--color-text);
   box-sizing: border-box;
 }
@@ -1849,20 +1840,20 @@ function downloadVersionText(v: DocumentVersionItem) {
 .base-select {
   height: 32px;
   padding: 4px 8px;
-  border: 1px solid var(--color-border, #e2e6ed);
+  border: 1px solid var(--color-border);
   border-radius: 4px;
   font-size: var(--text-xs, 12px);
-  background: var(--color-surface, #ffffff);
+  background: var(--color-surface);
   color: var(--color-text);
   box-sizing: border-box;
 }
 
 .base-textarea {
   padding: 6px 8px;
-  border: 1px solid var(--color-border, #e2e6ed);
+  border: 1px solid var(--color-border);
   border-radius: 4px;
   font-size: var(--text-xs, 12px);
-  background: var(--color-surface, #ffffff);
+  background: var(--color-surface);
   color: var(--color-text);
   font-family: inherit;
   resize: vertical;
@@ -1894,22 +1885,22 @@ function downloadVersionText(v: DocumentVersionItem) {
   padding: 4px 8px;
   border-radius: 14px;
   font-size: 11px;
-  background-color: var(--color-surface-sunken, #f8fafc);
-  border: 1px solid var(--color-border, #e2e6ed);
+  background-color: var(--color-surface-sunken);
+  border: 1px solid var(--color-border);
   color: var(--color-text-secondary);
   cursor: pointer;
   transition: all var(--duration-fast, 150ms) ease;
 }
 
 .evidence-chip:hover {
-  border-color: var(--ink-300, #93b3d5);
+  border-color: var(--ink-300);
   color: var(--color-text);
 }
 
 .evidence-chip.is-selected {
-  background-color: var(--ink-50, #f2f6fa);
-  border-color: var(--ink-400, #6091be);
-  color: var(--ink-700, #1e3a5f);
+  background-color: var(--ink-50);
+  border-color: var(--color-text-tertiary);
+  color: var(--ink-700);
   font-weight: 500;
 }
 
@@ -1919,7 +1910,7 @@ function downloadVersionText(v: DocumentVersionItem) {
   flex-direction: column;
   gap: 6px;
   padding-top: 4px;
-  border-top: 1px dashed var(--color-border, #e2e6ed);
+  border-top: 1px dashed var(--color-border);
 }
 
 .links-section-header {
@@ -1946,8 +1937,8 @@ function downloadVersionText(v: DocumentVersionItem) {
   grid-template-columns: minmax(0, 1fr) 100px 28px;
   gap: 6px;
   align-items: center;
-  background-color: var(--color-surface-sunken, #f8fafc);
-  border: 1px solid var(--color-border, #e2e6ed);
+  background-color: var(--color-surface-sunken);
+  border: 1px solid var(--color-border);
   border-radius: 4px;
   padding: 6px 8px;
 }
@@ -2005,7 +1996,7 @@ function downloadVersionText(v: DocumentVersionItem) {
 }
 
 .claim-link-row .delete-link-btn:hover {
-  color: var(--color-status-escalate, #dc2626);
+  color: var(--color-status-escalate);
 }
 
 @media (max-width: 640px) {
@@ -2033,8 +2024,8 @@ function downloadVersionText(v: DocumentVersionItem) {
 
 .reminder-item-card {
   padding: 8px 12px;
-  background: var(--color-surface, #ffffff);
-  border: 1px solid var(--color-border, #e2e6ed);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
   border-radius: 6px;
   display: flex;
   align-items: center;
@@ -2042,7 +2033,7 @@ function downloadVersionText(v: DocumentVersionItem) {
 }
 
 .reminder-item-card.is-done {
-  background-color: var(--color-surface-sunken, #f8fafc);
+  background-color: var(--color-surface-sunken);
   opacity: 0.8;
 }
 
@@ -2057,7 +2048,7 @@ function downloadVersionText(v: DocumentVersionItem) {
 }
 
 .check-icon-done {
-  color: var(--color-status-ready, #15803d);
+  color: var(--color-status-ready);
 }
 
 .check-icon-undone {
@@ -2096,8 +2087,8 @@ function downloadVersionText(v: DocumentVersionItem) {
 .versions-summary-card,
 .version-compare-card {
   padding: 12px;
-  background: var(--color-surface, #ffffff);
-  border: 1px solid var(--color-border, #e2e6ed);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
   border-radius: 6px;
   display: flex;
   flex-direction: column;
@@ -2121,8 +2112,8 @@ function downloadVersionText(v: DocumentVersionItem) {
 
 .version-row-card {
   padding: 8px;
-  background: var(--color-surface-sunken, #f8fafc);
-  border: 1px solid var(--color-border, #e2e6ed);
+  background: var(--color-surface-sunken);
+  border: 1px solid var(--color-border);
   border-radius: 4px;
   display: flex;
   flex-direction: column;
@@ -2190,9 +2181,9 @@ function downloadVersionText(v: DocumentVersionItem) {
 }
 
 .diff-viewer-wrap {
-  border: 1px solid var(--color-border, #e2e6ed);
+  border: 1px solid var(--color-border);
   border-radius: 4px;
-  background: #ffffff;
+  background: var(--color-surface);
   max-height: 320px;
   overflow-y: auto;
   font-family: var(--font-mono, monospace);
@@ -2214,7 +2205,7 @@ function downloadVersionText(v: DocumentVersionItem) {
   display: flex;
   align-items: baseline;
   line-height: 1.5;
-  border-bottom: 1px solid #f1f5f9;
+  border-bottom: 1px solid var(--color-border);
 }
 
 .diff-same {
@@ -2223,13 +2214,13 @@ function downloadVersionText(v: DocumentVersionItem) {
 }
 
 .diff-added {
-  background-color: #ecfdf5;
-  color: #065f46;
+  background-color: var(--color-success-soft);
+  color: var(--color-success-text);
 }
 
 .diff-removed {
-  background-color: #fef2f2;
-  color: #991b1b;
+  background-color: var(--color-danger-soft);
+  color: var(--color-danger-text);
 }
 
 .diff-num-col {
@@ -2284,7 +2275,7 @@ function downloadVersionText(v: DocumentVersionItem) {
 .pane-dirty-warning {
   margin: 6px 0 0 0;
   font-size: var(--text-xs, 12px);
-  color: #b45309;
+  color: var(--color-warning-text);
 }
 
 .handoff-textarea {
@@ -2299,7 +2290,7 @@ function downloadVersionText(v: DocumentVersionItem) {
   align-items: center;
   justify-content: space-between;
   padding-top: 8px;
-  border-top: 1px solid var(--color-border, #e2e6ed);
+  border-top: 1px solid var(--color-border);
 }
 
 .dirty-status-hint {
@@ -2442,7 +2433,7 @@ function downloadVersionText(v: DocumentVersionItem) {
   align-items: center;
   justify-content: flex-end;
   padding-bottom: 8px;
-  border-bottom: 1px solid var(--color-border, #e2e6ed);
+  border-bottom: 1px solid var(--color-border);
 }
 
 .mode-toggle-group {
@@ -2500,11 +2491,11 @@ function downloadVersionText(v: DocumentVersionItem) {
   align-items: center;
   gap: 6px;
   padding: 6px 10px;
-  background-color: var(--ink-50, #f2f6fa);
-  border: 1px solid var(--ink-200, #c5d5e6);
+  background-color: var(--ink-50);
+  border: 1px solid var(--ink-200);
   border-radius: 4px;
   font-size: 11px;
-  color: var(--ink-700, #1e3a5f);
+  color: var(--ink-700);
 }
 
 .version-copy-error {
@@ -2512,18 +2503,18 @@ function downloadVersionText(v: DocumentVersionItem) {
   align-items: center;
   gap: 6px;
   padding: 6px 10px;
-  background-color: var(--cinnabar-50, #fef5f5);
-  border: 1px solid var(--color-status-escalate-border, #f0cccc);
+  background-color: var(--cinnabar-50);
+  border: 1px solid var(--color-status-escalate-border);
   border-radius: 4px;
   font-size: 12px;
-  color: var(--color-danger, #c83232);
+  color: var(--color-danger);
 }
 
 .version-body-text {
   margin: 0;
   padding: 10px 12px;
-  background-color: var(--color-surface-sunken, #f8fafc);
-  border: 1px solid var(--color-border, #e2e6ed);
+  background-color: var(--color-surface-sunken);
+  border: 1px solid var(--color-border);
   border-radius: 4px;
   font-family: inherit;
   font-size: var(--text-xs, 12px);
@@ -2537,7 +2528,7 @@ function downloadVersionText(v: DocumentVersionItem) {
 
 .version-row-card.is-viewing {
   border-color: var(--color-primary);
-  background-color: var(--ink-50, #f2f6fa);
+  background-color: var(--ink-50);
 }
 
 </style>

@@ -425,6 +425,8 @@ export function generateSafeDocxFilename(prefix = 'legal-document'): string {
  * Triggers browser download of a DOCX file and revokes object URL after download.
  * Returns the downloaded filename.
  */
+import { downloadBlob } from './download';
+
 export function downloadDocumentDocx(title: string, body: string, customFilename?: string): string {
   const bytes = createDocumentDocx(title, body);
   const filename = customFilename || generateSafeDocxFilename('legal-document');
@@ -436,14 +438,7 @@ export function downloadDocumentDocx(title: string, body: string, customFilename
   const blob = new Blob([bytes as any], {
     type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = filename;
-  document.body.appendChild(anchor);
-  anchor.click();
-  document.body.removeChild(anchor);
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  downloadBlob(blob, filename);
 
   return filename;
 }

@@ -62,10 +62,11 @@ def test_retry_cancel_preserves_original_and_records_released_claim(tmp_path):
 
 def test_abandoned_claim_expires_but_old_worker_cannot_commit():
     import pytest
-    from app.agent.regeneration import claim_state, finish_state, RegenerationConflict
+    from app.agent.regeneration import CLAIM_TTL_SECONDS, claim_state, finish_state, RegenerationConflict
     from tests.test_regeneration_state import document
+    assert CLAIM_TTL_SECONDS >= 260
     first = claim_state(document(), token="old", now=100)
-    recovered = claim_state(first, token="new", now=281)
+    recovered = claim_state(first, token="new", now=100 + CLAIM_TTL_SECONDS + 1)
     assert recovered["_regeneration"]["attempts"][0]["status"] == "abandoned"
     assert recovered["_regeneration"]["attempts"][-1]["claim_id"] == "new"
     with pytest.raises(RegenerationConflict):
@@ -74,9 +75,9 @@ def test_abandoned_claim_expires_but_old_worker_cannot_commit():
 
 def test_abandoned_attempt_still_counts_towards_retry_cap():
     import pytest
-    from app.agent.regeneration import claim_state, RegenerationLimited
+    from app.agent.regeneration import CLAIM_TTL_SECONDS, claim_state, RegenerationLimited
     from tests.test_regeneration_state import document
     first = claim_state(document(), token="first", now=100)
-    second = claim_state(first, token="second", now=281)
+    second = claim_state(first, token="second", now=100 + CLAIM_TTL_SECONDS + 1)
     with pytest.raises(RegenerationLimited):
-        claim_state(second, token="third", now=462)
+        claim_state(second, token="third", now=100 + 2 * (CLAIM_TTL_SECONDS + 1))

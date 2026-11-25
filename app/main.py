@@ -2,6 +2,7 @@ from contextlib import asynccontextmanager
 from collections.abc import Awaitable, Callable
 import hashlib
 import hmac
+import importlib.util
 import logging
 import re
 from pathlib import Path
@@ -16,7 +17,6 @@ import httpx
 
 from app.agent.errors import SafeApplicationError
 from app.attachments.errors import AttachmentServiceUnavailableError
-from app.attachments.extractors import RapidOcrEngine
 from app.api.admin import router as admin_router
 from app.api.attachments import router as attachments_router
 from app.api.auth import router as auth_router
@@ -34,6 +34,7 @@ from app.api.privacy import router as privacy_router
 from app.api.providers import router as providers_router
 from app.api.runtime import router as runtime_router
 from app.api.sessions import router as sessions_router
+from app.api.streaming import drain_background_consults
 from app.api.trial import router as trial_router
 from app.api.tools import router as tools_router
 from app.auth.dependencies import initialize_auth_dependencies
@@ -103,11 +104,19 @@ def _security_headers(settings: Settings) -> dict[str, str]:
 
 
 def probe_ocr_readiness() -> bool:
+    """Verify OCR runtime dependencies exist without loading ONNX models in the web process.
+
+    Actual OCR runs inside the isolated attachment worker subprocess, so
+    constructing and discarding RapidOcrEngine() here would waste startup
+    latency and memory on an unused inference session.
+    """
     try:
-        RapidOcrEngine()
+        return all(
+            importlib.util.find_spec(module) is not None
+            for module in ("rapidocr_onnxruntime", "onnxruntime", "numpy")
+        )
     except Exception:
         return False
-    return True
 
 
 @asynccontextmanager
@@ -132,6 +141,7 @@ async def _lifespan(application: FastAPI) -> AsyncIterator[None]:
         )
         yield
     finally:
+        await drain_background_consults(timeout=5.0)
         for attr in ("llm_http_client", "custom_llm_http_client"):
             http_client = getattr(application.state, attr, None)
             if isinstance(http_client, httpx.AsyncClient) and not http_client.is_closed:

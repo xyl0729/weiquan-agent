@@ -56,6 +56,7 @@ from app.db.tables import (
     consultation_sessions,
     consultation_turns,
     content_audit_records,
+    registration_capacity,
     security_rate_limits,
 )
 from app.deletion.service import DeletionIntent
@@ -113,18 +114,60 @@ class PostgresApplicationStore(PostgresWorkbenchMixin,PostgresLetterDraftMixin,P
         *,
         retention_days: int = 30,
         attachment_draft_ttl_seconds: int = 3600,
+        registration_capacity_limit: int | None = None,
         now: Callable[[], datetime] | None = None,
     ) -> None:
         if retention_days <= 0:
             raise ValueError("retention_days 必须大于 0")
         if attachment_draft_ttl_seconds <= 0:
             raise ValueError("attachment_draft_ttl_seconds 必须大于 0")
+        if (
+            registration_capacity_limit is not None
+            and registration_capacity_limit < 1
+        ):
+            raise ValueError("registration_capacity_limit 必须大于 0")
         self.engine = engine
         self.retention = timedelta(days=retention_days)
         self.attachment_draft_ttl = timedelta(
             seconds=attachment_draft_ttl_seconds
         )
+        self.registration_capacity_limit = registration_capacity_limit
         self._now = now or (lambda: datetime.now(UTC))
+
+    def sync_registration_capacity(
+        self,
+        capacity_limit: int | None = None,
+        *,
+        now: datetime | None = None,
+    ) -> int | None:
+        effective = (
+            self.registration_capacity_limit
+            if capacity_limit is None
+            else int(capacity_limit)
+        )
+        if effective is None:
+            return None
+        if effective < 1:
+            raise ValueError("registration_capacity_limit 必须大于 0")
+        current = self._utc(now)
+        with self.engine.begin() as connection:
+            connection.execute(
+                postgresql_insert(registration_capacity)
+                .values(
+                    id=1,
+                    capacity_limit=effective,
+                    updated_at=current,
+                )
+                .on_conflict_do_update(
+                    index_elements=[registration_capacity.c.id],
+                    set_={
+                        "capacity_limit": effective,
+                        "updated_at": current,
+                    },
+                )
+            )
+        self.registration_capacity_limit = effective
+        return effective
 
     def create_session(
         self,
@@ -173,7 +216,7 @@ class PostgresApplicationStore(PostgresWorkbenchMixin,PostgresLetterDraftMixin,P
         normalized_session_id = _uuid(session_id)
         normalized_owner_id = _uuid(owner_id)
         current = self._utc(now)
-        with self.engine.begin() as connection:
+        with self.engine.connect() as connection:
             row = connection.execute(
                 select(consultation_sessions).where(
                     consultation_sessions.c.id == normalized_session_id,
@@ -267,6 +310,36 @@ class PostgresApplicationStore(PostgresWorkbenchMixin,PostgresLetterDraftMixin,P
         with self.engine.connect() as connection:
             rows = connection.execute(statement).mappings().all()
         return [_session_list_from_row(row) for row in rows]
+
+    def find_session_ids_matching_turn_text(
+        self,
+        *,
+        owner_id: str,
+        session_ids: Sequence[str],
+        query: str,
+        now: datetime | None = None,
+    ) -> set[str]:
+        del now
+        needle = query.strip().casefold()
+        normalized_ids = tuple(_uuid(sid) for sid in session_ids)
+        if not needle or not normalized_ids:
+            return set()
+        normalized_owner_id = _uuid(owner_id)
+        with self.engine.connect() as connection:
+            rows = connection.execute(
+                select(
+                    consultation_turns.c.session_id,
+                    consultation_turns.c.user_message,
+                ).where(
+                    consultation_turns.c.owner_id == normalized_owner_id,
+                    consultation_turns.c.session_id.in_(normalized_ids),
+                )
+            ).mappings().all()
+        return {
+            str(row["session_id"])
+            for row in rows
+            if needle in str(row["user_message"]).casefold()
+        }
 
     def delete_session(
         self,
@@ -509,7 +582,7 @@ class PostgresApplicationStore(PostgresWorkbenchMixin,PostgresLetterDraftMixin,P
         normalized_session_id = _uuid(session_id)
         normalized_owner_id = _uuid(owner_id)
         current = self._utc(now)
-        with self.engine.begin() as connection:
+        with self.engine.connect() as connection:
             session_row = connection.execute(
                 select(consultation_sessions)
                 .where(
@@ -520,7 +593,6 @@ class PostgresApplicationStore(PostgresWorkbenchMixin,PostgresLetterDraftMixin,P
                     consultation_sessions.c.expires_at > current,
                     consultation_sessions.c.deleted_at.is_(None),
                 )
-                .with_for_update()
             ).mappings().one_or_none()
             if session_row is None:
                 return None
@@ -791,7 +863,7 @@ class PostgresApplicationStore(PostgresWorkbenchMixin,PostgresLetterDraftMixin,P
         normalized_session_id = _uuid(session_id)
         normalized_owner_id = _uuid(owner_id)
         current = self._utc(None)
-        with self.engine.begin() as connection:
+        with self.engine.connect() as connection:
             active = connection.execute(
                 select(consultation_sessions.c.id)
                 .where(
@@ -802,7 +874,6 @@ class PostgresApplicationStore(PostgresWorkbenchMixin,PostgresLetterDraftMixin,P
                     consultation_sessions.c.expires_at > current,
                     consultation_sessions.c.deleted_at.is_(None),
                 )
-                .with_for_update()
             ).scalar_one_or_none()
             if active is None:
                 return []
@@ -1314,6 +1385,7 @@ class PostgresApplicationStore(PostgresWorkbenchMixin,PostgresLetterDraftMixin,P
                 consultation_attachments.c.owner_id
                 == normalized_owner_id,
                 consultation_attachments.c.session_id.is_(None),
+                consultation_attachments.c.reservation_id.is_(None),
                 consultation_attachments.c.expires_at <= current,
             )
             .order_by(

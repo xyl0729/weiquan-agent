@@ -14,6 +14,7 @@ import threading
 from typing import Any, Protocol
 
 from pydantic import ValidationError
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.agent.errors import (
     DataIntegrityError,
@@ -32,6 +33,7 @@ from app.cases.metadata import read_metadata
 from app.config import PROJECT_ROOT, get_settings
 from app.db.contracts import HistoryRepository
 from app.db.models import (
+    SessionHistoryRecord,
     SessionHistoryTurnRecord,
     SessionListRecord,
     SessionRecord,
@@ -143,33 +145,76 @@ class SessionHistoryService:
     ) -> list[HistorySession]:
         try:
             records = self.store.list_sessions(owner_id=owner_id)
-            result = []
             query = q.strip().casefold()
+            candidates: list[tuple[SessionListRecord, HistorySession]] = []
             for record in records:
                 if record.status not in _PUBLIC_STATUSES:
                     continue
                 item = _history_session(record)
                 if archived != "all" and item.archived != (archived == "archived"):
                     continue
-                if query and query not in item.title.casefold():
-                    history = self.store.get_session_history(record.id, owner_id=owner_id)
-                    if history is None or not any(query in turn.turn.user_message.casefold() for turn in history.turns):
-                        continue
-                result.append(item)
+                candidates.append((record, item))
+
+            if not query:
+                result = [item for _, item in candidates]
+                return sorted(result, key=lambda item: not item.pinned)
+
+            matched_ids: set[str] = set()
+            pending_ids: list[str] = []
+            for record, item in candidates:
+                if (
+                    query in item.title.casefold()
+                    or query in record.first_user_message.casefold()
+                ):
+                    matched_ids.add(record.id)
+                else:
+                    pending_ids.append(record.id)
+
+            if pending_ids:
+                batch_finder = getattr(
+                    self.store,
+                    "find_session_ids_matching_turn_text",
+                    None,
+                )
+                if callable(batch_finder):
+                    matched_ids.update(
+                        batch_finder(
+                            owner_id=owner_id,
+                            session_ids=pending_ids,
+                            query=query,
+                        )
+                    )
+                else:
+                    for session_id in pending_ids:
+                        history = self.store.get_session_history(
+                            session_id,
+                            owner_id=owner_id,
+                        )
+                        if history is not None and any(
+                            query in turn.turn.user_message.casefold()
+                            for turn in history.turns
+                        ):
+                            matched_ids.add(session_id)
+
+            result = [
+                item
+                for record, item in candidates
+                if record.id in matched_ids
+            ]
             return sorted(result, key=lambda item: not item.pinned)
         except DataIntegrityError:
             raise
         except (ValidationError, ValueError) as exc:
             raise _history_integrity_error() from exc
-        except (OSError, sqlite3.Error) as exc:
+        except (OSError, sqlite3.Error, SQLAlchemyError) as exc:
             raise StorageUnavailableError() from exc
 
-    def get_session(
+    def _load_validated_history(
         self,
         session_id: str,
         *,
         owner_id: str,
-    ) -> SessionDetail:
+    ) -> tuple[SessionHistoryRecord, SessionDetail]:
         try:
             stored = self.store.get_session_history(
                 session_id,
@@ -182,7 +227,7 @@ class SessionHistoryService:
             ValueError,
         ) as exc:
             raise _history_integrity_error() from exc
-        except (OSError, sqlite3.Error) as exc:
+        except (OSError, sqlite3.Error, SQLAlchemyError) as exc:
             raise StorageUnavailableError() from exc
         if stored is None:
             raise SessionNotFoundError()
@@ -211,19 +256,53 @@ class SessionHistoryService:
             raise
         except (LookupError, TypeError, ValidationError, ValueError) as exc:
             raise _history_integrity_error() from exc
-        return SessionDetail(
+        detail = SessionDetail(
             session=_detail_session(
                 stored.session,
                 stored.turns[0].turn,
             ),
             turns=public_turns,
         )
+        return stored, detail
+
+    def get_session(
+        self,
+        session_id: str,
+        *,
+        owner_id: str,
+    ) -> SessionDetail:
+        _, detail = self._load_validated_history(
+            session_id,
+            owner_id=owner_id,
+        )
+        return detail
+
+    def get_session_snapshot(
+        self,
+        session_id: str,
+        *,
+        owner_id: str,
+    ) -> SessionHistoryRecord:
+        stored, _ = self._load_validated_history(
+            session_id,
+            owner_id=owner_id,
+        )
+        return stored
 
     def update_metadata(self, session_id, *, owner_id, patch):
         self.get_session(session_id, owner_id=owner_id)
-        self.store.update_case_metadata(session_id, owner_id=owner_id,
-            expected_revision=patch.expected_revision,
-            changes=patch.model_dump(exclude_unset=True, exclude={"expected_revision"}))
+        try:
+            self.store.update_case_metadata(
+                session_id,
+                owner_id=owner_id,
+                expected_revision=patch.expected_revision,
+                changes=patch.model_dump(
+                    exclude_unset=True,
+                    exclude={"expected_revision"},
+                ),
+            )
+        except (OSError, sqlite3.Error, SQLAlchemyError) as exc:
+            raise StorageUnavailableError() from exc
         return self.get_session(session_id, owner_id=owner_id).session
 
     def delete_session(
@@ -245,7 +324,7 @@ class SessionHistoryService:
             )
         except ValueError as exc:
             raise _history_integrity_error() from exc
-        except (OSError, sqlite3.Error) as exc:
+        except (OSError, sqlite3.Error, SQLAlchemyError) as exc:
             raise StorageUnavailableError() from exc
 
 

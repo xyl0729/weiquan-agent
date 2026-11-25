@@ -44,6 +44,7 @@ import MaterialAnalysisResult from './MaterialAnalysisResult.vue';
 import { useMaterialWorkbenchImport } from '@/composables/materialWorkbenchImport';
 import { createToolWorkbenchSave } from '@/composables/useToolWorkbenchSave';
 import { attachmentFileError } from '@/live/attachments';
+import { formatToolError as sharedFormatToolError } from '@/utils/toolHelpers';
 import {
   FileCheck,
   Upload,
@@ -136,6 +137,9 @@ const focusText = ref('');
 
 const pastedText = ref('');
 const materialAttachments = ref<AttachmentReview[]>([]);
+const attachmentDraftTexts = ref<Record<string, string>>({});
+const attachmentPreviewFiles = ref<Record<string, File>>({});
+const pollingErrors = ref<Record<string, string>>({});
 const uploadBusy = ref(false);
 const reviewBusy = ref(false);
 const contractReviewBusy = ref(false);
@@ -164,20 +168,10 @@ const contractWorkbenchSave = createToolWorkbenchSave({
 });
 const workbenchSave = materialWorkbenchSave;
 
-function formatToolError(err: any, fallbackMessage: string): string {
-  const msg = err?.userMessage || err?.message || '';
-  if (err?.code === 'content_review_required' || err?.code === 'content_review_unavailable') return msg || fallbackMessage;
-  if (
-    err?.name === 'TimeoutError' ||
-    /timeout|timed out|超时/i.test(msg) ||
-    err?.code === 'ECONNABORTED'
-  ) {
-    return '请求超时，请检查网络后重试。用户输入已保留。';
-  }
-  if (isProviderInvalidOutput(err)) {
-    return PROVIDER_INVALID_OUTPUT_MESSAGE;
-  }
-  return msg || fallbackMessage;
+function formatToolError(err: unknown, fallbackMessage: string): string {
+  return sharedFormatToolError(err, fallbackMessage, {
+    invalidOutputMessage: PROVIDER_INVALID_OUTPUT_MESSAGE,
+  });
 }
 
 const {
@@ -438,6 +432,9 @@ function reset() {
 
   pastedText.value = '';
   materialAttachments.value = [];
+  attachmentDraftTexts.value = {};
+  attachmentPreviewFiles.value = {};
+  pollingErrors.value = {};
   clearModalOpen.value = false;
   copiedSuggestionIndex.value = null;
   focusText.value = '';
@@ -631,6 +628,7 @@ async function handleFileUpload(event: Event) {
       }
 
       materialAttachments.value.push(att);
+      attachmentPreviewFiles.value = { ...attachmentPreviewFiles.value, [att.id]: file };
       invalidateCurrentReview(false);
       if (att.status === 'processing') {
         pollAttachment(att.id, thisUploadGen, thisCompGen, thisIdentity, thisUserId);
@@ -652,6 +650,18 @@ async function handleFileUpload(event: Event) {
   }
 }
 
+function clearPollingError(id: string) {
+  if (id in pollingErrors.value) {
+    const next = { ...pollingErrors.value };
+    delete next[id];
+    pollingErrors.value = next;
+  }
+}
+
+function updateAttachmentDraftText(id: string, text: string) {
+  attachmentDraftTexts.value = { ...attachmentDraftTexts.value, [id]: text };
+}
+
 async function pollAttachment(
   id: string,
   boundUploadGen: number,
@@ -660,7 +670,20 @@ async function pollAttachment(
   boundUserId: string | null | undefined,
   attempts = 0
 ) {
-  if (attempts >= 20) return;
+  if (attempts >= 20) {
+    if (
+      boundUploadGen === uploadGen &&
+      boundCompGen === props.generation &&
+      boundIdentity === props.identity &&
+      boundUserId === props.userId
+    ) {
+      pollingErrors.value = {
+        ...pollingErrors.value,
+        [id]: '材料识别耗时较长，自动刷新已暂停。请点击「手动刷新状态」查看最新进度。',
+      };
+    }
+    return;
+  }
   const timer = setTimeout(async () => {
     activeTimers.delete(timer);
     if (
@@ -681,6 +704,7 @@ async function pollAttachment(
       ) {
         return;
       }
+      clearPollingError(id);
       const index = materialAttachments.value.findIndex((a) => a.id === id);
       if (index !== -1) {
         materialAttachments.value[index] = updated;
@@ -689,8 +713,18 @@ async function pollAttachment(
           pollAttachment(id, boundUploadGen, boundCompGen, boundIdentity, boundUserId, attempts + 1);
         }
       }
-    } catch {
-      // polling failure ignored
+    } catch (cause: unknown) {
+      if (
+        boundUploadGen === uploadGen &&
+        boundCompGen === props.generation &&
+        boundIdentity === props.identity &&
+        boundUserId === props.userId
+      ) {
+        pollingErrors.value = {
+          ...pollingErrors.value,
+          [id]: formatToolError(cause, '读取材料识别状态失败，自动刷新已暂停，请点击「手动刷新状态」重试。'),
+        };
+      }
     }
   }, 1800);
   activeTimers.add(timer);
@@ -758,12 +792,25 @@ async function onRemoveAttachment(id: string) {
     return;
   }
   materialAttachments.value = materialAttachments.value.filter((a) => a.id !== id);
+  clearPollingError(id);
+  if (id in attachmentDraftTexts.value) {
+    const nextDrafts = { ...attachmentDraftTexts.value };
+    delete nextDrafts[id];
+    attachmentDraftTexts.value = nextDrafts;
+  }
+  if (id in attachmentPreviewFiles.value) {
+    const nextFiles = { ...attachmentPreviewFiles.value };
+    delete nextFiles[id];
+    attachmentPreviewFiles.value = nextFiles;
+  }
 }
 
 async function onRefreshAttachment(id: string) {
+  clearPollingError(id);
   const thisGlobalGen = globalActionGen;
   const thisActionGen = (attachmentActionGens.get(id) || 0) + 1;
   attachmentActionGens.set(id, thisActionGen);
+  const thisUploadGen = uploadGen;
   const thisCompGen = props.generation;
   const thisIdentity = props.identity;
   const thisUserId = props.userId;
@@ -783,6 +830,9 @@ async function onRefreshAttachment(id: string) {
     if (index !== -1) {
       materialAttachments.value[index] = updated;
       invalidateCurrentReview(false);
+      if (updated.status === 'processing') {
+        pollAttachment(id, thisUploadGen, thisCompGen, thisIdentity, thisUserId, 0);
+      }
     }
   } catch (cause: any) {
     if (
@@ -792,7 +842,9 @@ async function onRefreshAttachment(id: string) {
       thisIdentity === props.identity &&
       thisUserId === props.userId
     ) {
-      error.value = cause?.userMessage || cause?.message || '刷新材料状态失败。';
+      const msg = cause?.userMessage || cause?.message || '刷新材料状态失败。';
+      pollingErrors.value = { ...pollingErrors.value, [id]: msg };
+      error.value = msg;
     }
   }
 }
@@ -1091,11 +1143,13 @@ async function onCopySuggestion(suggestion: string, key: string) {
   const ok = await copyTextToClipboard(suggestion);
   if (ok) {
     copiedSuggestionIndex.value = key;
-    setTimeout(() => {
+    const timer = setTimeout(() => {
+      activeTimers.delete(timer);
       if (copiedSuggestionIndex.value === key) {
         copiedSuggestionIndex.value = null;
       }
     }, 2000);
+    activeTimers.add(timer);
   }
 }
 
@@ -1429,15 +1483,38 @@ defineExpose({
             <span>请逐份核对文字后点击「确认并使用这些文字」，方可进行审阅与审查。</span>
           </div>
 
-          <AttachmentReviewComponent
+          <div
             v-for="attachment in materialAttachments"
             :key="attachment.id"
-            :attachment="attachment"
-            :busy="reviewBusy || contractReviewBusy || uploadBusy"
-            @confirm="onConfirmAttachment"
-            @remove="onRemoveAttachment"
-            @refresh="onRefreshAttachment"
-          />
+            class="material-attachment-item"
+          >
+            <div
+              v-if="pollingErrors[attachment.id]"
+              class="polling-error-banner"
+              role="alert"
+            >
+              <AlertCircle :size="14" aria-hidden="true" />
+              <span class="polling-error-text">{{ pollingErrors[attachment.id] }}</span>
+              <button
+                type="button"
+                class="live-button live-button-sm polling-refresh-btn"
+                :disabled="reviewBusy || contractReviewBusy || uploadBusy"
+                @click="onRefreshAttachment(attachment.id)"
+              >
+                手动刷新状态
+              </button>
+            </div>
+            <AttachmentReviewComponent
+              :attachment="attachment"
+              :busy="reviewBusy || contractReviewBusy || uploadBusy"
+              :draft-text="attachmentDraftTexts[attachment.id] ?? null"
+              :preview-file="attachmentPreviewFiles[attachment.id] ?? null"
+              @update:draft-text="updateAttachmentDraftText"
+              @confirm="onConfirmAttachment"
+              @remove="onRemoveAttachment"
+              @refresh="onRefreshAttachment"
+            />
+          </div>
         </div>
       </section>
 
@@ -2107,7 +2184,7 @@ defineExpose({
 }
 
 .char-count.is-limit {
-  color: var(--color-danger, #ef4444);
+  color: var(--color-danger);
   font-weight: 600;
 }
 
@@ -2117,8 +2194,8 @@ defineExpose({
   font-size: var(--text-sm, 13px);
   line-height: var(--leading-normal, 1.5);
   color: var(--color-text);
-  background-color: var(--color-surface, #ffffff);
-  border: 1px solid var(--color-border, #cbd5e1);
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-sm, 6px);
   box-sizing: border-box;
   font-family: inherit;
@@ -2127,12 +2204,12 @@ defineExpose({
 
 .base-textarea:focus {
   outline: none;
-  border-color: var(--color-primary, #1e3a8a);
+  border-color: var(--color-primary);
   box-shadow: 0 0 0 2px rgba(30, 58, 138, 0.12);
 }
 
 .base-textarea:disabled {
-  background-color: var(--color-surface-sunken, #f8fafc);
+  background-color: var(--color-surface-sunken);
   opacity: 0.6;
   cursor: not-allowed;
 }
@@ -2166,16 +2243,45 @@ defineExpose({
   gap: 12px;
 }
 
+.material-attachment-item {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.polling-error-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  background: var(--color-warning-soft);
+  border: 1px solid var(--color-warning-border);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-xs);
+  color: var(--color-warning-text);
+}
+
+.polling-error-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.polling-refresh-btn {
+  flex-shrink: 0;
+}
+
 .confirm-notice-pill {
   display: flex;
   align-items: center;
   gap: 6px;
   padding: 8px 12px;
-  background-color: var(--amber-50, #fffbeb);
-  border: 1px solid var(--amber-200, #fde68a);
+  background-color: var(--color-warning-soft);
+  border: 1px solid var(--color-warning-border);
   border-radius: var(--radius-sm, 6px);
   font-size: var(--text-xs, 12px);
-  color: var(--amber-900, #78350f);
+  color: var(--color-warning-strong);
 }
 
 .material-actions-bar {
@@ -2232,15 +2338,15 @@ defineExpose({
 }
 
 .error-banner {
-  background-color: #fef2f2;
-  border: 1px solid #fecaca;
-  color: #991b1b;
+  background-color: var(--color-danger-soft);
+  border: 1px solid var(--color-danger-border);
+  color: var(--color-danger-text);
 }
 
 .notice-banner {
-  background-color: #f0fdf4;
-  border: 1px solid #bbf7d0;
-  color: #166534;
+  background-color: var(--color-success-soft);
+  border: 1px solid var(--color-success-border);
+  color: var(--color-success-text);
 }
 
 .review-results-section,
@@ -2249,7 +2355,7 @@ defineExpose({
   flex-direction: column;
   gap: 16px;
   padding-top: 8px;
-  border-top: 1px solid var(--color-border, #e2e8f0);
+  border-top: 1px solid var(--color-border);
 }
 
 .results-header-bar {
@@ -2282,8 +2388,8 @@ defineExpose({
 }
 
 .evidence-outline-card {
-  background-color: var(--color-surface, #ffffff);
-  border: 1px solid var(--color-border, #e2e8f0);
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-md, 8px);
   padding: 14px;
 }
@@ -2310,11 +2416,11 @@ defineExpose({
 .outline-table th,
 .outline-table td {
   padding: 8px 10px;
-  border-bottom: 1px solid var(--color-border, #e2e8f0);
+  border-bottom: 1px solid var(--color-border);
 }
 
 .outline-table th {
-  background-color: var(--color-surface-sunken, #f8fafc);
+  background-color: var(--color-surface-sunken);
   font-weight: 600;
   color: var(--color-text-secondary);
 }
@@ -2344,8 +2450,8 @@ defineExpose({
 
 .source-detail-card,
 .contract-source-card {
-  background-color: var(--color-surface, #ffffff);
-  border: 1px solid var(--color-border, #e2e8f0);
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-md, 8px);
   padding: 14px;
   display: flex;
@@ -2372,7 +2478,7 @@ defineExpose({
   font-size: var(--text-xs, 11px);
   font-weight: 600;
   color: var(--color-text-secondary);
-  background-color: var(--color-surface-sunken, #f1f5f9);
+  background-color: var(--color-surface-sunken);
   padding: 2px 6px;
   border-radius: 4px;
 }
@@ -2426,21 +2532,21 @@ defineExpose({
 }
 
 .hit-date {
-  background-color: #ecfdf5;
-  color: #065f46;
-  border: 1px solid #a7f3d0;
+  background-color: var(--color-success-soft);
+  color: var(--color-success-text);
+  border: 1px solid var(--color-success-border);
 }
 
 .hit-amount {
-  background-color: #fffbeb;
-  color: #92400e;
-  border: 1px solid #fde68a;
+  background-color: var(--color-warning-soft);
+  color: var(--color-warning-text);
+  border: 1px solid var(--color-warning-border);
 }
 
 .hit-clause {
-  background-color: #eff6ff;
-  color: #1e40af;
-  border: 1px solid #bfdbfe;
+  background-color: var(--color-info-soft);
+  color: var(--color-info-text);
+  border: 1px solid var(--color-info-border);
 }
 
 .hit-kind-label {
@@ -2469,15 +2575,15 @@ defineExpose({
   align-items: flex-start;
   gap: 6px;
   font-size: var(--text-xs, 12px);
-  color: #92400e;
-  background-color: #fffbeb;
-  border: 1px solid #fde68a;
+  color: var(--color-warning-text);
+  background-color: var(--color-warning-soft);
+  border: 1px solid var(--color-warning-border);
   border-radius: 4px;
   padding: 6px 8px;
 }
 
 .check-icon {
-  color: #d97706;
+  color: var(--color-warning);
   flex-shrink: 0;
   margin-top: 1px;
 }
@@ -2491,8 +2597,8 @@ defineExpose({
 }
 
 .paragraphs-drawer {
-  background-color: var(--color-surface-sunken, #f8fafc);
-  border: 1px solid var(--color-border, #e2e8f0);
+  background-color: var(--color-surface-sunken);
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-sm, 6px);
   padding: 10px 12px;
   display: flex;
@@ -2527,18 +2633,18 @@ defineExpose({
   align-items: flex-start;
   gap: 8px;
   padding: 10px 12px;
-  background-color: var(--amber-50, #fffbeb);
-  border: 1px solid var(--amber-200, #fde68a);
+  background-color: var(--color-warning-soft);
+  border: 1px solid var(--color-warning-border);
   border-radius: var(--radius-sm, 6px);
   font-size: var(--text-xs, 12px);
-  color: var(--amber-900, #78350f);
+  color: var(--color-warning-strong);
   line-height: var(--leading-normal, 1.5);
 }
 
 .findings-count-pill {
   font-size: var(--text-xs, 11px);
   color: var(--color-text-secondary);
-  background-color: var(--color-surface-sunken, #f1f5f9);
+  background-color: var(--color-surface-sunken);
   padding: 2px 6px;
   border-radius: 9999px;
 }
@@ -2561,8 +2667,8 @@ defineExpose({
   flex-direction: column;
   gap: 8px;
   padding: 12px;
-  background-color: var(--color-surface-sunken, #f8fafc);
-  border: 1px solid var(--color-border, #e2e8f0);
+  background-color: var(--color-surface-sunken);
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-sm, 6px);
 }
 
@@ -2575,9 +2681,9 @@ defineExpose({
 .finding-tag {
   font-size: var(--text-xs, 11px);
   font-weight: 600;
-  color: #1e3a8a;
-  background-color: #eff6ff;
-  border: 1px solid #bfdbfe;
+  color: var(--color-info-text);
+  background-color: var(--color-info-soft);
+  border: 1px solid var(--color-info-border);
   padding: 2px 6px;
   border-radius: 4px;
 }
@@ -2608,8 +2714,8 @@ defineExpose({
 .quote-content {
   margin: 0;
   padding: 6px 10px;
-  background-color: var(--color-surface, #ffffff);
-  border-left: 3px solid #94a3b8;
+  background-color: var(--color-surface);
+  border-left: 3px solid var(--color-border-strong);
   color: var(--color-text);
   font-style: italic;
   line-height: var(--leading-normal, 1.45);
@@ -2617,7 +2723,7 @@ defineExpose({
 
 .issue-content {
   margin: 0;
-  color: #991b1b;
+  color: var(--color-danger-text);
   font-weight: 500;
   line-height: var(--leading-normal, 1.45);
 }
@@ -2631,9 +2737,9 @@ defineExpose({
 
 .suggestion-content {
   margin: 0;
-  color: #065f46;
-  background-color: #f0fdf4;
-  border: 1px solid #bbf7d0;
+  color: var(--color-success-text);
+  background-color: var(--color-success-soft);
+  border: 1px solid var(--color-success-border);
   border-radius: 4px;
   padding: 6px 8px;
   line-height: var(--leading-normal, 1.45);

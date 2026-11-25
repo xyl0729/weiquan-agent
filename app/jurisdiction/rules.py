@@ -65,6 +65,15 @@ def evaluate_jurisdiction(
     facts: dict[str, Any],
     today: date | None = None,
 ) -> JurisdictionOutcome:
+    time_limit = (
+        calculate_time_limit(
+            playbook.time_limit,
+            facts,
+            today=today,
+        )
+        if playbook.time_limit is not None
+        else None
+    )
     resolved = registry.resolve(jurisdiction)
     if resolved is None:
         requested = (jurisdiction or "").strip()
@@ -78,6 +87,7 @@ def evaluate_jurisdiction(
                 status="unknown",
                 messages=[message],
             ),
+            time_limit=time_limit,
             limitations=[message],
         )
 
@@ -98,15 +108,6 @@ def evaluate_jurisdiction(
         messages.append(message)
         limitations.append(message)
 
-    time_limit = (
-        calculate_time_limit(
-            playbook.time_limit,
-            facts,
-            today=today,
-        )
-        if playbook.time_limit is not None
-        else None
-    )
     return JurisdictionOutcome(
         status=outcome_status,
         jurisdiction=JurisdictionResult(

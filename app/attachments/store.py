@@ -340,10 +340,27 @@ class AttachmentStore:
         with self.sessions.transaction() as connection:
             row = connection.execute(
                 """
-                SELECT * FROM attachments
-                WHERE id = ? AND owner_id = ?
+                SELECT attachments.*
+                FROM attachments
+                LEFT JOIN sessions
+                  ON sessions.id = attachments.session_id
+                 AND sessions.owner_id = attachments.owner_id
+                WHERE attachments.id = ?
+                  AND attachments.owner_id = ?
+                  AND (
+                    attachments.session_id IS NULL
+                    OR (
+                      sessions.id IS NOT NULL
+                      AND (? OR sessions.expires_at > ?)
+                    )
+                  )
                 """,
-                (normalized_id, normalized_owner_id),
+                (
+                    normalized_id,
+                    normalized_owner_id,
+                    self.sessions.retain_expired,
+                    _iso(current),
+                ),
             ).fetchone()
         if row is None:
             return None
@@ -487,15 +504,27 @@ class AttachmentStore:
     ) -> list[AttachmentRecord]:
         normalized_turn_id = _uuid(turn_id)
         normalized_owner_id = _uuid(owner_id)
+        current = self._utc(None)
         with self.sessions.transaction() as connection:
             rows = connection.execute(
                 """
-                SELECT *
+                SELECT attachments.*
                 FROM attachments
-                WHERE turn_id = ? AND owner_id = ? AND status = 'bound'
-                ORDER BY turn_position, id
+                JOIN sessions
+                  ON sessions.id = attachments.session_id
+                 AND sessions.owner_id = attachments.owner_id
+                WHERE attachments.turn_id = ?
+                  AND attachments.owner_id = ?
+                  AND attachments.status = 'bound'
+                  AND (? OR sessions.expires_at > ?)
+                ORDER BY attachments.turn_position, attachments.id
                 """,
-                (normalized_turn_id, normalized_owner_id),
+                (
+                    normalized_turn_id,
+                    normalized_owner_id,
+                    self.sessions.retain_expired,
+                    _iso(current),
+                ),
             ).fetchall()
         return [attachment_record_from_row(row) for row in rows]
 
@@ -545,6 +574,7 @@ class AttachmentStore:
                     FROM attachments
                     WHERE owner_id = ?
                       AND session_id IS NULL
+                      AND reservation_id IS NULL
                       AND expires_at <= ?
                     ORDER BY expires_at, id
                     LIMIT ?

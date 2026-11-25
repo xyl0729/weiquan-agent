@@ -461,7 +461,10 @@ class Settings(BaseSettings):
     def validate_attachment_temp_directory(self) -> "Settings":
         root = PROJECT_ROOT.resolve()
         temp_path = self.attachment_temp_path
-        static_path = (root / "app" / "web").resolve()
+        static_paths = (
+            (root / "app" / "web").resolve(),
+            (root / "app" / "web-v2").resolve(),
+        )
         forbidden_files = {
             self.database_path,
             self.statute_database_path,
@@ -478,9 +481,9 @@ class Settings(BaseSettings):
             )
         ):
             raise ValueError("附件临时目录必须位于项目根目录内")
-        if (
-            temp_path == static_path
-            or temp_path.is_relative_to(static_path)
+        if any(
+            temp_path == static_path or temp_path.is_relative_to(static_path)
+            for static_path in static_paths
         ):
             raise ValueError("附件临时目录不能位于静态资源目录")
         if temp_path in forbidden_files:
@@ -607,9 +610,15 @@ class Settings(BaseSettings):
         values = list(private_paths.values())
         if len(set(values)) != len(values):
             invalid.update(private_paths)
-        static_path = (PROJECT_ROOT / "app" / "web").resolve()
+        static_paths = (
+            (PROJECT_ROOT / "app" / "web").resolve(),
+            (PROJECT_ROOT / "app" / "web-v2").resolve(),
+        )
         for field_name, path in private_paths.items():
-            if path == static_path or path.is_relative_to(static_path):
+            if any(
+                path == static_path or path.is_relative_to(static_path)
+                for static_path in static_paths
+            ):
                 invalid.add(field_name)
 
         if invalid:

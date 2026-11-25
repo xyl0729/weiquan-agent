@@ -465,6 +465,13 @@ test('11. Blob URL release and anchor cleanup in defaultDownloadAdapter', () => 
     },
   };
 
+  const originalSetTimeout = globalThis.setTimeout;
+  const scheduled = [];
+  globalThis.setTimeout = (fn, ms) => {
+    scheduled.push({ fn, ms });
+    return 1;
+  };
+
   try {
     const blob = new Blob([makeZipBytes()]);
     defaultDownloadAdapter(blob, 'test.zip');
@@ -473,8 +480,13 @@ test('11. Blob URL release and anchor cleanup in defaultDownloadAdapter', () => 
     assert.equal(clicked, true);
     assert.equal(appendedChild, fakeElement);
     assert.equal(removedChild, fakeElement);
+    assert.equal(revokedUrl, null, 'revokeObjectURL should be deferred rather than synchronous');
+    assert.equal(scheduled.length, 1);
+    assert.equal(scheduled[0].ms, 1000);
+    scheduled[0].fn();
     assert.equal(revokedUrl, mockUrl);
   } finally {
+    globalThis.setTimeout = originalSetTimeout;
     globalThis.window = originalWindow;
   }
 });

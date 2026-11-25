@@ -456,8 +456,8 @@ function getHunkBadgeText(kind: ComparisonHunk['kind']): string {
   flex-wrap: wrap;
   gap: 12px;
   padding: 12px 16px;
-  background: var(--color-surface, #ffffff);
-  border: 1px solid var(--color-border, #e2e8f0);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-md, 8px);
 }
 
@@ -475,11 +475,11 @@ function getHunkBadgeText(kind: ComparisonHunk['kind']): string {
   align-items: center;
   gap: 6px;
   padding: 3px 10px;
-  background: #f1f5f9;
-  border: 1px solid var(--color-border, #e2e8f0);
+  background: var(--color-surface-sunken);
+  border: 1px solid var(--color-border);
   border-radius: 9999px;
   font-size: var(--text-xs, 12px);
-  color: var(--color-text-secondary, #64748b);
+  color: var(--color-text-secondary);
   font-weight: 500;
 }
 
@@ -493,15 +493,15 @@ function getHunkBadgeText(kind: ComparisonHunk['kind']): string {
 }
 
 .success-feedback {
-  background: #ecfdf5;
-  border: 1px solid #10b981;
-  color: #065f46;
+  background: var(--color-success-soft);
+  border: 1px solid var(--color-success);
+  color: var(--color-success-text);
 }
 
 .error-feedback {
-  background: #fef2f2;
-  border: 1px solid #ef4444;
-  color: #991b1b;
+  background: var(--color-danger-soft);
+  border: 1px solid var(--color-danger);
+  color: var(--color-danger-text);
 }
 
 .identical-banner {
@@ -509,15 +509,15 @@ function getHunkBadgeText(kind: ComparisonHunk['kind']): string {
   align-items: center;
   gap: 10px;
   padding: 14px 18px;
-  background: #f8fafc;
-  border: 1px solid var(--color-border, #cbd5e1);
-  border-left: 4px solid #10b981;
+  background: var(--color-surface-muted);
+  border: 1px solid var(--color-border);
+  border-left: 4px solid var(--color-success);
   border-radius: var(--radius-sm, 6px);
-  color: var(--color-text, #0f172a);
+  color: var(--color-text);
 }
 
 .identical-icon {
-  color: #10b981;
+  color: var(--color-success);
   flex-shrink: 0;
 }
 
@@ -531,8 +531,8 @@ function getHunkBadgeText(kind: ComparisonHunk['kind']): string {
   flex-direction: column;
   gap: 10px;
   padding: 14px 16px;
-  background: #fafaf9;
-  border: 1px solid var(--color-border, #e2e8f0);
+  background: var(--color-surface-subtle);
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-md, 8px);
 }
 
@@ -541,13 +541,13 @@ function getHunkBadgeText(kind: ComparisonHunk['kind']): string {
   flex-wrap: wrap;
   gap: 12px;
   font-size: var(--text-xs, 12px);
-  color: var(--color-text-secondary, #64748b);
+  color: var(--color-text-secondary);
 }
 
 .side-chip {
   padding: 4px 8px;
-  background: #ffffff;
-  border: 1px solid var(--color-border, #e2e8f0);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-sm, 4px);
 }
 
@@ -567,33 +567,33 @@ function getHunkBadgeText(kind: ComparisonHunk['kind']): string {
 
 .stat-pill {
   padding: 3px 8px;
-  background: #ffffff;
-  border: 1px solid var(--color-border, #e2e8f0);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
   border-radius: 4px;
   font-size: var(--text-xs, 12px);
-  color: var(--color-text-secondary, #475569);
+  color: var(--color-text-secondary);
 }
 
 .stat-added {
-  color: #047857;
-  border-color: #a7f3d0;
-  background: #ecfdf5;
+  color: var(--color-success-text);
+  border-color: var(--color-success-border);
+  background: var(--color-success-soft);
 }
 
 .stat-removed {
-  color: #b91c1c;
-  border-color: #fecaca;
-  background: #fef2f2;
+  color: var(--color-danger-text);
+  border-color: var(--color-danger-border);
+  background: var(--color-danger-soft);
 }
 
 .stat-modified {
-  color: #b45309;
-  border-color: #fde68a;
-  background: #fffbeb;
+  color: var(--color-warning-text);
+  border-color: var(--color-warning-border);
+  background: var(--color-warning-soft);
 }
 
 .stat-unchanged {
-  color: #475569;
+  color: var(--color-text-secondary);
 }
 
 .diff-toggle-label {
@@ -601,7 +601,7 @@ function getHunkBadgeText(kind: ComparisonHunk['kind']): string {
   align-items: center;
   gap: 6px;
   font-size: var(--text-sm, 13px);
-  color: var(--color-text, #0f172a);
+  color: var(--color-text);
   font-weight: 500;
   cursor: pointer;
   user-select: none;
@@ -616,16 +616,16 @@ function getHunkBadgeText(kind: ComparisonHunk['kind']): string {
   align-items: center;
   gap: 8px;
   padding: 8px 12px;
-  background: #f8fafc;
-  border: 1px dashed var(--color-border, #cbd5e1);
+  background: var(--color-surface-muted);
+  border: 1px dashed var(--color-border);
   border-radius: var(--radius-sm, 6px);
   font-size: var(--text-xs, 12px);
-  color: var(--color-text-secondary, #64748b);
+  color: var(--color-text-secondary);
 }
 
 .notice-icon {
   flex-shrink: 0;
-  color: #64748b;
+  color: var(--color-text-tertiary);
 }
 
 .hunks-view-container {
@@ -637,23 +637,23 @@ function getHunkBadgeText(kind: ComparisonHunk['kind']): string {
 .empty-diff-view {
   padding: 32px 16px;
   text-align: center;
-  background: #ffffff;
-  border: 1px dashed var(--color-border, #cbd5e1);
+  background: var(--color-surface);
+  border: 1px dashed var(--color-border);
   border-radius: var(--radius-md, 8px);
-  color: var(--color-text-secondary, #64748b);
+  color: var(--color-text-secondary);
   font-size: var(--text-sm, 14px);
 }
 
 .hunk-card {
-  background: #ffffff;
-  border: 1px solid var(--color-border, #e2e8f0);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-md, 8px);
   overflow: hidden;
   transition: border-color var(--duration-fast, 150ms) ease, box-shadow var(--duration-fast, 150ms) ease;
 }
 
 .hunk-card.is-active-hunk {
-  border-color: var(--color-primary, #C4633F);
+  border-color: var(--color-primary);
   box-shadow: 0 0 0 2px rgba(196, 99, 63, 0.2);
 }
 
@@ -662,8 +662,8 @@ function getHunkBadgeText(kind: ComparisonHunk['kind']): string {
   align-items: center;
   justify-content: space-between;
   padding: 8px 14px;
-  background: #f8fafc;
-  border-bottom: 1px solid var(--color-border, #e2e8f0);
+  background: var(--color-surface-muted);
+  border-bottom: 1px solid var(--color-border);
   font-size: var(--text-xs, 12px);
 }
 
@@ -683,50 +683,50 @@ function getHunkBadgeText(kind: ComparisonHunk['kind']): string {
 }
 
 .tag-added {
-  background: #ecfdf5;
-  color: #065f46;
-  border: 1px solid #a7f3d0;
+  background: var(--color-success-soft);
+  color: var(--color-success-text);
+  border: 1px solid var(--color-success-border);
 }
 
 .tag-removed {
-  background: #fef2f2;
-  color: #991b1b;
-  border: 1px solid #fecaca;
+  background: var(--color-danger-soft);
+  color: var(--color-danger-text);
+  border: 1px solid var(--color-danger-border);
 }
 
 .tag-modified {
-  background: #fffbeb;
-  color: #92400e;
-  border: 1px solid #fde68a;
+  background: var(--color-warning-soft);
+  color: var(--color-warning-text);
+  border: 1px solid var(--color-warning-border);
 }
 
 .tag-unchanged {
-  background: #f1f5f9;
-  color: #475569;
-  border: 1px solid #e2e8f0;
+  background: var(--color-surface-sunken);
+  color: var(--color-text-secondary);
+  border: 1px solid var(--color-border);
 }
 
 .hunk-id-label {
-  color: var(--color-text-secondary, #64748b);
+  color: var(--color-text-secondary);
   font-family: monospace;
 }
 
 .hunk-line-hint {
-  color: var(--color-text-secondary, #64748b);
+  color: var(--color-text-secondary);
 }
 
 .hunk-body-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
   min-width: 0;
-  divide-x: 1px solid var(--color-border, #e2e8f0);
+  divide-x: 1px solid var(--color-border);
 }
 
 .hunk-side-column {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  border-right: 1px solid var(--color-border, #e2e8f0);
+  border-right: 1px solid var(--color-border);
 }
 
 .hunk-side-column:last-child {
@@ -735,16 +735,16 @@ function getHunkBadgeText(kind: ComparisonHunk['kind']): string {
 
 .side-column-heading {
   padding: 6px 12px;
-  background: #fafaf9;
-  border-bottom: 1px solid #f1f5f9;
+  background: var(--color-surface-subtle);
+  border-bottom: 1px solid var(--color-border);
   font-size: 11px;
   font-weight: 500;
-  color: var(--color-text-secondary, #64748b);
+  color: var(--color-text-secondary);
 }
 
 .empty-line-placeholder {
   padding: 12px;
-  color: #94a3b8;
+  color: var(--color-text-tertiary);
   font-size: 12px;
   font-style: italic;
 }
@@ -760,27 +760,27 @@ function getHunkBadgeText(kind: ComparisonHunk['kind']): string {
 }
 
 .diff-before-line {
-  background: #ffffff;
+  background: var(--color-surface);
 }
 
 .hunk-kind-removed .diff-before-line {
-  background: #fef2f2;
+  background: var(--color-danger-soft);
 }
 
 .hunk-kind-modified .diff-before-line {
-  background: #fffdf5;
+  background: var(--color-surface-subtle);
 }
 
 .diff-after-line {
-  background: #ffffff;
+  background: var(--color-surface);
 }
 
 .hunk-kind-added .diff-after-line {
-  background: #ecfdf5;
+  background: var(--color-success-soft);
 }
 
 .hunk-kind-modified .diff-after-line {
-  background: #f0fdf4;
+  background: var(--color-success-soft);
 }
 
 .line-number {
@@ -788,7 +788,7 @@ function getHunkBadgeText(kind: ComparisonHunk['kind']): string {
   flex-shrink: 0;
   text-align: right;
   padding-right: 10px;
-  color: #94a3b8;
+  color: var(--color-text-tertiary);
   user-select: none;
 }
 
@@ -796,7 +796,7 @@ function getHunkBadgeText(kind: ComparisonHunk['kind']): string {
   flex: 1;
   white-space: pre-wrap;
   word-break: break-word;
-  color: #1e293b;
+  color: var(--color-text);
 }
 
 @media (max-width: 768px) {
@@ -805,7 +805,7 @@ function getHunkBadgeText(kind: ComparisonHunk['kind']): string {
   }
   .hunk-side-column {
     border-right: none;
-    border-bottom: 1px solid var(--color-border, #e2e8f0);
+    border-bottom: 1px solid var(--color-border);
   }
   .hunk-side-column:last-child {
     border-bottom: none;

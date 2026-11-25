@@ -48,89 +48,110 @@ class EvaluationResult(BaseModel):
 def evaluate_condition(
     condition: Condition,
     facts: Mapping[str, Any],
+    *,
+    unknown_slots: frozenset[str] | set[str] = frozenset(),
 ) -> ConditionResult:
     inputs = condition_slot_names(condition)
+    truth = _evaluate_truth(condition, facts, unknown_slots=unknown_slots)
+    return ConditionResult(matched=(truth is True), inputs=inputs)
+
+
+def _evaluate_truth(
+    condition: Condition,
+    facts: Mapping[str, Any],
+    *,
+    unknown_slots: frozenset[str] | set[str],
+) -> bool | None:
+    """Three-valued condition evaluation (True / False / None=unknown).
+
+    Using Kleene 3-valued logic prevents missing optional/required slots from
+    falsely flipping to True under `not:`, while allowing an `any:` branch
+    whose own slots are known and satisfied to succeed even when a sibling
+    branch references a missing slot.
+    """
     if condition.exists is not None:
+        if condition.exists in unknown_slots:
+            return None
         value = facts.get(condition.exists, _MISSING)
-        return ConditionResult(
-            matched=value is not _MISSING and value is not None,
-            inputs=inputs,
-        )
+        return value is not _MISSING and value is not None
     if condition.eq is not None:
-        return _binary(
+        return _binary_truth(
             condition.eq.slot,
             condition.eq.value,
             facts,
             lambda left, right: left == right,
-            inputs,
+            unknown_slots=unknown_slots,
         )
     if condition.neq is not None:
-        return _binary(
+        return _binary_truth(
             condition.neq.slot,
             condition.neq.value,
             facts,
             lambda left, right: left != right,
-            inputs,
+            unknown_slots=unknown_slots,
         )
     if condition.in_ is not None:
-        value = facts.get(condition.in_.slot, _MISSING)
-        return ConditionResult(
-            matched=(
-                value is not _MISSING
-                and value in condition.in_.values
-            ),
-            inputs=inputs,
-        )
+        slot = condition.in_.slot
+        if slot in unknown_slots:
+            return None
+        value = facts.get(slot, _MISSING)
+        if value is _MISSING or value is None:
+            return None
+        return value in condition.in_.values
     if condition.gte is not None:
-        return _ordered(
+        return _ordered_truth(
             condition.gte.slot,
             condition.gte.value,
             facts,
             greater=True,
-            inputs=inputs,
+            unknown_slots=unknown_slots,
         )
     if condition.lte is not None:
-        return _ordered(
+        return _ordered_truth(
             condition.lte.slot,
             condition.lte.value,
             facts,
             greater=False,
-            inputs=inputs,
+            unknown_slots=unknown_slots,
         )
     if condition.contains is not None:
-        value = facts.get(condition.contains.slot, _MISSING)
-        expected = condition.contains.value
-        matched = False
-        if value is not _MISSING and value is not None:
-            try:
-                matched = expected in value
-            except TypeError:
-                matched = False
-        return ConditionResult(matched=matched, inputs=inputs)
+        slot = condition.contains.slot
+        if slot in unknown_slots:
+            return None
+        value = facts.get(slot, _MISSING)
+        if value is _MISSING or value is None:
+            return None
+        try:
+            return condition.contains.value in value
+        except TypeError:
+            return False
     if condition.all_ is not None:
-        children = [
-            evaluate_condition(child, facts)
+        results = [
+            _evaluate_truth(child, facts, unknown_slots=unknown_slots)
             for child in condition.all_
         ]
-        return ConditionResult(
-            matched=all(child.matched for child in children),
-            inputs=inputs,
-        )
+        if any(item is False for item in results):
+            return False
+        if all(item is True for item in results):
+            return True
+        return None
     if condition.any_ is not None:
-        children = [
-            evaluate_condition(child, facts)
+        results = [
+            _evaluate_truth(child, facts, unknown_slots=unknown_slots)
             for child in condition.any_
         ]
-        return ConditionResult(
-            matched=any(child.matched for child in children),
-            inputs=inputs,
-        )
+        if any(item is True for item in results):
+            return True
+        if all(item is False for item in results):
+            return False
+        return None
     if condition.not_ is not None:
-        child = evaluate_condition(condition.not_, facts)
-        return ConditionResult(
-            matched=not child.matched,
-            inputs=inputs,
+        child = _evaluate_truth(
+            condition.not_,
+            facts,
+            unknown_slots=unknown_slots,
         )
+        return None if child is None else (not child)
     raise ValueError("条件没有可执行操作符")
 
 
@@ -140,10 +161,10 @@ def evaluate_playbook(
     *,
     allow_missing: bool = False,
 ) -> EvaluationResult:
-    """allow_missing=True 时缺失槽位不再报错：引用缺失槽位的规则一律视为
-    不命中，最终落到保守的默认规则，用于“信息不全也先给有条件方案”。"""
+    """allow_missing=True 时缺失槽位不再报错：依赖缺失槽位的分支视为未知，
+    若某条规则的已知分支已充分满足则可命中，否则落到保守默认规则。"""
     validated = validate_facts(playbook, facts, apply_defaults=True)
-    missing = set(validated.missing_required)
+    missing = frozenset(validated.missing_required)
     if missing and not allow_missing:
         joined = ", ".join(validated.missing_required)
         raise ValueError(f"规则求值前仍缺少必填槽位: {joined}")
@@ -155,8 +176,12 @@ def evaluate_playbook(
             matched = selected is None
             result = ConditionResult(matched=matched, inputs=[])
         elif selected is None:
-            result = evaluate_condition(rule.when, validated.facts)  # type: ignore[arg-type]
-            matched = result.matched and not (missing & set(result.inputs))
+            result = evaluate_condition(
+                rule.when,  # type: ignore[arg-type]
+                validated.facts,
+                unknown_slots=missing,
+            )
+            matched = result.matched
         else:
             continue
 
@@ -197,36 +222,36 @@ def matching_escalations(
     ]
 
 
-def _binary(
+def _binary_truth(
     slot: str,
     expected: Any,
     facts: Mapping[str, Any],
     operation: Any,
-    inputs: list[str],
-) -> ConditionResult:
+    *,
+    unknown_slots: frozenset[str] | set[str],
+) -> bool | None:
+    if slot in unknown_slots:
+        return None
     value = facts.get(slot, _MISSING)
-    return ConditionResult(
-        matched=(
-            value is not _MISSING
-            and operation(value, expected)
-        ),
-        inputs=inputs,
-    )
+    if value is _MISSING or (value is None and expected is not None):
+        return None
+    return bool(operation(value, expected))
 
 
-def _ordered(
+def _ordered_truth(
     slot: str,
     expected: Any,
     facts: Mapping[str, Any],
     *,
     greater: bool,
-    inputs: list[str],
-) -> ConditionResult:
+    unknown_slots: frozenset[str] | set[str],
+) -> bool | None:
+    if slot in unknown_slots:
+        return None
     value = facts.get(slot, _MISSING)
-    if value is _MISSING:
-        return ConditionResult(matched=False, inputs=inputs)
+    if value is _MISSING or value is None:
+        return None
     try:
-        matched = value >= expected if greater else value <= expected
+        return bool(value >= expected if greater else value <= expected)
     except TypeError:
-        matched = False
-    return ConditionResult(matched=matched, inputs=inputs)
+        return False

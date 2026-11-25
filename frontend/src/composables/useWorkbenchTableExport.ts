@@ -6,22 +6,10 @@ import {
   type WorkbenchTableExportParams,
   type WorkbenchTableExportResult,
 } from '@/api/workbench-export';
+import { downloadBlob } from '@/utils/download';
 
 export function defaultDownloadAdapter(blob: Blob, filename: string): void {
-  if (typeof window === 'undefined' || !window.URL || !window.document) return;
-  const url = window.URL.createObjectURL(blob);
-  const a = window.document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  try {
-    window.document.body.appendChild(a);
-    a.click();
-  } finally {
-    if (a.parentNode) {
-      a.parentNode.removeChild(a);
-    }
-    window.URL.revokeObjectURL(url);
-  }
+  downloadBlob(blob, filename);
 }
 
 export interface WorkbenchTableExportContext {

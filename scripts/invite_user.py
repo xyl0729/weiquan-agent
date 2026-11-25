@@ -60,7 +60,7 @@ def _read_password() -> str:
 
 
 def _production_service() -> tuple[FastAPI, AuthService]:
-    settings = Settings()
+    settings = Settings(_env_file=None)
     if settings.deployment_mode != "production":
         raise SystemExit("该命令只允许在 production 模式运行")
     application = FastAPI()

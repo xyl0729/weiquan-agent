@@ -9,6 +9,7 @@ FROM python:3.11.17-slim-bookworm@sha256:f06d01d4ba3f8ad5af45a3ec87df19c1d317d8e
 
 ARG POSTGRESQL_MAJOR=16
 ARG PGDG_KEY_SHA256=0144068502a1eddd2a0280ede10ef607d1ec592ce819940991203941564e8e76
+ARG LEGAL_LIBRARY_AS_OF=2026-10-25
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -72,18 +73,19 @@ COPY deploy/backup /app/deploy/backup
 COPY alembic.ini /app/alembic.ini
 COPY data/seed_statutes.yaml /app/data/seed_statutes.yaml
 COPY data/retrieval_benchmark.yaml /app/data/retrieval_benchmark.yaml
-COPY data/legal_library/2026-10-25 /app/data/legal_library/2026-10-25
+COPY data/legal_library/${LEGAL_LIBRARY_AS_OF} /app/data/legal_library/${LEGAL_LIBRARY_AS_OF}
 
 RUN python scripts/ingest_statutes.py \
     && python scripts/verify_refs.py \
     && python scripts/check_recall.py \
     && python scripts/build_machine_statutes.py \
-        --bundle data/legal_library/2026-10-25 \
-        --output data/law-library.db --as-of 2026-10-25
+        --bundle data/legal_library/${LEGAL_LIBRARY_AS_OF} \
+        --output data/law-library.db --as-of ${LEGAL_LIBRARY_AS_OF}
 
 RUN install -d \
         -o 10001 \
         -g 10001 \
+        /app/.runtime/attachments \
         /srv/weiquan/attachments \
         /srv/weiquan/backup-staging \
         /srv/weiquan/logs \
@@ -96,4 +98,7 @@ USER 10001:10001
 
 EXPOSE 8001
 
-CMD ["python", "-m", "uvicorn", "app.vue_main:app", "--host", "0.0.0.0", "--port", "8001", "--workers", "1", "--no-access-log", "--proxy-headers", "--forwarded-allow-ips", "*"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
+    CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/live', timeout=3).read()"]
+
+CMD ["python", "-m", "uvicorn", "app.vue_main:app", "--host", "0.0.0.0", "--port", "8001", "--workers", "1", "--no-access-log", "--proxy-headers", "--forwarded-allow-ips", "127.0.0.1,::1"]

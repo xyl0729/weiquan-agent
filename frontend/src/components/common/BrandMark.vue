@@ -15,22 +15,22 @@ withDefaults(defineProps<Props>(), {
       <rect width="36" height="36" rx="9" class="brand-bg" />
 
       <!-- Minimal geometric balance scale -->
-      <path d="M18 8.5V26.5" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" />
-      <path d="M12.5 26.5H23.5" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" />
-      <path d="M9.5 12.5H26.5" stroke="#FFFFFF" stroke-width="1.9" stroke-linecap="round" />
+      <path d="M18 8.5V26.5" class="brand-stroke" stroke-width="2" stroke-linecap="round" />
+      <path d="M12.5 26.5H23.5" class="brand-stroke" stroke-width="2" stroke-linecap="round" />
+      <path d="M9.5 12.5H26.5" class="brand-stroke" stroke-width="1.9" stroke-linecap="round" />
       <path
         d="M9.5 12.5L7.2 18.2C7.8 20.1 11.2 20.1 11.8 18.2L9.5 12.5Z"
-        stroke="#FFFFFF"
+        class="brand-stroke"
         stroke-width="1.6"
         stroke-linejoin="round"
       />
       <path
         d="M26.5 12.5L24.2 18.2C24.8 20.1 28.2 20.1 28.8 18.2L26.5 12.5Z"
-        stroke="#FFFFFF"
+        class="brand-stroke"
         stroke-width="1.6"
         stroke-linejoin="round"
       />
-      <circle cx="18" cy="12.5" r="1.75" fill="#FFFFFF" />
+      <circle cx="18" cy="12.5" r="1.75" class="brand-fill" />
     </svg>
   </span>
 </template>
@@ -49,7 +49,15 @@ withDefaults(defineProps<Props>(), {
 }
 
 .brand-bg {
-  fill: var(--color-primary, #171717);
+  fill: var(--color-primary);
+}
+
+.brand-stroke {
+  stroke: var(--color-primary-text);
+}
+
+.brand-fill {
+  fill: var(--color-primary-text);
 }
 
 .size-xs .brand-svg {

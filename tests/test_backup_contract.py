@@ -228,3 +228,13 @@ def test_backup_and_restore_runbook_records_rpo_rto_and_secret_boundary() -> Non
         "/usr/bin/bash deploy/backup/restore-postgres.sh",
     ):
         assert marker in source
+
+
+def test_backup_systemd_unit_runs_isolated_backup_profile_with_lf() -> None:
+    unit_path = ROOT / "deploy" / "systemd" / "weiquan-backup.service"
+    raw = unit_path.read_bytes()
+    assert b"\r" not in raw
+    source = raw.decode("utf-8")
+    assert "--profile backup" in source
+    assert "run --rm --no-deps backup /app/deploy/backup/backup-postgres.sh" in source
+    assert "exec -T app" not in source

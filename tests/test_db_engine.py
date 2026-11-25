@@ -46,7 +46,10 @@ def test_engine_uses_bounded_pool_pre_ping_and_utc(monkeypatch) -> None:
     assert captured["max_overflow"] == 2
     assert captured["pool_pre_ping"] is True
     assert captured["pool_timeout"] == 30
-    assert captured["connect_args"] == {"options": "-c timezone=UTC"}
+    assert captured["connect_args"] == {
+        "connect_timeout": 10,
+        "options": "-c timezone=UTC -c statement_timeout=30000",
+    }
 
 
 def test_engine_requires_a_postgres_database_url() -> None:
