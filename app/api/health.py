@@ -9,6 +9,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
+from app.agent.errors import InvalidProviderError
 from app.config import Settings
 from app.db.engine import (
     SUPPORTED_DATABASE_REVISIONS,
@@ -66,15 +67,18 @@ def ready(
     )
 
 
-@router.get("/api/providers/deepseek/status")
-def deepseek_status(
-    health_service: ProviderHealthService = Depends(
-        get_provider_health_service
-    ),
+_KNOWN_HEALTH_PROVIDERS = frozenset(
+    {"deepseek", "qwen", *QWEN_PLATFORM_MODELS, "zhipu"}
+)
+
+
+def _provider_status_payload(
+    health_service: ProviderHealthService,
+    provider_id: str,
 ) -> dict[str, Any]:
-    state = health_service.status("deepseek")
+    state = health_service.status(provider_id)
     return {
-        "provider": "deepseek",
+        "provider": provider_id,
         "status": state.status,
         "last_result_at": (
             state.last_result_at.isoformat()
@@ -83,6 +87,28 @@ def deepseek_status(
         ),
         "updated_at": state.updated_at.isoformat(),
     }
+
+
+@router.get("/api/providers/deepseek/status")
+def deepseek_status(
+    health_service: ProviderHealthService = Depends(
+        get_provider_health_service
+    ),
+) -> dict[str, Any]:
+    return _provider_status_payload(health_service, "deepseek")
+
+
+@router.get("/api/providers/{provider_id}/status")
+def provider_status(
+    provider_id: str,
+    health_service: ProviderHealthService = Depends(
+        get_provider_health_service
+    ),
+) -> dict[str, Any]:
+    normalized = provider_id.strip()
+    if normalized not in _KNOWN_HEALTH_PROVIDERS:
+        raise InvalidProviderError()
+    return _provider_status_payload(health_service, normalized)
 
 
 @router.get("/health")
@@ -99,7 +125,12 @@ def health(
         checks["provider"] = "offline"
     else:
         active_provider = _health_provider_name(settings.llm_provider)
-        checks["provider"] = health_service.status(active_provider).status
+        state = health_service.status(active_provider)
+        if state.status == "unknown" and active_provider in QWEN_PLATFORM_MODELS:
+            gateway_state = health_service.status("qwen")
+            if gateway_state.status != "unknown":
+                state = gateway_state
+        checks["provider"] = state.status
 
     pipeline = getattr(
         request.app.state,
@@ -115,6 +146,8 @@ def health(
     if isinstance(controls_by_provider, Mapping):
         if active_provider is not None:
             controls = controls_by_provider.get(active_provider)
+            if controls is None and active_provider in QWEN_PLATFORM_MODELS:
+                controls = controls_by_provider.get("qwen")
         if controls is None:
             controls = controls_by_provider.get("deepseek")
     if controls is None:
@@ -235,9 +268,7 @@ def internal_metrics(
 
 
 def _health_provider_name(provider_id: str) -> str:
-    if provider_id in QWEN_PLATFORM_MODELS:
-        return "qwen"
-    return provider_id
+    return provider_id.strip()
 
 
 def _configured_health_providers(

@@ -62,6 +62,7 @@ const props = withDefaults(
     customModelSnapshot?: CustomProviderRequest | null;
     selectedProviderId?: string | null;
     activeProvider?: ProviderItem | null;
+    hideBackButton?: boolean;
   }>(),
   {
     userId: null,
@@ -71,6 +72,7 @@ const props = withDefaults(
     customModelSnapshot: null,
     selectedProviderId: null,
     activeProvider: null,
+    hideBackButton: false,
   }
 );
 
@@ -870,6 +872,7 @@ defineExpose({
     <header class="tool-header">
       <div class="tool-top-row">
         <button
+          v-if="!hideBackButton"
           type="button"
           class="live-button live-button-sm back-skills-btn"
           aria-label="返回技能中心"

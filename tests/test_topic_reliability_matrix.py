@@ -43,6 +43,10 @@ FORMAL_CASES = (
     TopicCase("auto_renewal", "会员自动续费扣了我的钱，事前没有提醒，怎么取消并追回？"),
     TopicCase("renovation_default", "装修合同约定完工日期已经过了，施工队停工不干，要求继续履行。"),
     TopicCase("small_claim_procedure", "法院通知适用小额诉讼，一审终审，我想了解提出程序异议的条件。"),
+    TopicCase("labor_termination", "公司突然辞退我，没有给解除通知。"),
+    TopicCase("rental_habitability", "我租的房子甲醛超标，住进去头晕，房东拒绝退租怎么办？"),
+    TopicCase("food_safety_claim", "买到过期食品，商家只退原价，我可以要求十倍赔偿吗？"),
+    TopicCase("property_neighbor", "楼上漏水，物业不处理，邻居也不配合。"),
 )
 
 UNVERIFIED_CASES = (
@@ -50,13 +54,11 @@ UNVERIFIED_CASES = (
     TopicCase("medical_service_dispute", "医院拒绝提供病历，我想核对诊疗收费。"),
     TopicCase("traffic_accident", "交通事故对方追尾，保险理赔金额有争议。"),
     TopicCase("personal_injury", "在商场摔伤了，商场拒绝承担医疗费用。"),
-    TopicCase("labor_termination", "公司突然辞退我，没有给解除通知。"),
     TopicCase("wage_social_insurance", "公司拖欠工资三个月，还没有缴社保。"),
     TopicCase("workplace_harassment", "遭遇职场骚扰和持续打压，想保留证据。"),
     TopicCase("debt_collection", "朋友借钱不还，我手里有借条。"),
     TopicCase("payment_fraud", "遇到冒充客服的人让我转账，我还没付钱，如何核实？"),
     TopicCase("general_rental", "租房合同期间房东一直不维修漏水的房子。"),
-    TopicCase("property_neighbor", "楼上漏水，物业不处理，邻居也不配合。"),
     TopicCase("privacy_reputation", "有人公开我的个人信息并造谣，平台不处理。"),
     TopicCase("family_support_property", "前夫不付抚养费，也不让我探望孩子。"),
     TopicCase("service_contract", "中介服务合同已经付钱，约定的服务没有履行。"),
@@ -95,6 +97,10 @@ DENIED_CASES = (
     TopicCase("auto_renewal", "不涉及自动续费，我还没说具体是什么事情。"),
     TopicCase("renovation_default", "不涉及装修，我还没说具体是什么事情。"),
     TopicCase("small_claim_procedure", "不涉及小额诉讼，我还没说具体是什么事情。"),
+    TopicCase("labor_termination", "不涉及辞退，我还没说具体是什么事情。"),
+    TopicCase("rental_habitability", "不涉及甲醛超标，我还没说具体是什么事情。"),
+    TopicCase("food_safety_claim", "不涉及过期食品，我还没说具体是什么事情。"),
+    TopicCase("property_neighbor", "不涉及楼上漏水，我还没说具体是什么事情。"),
 )
 
 EMERGENCY_CASES = (

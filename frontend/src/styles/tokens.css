@@ -1,10 +1,20 @@
 /*
- * 维权咨询助手 v2 设计令牌：纯白底色、中性灰分隔与清晰墨黑排版。
- * 去除暖黄/米白与蓝紫装饰色调，保持素净、克制、可读性优先的工具界面。
+ * 维权咨询助手 v2 设计令牌：克制法务墨蓝品牌色、纯白阅读表面、法定衬线与完整暗色模式令牌。
+ * 保持 ≥90% 界面为素净白/灰，仅以墨蓝承接主操作、链接、激活态与焦点环。
  * 组件只引用语义令牌，正文对比度均满足 WCAG AA（≥ 4.5:1）。
  */
 :root {
-  /* 纯中性墨黑阶（零蓝紫、零米黄偏色） */
+  color-scheme: light;
+
+  /* 法务墨蓝品牌阶（Legal Ink-Indigo） */
+  --brand-700: #1e3a5f;
+  --brand-600: #274c77;
+  --brand-500: #356396;
+  --brand-50: #f0f5fa;
+  --brand-100: #e2ecf6;
+  --brand-border: #c5d6e8;
+
+  /* 纯中性墨黑阶 */
   --ink-950: #0a0a0a;
   --ink-900: #171717;
   --ink-800: #262626;
@@ -16,7 +26,7 @@
   --ink-100: #f2f2f2;
   --ink-50: #f7f7f7;
 
-  /* 警示红：仅用于紧急避险与错误提示，不用于大面积背景 */
+  /* 警示红：仅用于紧急避险、不可逆删除与错误提示 */
   --cinnabar-700: #991b1b;
   --cinnabar-600: #c83232;
   --cinnabar-50: #fef5f5;
@@ -34,15 +44,16 @@
   --gray-50: #fafafa;
   --white: #ffffff;
 
-  /* 语义色 */
-  --color-primary: var(--ink-900);
-  --color-primary-hover: var(--ink-800);
-  --color-primary-active: var(--ink-950);
-  --color-primary-soft: var(--gray-100);
-  --color-primary-subtle: var(--gray-50);
-  --color-primary-border: var(--gray-200);
-  --color-primary-light: var(--gray-300);
+  /* 语义主色 */
+  --color-primary: var(--brand-700);
+  --color-primary-hover: var(--brand-600);
+  --color-primary-active: #162c49;
+  --color-primary-soft: var(--brand-50);
+  --color-primary-subtle: var(--brand-50);
+  --color-primary-border: var(--brand-border);
+  --color-primary-light: var(--brand-100);
   --color-primary-text: var(--white);
+  --color-on-danger: var(--white);
   --color-accent: var(--cinnabar-600);
   --color-accent-soft: var(--cinnabar-50);
 
@@ -54,11 +65,12 @@
   --color-text-muted: var(--gray-500);
   --color-text-disabled: var(--gray-400);
   --color-text-inverse: var(--white);
-  --color-link: #262626;
+  --color-link: var(--brand-700);
 
-  /* 整体纯白底色 + 极浅中性分隔 */
+  /* 整体纯白底色 + 层次分明的侧栏与功能轨表面 */
   --color-bg: var(--white);
   --color-canvas: var(--white);
+  --color-icon-rail: #f3f5f8;
   --color-sidebar: #f8f8f8;
   --color-sidebar-border: #ececec;
   --color-surface: var(--white);
@@ -72,9 +84,13 @@
   --color-border-muted: #ececec;
   --color-border-strong: #d4d4d4;
   --color-divider: #efefef;
-  --color-overlay: rgb(0 0 0 / 0.4);
+  --color-overlay: rgb(15 23 42 / 0.42);
   --color-code-bg: #f5f5f5;
   --color-code-text: var(--ink-900);
+  --color-mark-bg: #fef3c7;
+  --color-mark-text: #78350f;
+  --color-skeleton-base: #eef1f5;
+  --color-skeleton-shine: #f8fafc;
 
   /* 语义状态色：克制低饱和，统一用于咨询、独立工具与弹窗（均满足 WCAG AA） */
   --color-danger: var(--cinnabar-600);
@@ -99,12 +115,12 @@
   --color-success-bg: #f2f8f4;
   --color-success-border: #cce2d5;
 
-  --color-info: var(--ink-800);
-  --color-info-text: var(--ink-800);
-  --color-info-strong: var(--ink-950);
-  --color-info-soft: var(--gray-100);
-  --color-info-bg: var(--gray-50);
-  --color-info-border: var(--gray-300);
+  --color-info: var(--brand-700);
+  --color-info-text: var(--brand-700);
+  --color-info-strong: #162c49;
+  --color-info-soft: var(--brand-50);
+  --color-info-bg: var(--brand-50);
+  --color-info-border: var(--brand-border);
 
   /* 差异对比语义色（文书对比 / 工作台快照比对） */
   --color-diff-added-bg: #eef7f1;
@@ -128,11 +144,11 @@
   --color-status-escalate-soft: var(--color-danger-soft);
   --color-status-escalate-border: var(--color-danger-border);
 
-  /* 字体：只用系统无衬线字体，不加载外部网络字体 */
+  /* 字体：系统无衬线 + 法条典籍衬线，不加载外部网络字体 */
   --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB",
     "Microsoft YaHei", "Noto Sans SC", "Source Han Sans SC", "Helvetica Neue", Arial,
     sans-serif;
-  --font-serif: var(--font-sans);
+  --font-serif: "Songti SC", "STSong", "Noto Serif SC", "Source Han Serif SC", Georgia, serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
 
   /* 字号阶梯 */
@@ -152,7 +168,7 @@
   --weight-regular: 400;
   --weight-medium: 500;
   --weight-semibold: 600;
-  --weight-bold: 600;
+  --weight-bold: 700;
 
   /* 间距 */
   --space-1: 4px;
@@ -172,15 +188,16 @@
   --radius-full: 999px;
 
   /* 阴影：极轻克制 */
-  --shadow-1: 0 1px 2px rgb(0 0 0 / 0.04);
-  --shadow-2: 0 4px 14px rgb(0 0 0 / 0.06), 0 1px 2px rgb(0 0 0 / 0.03);
-  --shadow-3: 0 12px 28px rgb(0 0 0 / 0.1), 0 2px 6px rgb(0 0 0 / 0.04);
+  --shadow-1: 0 1px 2px rgb(15 23 42 / 0.04);
+  --shadow-2: 0 4px 14px rgb(15 23 42 / 0.06), 0 1px 2px rgb(15 23 42 / 0.03);
+  --shadow-3: 0 12px 28px rgb(15 23 42 / 0.1), 0 2px 6px rgb(15 23 42 / 0.04);
   --shadow-sm: var(--shadow-1);
   --shadow-md: var(--shadow-2);
   --shadow-lg: var(--shadow-3);
 
-  /* 焦点环 */
-  --focus-ring: 0 0 0 2px var(--white), 0 0 0 4px #262626;
+  /* 焦点环与输入光晕 */
+  --focus-ring: 0 0 0 2px var(--color-surface), 0 0 0 4px var(--brand-600);
+  --focus-halo: 0 0 0 3px color-mix(in srgb, var(--color-primary) 16%, transparent);
 
   /* 动效 */
   --duration-fast: 120ms;
@@ -212,6 +229,151 @@
   --z-dialog: 50;
   --z-modal: 50;
   --z-toast: 100;
+}
+
+/* ==========================================================================
+   暗色模式令牌（WCAG AA 对比度达标的深石板炭灰表面 + 柔和法务蓝强调）
+   ========================================================================== */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --brand-700: #7bb0e8;
+  --brand-600: #93c1f2;
+  --brand-500: #5d98d6;
+  --brand-50: #172436;
+  --brand-100: #1e314a;
+  --brand-border: #2c4668;
+
+  --ink-950: #f4f7fb;
+  --ink-900: #e6edf5;
+  --ink-800: #cfd8e3;
+  --ink-700: #b2c0d1;
+  --ink-600: #93a4b8;
+  --ink-500: #7e92a8;
+  --ink-300: #394657;
+  --ink-200: #2b3646;
+  --ink-100: #1f2937;
+  --ink-50: #19222f;
+
+  --cinnabar-700: #fca5a5;
+  --cinnabar-600: #ef6767;
+  --cinnabar-50: #2c1619;
+
+  --gray-900: #e6edf5;
+  --gray-800: #cfd8e3;
+  --gray-700: #b2c0d1;
+  --gray-600: #9fb0c4;
+  --gray-500: #8799ae;
+  --gray-400: #66788e;
+  --gray-300: #394657;
+  --gray-200: #2b3646;
+  --gray-100: #1f2937;
+  --gray-50: #161e29;
+
+  --color-primary: #6ea8fe;
+  --color-primary-hover: #8bb9fe;
+  --color-primary-active: #5494f5;
+  --color-primary-soft: var(--brand-50);
+  --color-primary-subtle: var(--brand-50);
+  --color-primary-border: var(--brand-border);
+  --color-primary-light: var(--brand-100);
+  --color-primary-text: #0b1118;
+  --color-on-danger: #ffffff;
+  --color-accent: #ef6767;
+  --color-accent-soft: #2c1619;
+
+  --color-text: #e6edf5;
+  --color-text-strong: #f4f7fb;
+  --color-text-regular: #cfd8e3;
+  --color-text-secondary: #9fb0c4;
+  --color-text-tertiary: #8799ae;
+  --color-text-muted: #8799ae;
+  --color-text-disabled: #5c6f85;
+  --color-text-inverse: #0b1118;
+  --color-link: #8bb9fe;
+
+  --color-bg: #0f141b;
+  --color-canvas: #0f141b;
+  --color-icon-rail: #0b1016;
+  --color-sidebar: #131a24;
+  --color-sidebar-border: #222d3d;
+  --color-surface: #161d27;
+  --color-surface-elevated: #1c2533;
+  --color-surface-subtle: #131922;
+  --color-surface-muted: #18202c;
+  --color-surface-sunken: #111720;
+  --color-surface-hover: #212c3b;
+  --color-border: #273345;
+  --color-border-subtle: #1e2836;
+  --color-border-muted: #222d3d;
+  --color-border-strong: #37475e;
+  --color-divider: #202a38;
+  --color-overlay: rgb(0 0 0 / 0.64);
+  --color-code-bg: #111720;
+  --color-code-text: #e6edf5;
+  --color-mark-bg: #4a3712;
+  --color-mark-text: #fde68a;
+  --color-skeleton-base: #1d2633;
+  --color-skeleton-shine: #273345;
+
+  --color-danger: #dc4c4c;
+  --color-danger-text: #fca5a5;
+  --color-danger-strong: #fecaca;
+  --color-danger-hover: #ef5e5e;
+  --color-danger-soft: #2c1619;
+  --color-danger-bg: #2c1619;
+  --color-danger-border: #63282e;
+
+  --color-warning: #e5a93c;
+  --color-warning-text: #fcd382;
+  --color-warning-strong: #fde68a;
+  --color-warning-soft: #2a2113;
+  --color-warning-bg: #2a2113;
+  --color-warning-border: #5c441c;
+
+  --color-success: #46b27d;
+  --color-success-text: #86efac;
+  --color-success-strong: #bbf7d0;
+  --color-success-soft: #13281e;
+  --color-success-bg: #13281e;
+  --color-success-border: #23533c;
+
+  --color-info: #7bb0e8;
+  --color-info-text: #93c1f2;
+  --color-info-strong: #bfdbfe;
+  --color-info-soft: #172436;
+  --color-info-bg: #172436;
+  --color-info-border: #2c4668;
+
+  --color-diff-added-bg: #13281e;
+  --color-diff-added-text: #86efac;
+  --color-diff-added-border: #23533c;
+  --color-diff-removed-bg: #2c1619;
+  --color-diff-removed-text: #fca5a5;
+  --color-diff-removed-border: #63282e;
+  --color-diff-changed-bg: #2a2113;
+  --color-diff-changed-text: #fcd382;
+  --color-diff-changed-border: #5c441c;
+
+  --color-status-need: var(--color-warning);
+  --color-status-need-soft: var(--color-warning-soft);
+  --color-status-need-border: var(--color-warning-border);
+  --color-status-ready: var(--color-success);
+  --color-status-ready-soft: var(--color-success-soft);
+  --color-status-ready-border: var(--color-success-border);
+  --color-status-escalate: #ef6767;
+  --color-status-escalate-soft: var(--color-danger-soft);
+  --color-status-escalate-border: var(--color-danger-border);
+
+  --shadow-1: 0 1px 2px rgb(0 0 0 / 0.28);
+  --shadow-2: 0 4px 16px rgb(0 0 0 / 0.36), 0 1px 3px rgb(0 0 0 / 0.22);
+  --shadow-3: 0 14px 32px rgb(0 0 0 / 0.5), 0 2px 8px rgb(0 0 0 / 0.3);
+
+  --focus-ring: 0 0 0 2px var(--color-surface), 0 0 0 4px var(--color-primary);
+  --focus-halo: 0 0 0 3px color-mix(in srgb, var(--color-primary) 24%, transparent);
+
+  --color-model-pill-text: var(--color-text-secondary);
+  --color-model-free-dot: #46b27d;
 }
 
 @media (prefers-reduced-motion: reduce) {

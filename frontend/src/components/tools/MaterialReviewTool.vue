@@ -2205,7 +2205,7 @@ defineExpose({
 .base-textarea:focus {
   outline: none;
   border-color: var(--color-primary);
-  box-shadow: 0 0 0 2px rgba(30, 58, 138, 0.12);
+  box-shadow: var(--focus-halo);
 }
 
 .base-textarea:disabled {

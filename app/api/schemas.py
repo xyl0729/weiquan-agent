@@ -748,6 +748,13 @@ class ResetPasswordRequest(BaseModel):
     new_password: SecretStr = Field(min_length=8, max_length=128)
 
 
+class ChangePasswordRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    current_password: SecretStr = Field(max_length=128)
+    new_password: SecretStr = Field(min_length=8, max_length=128)
+
+
 class AuthAcceptedResponse(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 

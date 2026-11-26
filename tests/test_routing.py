@@ -106,14 +106,16 @@ def test_extraction_result_rejects_provider_authority_fields(
         ExtractionResult.model_validate(payload)
 
 
-def test_topic_registry_has_nine_formal_and_sixteen_unverified_topics() -> None:
+def test_topic_registry_has_thirteen_formal_and_fourteen_unverified_topics() -> None:
     registry = make_registry()
 
     assert set(registry.formal_topic_ids) == set(FORMAL_TOPIC_IDS)
     assert set(registry.unverified_topic_ids) == set(
         UNVERIFIED_TOPIC_IDS
     )
-    assert len(registry.topic_ids) == 25
+    assert len(registry.formal_topic_ids) == 13
+    assert len(registry.unverified_topic_ids) == 14
+    assert len(registry.topic_ids) == 27
     for topic_id in FORMAL_TOPIC_IDS:
         topic = registry.get(topic_id)
         assert topic.coverage_mode == "formal"

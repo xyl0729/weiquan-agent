@@ -252,3 +252,19 @@ def test_required_internal_secret_keeps_minimum_length() -> None:
         SecretStr("s" * 32),
         name="SESSION_SECRET",
     ) == b"s" * 32
+
+
+def test_content_review_executor_is_isolated_singleton() -> None:
+    from app.deps import (
+        initialize_content_review_executor,
+        initialize_execution_dependencies,
+    )
+
+    application = FastAPI()
+    application.state.settings = make_settings()
+    _, deepseek_executor, _ = initialize_execution_dependencies(application)
+    reviewer_executor = initialize_content_review_executor(application)
+
+    assert reviewer_executor is initialize_content_review_executor(application)
+    assert reviewer_executor is not deepseek_executor
+    assert reviewer_executor.name == "content_review"

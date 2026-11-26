@@ -119,3 +119,50 @@ def test_status_does_not_write_when_only_clock_changes():
     second = service.status("deepseek", now=BASE + timedelta(seconds=1))
     assert first.status == second.status == "unknown"
     assert store.save_state.call_count <= 1
+
+
+def test_circuit_state_transitions_between_closed_open_and_half_open() -> None:
+    service = ProviderHealthService(InMemoryProviderHealthStore())
+    assert service.circuit_state("deepseek", now=BASE) == "closed"
+
+    for minute in range(3):
+        _record(service, outcome="timeout", minute=minute)
+
+    assert (
+        service.circuit_state(
+            "deepseek",
+            half_open_seconds=60,
+            now=BASE + timedelta(minutes=2, seconds=30),
+        )
+        == "open"
+    )
+    assert (
+        service.circuit_state(
+            "deepseek",
+            half_open_seconds=60,
+            now=BASE + timedelta(minutes=3),
+        )
+        == "half_open"
+    )
+
+    _record(service, outcome="success", minute=3)
+    assert (
+        service.circuit_state(
+            "deepseek",
+            half_open_seconds=60,
+            now=BASE + timedelta(minutes=3, seconds=5),
+        )
+        == "half_open"
+    )
+
+    _record(service, outcome="success", minute=4)
+    _record(service, outcome="success", minute=5)
+    _record(service, outcome="success", minute=6)
+    assert (
+        service.circuit_state(
+            "deepseek",
+            half_open_seconds=60,
+            now=BASE + timedelta(minutes=6, seconds=5),
+        )
+        == "closed"
+    )

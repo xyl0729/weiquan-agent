@@ -1,0 +1,178 @@
+version: 1.0.0
+id: property_neighbor
+name: 物业服务与邻里漏水公共区域维权
+aliases:
+  - 楼上漏水维权
+  - 物业服务缩水
+  - 物业乱收费
+  - 公共区域维权
+  - 物业与邻里纠纷
+jurisdiction_mode: national
+
+slots:
+  required:
+    - name: issue_subtype
+      type: enum
+      values:
+        - upstairs_leak
+        - property_service_defect
+        - property_fee_dispute
+        - public_area_encroachment
+        - other
+      value_labels:
+        upstairs_leak: [楼上漏水侵权]
+        property_service_defect: [物业服务缩水或拒不履职]
+        property_fee_dispute: [物业乱收费或费用争议]
+        public_area_encroachment: [公共区域侵占或共有部位失修]
+        other: [其他物业或邻里纠纷]
+      ask: 争议主要属于楼上漏水侵权、物业服务缩水/拒不履职、物业乱收费争议，还是公共区域侵占/共有部位失修？
+  optional:
+    - name: has_damage_or_breach_evidence
+      type: boolean
+      description: 是否已保存现场视频、物业查勘记录、维修报价、服务缺失照片或收费明细等证据
+      default: null
+    - name: prior_communication_done
+      type: boolean
+      description: 是否已向楼上业主或物业公司正式报修、书面投诉并留存工单
+      default: false
+    - name: estimated_loss_amount
+      type: number
+      minimum: 0
+      description: 初步核对的财产受损或维修报价金额（元）
+      default: null
+    - name: withholding_property_fee
+      type: boolean
+      description: 是否已经或计划直接拒交物业费
+      default: false
+    - name: leak_source_confirmed
+      type: boolean
+      description: 是否已排查确认漏水点属于楼上专有管道还是公共立管/外墙
+      default: null
+    - name: dispute_date
+      type: date
+      description: 发现漏水、服务违约或争议发生的日期
+      default: null
+
+verdicts:
+  - code: property_fee_withholding_warning
+    label: 物业服务存在瑕疵时切勿在未固定违约证据前盲目拒交物业费，应先取证并走催告与监管投诉
+    status: ready
+  - code: upstairs_leak_tort_remedy
+    label: 楼上漏水固定证据并查明漏源后，可主张停止侵害、修复漏点并按实际损失赔偿
+    status: ready
+  - code: upstairs_leak_inspect_source_first
+    label: 楼上漏水应先拍照录像并联合社区物业排查确认漏源，区分楼上责任与公共管道责任
+    status: ready
+  - code: property_service_breach_remedy
+    label: 物业服务缩水或乱收费应按约逐项固定证据，通过书面整改、业委会及住建价格部门投诉维权
+    status: ready
+  - code: public_area_rights_protection
+    label: 公共区域被侵占或共有部位失修，可书面要求物业制止修缮并联合业委会或主管部门处理
+    status: ready
+  - code: need_more_facts
+    label: 仍需核对争议子类型、漏源查勘情况、受损报价及物业沟通记录
+    status: need_more_facts
+
+legal_basis:
+  - ref: 民法典.第二百八十八条
+    purpose: 不动产相邻权利人按照有利生产、方便生活、团结互助、公平合理原则正确处理相邻关系
+  - ref: 民法典.第一千一百六十五条
+    purpose: 行为人因过错侵害他人民事权益造成损害的应当承担侵权责任
+  - ref: 民法典.第九百四十二条
+    purpose: 物业服务人妥善维修养护共有部分、维护基本秩序及对违法行为及时制止、报告并协助处理的义务
+  - ref: 民法典.第二百八十六条
+    purpose: 业主遵守法律法规及管理规约，业主大会或业主委员会对侵害他人合法权益行为可要求停止侵害、排除妨碍、消除危险
+  - ref: 民法典.第五百零九条
+    purpose: 当事人应当按照约定全面履行合同义务并遵循诚信原则履行通知、协助义务
+  - ref: 民法典.第五百七十七条
+    purpose: 一方不履行合同义务或履行不符合约定时承担继续履行、采取补救措施或赔偿损失等违约责任
+  - ref: 民法典.第五百八十四条
+    purpose: 违约损失赔偿额应相当于因违约造成的实际损失
+  - ref: 民事诉讼法解释.第九十条
+    purpose: 当事人对自己主张的损害事实、违约情形及损失金额负有举证证明责任
+  - ref: 民事诉讼证据规定.第九十五条
+    purpose: 一方控制查勘记录、维保台账等证据无正当理由拒不提交时的不利认定规则
+
+rules:
+  - id: fee_withholding_risk
+    when:
+      all:
+        - in:
+            slot: issue_subtype
+            values:
+              - property_service_defect
+              - property_fee_dispute
+        - eq:
+            slot: withholding_property_fee
+            value: true
+    verdict: property_fee_withholding_warning
+    key_point: 物业服务确实缩水或存在收费争议时，切勿在缺乏持续客观违约证据的情况下单纯盲目停交物业费，否则在物业起诉追缴时可能面临败诉或违约金风险。应先按时间线持续固定安保、保洁、设施失修、报修未处理或违规收费明细，向物业发书面整改通知并向业主委员会、住建（房管）及市场监管部门投诉，有充分证据后再依法主张减免。
+  - id: upstairs_leak_need_inspection
+    when:
+      all:
+        - eq:
+            slot: issue_subtype
+            value: upstairs_leak
+        - eq:
+            slot: has_damage_or_breach_evidence
+            value: false
+    verdict: upstairs_leak_inspect_source_first
+    key_point: 发现楼上漏水后，第一步是拍摄带时间水印的全景与受损部位视频、及时采取保护措施防止损失扩大，并立即通过正式报修工单通知物业与楼上业主共同上门查勘，留存物业查勘单和漏水点排查结论；未留证并确认漏源前，切勿盲目拆除现场。
+  - id: upstairs_leak_with_evidence
+    when:
+      eq:
+        slot: issue_subtype
+        value: upstairs_leak
+    verdict: upstairs_leak_tort_remedy
+    key_point: 已留存漏水现场影像、查勘记录或维修报价的，应先确认漏水点归属：若系楼上专有管道或防水破损，可依据相邻关系与过错侵权规则要求楼上停止侵害、修复漏源并赔偿实际财产损失；若系公共主管道、外墙或屋顶渗漏，则要求物业履行共有部分修缮义务。楼上拒不配合排查时，可请物业与社区居委会共同见证并出具书面情况说明。
+  - id: property_service_or_fee_defect
+    when:
+      in:
+        slot: issue_subtype
+        values:
+          - property_service_defect
+          - property_fee_dispute
+    verdict: property_service_breach_remedy
+    key_point: 应先对照物业服务合同、服务等级标准及收费公示内容，持续留存服务缩水（如长期未保洁、安保缺位、共有设施失修）或超标准收费的日期、点位影像、报修工单号及收费票据，书面要求物业限期整改或说明收费依据；拒不整改的，可向业主委员会、当地住建（房管）部门及市场监管（价格）部门投诉反映，切勿在未留证前盲目拒交物业费。
+  - id: public_area_encroachment
+    when:
+      eq:
+        slot: issue_subtype
+        value: public_area_encroachment
+    verdict: public_area_rights_protection
+    key_point: 公共楼道堆物、私占绿地车位、违规搭建或共有部位失修的，可依据民法典第九百四十二条与第二百八十六条书面要求物业及时采取合理措施制止、修缮并向有关主管部门报告；物业消极履职时，可联合业主委员会并向消防、城管、住建等主管机构实名反映。
+  - id: default_conservative
+    default: true
+    verdict: need_more_facts
+    key_point: 当前信息尚不足以确定具体维权路径，需要继续核对争议类型、漏水点查勘或服务违约证据、受损报价及此前与物业和邻居的沟通记录。
+
+evidence_now:
+  - 带时间水印的漏水现场、墙面家具受损、公共区域被侵占或物业服务长期缺失的连续视频与照片
+  - 物业上门查勘记录、正式报修或投诉工单编号、社区居委会或民警到场协调记录
+  - 正规维修或装修单位出具的书面修复报价单、评估材料及后续维修发票收据
+  - 物业服务合同、管理规约、物业费及公共收益收费公示照片与个人缴费凭证
+  - 向楼上业主或物业公司发送的书面整改、修复、索赔通知及对方拒绝或不予回复的完整记录
+
+actions:
+  - 发生楼上漏水时先关闭受影响区域电源并移开贵重物品防止损失扩大，同步拍摄带时间的全景及受损细节视频。
+  - 立即通过物业正式报修渠道提交工单并取得编号，通知物业和楼上业主共同排查确认漏源属于户内专有管道还是公共立管/外墙。
+  - 针对物业服务缩水或乱收费，按时间线持续记录违约点位、报修逾期和收费明细，切勿在未固定充分证据前单方盲目拒交物业费。
+  - 邻居拒不配合排查或物业长期不作为时，向社区居委会人民调解委员会、业主委员会或住建、消防、市场监管等主管部门书面反映。
+  - 协商和调解无果的，整理查勘结论、受损清单与合理修复报价，依法通过民事诉讼维护权益。
+
+limitations:
+  - 漏水责任归属以实际渗漏原因和漏点位置为准，未查明漏源前不能直接确定应由楼上业主、物业公司还是开发商承担责任。
+  - 财产损害赔偿通常以可证明的合理修复费用和实际直接损失为限，单方估价或未留证即拆改可能影响举证采信。
+  - 物业费减免幅度及公共收益分配争议需结合当地物业管理规定、合同约定和违约程度综合审查。
+
+escalation:
+  - id: high_property_damage_loss
+    when:
+      gte:
+        slot: estimated_loss_amount
+        value: 30000
+    message: 财产受损或修复报价较高，可能涉及房屋质量鉴定或诉讼前证据保全，建议在自行大面积拆修前先咨询当地专业法律或鉴定人员。
+
+templates:
+  plan: consultation_plan.j2
+  evidence: evidence_request.j2

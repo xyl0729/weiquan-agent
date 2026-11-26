@@ -24,17 +24,32 @@ const emit = defineEmits<{ cancel: [] }>();
         停止等待
       </button>
     </div>
+
     <ol class="live-progress-steps">
       <li
         v-for="(step, index) in PROGRESS_STEPS"
         :key="step.id"
-        :class="{ reached: stage && index <= stage.index, current: stage?.step === step.id }"
+        :class="{
+          reached: stage && index <= stage.index,
+          completed: stage && index < stage.index,
+          current: stage?.step === step.id
+        }"
         :aria-current="stage?.step === step.id ? 'step' : undefined"
       >
-        <span class="step-indicator" aria-hidden="true" />
+        <div class="step-track-row" aria-hidden="true">
+          <span class="step-indicator" />
+          <span v-if="index < PROGRESS_STEPS.length - 1" class="step-connector" />
+        </div>
         <span class="step-label">{{ step.label }}</span>
       </li>
     </ol>
+
+    <div class="live-progress-skeleton" aria-hidden="true">
+      <span class="skeleton-shimmer skeleton-line-lg" />
+      <span class="skeleton-shimmer skeleton-line" />
+      <span class="skeleton-shimmer skeleton-line-md" />
+    </div>
+
     <p class="live-progress-hint">处理中请勿重复发送。处理完成后可以继续补充。</p>
   </section>
 </template>

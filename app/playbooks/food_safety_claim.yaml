@@ -1,0 +1,201 @@
+version: 1.0.0
+id: food_safety_claim
+name: 食品安全与十倍赔偿维权
+aliases:
+  - 外卖异物赔偿
+  - 过期食品十倍赔偿
+  - 变质食品索赔
+  - 食品退一赔十
+  - 食品安全十倍赔偿
+jurisdiction_mode: national
+
+slots:
+  required:
+    - name: food_defect
+      type: enum
+      values:
+        - expired
+        - spoiled_moldy
+        - foreign_object
+        - unlabeled_sanwu
+        - harmless_label_flaw
+        - suspected_poisoning
+        - other
+      value_labels:
+        expired: [超过保质期]
+        spoiled_moldy: [腐败变质或发霉]
+        foreign_object: [异物或虫鼠污染]
+        unlabeled_sanwu: [三无或缺失关键安全标签]
+        harmless_label_flaw: [仅轻微标签瑕疵不影响安全]
+        suspected_poisoning: [疑似食物中毒或急性不适]
+        other: [其他食品安全问题]
+      ask: 涉事食品具体存在哪种问题（超过保质期、腐败变质、混入异物或虫子、三无无标签、仅轻微标签瑕疵，还是已引发疑似食物中毒）？
+  optional:
+    - name: has_defect_evidence
+      type: boolean
+      description: 是否已保存涉事食品原物、外包装生产日期或清晰连续的实拍视频照片
+      default: null
+    - name: order_amount
+      type: number
+      minimum: 0
+      description: 涉事食品的订单价款金额（元）
+      default: null
+    - name: has_order_proof
+      type: boolean
+      description: 是否保有外卖/电商订单截图、小票或支付流水
+      default: false
+    - name: health_harm_occurred
+      type: boolean
+      description: 食用后是否出现腹泻、呕吐、食物中毒等身体不适或已就医
+      default: false
+    - name: medical_cost
+      type: number
+      minimum: 0
+      description: 已产生的医疗检查或治疗费用（元）
+      default: null
+    - name: merchant_response
+      type: enum
+      values:
+        - uncontacted
+        - refund_only
+        - refused
+        - no_response
+        - unknown
+      value_labels:
+        uncontacted: [尚未联系商家]
+        refund_only: [商家仅愿退原价]
+        refused: [商家拒绝赔偿]
+        no_response: [商家或平台不回复]
+        unknown: [不确定]
+      default: unknown
+    - name: purchase_date
+      type: date
+      description: 购买或签收涉事食品的日期
+      default: null
+
+verdicts:
+  - code: health_harm_medical_and_punitive_claim
+    label: 已造成身体不适或疑似食物中毒，应先规范就医留证并同步核对医疗损失与十倍赔偿
+    status: ready
+  - code: ten_fold_or_1000_claim_supported
+    label: 涉事食品不符合食品安全标准且已留证，可核对退款及价款十倍或损失三倍赔偿（不足一千元按一千元）
+    status: ready
+  - code: preserve_food_evidence_urgently
+    label: 应立即封存涉事食品实物、包装及订单凭证，先补齐客观证据再推进十倍赔偿与投诉
+    status: ready
+  - code: harmless_label_flaw_excluded
+    label: 不影响食品安全且不会误导消费者的标签瑕疵，一般不适用十倍惩罚性赔偿
+    status: ready
+  - code: need_more_facts
+    label: 仍需核对食品问题类型、订单流水、实物证据及身体受损情况
+    status: need_more_facts
+
+legal_basis:
+  - ref: 食品安全法.第一百四十八条
+    purpose: 不符合食品安全标准的首负责任制、赔偿损失及价款十倍或损失三倍惩罚性赔偿（不足一千元按一千元）与标签瑕疵除外规则
+  - ref: 消费者权益保护法.第二十三条
+    purpose: 经营者保证商品应当具有的质量、性能、用途和有效期限
+  - ref: 消费者权益保护法.第二十四条
+    purpose: 商品不符合质量要求时的退货、退款等基本补救义务
+  - ref: 消费者权益保护法.第三十九条
+    purpose: 消费者通过协商、调解、行政投诉、仲裁和诉讼解决争议的法定路径
+  - ref: 消费者权益保护法.第四十四条
+    purpose: 网络交易平台披露经营者真实信息及平台责任规则
+  - ref: 消费者权益保护法实施条例.第四十九条
+    purpose: 标签标识瑕疵除外及禁止夹带、掉包、造假维权的法定边界
+  - ref: 电子商务法.第三十八条
+    purpose: 平台对关系消费者生命健康商品经营者未尽资质审核或安全保障义务时的责任
+  - ref: 电子商务法.第六十一条
+    purpose: 电子商务平台经营者积极协助消费者维护合法权益的义务
+  - ref: 民法典.第一千一百七十九条
+    purpose: 造成人身损害时医疗费、交通费、误工费等合理费用的赔偿范围
+  - ref: 民事诉讼法解释.第九十条
+    purpose: 当事人对自己主张的事实负有举证证明责任
+
+rules:
+  - id: health_harm_or_poisoning
+    when:
+      any:
+        - eq:
+            slot: health_harm_occurred
+            value: true
+        - eq:
+            slot: food_defect
+            value: suspected_poisoning
+    verdict: health_harm_medical_and_punitive_claim
+    key_point: 食用后出现呕吐、腹泻、腹痛等疑似食物中毒症状时，应立即停止食用并尽快前往正规医院就诊，请医生在病历中如实记录进食时间、涉事食品和症状。同时低温封存剩余食品与包装，后续可依据食品安全法第一百四十八条及民法典第一千一百七十九条核对医疗费、交通费、误工费等实际损失以及价款十倍或损失三倍（不足一千元按一千元）的赔偿主张。
+  - id: harmless_label_flaw
+    when:
+      eq:
+        slot: food_defect
+        value: harmless_label_flaw
+    verdict: harmless_label_flaw_excluded
+    key_point: 依据食品安全法第一百四十八条但书规定，仅食品标签、说明书存在不影响食品安全且不会对消费者造成误导的瑕疵的，一般不支持价款十倍惩罚性赔偿；可结合实际情况要求退货退款或向市场监管部门反映整改。
+  - id: non_compliant_missing_evidence
+    when:
+      all:
+        - in:
+            slot: food_defect
+            values:
+              - expired
+              - spoiled_moldy
+              - foreign_object
+              - unlabeled_sanwu
+        - eq:
+            slot: has_defect_evidence
+            value: false
+    verdict: preserve_food_evidence_urgently
+    key_point: 切勿丢弃问题食品及原包装！应立即拍摄能同时清晰呈现食品异常部位、外包装、生产日期与保质期、外卖封签及订单小票的连续视频和原图，将剩余食品低温封存，并导出下单记录、商家证照页与支付流水，补齐证据后再书面提出十倍赔偿或12315投诉。
+  - id: non_compliant_with_evidence
+    when:
+      in:
+        slot: food_defect
+        values:
+          - expired
+          - spoiled_moldy
+          - foreign_object
+          - unlabeled_sanwu
+    verdict: ten_fold_or_1000_claim_supported
+    key_point: 涉事食品存在超过保质期、腐败变质、混入异物虫鼠或缺少关键安全标识等不符合食品安全标准情形且已固定证据的，可依据食品安全法第一百四十八条向销售者或生产者主张首负责任，要求退还价款并核对价款十倍或损失三倍的惩罚性赔偿（增加赔偿金额不足一千元的为一千元）。商家仅愿退原价或拒赔时，可要求平台介入并通过全国12315平台向市场监管部门投诉举报。
+  - id: default_conservative
+    default: true
+    verdict: need_more_facts
+    key_point: 当前信息尚不足以判断食品安全赔偿路径，需要继续核对食品具体问题、实物与订单证据保存情况以及是否造成身体损害。
+
+evidence_now:
+  - 涉事食品原物及完整外包装（含生产日期、保质期、配料表、外卖封签及门店小票），建议密封冷藏保存切勿丢弃
+  - 能同框关联订单小票、外包装及异物、过期或腐败变质部位的连续视频与原始照片
+  - 外卖或电商订单详情、支付流水、电子发票以及平台公示的商家营业执照与食品经营许可证截图
+  - 与商家、骑手及平台客服的全部聊天记录、售后工单号和拒赔或仅愿退原价的回复截图
+  - 如已就医的门诊或住院病历、检验化验单、诊断证明及医疗费票据
+
+actions:
+  - 立即停止食用涉事食品，将剩余食品连同原包装、小票及异物妥善密封低温留存，切勿随意丢弃或提前寄回商家。
+  - 一次性拍摄包含外包装、生产日期、异物或变质部位及订单信息的连续视频，并保存平台商家营业执照与食品经营许可信息。
+  - 若出现腹泻、呕吐、发烧等不适症状，立即前往正规医疗机构就诊，确保病历如实记载进食关联情况并保存全部医疗票据。
+  - 通过订单售后及平台官方客服书面提出退款与依法赔偿诉求；若商家拒绝或仅愿退原价，要求平台披露经营者主体信息并介入处理。
+  - 协商未果时，携带完整证据通过全国12315平台向经营者所在地市场监管部门实名投诉举报，或依法申请消费者调解、提起诉讼。
+
+limitations:
+  - 价款十倍或保底一千元赔偿以食品确实不符合食品安全标准且属于个人生活消费为前提，经营者是否“明知”及是否构成不影响安全的标签瑕疵仍需结合证据审查。
+  - 若问题食品已完全食用或丢弃且缺少能证明来源与时间关联的客观影像、病历或监管抽检记录，主张高额赔偿将面临较高举证难度。
+  - 维权过程必须坚持客观真实，严禁采取夹带异物、掉包篡改生产日期或捏造事实等违法手段。
+
+escalation:
+  - id: food_poisoning_or_high_medical_cost
+    when:
+      any:
+        - eq:
+            slot: health_harm_occurred
+            value: true
+        - eq:
+            slot: food_defect
+            value: suspected_poisoning
+        - gte:
+            slot: medical_cost
+            value: 3000
+    message: 已发生身体不适、疑似食物中毒或较高医疗支出，请优先完成规范就医与检验留证，同步向当地市场监管部门报告，必要时由专业人员协助核对人身损害与惩罚性赔偿证据链。
+
+templates:
+  plan: consultation_plan.j2
+  evidence: evidence_request.j2

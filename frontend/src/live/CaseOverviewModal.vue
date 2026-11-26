@@ -18,7 +18,6 @@ import {
   Clock,
   AlertCircle,
   Info,
-  Loader2,
   Paperclip,
   ChevronLeft,
   ChevronRight,
@@ -227,100 +226,85 @@ function reminderStatus(dateStr: string): 'overdue' | 'today' | 'upcoming' {
           </div>
         </div>
 
-        <!-- Summary Bar: based on scope + q before matter filter -->
-        <div v-if="overview.summary.value" class="overview-summary-bar">
-          <div class="overview-summary-header">
-            <span class="overview-summary-title">当前范围统计（在事项筛选前）：</span>
-          </div>
-          <div class="overview-summary-badges">
-            <span class="summary-badge summary-badge-cases">
-              待办案件: <strong>{{ overview.summary.value.cases }}</strong>
-            </span>
-            <span
-              class="summary-badge summary-badge-overdue"
-              :class="{ 'has-count': overview.summary.value.overdue > 0 }"
-            >
-              逾期提醒: <strong>{{ overview.summary.value.overdue }}</strong>
-            </span>
-            <span
-              class="summary-badge summary-badge-today"
-              :class="{ 'has-count': overview.summary.value.today > 0 }"
-            >
-              今日到期: <strong>{{ overview.summary.value.today }}</strong>
-            </span>
-            <span class="summary-badge summary-badge-upcoming">
-              未来待办: <strong>{{ overview.summary.value.upcoming }}</strong>
-            </span>
-            <span class="summary-badge summary-badge-evidence">
-              待补证据: <strong>{{ overview.summary.value.missing_evidence }}</strong>
-            </span>
-          </div>
-        </div>
-
-        <!-- Matter Filter Tabs -->
-        <div class="overview-filter-tabs" role="tablist" aria-label="事项筛选">
+        <!-- Unified Clickable KPI Filter Cards (merges summary counts + matter filter tabs) -->
+        <div class="overview-kpi-grid" role="tablist" aria-label="事项筛选">
           <button
             type="button"
             role="tab"
-            class="overview-filter-btn"
+            class="overview-kpi-card"
             :class="{ active: overview.filter.value === 'all' }"
             :aria-selected="overview.filter.value === 'all'"
             :disabled="overview.loading.value"
             @click="handleFilterChange('all')"
           >
-            全部待办 ({{ overview.summary.value?.cases ?? 0 }})
+            <span class="kpi-value">{{ overview.summary.value?.cases ?? 0 }}</span>
+            <span class="kpi-label">全部待办</span>
           </button>
           <button
             type="button"
             role="tab"
-            class="overview-filter-btn"
-            :class="{ active: overview.filter.value === 'overdue' }"
+            class="overview-kpi-card kpi-overdue"
+            :class="{
+              active: overview.filter.value === 'overdue',
+              'has-alert': (overview.summary.value?.overdue ?? 0) > 0,
+            }"
             :aria-selected="overview.filter.value === 'overdue'"
             :disabled="overview.loading.value"
             @click="handleFilterChange('overdue')"
           >
-            已逾期
+            <span class="kpi-value">{{ overview.summary.value?.overdue ?? 0 }}</span>
+            <span class="kpi-label">已逾期</span>
           </button>
           <button
             type="button"
             role="tab"
-            class="overview-filter-btn"
-            :class="{ active: overview.filter.value === 'today' }"
+            class="overview-kpi-card kpi-today"
+            :class="{
+              active: overview.filter.value === 'today',
+              'has-alert': (overview.summary.value?.today ?? 0) > 0,
+            }"
             :aria-selected="overview.filter.value === 'today'"
             :disabled="overview.loading.value"
             @click="handleFilterChange('today')"
           >
-            今日到期
+            <span class="kpi-value">{{ overview.summary.value?.today ?? 0 }}</span>
+            <span class="kpi-label">今日到期</span>
           </button>
           <button
             type="button"
             role="tab"
-            class="overview-filter-btn"
+            class="overview-kpi-card"
             :class="{ active: overview.filter.value === 'upcoming' }"
             :aria-selected="overview.filter.value === 'upcoming'"
             :disabled="overview.loading.value"
             @click="handleFilterChange('upcoming')"
           >
-            未来提醒
+            <span class="kpi-value">{{ overview.summary.value?.upcoming ?? 0 }}</span>
+            <span class="kpi-label">未来提醒</span>
           </button>
           <button
             type="button"
             role="tab"
-            class="overview-filter-btn"
+            class="overview-kpi-card"
             :class="{ active: overview.filter.value === 'missing_evidence' }"
             :aria-selected="overview.filter.value === 'missing_evidence'"
             :disabled="overview.loading.value"
             @click="handleFilterChange('missing_evidence')"
           >
-            待补证据
+            <span class="kpi-value">{{ overview.summary.value?.missing_evidence ?? 0 }}</span>
+            <span class="kpi-label">待补证据</span>
           </button>
         </div>
 
         <!-- Content Area: Loading / Error / Empty / Items -->
         <div class="overview-content-area">
-          <div v-if="overview.loading.value && !overview.items.value.length" class="overview-state-box">
-            <Loader2 :size="20" class="overview-spinning" aria-hidden="true" />
-            <span>正在加载待办事项…</span>
+          <div v-if="overview.loading.value && !overview.items.value.length" class="overview-skeleton-list" role="status" aria-label="正在加载待办事项">
+            <div v-for="n in 3" :key="n" class="skeleton-card" aria-hidden="true">
+              <span class="skeleton-shimmer skeleton-line-lg" />
+              <span class="skeleton-shimmer skeleton-line" />
+              <span class="skeleton-shimmer skeleton-line-md" />
+            </div>
+            <span class="visually-hidden">正在加载待办事项…</span>
           </div>
 
           <div v-else-if="overview.error.value" class="overview-state-box overview-error-box" role="alert">
@@ -581,7 +565,7 @@ function reminderStatus(dateStr: string): 'overdue' | 'today' | 'upcoming' {
   background: var(--color-surface);
   color: var(--color-primary);
   font-weight: 600;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+  box-shadow: var(--shadow-1);
 }
 
 .overview-search-form {
@@ -642,7 +626,7 @@ function reminderStatus(dateStr: string): 'overdue' | 'today' | 'upcoming' {
 }
 .overview-search-btn:hover:not(:disabled) {
   background: var(--color-primary);
-  color: var(--white);
+  color: var(--color-primary-text);
 }
 .overview-refresh-btn {
   height: 30px;
@@ -663,86 +647,91 @@ function reminderStatus(dateStr: string): 'overdue' | 'today' | 'upcoming' {
   color: var(--color-text);
 }
 
-/* Summary Bar */
-.overview-summary-bar {
-  background: var(--color-surface-sunken);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  padding: 8px 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.overview-summary-header {
-  display: flex;
-  align-items: center;
-}
-.overview-summary-title {
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--color-text-secondary);
-}
-.overview-summary-badges {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.summary-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 8px;
-  border-radius: var(--radius-sm);
-  font-size: 11px;
-  background: var(--color-surface);
-  border: 1px solid var(--color-border);
-  color: var(--color-text-secondary);
-}
-.summary-badge strong {
-  font-weight: 600;
-  color: var(--color-text);
-}
-.summary-badge-overdue.has-count {
-  background: var(--cinnabar-50);
-  border-color: var(--color-danger-border);
-  color: var(--cinnabar-700);
-}
-.summary-badge-overdue.has-count strong {
-  color: var(--cinnabar-700);
-}
-.summary-badge-today.has-count {
-  background: var(--color-status-need-soft);
-  border-color: var(--color-status-need-border);
-  color: var(--color-status-need);
-}
-.summary-badge-today.has-count strong {
-  color: var(--color-status-need);
+/* Unified KPI Filter Cards */
+.overview-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
 }
 
-/* Matter Filter Tabs */
-.overview-filter-tabs {
+.overview-kpi-card {
   display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  border-bottom: 1px solid var(--color-border);
-  padding-bottom: 8px;
-}
-.overview-filter-btn {
-  border: 1px solid var(--color-border);
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 10px 12px;
   background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
   color: var(--color-text-secondary);
-  font-size: 12px;
-  padding: 4px 10px;
-  border-radius: var(--radius-sm);
   cursor: pointer;
-  transition: all var(--duration-fast) var(--ease-standard);
+  text-align: left;
+  transition: border-color var(--duration-fast) var(--ease-standard),
+              background-color var(--duration-fast) var(--ease-standard),
+              box-shadow var(--duration-fast) var(--ease-standard);
+}
+
+.overview-kpi-card:hover:not(:disabled) {
+  border-color: var(--color-primary-border);
+  background: var(--color-surface-subtle);
+}
+
+.kpi-value {
+  font-size: 20px;
+  font-weight: var(--weight-bold);
+  line-height: 1.2;
+  color: var(--color-text-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+.kpi-label {
+  font-size: 11px;
+  font-weight: var(--weight-medium);
+  color: var(--color-text-secondary);
   white-space: nowrap;
 }
-.overview-filter-btn.active {
-  background: var(--ink-700);
-  color: var(--white);
-  border-color: var(--ink-700);
-  font-weight: 500;
+
+.overview-kpi-card.kpi-overdue.has-alert {
+  background: var(--color-danger-soft);
+  border-color: var(--color-danger-border);
+}
+
+.overview-kpi-card.kpi-overdue.has-alert .kpi-value,
+.overview-kpi-card.kpi-overdue.has-alert .kpi-label {
+  color: var(--color-danger-text);
+}
+
+.overview-kpi-card.kpi-today.has-alert {
+  background: var(--color-warning-soft);
+  border-color: var(--color-warning-border);
+}
+
+.overview-kpi-card.kpi-today.has-alert .kpi-value,
+.overview-kpi-card.kpi-today.has-alert .kpi-label {
+  color: var(--color-warning-text);
+}
+
+.overview-kpi-card.active {
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+  box-shadow: var(--shadow-1);
+}
+
+.overview-kpi-card.active .kpi-value,
+.overview-kpi-card.active .kpi-label {
+  color: var(--color-primary-text);
+}
+
+.overview-skeleton-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+@media (max-width: 640px) {
+  .overview-kpi-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }
 
 /* Content Area */

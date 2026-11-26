@@ -339,7 +339,7 @@ function statusLabel(status?: string): string {
               >
                 <div class="history-title-row">
                   <Pin v-if="item.pinned" :size="11" class="pinned-indicator-icon" aria-hidden="true" />
-                  <span class="history-item-title">{{ item.title }}</span>
+                  <span class="history-item-title" :title="item.title">{{ item.title }}</span>
                   <span v-if="item.archived" class="history-archived-tag">已归档</span>
                 </div>
                 <div class="history-item-meta">
@@ -350,7 +350,9 @@ function statusLabel(status?: string): string {
                   </span>
                   <Clock :size="11" class="history-clock-icon" aria-hidden="true" />
                   <small class="history-time">{{ shortDate(item.updated_at) }}</small>
-                  <small v-if="showExpiry && item.expires_at" class="history-time">到期 {{ shortDate(item.expires_at) }}</small>
+                </div>
+                <div v-if="showExpiry && item.expires_at" class="history-item-expiry" :title="`保留至 ${shortDate(item.expires_at)}`">
+                  <small class="history-time">到期 {{ shortDate(item.expires_at) }}</small>
                 </div>
               </button>
 
@@ -495,7 +497,7 @@ function statusLabel(status?: string): string {
   padding: 5px 24px 5px 26px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
-  background-color: rgb(255 255 255 / 0.72);
+  background-color: var(--color-surface);
   font-size: 12px;
   color: var(--color-text);
   transition: border-color var(--duration-fast), background-color var(--duration-fast);
@@ -569,7 +571,14 @@ function statusLabel(status?: string): string {
   min-width: 0;
 }
 
-.history-item-title { flex: 1; min-width: 0; }
+.history-item-title {
+  flex: 1;
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
 
 .pinned-indicator-icon {
   color: var(--ink-700);
@@ -606,8 +615,14 @@ function statusLabel(status?: string): string {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  opacity: 0.75;
+  opacity: 0;
   transition: opacity var(--duration-fast), color var(--duration-fast), background-color var(--duration-fast);
+}
+
+@media (pointer: coarse) {
+  .history-more-btn {
+    opacity: 0.85;
+  }
 }
 
 .live-history-item:hover .history-more-btn,
@@ -625,8 +640,8 @@ function statusLabel(status?: string): string {
 
 .history-more-btn.active {
   color: var(--color-primary);
-  background-color: rgba(29, 61, 99, 0.08);
-  border-color: var(--color-primary-soft);
+  background-color: var(--color-primary-soft);
+  border-color: var(--color-primary-border);
 }
 
 .history-row-actions {
@@ -668,7 +683,7 @@ function statusLabel(status?: string): string {
 .history-action-btn.active {
   color: var(--color-primary);
   border-color: var(--color-primary);
-  background-color: rgba(29, 61, 99, 0.06);
+  background-color: var(--color-primary-soft);
 }
 
 .history-action-text {

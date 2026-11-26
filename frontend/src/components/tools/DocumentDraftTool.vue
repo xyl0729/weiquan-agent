@@ -1886,11 +1886,11 @@ defineExpose({
 }
 
 .purpose-pill-btn.is-selected {
-  background: var(--ink-50);
-  border-color: var(--ink-300);
-  color: var(--ink-700);
+  background: var(--color-primary-soft);
+  border-color: var(--color-primary-border);
+  color: var(--color-primary);
   font-weight: 600;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+  box-shadow: var(--shadow-1);
 }
 
 .template-selector-bar {
@@ -2030,7 +2030,7 @@ defineExpose({
 .base-textarea:focus {
   border-color: var(--color-primary);
   outline: none;
-  box-shadow: 0 0 0 2px var(--color-primary-soft, rgba(30, 58, 95, 0.15));
+  box-shadow: var(--focus-halo);
 }
 
 .extra-elements-details {
@@ -2234,7 +2234,13 @@ defineExpose({
 .preview-editor-box {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
+  padding: 20px 24px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-top: 2px solid var(--color-primary);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-1);
 }
 
 .editor-title-wrap {
@@ -2274,8 +2280,9 @@ defineExpose({
 
 .body-editor-textarea {
   font-family: inherit;
-  font-size: var(--text-xs, 12px);
-  line-height: 1.6;
+  font-size: 14.5px;
+  line-height: 1.85;
+  padding: 12px 14px;
 }
 
 .feedback-banner {

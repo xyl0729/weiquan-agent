@@ -587,7 +587,7 @@ test('F-P1-11: Modal Escape ignores IME composition, contrast/focus tokens meet 
   const baseCss = await readFile(new URL('../src/styles/base.css', import.meta.url), 'utf8');
   assert.match(tokensCss, /--ink-500:\s*#666666;/);
   assert.match(tokensCss, /--gray-500:\s*#666666;/);
-  assert.match(tokensCss, /--focus-ring:[^;]*#262626;/);
+  assert.match(tokensCss, /--focus-ring:[^;]*(?:var\(--brand-600\)|#274c77|#1e3a5f|#262626);/);
   assert.match(baseCss, /:focus-visible\s*\{[^}]*outline:\s*2px solid transparent;/);
 
   // 3. No nested <main> in ToolsWorkspace, skip link targets #live-main

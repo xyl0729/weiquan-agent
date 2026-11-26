@@ -438,7 +438,7 @@ function downloadVersionText(v: DocumentVersionItem) {
               <FileCheck :size="14" aria-hidden="true" />
               <span>证据台账</span>
               <span class="tab-count-pill" :class="{ 'is-dirty': isEvidenceDirty }">
-                {{ localEvidence.length }}/50
+                {{ localEvidence.length >= 40 ? `${localEvidence.length}/50` : localEvidence.length }}
               </span>
             </button>
 
@@ -453,7 +453,7 @@ function downloadVersionText(v: DocumentVersionItem) {
               <Clock :size="14" aria-hidden="true" />
               <span>事件时间线</span>
               <span class="tab-count-pill" :class="{ 'is-dirty': isTimelineDirty }">
-                {{ localTimeline.length }}/100
+                {{ localTimeline.length >= 80 ? `${localTimeline.length}/100` : localTimeline.length }}
               </span>
             </button>
 
@@ -468,7 +468,7 @@ function downloadVersionText(v: DocumentVersionItem) {
               <Scale :size="14" aria-hidden="true" />
               <span>主张与证据</span>
               <span class="tab-count-pill" :class="{ 'is-dirty': isClaimsDirty }">
-                {{ localClaims.length }}/30
+                {{ localClaims.length >= 24 ? `${localClaims.length}/30` : localClaims.length }}
               </span>
             </button>
 
@@ -483,7 +483,7 @@ function downloadVersionText(v: DocumentVersionItem) {
               <Calendar :size="14" aria-hidden="true" />
               <span>办理提醒</span>
               <span class="tab-count-pill" :class="{ 'is-dirty': isRemindersDirty }">
-                {{ localReminders.length }}/50
+                {{ localReminders.length >= 40 ? `${localReminders.length}/50` : localReminders.length }}
               </span>
             </button>
 
@@ -497,7 +497,9 @@ function downloadVersionText(v: DocumentVersionItem) {
             >
               <History :size="14" aria-hidden="true" />
               <span>已保存文书与分析</span>
-              <span class="tab-count-pill">{{ versions.length }}/20</span>
+              <span class="tab-count-pill">
+                {{ versions.length >= 16 ? `${versions.length}/20` : versions.length }}
+              </span>
             </button>
 
             <button
@@ -566,7 +568,15 @@ function downloadVersionText(v: DocumentVersionItem) {
           <!-- Evidence Items List -->
           <div v-if="localEvidence.length === 0" class="empty-list-box">
             <FileCheck :size="28" class="empty-icon" aria-hidden="true" />
-            <p>暂无整理的证据项。点击上方“添加证据项”梳理合同、转账单、聊天记录等凭据。</p>
+            <p>暂无整理的证据项。梳理合同、转账单、聊天记录等凭据，便于协商或提交仲裁。</p>
+            <button
+              type="button"
+              class="live-button live-primary live-button-sm empty-add-cta"
+              @click="addEvidence()"
+            >
+              <Plus :size="13" aria-hidden="true" />
+              <span>立即录入第一条证据</span>
+            </button>
           </div>
 
           <div v-else class="evidence-items-list">
@@ -709,7 +719,15 @@ function downloadVersionText(v: DocumentVersionItem) {
 
           <div v-if="localTimeline.length === 0" class="empty-list-box">
             <Clock :size="28" class="empty-icon" aria-hidden="true" />
-            <p>暂无时间线记录。点击上方“添加事件项”记录合同签订、付款、交房、违约通知等关键经过。</p>
+            <p>暂无时间线记录。记录合同签订、付款、交房、违约通知等关键经过。</p>
+            <button
+              type="button"
+              class="live-button live-primary live-button-sm empty-add-cta"
+              @click="addTimeline()"
+            >
+              <Plus :size="13" aria-hidden="true" />
+              <span>立即记录第一条事件</span>
+            </button>
           </div>
 
           <div v-else class="timeline-items-list">
@@ -855,7 +873,15 @@ function downloadVersionText(v: DocumentVersionItem) {
 
           <div v-if="localClaims.length === 0" class="empty-list-box">
             <Scale :size="28" class="empty-icon" aria-hidden="true" />
-            <p>暂无主张记录。点击上方“添加主张项”整理核心诉求、待补缺口及关联证据关系。</p>
+            <p>暂无主张记录。整理核心诉求、待补缺口及关联证据关系。</p>
+            <button
+              type="button"
+              class="live-button live-primary live-button-sm empty-add-cta"
+              @click="addClaim()"
+            >
+              <Plus :size="13" aria-hidden="true" />
+              <span>立即创建第一条主张</span>
+            </button>
           </div>
 
           <div v-else class="claims-items-list">
@@ -1051,7 +1077,15 @@ function downloadVersionText(v: DocumentVersionItem) {
 
           <div v-if="localReminders.length === 0" class="empty-list-box">
             <Calendar :size="28" class="empty-icon" aria-hidden="true" />
-            <p>暂无办理提醒，点击“添加提醒项”设置事项和日期。</p>
+            <p>暂无办理提醒。记录关键催告或办理节点，并支持导出日历。</p>
+            <button
+              type="button"
+              class="live-button live-primary live-button-sm empty-add-cta"
+              @click="addReminder()"
+            >
+              <Plus :size="13" aria-hidden="true" />
+              <span>立即设置第一条提醒</span>
+            </button>
           </div>
 
           <div v-else class="reminders-items-list">
@@ -1834,7 +1868,7 @@ function downloadVersionText(v: DocumentVersionItem) {
 .base-textarea:focus {
   border-color: var(--color-primary);
   outline: none;
-  box-shadow: 0 0 0 2px var(--color-primary-soft, rgba(30, 58, 95, 0.15));
+  box-shadow: var(--focus-halo);
 }
 
 .base-select {

@@ -82,8 +82,8 @@ a {
 }
 
 ::selection {
-  background: var(--ink-200);
-  color: var(--ink-950);
+  background: var(--color-primary-light);
+  color: var(--color-text-strong);
 }
 
 svg {
@@ -104,4 +104,208 @@ svg {
 
 [hidden] {
   display: none !important;
+}
+
+/* ==========================================================================
+   Shared Tool Form, Segmented Tab & Empty State Primitives
+   ========================================================================== */
+.tool-input,
+.tool-select,
+.tool-textarea {
+  width: 100%;
+  padding: 7px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: var(--text-sm);
+  font-family: inherit;
+  transition: border-color var(--duration-fast) var(--ease-standard),
+              box-shadow var(--duration-fast) var(--ease-standard);
+}
+
+.tool-input,
+.tool-select {
+  height: 36px;
+}
+
+.tool-textarea {
+  line-height: var(--leading-normal);
+  resize: vertical;
+}
+
+.tool-input:focus,
+.tool-select:focus,
+.tool-textarea:focus {
+  outline: none;
+  border-color: var(--color-primary);
+  box-shadow: var(--focus-halo);
+}
+
+.tool-segmented-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  background: var(--color-surface-sunken);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.tool-empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 36px 20px;
+  text-align: center;
+  background: var(--color-surface-subtle);
+  border: 1px dashed var(--color-border);
+  border-radius: var(--radius-md);
+  color: var(--color-text-secondary);
+}
+
+/* ==========================================================================
+   Shared Shimmer Skeleton Loader Utilities
+   ========================================================================== */
+@keyframes shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.skeleton-shimmer {
+  background: linear-gradient(
+    90deg,
+    var(--color-skeleton-base) 25%,
+    var(--color-skeleton-shine) 50%,
+    var(--color-skeleton-base) 75%
+  );
+  background-size: 200% 100%;
+  animation: shimmer 1.4s ease-in-out infinite;
+  border-radius: var(--radius-xs);
+}
+
+.skeleton-line {
+  height: 12px;
+  width: 100%;
+}
+
+.skeleton-line-lg {
+  height: 18px;
+  width: 48%;
+}
+
+.skeleton-line-md {
+  height: 12px;
+  width: 78%;
+}
+
+.skeleton-line-sm {
+  height: 11px;
+  width: 34%;
+}
+
+.skeleton-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton-shimmer {
+    animation: none;
+    background: var(--color-skeleton-base);
+  }
+}
+
+/* ==========================================================================
+   Print / PDF Stylesheet for Legal Plans, Letters & Statutory Citations
+   ========================================================================== */
+@media print {
+  @page {
+    margin: 16mm 14mm;
+  }
+
+  html,
+  body,
+  .live-app,
+  .live-layout,
+  .live-main,
+  .live-case-workspace,
+  .live-case-thread,
+  .tools-workspace,
+  .tools-content-area {
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    overflow: visible !important;
+    display: block !important;
+    background: var(--white) !important;
+    color: var(--ink-950) !important;
+    font-size: 11pt !important;
+    line-height: 1.6 !important;
+  }
+
+  .live-header,
+  .live-icon-rail,
+  .live-sidebar,
+  .live-splitter,
+  .live-details-sidebar,
+  .details-edge-toggle-btn,
+  .live-case-composer-dock,
+  .tools-navbar,
+  .live-feedback-region,
+  .case-header-right,
+  .back-home-btn,
+  .live-skip,
+  .live-degraded-btn,
+  .plan-toc-bar,
+  .law-copy-btn,
+  .citation-copy-btn,
+  .live-modal-layer {
+    display: none !important;
+  }
+
+  .thread-inner,
+  .tools-content-inner {
+    max-width: 100% !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+
+  .plan-document-box,
+  .letter-card-wrap,
+  .timelimit-active-block,
+  .law-item-card,
+  .live-emergency-alert {
+    box-shadow: none !important;
+    border-color: var(--color-border-strong) !important;
+  }
+
+  .plan-section-block,
+  .letter-card-wrap,
+  .citation-details,
+  .live-citation,
+  .timelimit-active-block,
+  .law-item-card,
+  .live-emergency-alert {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  /* Force statutory citations readable when printed for court / arbitration use */
+  .citation-details > *:not(summary),
+  .live-citation > *:not(summary),
+  .live-emergency-followup > *:not(summary) {
+    display: block !important;
+  }
 }

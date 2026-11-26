@@ -85,6 +85,7 @@ class Settings(BaseSettings):
     auth_login_rate_limit: int = Field(default=20, ge=1, le=200)
     auth_forgot_rate_limit: int = Field(default=5, ge=1, le=100)
     auth_reset_rate_limit: int = Field(default=10, ge=1, le=100)
+    auth_change_password_rate_limit: int = Field(default=10, ge=1, le=100)
     session_retention_days: int = Field(default=30, ge=1, le=30)
 
     trial_cookie_name: str = "weiquan_trial"
@@ -155,6 +156,9 @@ class Settings(BaseSettings):
     deletion_manifest_recipient: str = ""
 
     llm_provider: Literal["fake", "deepseek", "qwen", "qwen_flash", "qwen_glm", "qwen_kimi", "zhipu"] = "fake"
+    llm_fallback_providers: str = ""
+    provider_circuit_half_open_seconds: int = Field(default=60, ge=5, le=3600)
+    content_review_provider: Literal["deepseek", "qwen", "qwen_flash", "qwen_glm", "qwen_kimi", "zhipu"] | None = None
     deepseek_api_key: SecretStr | None = None
     # 官方 API 名称；2026-10-17 对应 DeepSeek-V4.1-Flash-1017。
     deepseek_model: str = "deepseek-flash"
@@ -256,6 +260,7 @@ class Settings(BaseSettings):
         "deepseek_api_key",
         "qwen_api_key",
         "zhipu_api_key",
+        "content_review_provider",
         "database_url",
         "session_secret",
         "ip_hmac_secret",
@@ -265,9 +270,32 @@ class Settings(BaseSettings):
     )
     @classmethod
     def empty_key_is_none(cls, value: object) -> object:
-        if isinstance(value, str) and not value.strip():
-            return None
+        if isinstance(value, str):
+            stripped = value.strip()
+            return stripped or None
         return value
+
+    @field_validator("llm_fallback_providers")
+    @classmethod
+    def validate_llm_fallback_providers(cls, value: str) -> str:
+        allowed = {"deepseek", "qwen", "qwen_flash", "qwen_glm", "qwen_kimi", "zhipu"}
+        items: list[str] = []
+        for raw in value.split(","):
+            provider_id = raw.strip()
+            if not provider_id:
+                continue
+            if provider_id not in allowed:
+                raise ValueError(
+                    f"LLM_FALLBACK_PROVIDERS 包含不受支持的 Provider: {provider_id}"
+                )
+            items.append(provider_id)
+        return ",".join(dict.fromkeys(items))
+
+    @property
+    def fallback_provider_ids(self) -> tuple[str, ...]:
+        return tuple(
+            item for item in self.llm_fallback_providers.split(",") if item
+        )
 
     @field_validator(
         "deepseek_price_input_per_million",
@@ -545,13 +573,17 @@ class Settings(BaseSettings):
         ):
             invalid.add("OSS_ENDPOINT")
 
-        model_key, model_secret = {
+        provider_key_map = {
+            'deepseek': ('DEEPSEEK_API_KEY', self.deepseek_api_key),
             'qwen': ('QWEN_API_KEY', self.qwen_api_key),
             'qwen_flash': ('QWEN_API_KEY', self.qwen_api_key),
             'qwen_glm': ('QWEN_API_KEY', self.qwen_api_key),
             'qwen_kimi': ('QWEN_API_KEY', self.qwen_api_key),
             'zhipu': ('ZHIPU_API_KEY', self.zhipu_api_key),
-        }.get(self.llm_provider, ('DEEPSEEK_API_KEY', self.deepseek_api_key))
+        }
+        model_key, model_secret = provider_key_map.get(
+            self.llm_provider, ('DEEPSEEK_API_KEY', self.deepseek_api_key)
+        )
         required_secrets = {
             model_key: model_secret,
             "SESSION_SECRET": self.session_secret,
@@ -559,6 +591,11 @@ class Settings(BaseSettings):
             "ALIYUN_ACCESS_KEY_ID": self.aliyun_access_key_id,
             "ALIYUN_ACCESS_KEY_SECRET": self.aliyun_access_key_secret,
         }
+        if self.content_review_provider is not None:
+            review_key, review_secret = provider_key_map[
+                self.content_review_provider
+            ]
+            required_secrets[review_key] = review_secret
         for field_name, secret in required_secrets.items():
             if secret is None:
                 invalid.add(field_name)
@@ -656,6 +693,7 @@ class Settings(BaseSettings):
             "login": self.auth_login_rate_limit,
             "forgot_password": self.auth_forgot_rate_limit,
             "reset_password": self.auth_reset_rate_limit,
+            "change_password": self.auth_change_password_rate_limit,
         }
 
     def absolute_path(self, value: Path) -> Path:

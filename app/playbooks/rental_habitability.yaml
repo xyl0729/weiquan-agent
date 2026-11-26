@@ -1,0 +1,205 @@
+version: 1.0.0
+id: rental_habitability
+name: 租房居住安全与严重缺陷维权
+aliases:
+  - 租房甲醛超标
+  - 出租屋甲醛超标
+  - 租房严重漏水
+  - 二房东跑路
+  - 房屋危及健康退租
+jurisdiction_mode: national
+
+slots:
+  required:
+    - name: defect_type
+      type: enum
+      values:
+        - formaldehyde_health_hazard
+        - severe_leak_mold
+        - utility_outage
+        - sublessor_absconded
+        - structural_safety_hazard
+        - other
+      value_labels:
+        formaldehyde_health_hazard: [甲醛超标或异味危害健康]
+        severe_leak_mold: [严重漏水发霉]
+        utility_outage: [断水断电或基础设备瘫痪]
+        sublessor_absconded: [二房东跑路或失联]
+        structural_safety_hazard: [房屋结构或设施安全隐患]
+        other: [其他严重居住缺陷]
+      ask: 房屋主要存在哪种严重影响居住的问题（甲醛超标危害健康、严重漏水发霉、断水断电、二房东跑路失联，还是其他安全隐患）？
+  optional:
+    - name: landlord_notified_and_refused
+      type: boolean
+      description: 是否已通知房东或出租方处理，且对方拒绝维修、拖延不理或失联
+      default: null
+    - name: has_inspection_report
+      type: boolean
+      description: 是否已取得CMA空气检测报告、专业检修记录或物业查勘记录
+      default: false
+    - name: habitability_severely_impaired
+      type: boolean
+      description: 房屋是否已达到危及安全健康或客观无法正常居住的程度
+      default: null
+    - name: rent_paid_amount
+      type: number
+      minimum: 0
+      description: 已支付租金金额（元）
+      default: null
+    - name: deposit_paid_amount
+      type: number
+      minimum: 0
+      description: 已支付押金金额（元）
+      default: null
+    - name: lease_status
+      type: enum
+      values:
+        - ongoing
+        - terminated
+        - eviction_threat
+        - unknown
+      value_labels:
+        ongoing: [仍在租期内]
+        terminated: [已提出解除或搬离]
+        eviction_threat: [大房东要求腾退]
+        unknown: [不确定]
+      default: unknown
+    - name: dispute_date
+      type: date
+      description: 发现严重缺陷或首次书面通知出租方的日期
+      default: null
+
+verdicts:
+  - code: health_hazard_unconditional_termination
+    label: 租赁物危及安全或健康时，承租人可依法核对随时解除合同并主张退还剩余租金与押金
+    status: ready
+  - code: repair_duty_breach_self_repair_or_reduction
+    label: 出租人经通知拒不履行维修义务的，可核对自行维修追偿、减少租金或解除合同路径
+    status: ready
+  - code: severe_habitability_loss_reduction_or_exit
+    label: 不可归责于承租人的严重毁损导致无法正常居住，可核对减免租金或解除合同
+    status: ready
+  - code: sublessor_absconded_rights_protection
+    label: 二房东跑路失联涉及违约及权属风险，应立即固定合同付款证据并核查大房东转租授权
+    status: ready
+  - code: notify_landlord_in_writing_first
+    label: 应先书面通知出租方在合理期限内修复并留存送达记录，再推进自修追偿、减租或解除
+    status: ready
+  - code: need_more_facts
+    label: 仍需核对房屋缺陷程度、专业检测或查勘记录、书面催告及租赁合同约定
+    status: need_more_facts
+
+legal_basis:
+  - ref: 民法典.第七百三十一条
+    purpose: 租赁物危及承租人安全或者健康的，即使订约时明知质量不合格，承租人仍可随时解除合同
+  - ref: 民法典.第七百一十三条
+    purpose: 出租人维修义务；未履行时承租人可自行维修且费用由出租人负担，影响使用的应减少租金或延长租期
+  - ref: 民法典.第七百二十九条
+    purpose: 不可归责于承租人的事由致使租赁物部分或全部毁损影响使用的，可请求减免租金或解除合同
+  - ref: 民法典.第七百零三条
+    purpose: 租赁合同中出租人交付适租房屋及承租人支付租金的基本权利义务
+  - ref: 民法典.第五百零九条
+    purpose: 当事人按照约定全面履行义务及诚信通知协助义务
+  - ref: 民法典.第五百六十三条
+    purpose: 一方违约致使不能实现合同目的或经催告合理期限内仍不履行主要债务时的法定解除条件
+  - ref: 民法典.第五百六十五条
+    purpose: 当事人依法主张解除合同应当通知对方，合同自通知到达对方时解除
+  - ref: 民法典.第五百六十六条
+    purpose: 合同解除后的终止履行、恢复原状、退还剩余款项及其他补救措施和损失赔偿规则
+  - ref: 民法典.第五百七十七条
+    purpose: 不履行或履行不符合约定时承担继续履行、采取补救措施或赔偿损失的违约责任
+  - ref: 民法典.第五百七十八条
+    purpose: 预期违约：一方明确表示或以自身行为表明不履行合同义务时可提前主张违约责任
+  - ref: 住房租赁条例.第十条
+    purpose: 押金数额、返还时间及扣减情形应在住房租赁合同中约定，无正当理由不得扣减
+  - ref: 住房租赁条例.第三十五条
+    purpose: 住房维修、押金返还、住房腾退等纠纷的协商、调解、仲裁和诉讼处理路径
+
+rules:
+  - id: health_or_safety_hazard
+    when:
+      in:
+        slot: defect_type
+        values:
+          - formaldehyde_health_hazard
+          - structural_safety_hazard
+    verdict: health_hazard_unconditional_termination
+    key_point: 租赁物存在甲醛超标或重大安全隐患危及承租人安全健康的，依据民法典第七百三十一条，即使签约时明知房屋质量不合格，承租人仍可随时解除合同。核心在于优先固定具备CMA资质的空气检测报告或专业安全查勘记录、就医材料，并通过可留痕方式送达书面解除通知，同步主张退还剩余租金、押金及可证明的合理损失。
+  - id: sublessor_absconded
+    when:
+      eq:
+        slot: defect_type
+        value: sublessor_absconded
+    verdict: sublessor_absconded_rights_protection
+    key_point: 二房东失联跑路可能构成预期违约或根本违约，且常伴随大房东主张收房腾退。应立即保全租赁合同、收款人实名信息与转账流水，核查大房东是否书面同意转租及原租期余额；切勿在未核实权属前重复交租或草率签署放弃权利的文件，必要时书面解除并同步评估是否存在涉诈报案线索。
+  - id: repair_refused_severe_defect
+    when:
+      all:
+        - in:
+            slot: defect_type
+            values:
+              - severe_leak_mold
+              - utility_outage
+        - eq:
+            slot: landlord_notified_and_refused
+            value: true
+    verdict: repair_duty_breach_self_repair_or_reduction
+    key_point: 已通知出租人而在合理期限内拒不维修严重漏水或恢复水电的，可依据民法典第七百一十三条核对自行维修并留存发票向出租人追偿，以及因维修或缺陷影响使用期间主张减少租金；若房屋已客观无法正常居住致使合同目的不能实现，可结合第七百二十九条与第五百六十三条书面通知解除并要求退还剩余租金和押金。
+  - id: notify_landlord_before_self_help
+    when:
+      in:
+        slot: defect_type
+        values:
+          - severe_leak_mold
+          - utility_outage
+    verdict: notify_landlord_in_writing_first
+    key_point: 在尚未正式通知出租方前，应先通过微信、短信或书面函件附带现场视频照片，明确要求出租人在合理期限内修复漏水、发霉或恢复水电并保存送达证据；对方逾期不修或明确拒绝后，再推进自行维修追偿、减租或依法解除。
+  - id: severe_habitability_impaired_general
+    when:
+      eq:
+        slot: habitability_severely_impaired
+        value: true
+    verdict: severe_habitability_loss_reduction_or_exit
+    key_point: 因不可归责于承租人的原因致使房屋客观无法正常居住的，应先固定现场状态和书面催告记录，再结合合同约定核对减免租金、解除合同及退还剩余款项的条件。
+  - id: default_conservative
+    default: true
+    verdict: need_more_facts
+    key_point: 当前信息尚不足以确定应采取限期维修、减租还是解除路径，需要继续核对房屋缺陷现状、检测或物业查勘记录、书面通知情况及合同约定。
+
+evidence_now:
+  - 租赁合同、补充协议、房产证或转租授权文件（如涉及二房东）以及租金押金支付凭证
+  - 带时间水印的房屋甲醛异味、严重漏水、发霉、断水断电或安全隐患现场视频与照片
+  - 具备CMA资质的室内空气质量检测报告、专业维修报价/发票、物业上门查勘记录及就医病历
+  - 向房东或二房东发送的报修催告、限期整改及解除合同通知的送达记录与对方全部回复
+  - 搬离交房时的全屋视频、水电燃气表读数记录及钥匙交还凭证
+
+actions:
+  - 优先保障人身与居住安全，若存在刺鼻异味、甲醛超标或电路墙体隐患，避免继续暴露并做好通风或临时避险。
+  - 涉及甲醛超标或结构隐患时，优先委托具备CMA资质的第三方机构出具规范检测报告并保留采样过程记录，避免仅凭普通家用试纸。
+  - 立即通过微信、短信或EMS向出租方发送书面报修催告或解除通知，写明缺陷事实、合理处理期限及退还剩余租金与押金的请求并保留送达凭证。
+  - 确需搬离或交还房屋时，务必全程录像记录房屋现状、水电表读数及钥匙交接情况，防止对方事后倒扣押金或主张继续计租。
+  - 协商无果时，携带完整证据向社区调解组织、当地住房城乡建设主管机构反映，或依法申请仲裁、向人民法院提起诉讼。
+
+limitations:
+  - 甲醛是否超标、漏水或断水断电是否达到危及健康或不能实现合同目的的程度，通常需要专业检测报告、物业记录等客观证据支持，不能仅凭主观感受认定。
+  - 解除合同通知须依法到达对方才发生解除效力，未妥善交接房屋或未固定送达证据可能影响租金停算日期的认定。
+  - 涉及二房东失联跑路或一房多租的，除民事违约解除外，还应结合收款方式和受害人数核对是否涉及治安或刑事报案线索。
+
+escalation:
+  - id: sublessor_fraud_or_large_loss
+    when:
+      any:
+        - eq:
+            slot: defect_type
+            value: sublessor_absconded
+        - gte:
+            slot: rent_paid_amount
+            value: 30000
+        - gte:
+            slot: deposit_paid_amount
+            value: 20000
+    message: 涉及二房东跑路失联或已付租金押金数额较高，建议及时核查大房东权属与转租授权，保留全部转账和对方身份线索，并向当地住建部门、公安机关或专业律师咨询。
+
+templates:
+  plan: consultation_plan.j2
+  evidence: evidence_request.j2

@@ -9,6 +9,7 @@ import {
   type LawSearchResponse,
 } from '@/api/tools';
 import { createCompositionTracker } from '@/live/composerKeyboard';
+import { splitHighlightSegments } from '@/utils/highlight';
 import {
   Search,
   RotateCcw,
@@ -50,6 +51,7 @@ const resultsContainerRef = ref<HTMLElement | null>(null);
 const items = computed<LawItem[]>(() => responseData.value?.items ?? []);
 const total = computed(() => responseData.value?.total ?? 0);
 const lawsList = computed<LawCorpusLaw[]>(() => responseData.value?.laws ?? []);
+const quickLawPills = computed<LawCorpusLaw[]>(() => lawsList.value.slice(0, 6));
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / committedLimit.value)));
 const currentPage = computed(() => Math.floor(committedOffset.value / committedLimit.value) + 1);
 
@@ -196,6 +198,19 @@ function onCategoryChange(event: Event) {
     limit: committedLimit.value,
     mode: 'commit_category',
     targetElement: target,
+  });
+}
+
+function selectLawPill(lawName: string) {
+  if (loading.value) return;
+  const nextLaw = selectedLawDraft.value === lawName ? '' : lawName;
+  selectedLawDraft.value = nextLaw;
+  void executeSearch({
+    q: queryInput.value.trim(),
+    law: nextLaw || null,
+    offset: 0,
+    limit: committedLimit.value,
+    mode: 'commit_category',
   });
 }
 
@@ -383,6 +398,33 @@ onBeforeUnmount(() => {
       <span>{{ responseData?.warning }}</span>
     </div>
 
+    <!-- Quick Law Category Filter Pills -->
+    <div v-if="quickLawPills.length > 0" class="law-quick-pills" role="group" aria-label="快捷法规筛选">
+      <button
+        type="button"
+        class="law-quick-pill"
+        :class="{ 'is-active': !selectedLawDraft }"
+        :aria-pressed="!selectedLawDraft"
+        :disabled="loading"
+        @click="selectLawPill('')"
+      >
+        全部法规
+      </button>
+      <button
+        v-for="law in quickLawPills"
+        :key="law.law_name"
+        type="button"
+        class="law-quick-pill"
+        :class="{ 'is-active': selectedLawDraft === law.law_name }"
+        :aria-pressed="selectedLawDraft === law.law_name"
+        :disabled="loading"
+        @click="selectLawPill(law.law_name)"
+      >
+        <span>{{ law.law_name }}</span>
+        <span class="pill-count">{{ law.count }}</span>
+      </button>
+    </div>
+
     <!-- Search Form -->
     <form class="law-search-form" @submit.prevent="onSearchSubmit">
       <div class="law-inputs-grid">
@@ -505,8 +547,20 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
+    <!-- Loading Skeleton Cards -->
+    <div v-if="loading" class="law-skeleton-list" role="status" aria-label="正在加载法条">
+      <div v-for="n in 3" :key="n" class="skeleton-card law-skeleton-card" aria-hidden="true">
+        <div class="law-skeleton-head">
+          <span class="skeleton-shimmer skeleton-line-lg" />
+          <span class="skeleton-shimmer skeleton-line-sm" />
+        </div>
+        <span class="skeleton-shimmer skeleton-line" />
+        <span class="skeleton-shimmer skeleton-line-md" />
+      </div>
+    </div>
+
     <!-- Results List -->
-    <div v-if="items.length > 0" class="law-results-list" role="feed" aria-label="法规条文列表">
+    <div v-else-if="items.length > 0" class="law-results-list" role="feed" aria-label="法规条文列表">
       <article
         v-for="item in items"
         :key="item.ref"
@@ -557,7 +611,15 @@ onBeforeUnmount(() => {
         </header>
 
         <div class="law-item-body">
-          <p class="law-content-text">{{ item.content }}</p>
+          <p class="law-content-text">
+            <template
+              v-for="(seg, segIdx) in splitHighlightSegments(item.content, appliedQuery)"
+              :key="segIdx"
+            >
+              <mark v-if="seg.match" class="law-highlight-mark">{{ seg.text }}</mark>
+              <template v-else>{{ seg.text }}</template>
+            </template>
+          </p>
         </div>
       </article>
     </div>
@@ -801,6 +863,60 @@ onBeforeUnmount(() => {
   font-size: var(--text-sm, 13px);
 }
 
+.law-quick-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.law-quick-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-full);
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-standard),
+              border-color var(--duration-fast) var(--ease-standard),
+              color var(--duration-fast) var(--ease-standard);
+}
+
+.law-quick-pill:hover:not(:disabled) {
+  border-color: var(--color-primary-border);
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+}
+
+.law-quick-pill.is-active {
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+  color: var(--color-primary-text);
+  font-weight: 500;
+}
+
+.law-quick-pill .pill-count {
+  font-size: 11px;
+  opacity: 0.78;
+  font-variant-numeric: tabular-nums;
+}
+
+.law-skeleton-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.law-skeleton-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
 .law-search-form {
   display: flex;
   flex-direction: row;
@@ -870,7 +986,7 @@ onBeforeUnmount(() => {
 .base-input:focus {
   border-color: var(--color-primary);
   outline: none;
-  box-shadow: 0 0 0 2px var(--color-primary-soft, rgba(30, 58, 95, 0.15));
+  box-shadow: var(--focus-halo);
 }
 
 .query-input {
@@ -892,7 +1008,7 @@ onBeforeUnmount(() => {
 .base-select:focus {
   border-color: var(--color-primary);
   outline: none;
-  box-shadow: 0 0 0 2px var(--color-primary-soft, rgba(30, 58, 95, 0.15));
+  box-shadow: var(--focus-halo);
 }
 
 .search-actions-row {
@@ -1091,11 +1207,20 @@ onBeforeUnmount(() => {
 
 .law-content-text {
   margin: 0;
-  font-size: var(--text-sm, 13px);
+  font-family: var(--font-serif);
+  font-size: var(--text-base, 14px);
   color: var(--color-text);
-  line-height: var(--leading-relaxed, 1.65);
+  line-height: 1.85;
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+.law-highlight-mark {
+  background-color: var(--color-mark-bg);
+  color: var(--color-mark-text);
+  padding: 0 2px;
+  border-radius: 2px;
+  font-weight: 500;
 }
 
 .law-empty-state {

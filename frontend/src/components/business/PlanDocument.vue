@@ -45,6 +45,14 @@ const cleanSummary = computed(() => {
   return deduplicatePlanSummary(props.summary, props.verdict);
 });
 
+const dossierStatus = computed(() => {
+  const s = props.verdict?.status;
+  if (s === "escalate") return "escalate";
+  if (s === "need_more_facts") return "need";
+  if (s === "ready") return "ready";
+  return "default";
+});
+
 const chineseNumerals = ["一", "二", "三", "四", "五"];
 
 // Calculate section numbers dynamically so empty sections don't take a number
@@ -118,16 +126,28 @@ const scrollToSection = (id: string) => {
 };
 
 const handleSelectCitationRef = (ref: string) => {
-  const el = document.querySelector(`details[data-cite-ref="${ref}"]`);
+  const root = document.getElementById(`plan-doc-${props.turnId}`) ?? document;
+  const escaped = typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(ref) : ref.replace(/"/g, '\\"');
+  const el = root.querySelector(`details[data-cite-ref="${escaped}"]`) ?? document.querySelector(`details[data-cite-ref="${escaped}"]`);
   if (el) {
     (el as HTMLDetailsElement).open = true;
-    el.scrollIntoView({ behavior: "smooth" });
+    el.scrollIntoView({ behavior: "smooth", block: "center" });
+    el.classList.remove("is-highlighted");
+    void (el as HTMLElement).offsetWidth;
+    el.classList.add("is-highlighted");
+    setTimeout(() => el.classList.remove("is-highlighted"), 1600);
   }
 };
 </script>
 
 <template>
-  <article :id="`plan-doc-${turnId}`" class="plan-document-box" role="article" aria-label="维权方案书">
+  <article
+    :id="`plan-doc-${turnId}`"
+    class="plan-document-box"
+    :data-verdict-status="dossierStatus"
+    role="article"
+    aria-label="维权方案书"
+  >
     <!-- Escalate Warning Banner (only if status === 'escalate') -->
     <div
       v-if="verdict && verdict.status === 'escalate'"
@@ -143,9 +163,11 @@ const handleSelectCitationRef = (ref: string) => {
 
     <!-- 1. Verdict & Conclusion Header (only when verdict exists) -->
     <header v-if="verdict && displayVerdictLabel" class="plan-verdict-header">
-      <span class="verdict-stage-pill">
-        {{ isUpdate ? "更新后的判断" : "初步判断" }}
-      </span>
+      <div class="verdict-stage-row">
+        <span class="verdict-stage-pill" :data-status="dossierStatus">
+          {{ isUpdate ? "更新后的判断" : "初步判断" }}
+        </span>
+      </div>
 
       <h3 class="verdict-title">{{ displayVerdictLabel }}</h3>
 
@@ -163,18 +185,17 @@ const handleSelectCitationRef = (ref: string) => {
         {{ cleanSummary }}
       </p>
 
-      <!-- Jump Directory Links -->
+      <!-- Interactive Anchor-Pill TOC -->
       <nav v-if="tocItems.length > 0" class="plan-toc-bar" aria-label="方案目录">
-        <template v-for="(item, idx) in tocItems" :key="item.id">
-          <a
-            :href="`#${item.id}`"
-            class="toc-nav-link"
-            @click.prevent="scrollToSection(item.id)"
-          >
-            {{ item.label }}
-          </a>
-          <span v-if="idx < tocItems.length - 1" class="toc-sep" aria-hidden="true">·</span>
-        </template>
+        <a
+          v-for="item in tocItems"
+          :key="item.id"
+          :href="`#${item.id}`"
+          class="toc-nav-link"
+          @click.prevent="scrollToSection(item.id)"
+        >
+          {{ item.label }}
+        </a>
       </nav>
     </header>
 
@@ -278,14 +299,39 @@ const handleSelectCitationRef = (ref: string) => {
 
 <style scoped>
 .plan-document-box {
-  background-color: transparent;
-  border: none;
-  border-radius: 0;
-  padding: 0;
+  position: relative;
+  overflow: hidden;
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  padding: 22px 24px;
+  box-shadow: var(--shadow-1);
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
   width: 100%;
+}
+
+.plan-document-box::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  background-color: var(--color-primary);
+}
+
+.plan-document-box[data-verdict-status="ready"]::before {
+  background-color: var(--color-status-ready);
+}
+
+.plan-document-box[data-verdict-status="need"]::before {
+  background-color: var(--color-status-need);
+}
+
+.plan-document-box[data-verdict-status="escalate"]::before {
+  background-color: var(--color-status-escalate);
 }
 
 .plan-section-block {
@@ -295,7 +341,7 @@ const handleSelectCitationRef = (ref: string) => {
 .plan-divider {
   height: 1px;
   background-color: var(--color-divider);
-  margin: 16px 0;
+  margin: 18px 0;
 }
 
 /* Escalate alert banner */
@@ -328,18 +374,48 @@ const handleSelectCitationRef = (ref: string) => {
   scroll-margin-top: 72px;
 }
 
+.verdict-stage-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .verdict-stage-pill {
-  font-size: var(--text-xs);
-  font-weight: var(--weight-bold);
-  color: var(--ink-700);
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--radius-full);
+  font-size: 11px;
+  font-weight: var(--weight-semibold);
+  color: var(--color-primary);
+  background-color: var(--color-primary-soft);
+  border: 1px solid var(--color-primary-border);
   letter-spacing: 0.02em;
+}
+
+.verdict-stage-pill[data-status="ready"] {
+  color: var(--color-status-ready);
+  background-color: var(--color-status-ready-soft);
+  border-color: var(--color-status-ready-border);
+}
+
+.verdict-stage-pill[data-status="need"] {
+  color: var(--color-status-need);
+  background-color: var(--color-status-need-soft);
+  border-color: var(--color-status-need-border);
+}
+
+.verdict-stage-pill[data-status="escalate"] {
+  color: var(--color-status-escalate);
+  background-color: var(--color-status-escalate-soft);
+  border-color: var(--color-status-escalate-border);
 }
 
 .verdict-title {
   margin: 0;
   font-size: 20px;
   font-weight: var(--weight-bold);
-  color: var(--ink-900);
+  color: var(--color-text-strong);
   letter-spacing: -0.01em;
   line-height: var(--leading-tight);
 }
@@ -348,7 +424,7 @@ const handleSelectCitationRef = (ref: string) => {
   margin: 0;
   font-size: var(--text-base);
   font-weight: var(--weight-medium);
-  color: var(--gray-800);
+  color: var(--color-text-regular);
   line-height: var(--leading-normal);
 }
 
@@ -357,17 +433,18 @@ const handleSelectCitationRef = (ref: string) => {
   display: flex;
   align-items: baseline;
   gap: 8px;
-  margin: 4px 0 6px;
-  padding: 8px 12px;
-  background-color: var(--ink-50);
-  border-left: 3px solid var(--ink-700);
+  margin: 4px 0 4px;
+  padding: 9px 13px;
+  background-color: var(--brand-50);
+  border: 1px solid var(--brand-border);
+  border-left: 3px solid var(--color-primary);
   border-radius: var(--radius-sm);
 }
 
 .first-step-badge {
   font-size: var(--text-xs);
   font-weight: var(--weight-bold);
-  color: var(--ink-700);
+  color: var(--color-primary);
   white-space: nowrap;
 }
 
@@ -385,33 +462,38 @@ const handleSelectCitationRef = (ref: string) => {
   white-space: pre-line;
 }
 
-/* Jump TOC navigation */
+/* Interactive Anchor-Pill TOC */
 .plan-toc-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-2);
+  gap: 6px;
   margin-top: var(--space-2);
-  padding-top: var(--space-2);
+  padding-top: var(--space-3);
   border-top: 1px dashed var(--color-divider);
 }
 
 .toc-nav-link {
-  font-size: var(--text-sm);
-  color: var(--color-link);
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: var(--radius-full);
+  background-color: var(--color-surface-sunken);
+  border: 1px solid var(--color-border);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--color-text-secondary);
   text-decoration: none;
-  transition: color var(--duration-fast) var(--ease-standard);
+  transition: background-color var(--duration-fast) var(--ease-standard),
+              border-color var(--duration-fast) var(--ease-standard),
+              color var(--duration-fast) var(--ease-standard);
 }
 
 .toc-nav-link:hover {
-  text-decoration: underline;
-  color: var(--ink-800);
-}
-
-.toc-sep {
-  color: var(--color-text-tertiary);
-  font-size: var(--text-xs);
-  user-select: none;
+  background-color: var(--color-primary-soft);
+  border-color: var(--color-primary-border);
+  color: var(--color-primary);
+  text-decoration: none;
 }
 
 /* Limitations Footer */
@@ -422,6 +504,11 @@ const handleSelectCitationRef = (ref: string) => {
 }
 
 @media (max-width: 768px) {
+  .plan-document-box {
+    padding: 16px 16px;
+    border-radius: var(--radius-lg);
+  }
+
   .verdict-title {
     font-size: var(--text-lg);
   }

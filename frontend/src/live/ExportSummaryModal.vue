@@ -249,7 +249,7 @@ const emit = defineEmits<{
 .export-preview-textarea:focus {
   outline: none;
   border-color: var(--color-primary);
-  box-shadow: 0 0 0 2px rgba(29, 61, 99, 0.15);
+  box-shadow: var(--focus-halo);
 }
 
 .download-btn {

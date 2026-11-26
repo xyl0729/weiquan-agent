@@ -23,6 +23,7 @@ withDefaults(defineProps<Props>(), {
         v-for="(action, index) in actions"
         :key="index"
         class="step-item"
+        :class="{ 'is-first-step': index === 0 }"
       >
         <div class="step-indicator-col">
           <div class="step-badge" aria-hidden="true">{{ index + 1 }}</div>
@@ -78,9 +79,9 @@ withDefaults(defineProps<Props>(), {
   width: 24px;
   height: 24px;
   border-radius: var(--radius-full);
-  background-color: var(--ink-50);
-  color: var(--ink-700);
-  border: 1px solid var(--ink-200);
+  background-color: var(--color-surface-sunken);
+  color: var(--color-text-secondary);
+  border: 1px solid var(--color-border-strong);
   font-size: var(--text-xs);
   font-weight: var(--weight-bold);
   display: flex;
@@ -88,6 +89,18 @@ withDefaults(defineProps<Props>(), {
   justify-content: center;
   flex-shrink: 0;
   z-index: 1;
+}
+
+.step-item.is-first-step .step-badge {
+  background-color: var(--color-primary);
+  border-color: var(--color-primary);
+  color: var(--color-primary-text);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-primary) 14%, transparent);
+}
+
+.step-item.is-first-step .step-text {
+  font-weight: var(--weight-medium);
+  color: var(--color-text-strong);
 }
 
 .step-line {

@@ -654,7 +654,7 @@ function getHunkBadgeText(kind: ComparisonHunk['kind']): string {
 
 .hunk-card.is-active-hunk {
   border-color: var(--color-primary);
-  box-shadow: 0 0 0 2px rgba(196, 99, 63, 0.2);
+  box-shadow: var(--focus-halo);
 }
 
 .hunk-header {

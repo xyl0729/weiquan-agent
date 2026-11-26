@@ -283,71 +283,75 @@ defineExpose({
         </div>
       </div>
 
-      <!-- Segmented Tool Switcher Tabs -->
+      <!-- Segmented Tool Switcher Tabs (2-tier on mobile: Group Bar + Sub-tab Pill Row) -->
       <nav class="tools-tabs-nav" :class="{ 'has-no-desktop-tabs': !hasDesktopSubtabs }" role="tablist" aria-label="工具选择">
-        <!-- Small screen group switchers (live-mobile-only) -->
-        <button
-          type="button"
-          role="tab"
-          class="tool-tab-btn live-mobile-only"
-          :class="{ 'is-active': isMaterialsGroup(activeTool) }"
-          :aria-selected="isMaterialsGroup(activeTool)"
-          aria-label="切换到材料分析"
-          @click="emit('select-tool', 'materials')"
-        >
-          <span>材料分析</span>
-        </button>
-        <button
-          type="button"
-          role="tab"
-          class="tool-tab-btn live-mobile-only"
-          :class="{ 'is-active': isCommunicationGroup(activeTool) }"
-          :aria-selected="isCommunicationGroup(activeTool)"
-          aria-label="切换到沟通助手"
-          @click="emit('select-tool', 'negotiation')"
-        >
-          <span>沟通助手</span>
-        </button>
-        <button
-          type="button"
-          role="tab"
-          class="tool-tab-btn live-mobile-only"
-          :class="{ 'is-active': isDocumentsGroup(activeTool) }"
-          :aria-selected="isDocumentsGroup(activeTool)"
-          aria-label="切换到文书起草"
-          @click="emit('select-tool', 'documents')"
-        >
-          <span>文书起草</span>
-        </button>
-        <button
-          type="button"
-          role="tab"
-          class="tool-tab-btn live-mobile-only"
-          :class="{ 'is-active': activeTool === 'laws' }"
-          :aria-selected="activeTool === 'laws'"
-          aria-label="切换到法规查询"
-          @click="emit('select-tool', 'laws')"
-        >
-          <span>法规查询</span>
-        </button>
-        <button
-          type="button"
-          role="tab"
-          class="tool-tab-btn live-mobile-only"
-          :class="{ 'is-active': activeTool === 'skills' }"
-          :aria-selected="activeTool === 'skills'"
-          aria-label="切换到技能中心"
-          @click="emit('select-tool', 'skills')"
-        >
-          <span>技能中心</span>
-        </button>
+        <!-- Tier 1: Small screen group switchers (live-mobile-only) -->
+        <div class="tools-mobile-group-tier">
+          <button
+            type="button"
+            role="tab"
+            class="tool-tab-btn tool-group-tab-btn live-mobile-only"
+            :class="{ 'is-active': isMaterialsGroup(activeTool) }"
+            :aria-selected="isMaterialsGroup(activeTool)"
+            aria-label="切换到材料分析"
+            @click="emit('select-tool', 'materials')"
+          >
+            <span>材料分析</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="tool-tab-btn tool-group-tab-btn live-mobile-only"
+            :class="{ 'is-active': isCommunicationGroup(activeTool) }"
+            :aria-selected="isCommunicationGroup(activeTool)"
+            aria-label="切换到沟通助手"
+            @click="emit('select-tool', 'negotiation')"
+          >
+            <span>沟通助手</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="tool-tab-btn tool-group-tab-btn live-mobile-only"
+            :class="{ 'is-active': isDocumentsGroup(activeTool) }"
+            :aria-selected="isDocumentsGroup(activeTool)"
+            aria-label="切换到文书起草"
+            @click="emit('select-tool', 'documents')"
+          >
+            <span>文书起草</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="tool-tab-btn tool-group-tab-btn live-mobile-only"
+            :class="{ 'is-active': activeTool === 'laws' }"
+            :aria-selected="activeTool === 'laws'"
+            aria-label="切换到法规查询"
+            @click="emit('select-tool', 'laws')"
+          >
+            <span>法规查询</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="tool-tab-btn tool-group-tab-btn live-mobile-only"
+            :class="{ 'is-active': activeTool === 'skills' }"
+            :aria-selected="activeTool === 'skills'"
+            aria-label="切换到技能中心"
+            @click="emit('select-tool', 'skills')"
+          >
+            <span>技能中心</span>
+          </button>
+        </div>
 
+        <!-- Tier 2: Sub-tabs for active group -->
+        <div v-if="hasDesktopSubtabs" class="tools-subtabs-tier">
         <!-- Sub-tabs for Materials Group -->
         <template v-if="isMaterialsGroup(activeTool)">
           <button
             type="button"
             role="tab"
-            class="tool-tab-btn"
+            class="tool-tab-btn tool-subtab-btn"
             :class="{ 'is-active': activeTool === 'materials' }"
             :aria-selected="activeTool === 'materials'"
             aria-label="材料审阅"
@@ -359,7 +363,7 @@ defineExpose({
           <button
             type="button"
             role="tab"
-            class="tool-tab-btn"
+            class="tool-tab-btn tool-subtab-btn"
             :class="{ 'is-active': activeTool === 'crosscheck' }"
             :aria-selected="activeTool === 'crosscheck'"
             aria-label="多材料交叉核对"
@@ -371,7 +375,7 @@ defineExpose({
           <button
             type="button"
             role="tab"
-            class="tool-tab-btn"
+            class="tool-tab-btn tool-subtab-btn"
             :class="{ 'is-active': activeTool === 'timeline' }"
             :aria-selected="activeTool === 'timeline'"
             aria-label="事件时间线"
@@ -383,7 +387,7 @@ defineExpose({
           <button
             type="button"
             role="tab"
-            class="tool-tab-btn"
+            class="tool-tab-btn tool-subtab-btn"
             :class="{ 'is-active': activeTool === 'issues' }"
             :aria-selected="activeTool === 'issues'"
             aria-label="争议焦点提炼"
@@ -395,7 +399,7 @@ defineExpose({
           <button
             type="button"
             role="tab"
-            class="tool-tab-btn"
+            class="tool-tab-btn tool-subtab-btn"
             :class="{ 'is-active': activeTool === 'evidence-gaps' }"
             :aria-selected="activeTool === 'evidence-gaps'"
             aria-label="证据缺口检查"
@@ -411,7 +415,7 @@ defineExpose({
           <button
             type="button"
             role="tab"
-            class="tool-tab-btn"
+            class="tool-tab-btn tool-subtab-btn"
             :class="{ 'is-active': activeTool === 'negotiation' }"
             :aria-selected="activeTool === 'negotiation'"
             aria-label="协商沟通准备"
@@ -423,7 +427,7 @@ defineExpose({
           <button
             type="button"
             role="tab"
-            class="tool-tab-btn"
+            class="tool-tab-btn tool-subtab-btn"
             :class="{ 'is-active': activeTool === 'reply-analysis' }"
             :aria-selected="activeTool === 'reply-analysis'"
             aria-label="对方答复分析"
@@ -439,7 +443,7 @@ defineExpose({
           <button
             type="button"
             role="tab"
-            class="tool-tab-btn"
+            class="tool-tab-btn tool-subtab-btn"
             :class="{ 'is-active': activeTool === 'documents' }"
             :aria-selected="activeTool === 'documents'"
             aria-label="文书起草"
@@ -451,7 +455,7 @@ defineExpose({
           <button
             type="button"
             role="tab"
-            class="tool-tab-btn"
+            class="tool-tab-btn tool-subtab-btn"
             :class="{ 'is-active': activeTool === 'comparison' }"
             :aria-selected="activeTool === 'comparison'"
             aria-label="文书版本对比"
@@ -461,6 +465,7 @@ defineExpose({
             <span>版本对比</span>
           </button>
         </template>
+        </div>
       </nav>
     </header>
 
@@ -516,6 +521,7 @@ defineExpose({
           :custom-model-snapshot="customModelSnapshot"
           :selected-provider-id="selectedProviderId"
           :active-provider="activeProvider"
+          :hide-back-button="true"
           @back-to-skills="emit('select-tool', 'skills')"
           @login-request="emit('login-request')"
           @quota-update="emit('quota-update', $event)"
@@ -536,6 +542,7 @@ defineExpose({
           :custom-model-snapshot="customModelSnapshot"
           :selected-provider-id="selectedProviderId"
           :active-provider="activeProvider"
+          :hide-back-button="true"
           @back-to-skills="emit('select-tool', 'skills')"
           @login-request="emit('login-request')"
           @quota-update="emit('quota-update', $event)"
@@ -670,10 +677,21 @@ defineExpose({
 
 .tools-tabs-nav {
   display: flex;
+  align-items: center;
   background: transparent;
   padding: 0;
   border-radius: 0;
   border: none;
+  gap: 2px;
+}
+
+.tools-mobile-group-tier {
+  display: none;
+}
+
+.tools-subtabs-tier {
+  display: flex;
+  align-items: center;
   gap: 2px;
 }
 
@@ -688,15 +706,17 @@ defineExpose({
   align-items: center;
   gap: 5px;
   padding: 5px 11px;
-  border: none;
+  border: 1px solid transparent;
   background: transparent;
   border-radius: var(--radius-sm);
   font-size: var(--text-xs, 12px);
   font-weight: 500;
   color: var(--color-text-tertiary);
   cursor: pointer;
+  white-space: nowrap;
   transition: background-color var(--duration-fast) var(--ease-standard),
-              color var(--duration-fast) var(--ease-standard);
+              color var(--duration-fast) var(--ease-standard),
+              border-color var(--duration-fast) var(--ease-standard);
 }
 
 .tool-tab-btn:hover {
@@ -705,8 +725,9 @@ defineExpose({
 }
 
 .tool-tab-btn.is-active {
-  background: var(--color-surface-sunken);
-  color: var(--ink-950);
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+  border-color: var(--color-primary-border);
   font-weight: 600;
   box-shadow: none;
 }
@@ -787,7 +808,7 @@ defineExpose({
 
 @media (max-width: 900px) {
   .tools-navbar {
-    padding: 8px 16px;
+    padding: 8px 14px;
     height: auto;
     min-height: 48px;
     flex-wrap: wrap;
@@ -797,14 +818,53 @@ defineExpose({
   .tools-tabs-nav {
     width: 100%;
     min-width: 0;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
     overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
-    scrollbar-width: none;
-    justify-content: flex-start;
-    flex-wrap: nowrap;
   }
 
-  .tools-tabs-nav::-webkit-scrollbar {
+  .tools-mobile-group-tier {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    overflow-x: auto;
+    padding-bottom: 4px;
+    border-bottom: 1px solid var(--color-divider);
+  }
+
+  .tools-mobile-group-tier .tool-group-tab-btn {
+    padding: 5px 10px;
+    border-radius: var(--radius-sm);
+    font-size: var(--text-xs);
+    flex-shrink: 0;
+  }
+
+  .tools-subtabs-tier {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    overflow-x: auto;
+    padding: 2px 0;
+  }
+
+  .tools-subtabs-tier .tool-subtab-btn {
+    border-radius: var(--radius-full);
+    padding: 4px 11px;
+    background: var(--color-surface-sunken);
+    border-color: var(--color-border);
+    flex-shrink: 0;
+  }
+
+  .tools-subtabs-tier .tool-subtab-btn.is-active {
+    background: var(--color-primary);
+    border-color: var(--color-primary);
+    color: var(--color-primary-text);
+  }
+
+  .tools-tabs-nav::-webkit-scrollbar,
+  .tools-mobile-group-tier::-webkit-scrollbar,
+  .tools-subtabs-tier::-webkit-scrollbar {
     display: none;
   }
 
@@ -817,19 +877,36 @@ defineExpose({
 
 @media (max-width: 640px) {
   .tools-navbar {
-    padding: 6px 12px;
-    min-height: 44px;
-    gap: 6px;
+    padding: 5px 10px;
+    min-height: 40px;
+    gap: 4px;
+  }
+
+  .tools-tabs-nav {
+    gap: 4px;
+  }
+
+  .tools-mobile-group-tier {
+    padding-bottom: 2px;
+  }
+
+  .tools-subtabs-tier {
+    padding: 0;
   }
 
   .tool-tab-btn {
-    padding: 5px 10px;
+    padding: 4px 9px;
     font-size: 11px;
     gap: 4px;
   }
 
+  .tools-save-banner {
+    margin-bottom: 10px;
+    padding: 5px 10px;
+  }
+
   .tools-content-area {
-    padding: 16px 12px 24px 12px;
+    padding: 10px 12px 20px 12px;
   }
 }
 </style>

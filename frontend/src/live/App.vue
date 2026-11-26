@@ -43,7 +43,8 @@ import {
 import { resolveVerdictLabel } from '@/utils/labels';
 import { defineAsyncPanel } from '@/utils/asyncComponent';
 import type { RecoverableDocumentVersion, ToolsWorkspaceHandle } from '@/utils/toolHelpers';
-import { ArrowLeft, FileText, ChevronLeft, ChevronRight, Plus, BookOpen, FileCheck, FileEdit, MessageSquare, Briefcase, LayoutGrid, Handshake } from 'lucide-vue-next';
+import { ArrowLeft, ArrowUp, FileText, ChevronLeft, ChevronRight, Plus, BookOpen, FileCheck, FileEdit, MessageSquare, Briefcase, LayoutGrid, Handshake, Monitor, Sun, Moon } from 'lucide-vue-next';
+import { createThemeController, type ThemeMode } from './theme';
 import { isMaterialsGroup, isCommunicationGroup, isDocumentsGroup, isPracticalSkill, type ToolType } from '@/utils/workspace-groups';
 import { sharedMaterialStore } from '@/utils/shared-material';
 import { createCustomModelManager } from '@/composables/useCustomModel';
@@ -117,6 +118,32 @@ const regenerating = ref(false);
 const isComposerFocused = ref(false);
 const compositionTracker = createCompositionTracker();
 const isComposing = ref(false);
+const theme = createThemeController();
+const THEME_OPTIONS: ReadonlyArray<{ mode: ThemeMode; label: string; ariaLabel: string }> = [
+  { mode: 'system', label: '系统', ariaLabel: '跟随系统外观' },
+  { mode: 'light', label: '浅色', ariaLabel: '切换为浅色外观' },
+  { mode: 'dark', label: '深色', ariaLabel: '切换为深色外观' },
+];
+
+function syncComposerHeight() {
+  const el = composer.value;
+  if (!el) return;
+  const form = el.closest('.compact-composer') as HTMLElement | null;
+  if (!form || !form.style) return;
+  if (!isComposerFocused.value && !draft.value.trim()) {
+    form.style.setProperty('--composer-height', '34px');
+    return;
+  }
+  const prev = form.style.getPropertyValue('--composer-height');
+  form.style.setProperty('--composer-height', 'auto');
+  const measured = Math.min(130, Math.max(64, el.scrollHeight || 64));
+  const nextVal = `${measured}px`;
+  if (nextVal !== prev) {
+    form.style.setProperty('--composer-height', nextVal);
+  } else {
+    form.style.setProperty('--composer-height', prev || '64px');
+  }
+}
 
 const customModel = createCustomModelManager();
 const customModelSnapshot = computed(() => customModel.snapshot.value);
@@ -527,6 +554,10 @@ watch(
   }
 );
 
+watch([draft, isComposerFocused], () => {
+  void nextTick(syncComposerHeight);
+});
+
 onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', refreshExpiredQuota);
   urlStateSync.stop();
@@ -534,6 +565,7 @@ onBeforeUnmount(() => {
   panels.destroy();
   poller.stop();
   caseManager.dispose();
+  theme.dispose();
   resetSecret.value = '';
   compositionTracker.destroy();
   customModel.clearSecrets();
@@ -1551,14 +1583,34 @@ function turnSourceText(index: number): string {
             </div>
           </div>
           <p class="live-quota">{{ quotaText }}</p>
-          <button
-            v-if="privacy"
-            type="button"
-            class="live-text-button live-privacy-link"
-            @click="openPolicy('read')"
-          >
-            隐私保护声明
-          </button>
+          <div class="live-footer-bottom-row">
+            <button
+              v-if="privacy"
+              type="button"
+              class="live-text-button live-privacy-link"
+              @click="openPolicy('read')"
+            >
+              隐私保护声明
+            </button>
+            <div class="live-theme-toggle" role="group" aria-label="界面外观主题">
+              <button
+                v-for="opt in THEME_OPTIONS"
+                :key="opt.mode"
+                type="button"
+                class="live-theme-btn"
+                :class="{ 'is-active': theme.mode.value === opt.mode }"
+                :aria-pressed="theme.mode.value === opt.mode"
+                :aria-label="opt.ariaLabel"
+                :title="opt.ariaLabel"
+                @click="theme.setMode(opt.mode)"
+              >
+                <Monitor v-if="opt.mode === 'system'" :size="12" aria-hidden="true" />
+                <Sun v-else-if="opt.mode === 'light'" :size="12" aria-hidden="true" />
+                <Moon v-else :size="12" aria-hidden="true" />
+                <span>{{ opt.label }}</span>
+              </button>
+            </div>
+          </div>
         </div>
       </aside>
 
@@ -1668,45 +1720,9 @@ function turnSourceText(index: number): string {
 
         <!-- View A: Homepage (No turns yet) -->
         <div v-if="!hasConversation" class="live-home-workspace live-home-wrap">
-          <!-- Identity Strip: guest trial CTA, trial quota, mobile privacy -->
-          <div v-if="identity === 'guest'" class="live-identity-strip">
-            <p>未登录用户可免费试用，发送前需先确认隐私保护声明。</p>
-            <div class="live-identity-actions">
-              <button
-                type="button"
-                class="live-button live-button-sm"
-                :disabled="locked || !initialized"
-                @click="openPolicy('trial')"
-              >
-                阅读政策并开始试用
-              </button>
-            </div>
-          </div>
-          <div v-else-if="identity === 'trial'" class="live-identity-strip">
-            <p>{{ quotaText }} · 试用咨询不保存历史记录</p>
-            <button
-              v-if="privacy"
-              type="button"
-              class="live-text-button live-privacy-link"
-              @click="openPolicy('read')"
-            >
-              隐私保护声明
-            </button>
-          </div>
-          <div v-else-if="identity === 'account'" class="live-identity-strip live-mobile-only">
-            <p>{{ account?.user.email }} · {{ quotaText }}</p>
-            <button
-              v-if="privacy"
-              type="button"
-              class="live-text-button live-privacy-link"
-              @click="openPolicy('read')"
-            >
-              隐私保护声明
-            </button>
-          </div>
-
           <!-- Hero Heading -->
           <section class="live-home">
+            <p class="live-home-eyebrow">现行法规依据 · 结构化行动方案</p>
             <h1>先把事情说清楚</h1>
             <p class="live-home-intro">
               直接说遇到了什么，不用写完整，也不用懂法律；缺少的信息可以在后面补充。
@@ -1768,8 +1784,9 @@ function turnSourceText(index: number): string {
 
                 <div class="live-send-actions">
                   <span class="live-count">{{ draftLength }} / {{ maxLength }}</span>
-                  <button type="submit" class="live-button live-primary" :disabled="Boolean(blockReason)">
-                    {{ busy ? '处理中…' : '发送' }}
+                  <button type="submit" class="live-button live-primary live-send-btn" :disabled="Boolean(blockReason)">
+                    <span>{{ busy ? '处理中…' : '发送' }}</span>
+                    <ArrowUp v-if="!busy" :size="14" aria-hidden="true" />
                   </button>
                 </div>
               </div>
@@ -1801,6 +1818,43 @@ function turnSourceText(index: number): string {
                 </template>
               </p>
             </form>
+
+            <!-- Identity Strip: placed cleanly beneath the composer so Hero retains top focus -->
+            <div v-if="identity === 'guest'" class="live-identity-strip">
+              <p>未登录用户可免费试用，发送前需先确认隐私保护声明。</p>
+              <div class="live-identity-actions">
+                <button
+                  type="button"
+                  class="live-button live-button-sm"
+                  :disabled="locked || !initialized"
+                  @click="openPolicy('trial')"
+                >
+                  阅读政策并开始试用
+                </button>
+              </div>
+            </div>
+            <div v-else-if="identity === 'trial'" class="live-identity-strip">
+              <p>{{ quotaText }} · 试用咨询不保存历史记录</p>
+              <button
+                v-if="privacy"
+                type="button"
+                class="live-text-button live-privacy-link"
+                @click="openPolicy('read')"
+              >
+                隐私保护声明
+              </button>
+            </div>
+            <div v-else-if="identity === 'account'" class="live-identity-strip live-mobile-only">
+              <p>{{ account?.user.email }} · {{ quotaText }}</p>
+              <button
+                v-if="privacy"
+                type="button"
+                class="live-text-button live-privacy-link"
+                @click="openPolicy('read')"
+              >
+                隐私保护声明
+              </button>
+            </div>
 
             <!-- Unconfirmed Attachments Review Section -->
             <section v-if="attachments.length" class="live-materials">
@@ -1902,7 +1956,7 @@ function turnSourceText(index: number): string {
               >
                 <UserMessage
                   :message="turn.user_message"
-                  :time="turn.created_at"
+                  :created-at="turn.created_at"
                 />
                 <ResponseDocument
                   :response="turn.response"
@@ -1922,7 +1976,7 @@ function turnSourceText(index: number): string {
                 <UserMessage
                   v-if="pendingMessage"
                   :message="pendingMessage"
-                  :time="pendingSentAt"
+                  :created-at="pendingSentAt"
                 />
                 <LiveProgress :stage="stage" :can-cancel="busy" @cancel="cancelSend" />
               </div>
@@ -2050,8 +2104,9 @@ function turnSourceText(index: number): string {
                   :disabled="locked"
                   :placeholder="followupPlaceholder"
                   aria-describedby="live-compose-hint"
-                  @focus="isComposerFocused = true"
+                  @focus="isComposerFocused = true; syncComposerHeight()"
                   @blur="onFollowupBlur"
+                  @input="syncComposerHeight"
                   @compositionstart="onCompositionStart"
                   @compositionend="onCompositionEnd"
                   @keydown="shortcut"
@@ -2097,10 +2152,11 @@ function turnSourceText(index: number): string {
                     <button
                       id="case-send"
                       type="submit"
-                      class="live-button live-primary"
+                      class="live-button live-primary live-send-btn"
                       :disabled="Boolean(blockReason)"
                     >
-                      {{ busy ? '处理中…' : '发送' }}
+                      <span>{{ busy ? '处理中…' : '发送' }}</span>
+                      <ArrowUp v-if="!busy" :size="13" aria-hidden="true" />
                     </button>
                   </div>
                 </div>
@@ -2171,6 +2227,7 @@ function turnSourceText(index: number): string {
       v-if="drawer === 'history'"
       title="历史咨询记录"
       :busy="locked || !initialized"
+      :drawer="true"
       @close="drawer = null"
     >
       <div class="live-mobile-history-wrap">
@@ -2203,6 +2260,24 @@ function turnSourceText(index: number): string {
           >
             隐私保护声明
           </button>
+          <div class="live-theme-toggle" role="group" aria-label="界面外观主题">
+            <button
+              v-for="opt in THEME_OPTIONS"
+              :key="opt.mode"
+              type="button"
+              class="live-theme-btn"
+              :class="{ 'is-active': theme.mode.value === opt.mode }"
+              :aria-pressed="theme.mode.value === opt.mode"
+              :aria-label="opt.ariaLabel"
+              :title="opt.ariaLabel"
+              @click="theme.setMode(opt.mode)"
+            >
+              <Monitor v-if="opt.mode === 'system'" :size="12" aria-hidden="true" />
+              <Sun v-else-if="opt.mode === 'light'" :size="12" aria-hidden="true" />
+              <Moon v-else :size="12" aria-hidden="true" />
+              <span>{{ opt.label }}</span>
+            </button>
+          </div>
         </div>
       </div>
     </Modal>
@@ -2212,6 +2287,7 @@ function turnSourceText(index: number): string {
       v-if="drawer === 'details'"
       title="案件资料与材料"
       :busy="locked"
+      :drawer="true"
       @close="drawer = null"
     >
       <div v-if="!canUseHistory" class="live-guest-details-box">
@@ -2289,7 +2365,8 @@ function turnSourceText(index: number): string {
         </button>
         <button
           type="button"
-          class="live-button live-primary"
+          class="live-button"
+          :class="confirmation.kind === 'delete' ? 'live-danger' : 'live-primary'"
           :disabled="locked"
           @click="confirmAction"
         >

@@ -360,3 +360,44 @@ def test_production_requires_existing_statutes_database(tmp_path) -> None:
         Settings(**values)
 
     assert "STATUTES_DB_PATH" in str(caught.value)
+
+
+def test_failover_and_content_review_provider_settings_validation(tmp_path) -> None:
+    default_settings = Settings(_env_file=None)
+    assert default_settings.llm_fallback_providers == ""
+    assert default_settings.fallback_provider_ids == ()
+    assert default_settings.provider_circuit_half_open_seconds == 60
+    assert default_settings.content_review_provider is None
+
+    configured = Settings(
+        _env_file=None,
+        llm_fallback_providers=" deepseek , qwen, deepseek , zhipu ",
+        provider_circuit_half_open_seconds=30,
+        content_review_provider=" qwen ",
+    )
+    assert configured.llm_fallback_providers == "deepseek,qwen,zhipu"
+    assert configured.fallback_provider_ids == ("deepseek", "qwen", "zhipu")
+    assert configured.provider_circuit_half_open_seconds == 30
+    assert configured.content_review_provider == "qwen"
+
+    blank_review = Settings(_env_file=None, content_review_provider="   ")
+    assert blank_review.content_review_provider is None
+
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, llm_fallback_providers="deepseek,fake")
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, llm_fallback_providers="unknown_provider")
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, provider_circuit_half_open_seconds=4)
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, content_review_provider="fake")
+
+    prod_values = production_values(tmp_path)
+    prod_values["content_review_provider"] = "qwen"
+    with pytest.raises(ValidationError) as caught:
+        Settings(**prod_values)
+    assert "QWEN_API_KEY" in str(caught.value)
+
+    prod_values["qwen_api_key"] = "qwen-secret-value"
+    prod_ok = Settings(**prod_values)
+    assert prod_ok.content_review_provider == "qwen"

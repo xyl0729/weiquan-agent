@@ -1,0 +1,230 @@
+version: 1.0.0
+id: labor_termination
+name: 违法辞退与劳动合同解除
+aliases:
+  - 违法辞退
+  - 变相逼迫离职
+  - 未签书面劳动合同
+  - 解除劳动合同
+  - 被公司辞退
+jurisdiction_mode: national
+
+slots:
+  required:
+    - name: issue_type
+      type: enum
+      values:
+        - unilateral_dismissal
+        - forced_resignation
+        - no_written_contract
+        - unpaid_wage_forced_exit
+        - negotiated_or_layoff
+        - probation_dismissal
+        - other
+      value_labels:
+        unilateral_dismissal: [单位单方辞退]
+        forced_resignation: [变相逼迫离职]
+        no_written_contract: [未签书面劳动合同]
+        unpaid_wage_forced_exit: [欠薪或欠保被迫解除]
+        negotiated_or_layoff: [协商解除或经济性裁员]
+        probation_dismissal: [试用期解除]
+        other: [其他]
+      ask: 争议主要涉及单位单方辞退、变相逼迫离职、未签书面劳动合同、欠薪或欠保被迫解除、协商解除/裁员，还是试用期解除？
+  optional:
+    - name: signed_voluntary_resignation
+      type: boolean
+      description: 是否已签署自愿离职、个人原因离职或包含放弃权利条款的协议
+      default: null
+    - name: has_written_contract
+      type: boolean
+      default: null
+    - name: tenure_months
+      type: number
+      minimum: 0
+      description: 在用人单位连续工作的月数
+      default: null
+    - name: monthly_wage
+      type: number
+      minimum: 0
+      description: 争议前十二个月平均月工资基数（元）
+      default: null
+    - name: wage_arrears_amount
+      type: number
+      minimum: 0
+      description: 尚欠工资或未结报酬金额（元）
+      default: null
+    - name: termination_date
+      type: date
+      description: 单位通知解除、停薪或争议发生的日期
+      default: null
+    - name: termination_reason
+      type: string
+      max_length: 1000
+      description: 单位口头或书面给出的解除理由
+      default: null
+    - name: has_employer_notice
+      type: boolean
+      description: 是否已取得单位出具的书面解除通知或可留痕通知
+      default: false
+    - name: has_employment_evidence
+      type: boolean
+      description: 是否已保存劳动合同、工资流水、社保记录或考勤等证据
+      default: false
+
+verdicts:
+  - code: voluntary_resignation_risk_review
+    label: 已签署自愿离职类文件存在较高举证风险，需优先核对签署过程及未结报酬
+    status: ready
+  - code: unilateral_dismissal_requires_review
+    label: 单位单方辞退须具备法定事由并履行合法程序，否则可核对违法解除赔偿主张
+    status: ready
+  - code: forced_resignation_do_not_sign
+    label: 遭遇变相逼迫离职切勿签署自愿离职文件，应先固定逼迫与正常履职证据
+    status: ready
+  - code: unwritten_contract_double_wage_review
+    label: 入职未签书面劳动合同应先固定劳动关系证据并核对二倍工资差额时效
+    status: ready
+  - code: employer_breach_constructive_exit
+    label: 单位欠薪、未依法参保或未提供劳动条件时，可核对依法书面解除并主张补偿的路径
+    status: ready
+  - code: negotiated_or_layoff_compensation_review
+    label: 协商解除或裁员应逐项核对经济补偿标准、代通知金、结清时间及协议条款
+    status: ready
+  - code: probation_dismissal_proof_required
+    label: 试用期解除仍需核对录用条件公示及单位客观举证情况
+    status: ready
+  - code: need_more_facts
+    label: 仍需核对工龄、合同状态、解除通知、工资基数和签署文件情况
+    status: need_more_facts
+
+legal_basis:
+  - ref: 劳动争议调解仲裁法.第二条
+    purpose: 确认劳动关系、订立解除劳动合同及经济补偿、赔偿金争议的适用范围
+  - ref: 劳动争议调解仲裁法.第五条
+    purpose: 协商、调解、劳动仲裁及后续诉讼的法定争议解决路径
+  - ref: 劳动争议调解仲裁法.第六条
+    purpose: 劳动争议举证责任及用人单位掌握管理证据拒不提供时的不利后果
+  - ref: 劳动争议调解仲裁法.第九条
+    purpose: 拖欠劳动报酬、经济补偿或者赔偿金时向劳动行政部门投诉的途径
+  - ref: 劳动争议调解仲裁法.第二十一条
+    purpose: 劳动合同履行地和用人单位所在地劳动争议仲裁管辖规则
+  - ref: 劳动争议调解仲裁法.第二十七条
+    purpose: 一年劳动争议仲裁时效及中断、中止和拖欠报酬特别规则
+  - ref: 劳动争议调解仲裁法.第二十八条
+    purpose: 书面劳动仲裁申请书应当载明的主体、请求、事实理由和证据事项
+  - ref: 劳动争议调解仲裁法.第三十九条
+    purpose: 仲裁庭查证证据及责令用人单位限期提交其掌握管理证据的规则
+  - ref: 劳动合同法.第三十条
+    purpose: 用人单位应及时足额支付劳动报酬及欠薪申请支付令路径
+  - ref: 劳动合同法.第三十八条
+    purpose: 用人单位未提供劳动条件、欠薪或未依法缴纳社保时劳动者可以依法解除劳动合同
+  - ref: 劳动合同法.第八十五条
+    purpose: 劳动行政部门责令限期支付劳动报酬或经济补偿及逾期加付赔偿金规则
+  - ref: 劳动法.第五十条
+    purpose: 工资应当以货币形式按月支付，不得克扣或者无故拖欠
+  - ref: 劳动法.第九十一条
+    purpose: 克扣无故拖欠工资及解除合同未依法给付经济补偿时的行政责令支付规则
+
+rules:
+  - id: signed_voluntary_resignation_risk
+    when:
+      eq:
+        slot: signed_voluntary_resignation
+        value: true
+    verdict: voluntary_resignation_risk_review
+    key_point: 已签署“自愿离职”“个人原因离职”或一揽子结清协议后，再主张违法辞退赔偿金或经济补偿将面临较高举证难度；应立即核对原件措辞、签署时是否存在欺诈胁迫录音聊天证据，并将尚欠工资、报酬差额等未结清项目单独整理，在一年仲裁时效内评估是否主张或申请撤销。
+  - id: unilateral_dismissal
+    when:
+      eq:
+        slot: issue_type
+        value: unilateral_dismissal
+    verdict: unilateral_dismissal_requires_review
+    key_point: 用人单位单方解除劳动合同须有法定事由并保留合法程序证明；若缺乏法定事由，通常涉及按工龄与工资基数核对违法解除赔偿金（实务常称2N）或对应经济补偿（N/N+1）。切勿在单位施压下签署“自愿离职”文件，应要求单位出具书面解除通知并保留其拒绝出具或强制移出工作群、关闭门禁权限的证据。
+  - id: forced_resignation
+    when:
+      eq:
+        slot: issue_type
+        value: forced_resignation
+    verdict: forced_resignation_do_not_sign
+    key_point: 遭遇调岗降薪、停发工作、谈话施压等变相逼迫离职情形，切勿轻易签署“自愿离职”或“个人原因离职”文件，也不要擅自旷工。应继续按约出勤并记录被拒绝进入工位、关闭系统权限或谈话施压的全过程，书面要求单位明确用工安排或出具正式书面解除决定。
+  - id: no_written_contract
+    when:
+      eq:
+        slot: issue_type
+        value: no_written_contract
+    verdict: unwritten_contract_double_wage_review
+    key_point: 入职后未签订书面劳动合同的，应优先固定事实劳动关系证据（银行工资转账、社保缴纳记录、考勤打卡、工作沟通、工牌及入职通知），逐月核对未签书面合同期间的工资记录与二倍工资差额主张的法定窗口，并重点注意一年劳动仲裁时效的起算规则。
+  - id: unpaid_wage_forced_exit
+    when:
+      eq:
+        slot: issue_type
+        value: unpaid_wage_forced_exit
+    verdict: employer_breach_constructive_exit
+    key_point: 用人单位存在未及时足额支付劳动报酬、未依法缴纳社保或未按约提供劳动条件等法定情形时，劳动者可核对劳动合同法第三十八条依法提出解除劳动合同。关键在于通过可留痕书面方式送达明确载明法定解除事由的通知并保留送达凭证，切勿写成“个人原因离职”，同时一并核对欠付工资及经济补偿。
+  - id: negotiated_or_layoff
+    when:
+      eq:
+        slot: issue_type
+        value: negotiated_or_layoff
+    verdict: negotiated_or_layoff_compensation_review
+    key_point: 单位提出协商解除或裁员时，应先核实解除主体、工龄计算、离职前十二个月平均工资基数、经济补偿（N或N+1）金额、支付日期、逾期违约责任以及协议中是否包含“双方再无任何争议”等兜底放弃条款，未核清前不急于签字。
+  - id: probation_dismissal
+    when:
+      eq:
+        slot: issue_type
+        value: probation_dismissal
+    verdict: probation_dismissal_proof_required
+    key_point: 试用期并非用人单位可以无条件任意辞退的期间，单位须能举证曾明确公示录用条件且劳动者客观不符合录用条件。切勿因处在试用期就签署个人原因离职表，应要求单位书面说明具体解除依据并固定考核、沟通与考勤记录。
+  - id: default_conservative
+    default: true
+    verdict: need_more_facts
+    key_point: 当前信息尚不足以确定解除性质，需要继续核对入职时间、书面劳动合同签署情况、单位通知内容、是否已签离职文件以及近十二个月工资流水。
+
+evidence_now:
+  - 劳动合同、入职通知书（Offer）、岗位说明及员工手册或规章制度
+  - 近十二个月银行工资流水、工资条、个税申报及社保公积金缴纳记录
+  - 单位辞退通知、谈话录音、微信或邮件聊天记录以及被移出工作群、关闭打卡或办公系统权限的带时间截图
+  - 正常出勤记录、工作交接单以及书面向单位确认用工状态或主张权利的送达凭证
+  - 已签署的离职文件、协商协议原件或拍照件（如尚未签署，切勿签署与事实不符的自愿离职文件）
+
+actions:
+  - 在未核清法律后果前，切勿在单位施压下签署“自愿离职”“个人原因离职”或内容不明的一揽子放弃权利协议。
+  - 要求用人单位以书面形式明确解除决定、解除理由、生效日期及工资与补偿结算清单；对方拒不出具的，书面发函确认并保留送达与回复记录。
+  - 立即备份并导出劳动合同、入职材料、考勤排班、工作成果、社保明细及近十二个月工资流水，防范账号或办公权限被关闭导致取证困难。
+  - 若系欠薪、未依法参保等情形拟被迫解除，须以EMS或官方邮箱等可留痕方式送达写明法定理由的书面通知，再配合合理交接。
+  - 立即核对一年劳动争议仲裁时效，确认劳动合同履行地或用人单位所在地仲裁委，拖欠工资或补偿的可同步向劳动行政部门投诉反映。
+
+limitations:
+  - 违法解除赔偿金（2N）、经济补偿（N/N+1）或未签书面合同二倍工资差额的最终数额取决于工龄、月均工资口径、当地上年度社平工资上限及具体解除事由，本结果不直接计算确定金额。
+  - 用人单位是否存在合法解除事由、规章制度是否经民主程序并公示，以及已签协议是否存在可撤销情形，均需结合完整原件和客观证据审查。
+  - 一年劳动争议仲裁时效存在中断、中止以及劳动关系存续期间拖欠劳动报酬的特别规则，须结合具体争议日期逐项核对。
+
+escalation:
+  - id: high_value_termination_claim
+    when:
+      any:
+        - gte:
+            slot: wage_arrears_amount
+            value: 100000
+        - gte:
+            slot: monthly_wage
+            value: 30000
+    message: 涉及工资基数或欠薪金额较高，建议在签署离职协议或提交劳动仲裁申请前由当地劳动法律专业人员核对计算口径与证据链。
+  - id: signed_resignation_coercion
+    when:
+      eq:
+        slot: signed_voluntary_resignation
+        value: true
+    message: 你已签署涉及自愿离职或协商解除的文件，后续主张权利或撤销协议举证难度较高，建议尽快携带协议原件与谈话记录咨询专业劳动律师。
+
+time_limit:
+  label: 劳动争议仲裁申请时效
+  start_slot: termination_date
+  amount: 1
+  unit: years
+  legal_ref: 劳动争议调解仲裁法.第二十七条
+  reminder: 劳动争议仲裁时效一般为一年，起算点、主张权利导致的中断及劳动关系存续期间拖欠报酬等特别规则必须结合全部日期另行核对。
+
+templates:
+  plan: consultation_plan.j2
+  evidence: evidence_request.j2

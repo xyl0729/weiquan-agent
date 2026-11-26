@@ -1,6 +1,9 @@
 ﻿import { createApp } from 'vue';
 import './styles/tokens.css';
 import './styles/base.css';
+import { initThemeEarly } from './live/theme';
+
+initThemeEarly();
 
 // Preview data is only available in development or explicit preview builds; production always loads live.
 const previewEnabled = import.meta.env.DEV || import.meta.env.VITE_ENABLE_PREVIEW === '1';

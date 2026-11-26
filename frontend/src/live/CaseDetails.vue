@@ -233,7 +233,7 @@ const detailsId = useId();
       <!-- Quick Tools: Centralized & Discoverable -->
       <div v-if="canUseLetter || canUseActions || canUseWorkbench" class="summary-section tools-section">
         <h4 class="section-title">维权工具</h4>
-        <div class="case-tools-grid case-actions-bar">
+        <div class="case-tools-stack case-actions-bar">
           <button
             v-if="canUseWorkbench"
             type="button"
@@ -242,39 +242,44 @@ const detailsId = useId();
             title="打开当前案件的办理工作台（证据台账、办理提醒、文书版本、交接材料包）"
             @click="emit('open-workbench')"
           >
-            <Briefcase :size="13" aria-hidden="true" />
-            <span>办理工作台</span>
+            <Briefcase :size="15" class="workbench-feature-icon" aria-hidden="true" />
+            <span class="workbench-feature-copy">
+              <strong class="workbench-feature-title">办理工作台</strong>
+              <small class="workbench-feature-sub">证据台账 · 提醒 · 版本 · 材料包</small>
+            </span>
           </button>
-          <button
-            v-if="canUseLetter"
-            type="button"
-            class="live-button live-button-sm case-tool-btn case-action-link letter-draft-btn"
-            :disabled="letterDisabled"
-            @click="emit('open-letter')"
-          >
-            <FileText :size="13" aria-hidden="true" />
-            <span>协商文书</span>
-          </button>
-          <button
-            v-if="canUseActions"
-            type="button"
-            class="live-button live-button-sm case-tool-btn case-action-link action-record-btn"
-            :disabled="actionsDisabled"
-            @click="emit('open-actions')"
-          >
-            <ListTodo :size="13" aria-hidden="true" />
-            <span>行动记录</span>
-          </button>
-          <button
-            v-if="canUseActions"
-            type="button"
-            class="live-button live-button-sm case-tool-btn case-action-link export-summary-btn"
-            :disabled="actionsDisabled"
-            @click="emit('open-export')"
-          >
-            <Download :size="13" aria-hidden="true" />
-            <span>导出摘要</span>
-          </button>
+          <div v-if="canUseLetter || canUseActions" class="case-tools-secondary-grid">
+            <button
+              v-if="canUseLetter"
+              type="button"
+              class="live-button live-button-sm case-tool-btn case-action-link letter-draft-btn"
+              :disabled="letterDisabled"
+              @click="emit('open-letter')"
+            >
+              <FileText :size="13" aria-hidden="true" />
+              <span>协商文书</span>
+            </button>
+            <button
+              v-if="canUseActions"
+              type="button"
+              class="live-button live-button-sm case-tool-btn case-action-link action-record-btn"
+              :disabled="actionsDisabled"
+              @click="emit('open-actions')"
+            >
+              <ListTodo :size="13" aria-hidden="true" />
+              <span>行动记录</span>
+            </button>
+            <button
+              v-if="canUseActions"
+              type="button"
+              class="live-button live-button-sm case-tool-btn case-action-link export-summary-btn"
+              :disabled="actionsDisabled"
+              @click="emit('open-export')"
+            >
+              <Download :size="13" aria-hidden="true" />
+              <span>导出摘要</span>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -343,10 +348,19 @@ const detailsId = useId();
       <!-- Section 3: Time Limit -->
       <div class="summary-section">
         <h4 class="section-title">法定保护期限</h4>
-        <div v-if="activeTimeLimit" class="timelimit-desc">
-          <span v-if="activeTimeLimit.deadline">{{ activeTimeLimit.deadline }} 截止</span>
-          <span v-if="activeTimeLimit.deadline && activeTimeLimit.remaining_days !== null"> · </span>
-          <span v-if="activeTimeLimit.remaining_days !== null">还剩 {{ activeTimeLimit.remaining_days }} 天</span>
+        <div
+          v-if="activeTimeLimit"
+          class="timelimit-desc timelimit-status-card"
+          :class="{
+            'is-expired': activeTimeLimit.status === 'expired',
+            'is-warning': activeTimeLimit.status === 'due_today' || (activeTimeLimit.remaining_days !== null && activeTimeLimit.remaining_days <= 30 && activeTimeLimit.status !== 'expired'),
+          }"
+        >
+          <div class="timelimit-card-head">
+            <span v-if="activeTimeLimit.deadline">{{ activeTimeLimit.deadline }} 截止</span>
+            <span v-if="activeTimeLimit.deadline && activeTimeLimit.remaining_days !== null"> · </span>
+            <span v-if="activeTimeLimit.remaining_days !== null" class="timelimit-days">还剩 {{ activeTimeLimit.remaining_days }} 天</span>
+          </div>
           <p v-if="activeTimeLimit.reminder" class="timelimit-reminder">{{ activeTimeLimit.reminder }}</p>
         </div>
         <div v-else class="timelimit-empty-text">
@@ -470,25 +484,31 @@ const detailsId = useId();
   padding-top: var(--space-2);
 }
 
-.case-tools-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px;
+.case-tools-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
   margin-top: 4px;
+}
+
+.case-tools-secondary-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
 }
 
 .case-tool-btn {
   display: inline-flex;
   align-items: center;
-  justify-content: flex-start;
-  gap: 6px;
+  justify-content: center;
+  gap: 5px;
   height: 30px;
-  padding: 0 9px;
+  padding: 0 8px;
   font-size: 12px;
   white-space: nowrap;
   background-color: var(--color-surface);
   border: 1px solid var(--color-border);
-  color: var(--gray-700);
+  color: var(--color-text-regular);
   border-radius: var(--radius-sm);
   cursor: pointer;
   transition: background-color var(--duration-fast) var(--ease-standard),
@@ -499,27 +519,59 @@ const detailsId = useId();
 .case-tool-btn:hover:not(:disabled) {
   background-color: var(--color-surface-hover);
   border-color: var(--color-border-strong);
-  color: var(--ink-950);
+  color: var(--color-text-strong);
 }
 
 .case-workbench-btn {
-  background-color: var(--color-surface);
-  border-color: var(--color-border-strong);
-  color: var(--ink-900);
-  font-weight: 500;
+  width: 100%;
+  height: auto;
+  min-height: 46px;
+  padding: 8px 12px;
+  justify-content: flex-start;
+  gap: 10px;
+  background-color: var(--brand-50);
+  border-color: var(--brand-border);
+  color: var(--color-primary);
+  text-align: left;
+  white-space: normal;
 }
 
 .case-workbench-btn:hover:not(:disabled) {
-  background-color: var(--color-surface-hover);
-  border-color: var(--ink-600);
+  background-color: var(--brand-100);
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+}
+
+.workbench-feature-icon {
+  flex-shrink: 0;
+  color: var(--color-primary);
+}
+
+.workbench-feature-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.workbench-feature-title {
+  font-size: 13px;
+  font-weight: var(--weight-semibold);
+  color: var(--color-primary);
+  line-height: 1.3;
+}
+
+.workbench-feature-sub {
+  font-size: 11px;
+  color: var(--color-text-secondary);
+  line-height: 1.3;
 }
 
 .section-title {
   font-size: var(--text-xs);
   font-weight: var(--weight-bold);
-  color: var(--gray-600);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
+  color: var(--color-text-secondary);
+  letter-spacing: 0.02em;
   margin: 0;
 }
 
@@ -535,10 +587,10 @@ const detailsId = useId();
   gap: 4px;
   padding: 3px 8px;
   font-size: 11px;
-  background: var(--white);
+  background: var(--color-surface);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
-  color: var(--ink-700);
+  color: var(--color-text-regular);
   cursor: pointer;
   transition: all var(--duration-fast) var(--ease-standard);
 }
@@ -615,6 +667,40 @@ const detailsId = useId();
   font-size: var(--text-sm);
   color: var(--color-text);
   line-height: var(--leading-normal);
+}
+
+.timelimit-status-card {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--brand-50);
+  border: 1px solid var(--brand-border);
+}
+
+.timelimit-status-card.is-warning {
+  background: var(--color-warning-soft);
+  border-color: var(--color-warning-border);
+}
+
+.timelimit-status-card.is-expired {
+  background: var(--color-danger-soft);
+  border-color: var(--color-danger-border);
+}
+
+.timelimit-card-head {
+  font-weight: var(--weight-semibold);
+  color: var(--color-text-strong);
+}
+
+.timelimit-days {
+  color: var(--color-primary);
+}
+
+.timelimit-status-card.is-warning .timelimit-days {
+  color: var(--color-warning-text);
+}
+
+.timelimit-status-card.is-expired .timelimit-days {
+  color: var(--color-danger-text);
 }
 
 .timelimit-reminder {

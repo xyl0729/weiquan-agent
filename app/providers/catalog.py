@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 
@@ -15,6 +15,7 @@ from app.config import Settings
 from app.execution.bounded import BoundedExecutor
 from app.providers.base import LLMProvider
 from app.providers.deepseek import DeepSeekProvider
+from app.providers.failover import FailoverProvider
 from app.providers.fake import FakeProvider
 from app.providers.qwen import QwenProvider, QWEN_PLATFORM_MODELS
 from app.providers.zhipu import ZhipuProvider
@@ -142,9 +143,23 @@ class ProviderResolver:
         self,
         catalog: ProviderCatalog,
         providers: Mapping[str, LLMProvider],
+        *,
+        fallback_provider_ids: Sequence[str] = (),
+        health_service: ProviderHealthService | None = None,
+        circuit_half_open_seconds: int = 60,
     ) -> None:
         self.catalog = catalog
         self._providers = MappingProxyType(dict(providers))
+        self._fallback_provider_ids = tuple(
+            dict.fromkeys(
+                item.strip()
+                for item in fallback_provider_ids
+                if item and item.strip()
+            )
+        )
+        self._health_service = health_service
+        self._circuit_half_open_seconds = int(circuit_half_open_seconds)
+        self._failover_cache: dict[str, FailoverProvider] = {}
         missing = {
             entry.id
             for entry in catalog.entries
@@ -155,22 +170,22 @@ class ProviderResolver:
                 "可用 Provider 缺少实现: " + ", ".join(sorted(missing))
             )
 
-    @classmethod
-    def from_settings(
-        cls,
+    @staticmethod
+    def _build_platform_provider(
+        provider_id: str,
         settings: Settings,
         *,
-        client: httpx.AsyncClient | None = None,
-        executor: BoundedExecutor | None = None,
-        health_service: ProviderHealthService | None = None,
-        platform_quota: QuotaService | None = None,
-    ) -> "ProviderResolver":
-        catalog = ProviderCatalog.from_settings(settings)
-        providers: dict[str, LLMProvider] = {}
-        if settings.deployment_mode != "production":
-            providers["fake"] = FakeProvider()
-        if settings.deepseek_api_key is not None:
-            providers["deepseek"] = DeepSeekProvider(
+        client: httpx.AsyncClient | None,
+        executor: BoundedExecutor | None,
+        health_service: ProviderHealthService | None,
+        platform_quota: QuotaService | None,
+        content_review_enabled: bool,
+        reviewer_provider: DeepSeekProvider | None = None,
+    ) -> DeepSeekProvider | None:
+        if provider_id == "deepseek":
+            if settings.deepseek_api_key is None:
+                return None
+            return DeepSeekProvider(
                 api_key=settings.deepseek_api_key,
                 model=settings.deepseek_model,
                 base_url=settings.deepseek_base_url,
@@ -181,11 +196,14 @@ class ProviderResolver:
                 executor=executor,
                 health_service=health_service,
                 platform_quota=platform_quota,
-                content_review_enabled=True,
+                content_review_enabled=content_review_enabled,
                 health_provider_id="deepseek",
+                reviewer_provider=reviewer_provider,
             )
-        if settings.qwen_api_key is not None:
-            providers["qwen"] = QwenProvider(
+        if provider_id == "qwen":
+            if settings.qwen_api_key is None:
+                return None
+            return QwenProvider(
                 api_key=settings.qwen_api_key,
                 model=settings.qwen_model,
                 base_url=settings.qwen_base_url,
@@ -196,27 +214,32 @@ class ProviderResolver:
                 executor=executor,
                 health_service=health_service,
                 platform_quota=platform_quota,
-                content_review_enabled=True,
+                content_review_enabled=content_review_enabled,
                 health_provider_id="qwen",
+                reviewer_provider=reviewer_provider,
             )
-        if settings.qwen_api_key is not None:
-            for provider_id, model in QWEN_PLATFORM_MODELS.items():
-                providers[provider_id] = QwenProvider(
-                    api_key=settings.qwen_api_key,
-                    model=model,
-                    base_url=settings.qwen_base_url,
-                    timeout_seconds=settings.llm_timeout_seconds,
-                    total_timeout_seconds=settings.llm_total_timeout_seconds,
-                    max_retries=settings.llm_max_retries,
-                    client=client,
-                    executor=executor,
-                    health_service=health_service,
-                    platform_quota=platform_quota,
-                    content_review_enabled=True,
-                    health_provider_id=provider_id,
-                )
-        if settings.zhipu_api_key is not None:
-            providers['zhipu'] = ZhipuProvider(
+        if provider_id in QWEN_PLATFORM_MODELS:
+            if settings.qwen_api_key is None:
+                return None
+            return QwenProvider(
+                api_key=settings.qwen_api_key,
+                model=QWEN_PLATFORM_MODELS[provider_id],
+                base_url=settings.qwen_base_url,
+                timeout_seconds=settings.llm_timeout_seconds,
+                total_timeout_seconds=settings.llm_total_timeout_seconds,
+                max_retries=settings.llm_max_retries,
+                client=client,
+                executor=executor,
+                health_service=health_service,
+                platform_quota=platform_quota,
+                content_review_enabled=content_review_enabled,
+                health_provider_id=provider_id,
+                reviewer_provider=reviewer_provider,
+            )
+        if provider_id == "zhipu":
+            if settings.zhipu_api_key is None:
+                return None
+            return ZhipuProvider(
                 api_key=settings.zhipu_api_key,
                 timeout_seconds=settings.llm_timeout_seconds,
                 total_timeout_seconds=settings.llm_total_timeout_seconds,
@@ -225,10 +248,85 @@ class ProviderResolver:
                 executor=executor,
                 health_service=health_service,
                 platform_quota=platform_quota,
-                content_review_enabled=True,
+                content_review_enabled=content_review_enabled,
                 health_provider_id="zhipu",
+                reviewer_provider=reviewer_provider,
             )
-        return cls(catalog, providers)
+        return None
+
+    @classmethod
+    def from_settings(
+        cls,
+        settings: Settings,
+        *,
+        client: httpx.AsyncClient | None = None,
+        executor: BoundedExecutor | None = None,
+        reviewer_executor: BoundedExecutor | None = None,
+        health_service: ProviderHealthService | None = None,
+        platform_quota: QuotaService | None = None,
+    ) -> "ProviderResolver":
+        catalog = ProviderCatalog.from_settings(settings)
+        independent_reviewer: DeepSeekProvider | None = None
+        review_provider_id = settings.content_review_provider
+        if review_provider_id is not None:
+            dedicated_executor = reviewer_executor
+            if dedicated_executor is None:
+                dedicated_executor = BoundedExecutor(
+                    name="content_review",
+                    max_concurrency=settings.deepseek_max_concurrency,
+                    max_waiting=settings.deepseek_max_waiting,
+                    wait_timeout_seconds=settings.deepseek_queue_timeout_seconds,
+                )
+            independent_reviewer = cls._build_platform_provider(
+                review_provider_id,
+                settings,
+                client=client,
+                executor=dedicated_executor,
+                health_service=health_service,
+                platform_quota=platform_quota,
+                content_review_enabled=False,
+                reviewer_provider=None,
+            )
+
+        providers: dict[str, LLMProvider] = {}
+        if settings.deployment_mode != "production":
+            providers["fake"] = FakeProvider()
+
+        platform_ids = (
+            "deepseek",
+            "qwen",
+            *QWEN_PLATFORM_MODELS.keys(),
+            "zhipu",
+        )
+        for provider_id in platform_ids:
+            assigned_reviewer = (
+                independent_reviewer
+                if (
+                    independent_reviewer is not None
+                    and provider_id != review_provider_id
+                )
+                else None
+            )
+            built = cls._build_platform_provider(
+                provider_id,
+                settings,
+                client=client,
+                executor=executor,
+                health_service=health_service,
+                platform_quota=platform_quota,
+                content_review_enabled=True,
+                reviewer_provider=assigned_reviewer,
+            )
+            if built is not None:
+                providers[provider_id] = built
+
+        return cls(
+            catalog,
+            providers,
+            fallback_provider_ids=settings.fallback_provider_ids,
+            health_service=health_service,
+            circuit_half_open_seconds=settings.provider_circuit_half_open_seconds,
+        )
 
     def resolve(self, provider_id: str | None = None) -> LLMProvider:
         selected = (
@@ -246,4 +344,33 @@ class ProviderResolver:
         provider = self._providers.get(selected)
         if provider is None:
             raise ProviderUnavailableError()
-        return provider
+        if entry.offline or not self._fallback_provider_ids:
+            return provider
+        cached = self._failover_cache.get(selected)
+        if cached is not None:
+            return cached
+        fallbacks: list[tuple[str, LLMProvider]] = []
+        for fallback_id in self._fallback_provider_ids:
+            if fallback_id == selected:
+                continue
+            fallback_entry = self.catalog.get(fallback_id)
+            if (
+                fallback_entry is None
+                or not fallback_entry.available
+                or fallback_entry.offline
+            ):
+                continue
+            fallback_provider = self._providers.get(fallback_id)
+            if fallback_provider is not None:
+                fallbacks.append((fallback_id, fallback_provider))
+        if not fallbacks:
+            return provider
+        wrapped = FailoverProvider(
+            primary=provider,
+            primary_id=selected,
+            fallbacks=fallbacks,
+            health_service=self._health_service,
+            circuit_half_open_seconds=self._circuit_half_open_seconds,
+        )
+        self._failover_cache[selected] = wrapped
+        return wrapped

@@ -347,3 +347,49 @@ def test_settings_validate_trusted_proxy_cidrs() -> None:
 
     with pytest.raises(ValidationError):
         Settings(_env_file=None, trusted_proxy_cidrs="not-a-cidr")
+
+
+def test_change_password_enforces_rate_limits_and_max_length() -> None:
+    service, _, mailer, _, _ = _service()
+    user_id = _activate(service, mailer, email="changer@example.com")
+
+    for index in range(10):
+        with pytest.raises(AuthenticationFailedError):
+            service.change_password(
+                user_id=user_id,
+                current_password="wrong-password",
+                new_password="valid-new-password-1",
+                client_key=f"198.51.100.{index + 1}",
+            )
+    with pytest.raises(AuthRateLimitError):
+        service.change_password(
+            user_id=user_id,
+            current_password="password-12345",
+            new_password="valid-new-password-1",
+            client_key="198.51.100.99",
+        )
+
+    client, api_mailer = _client()
+    _register_and_verify(client, api_mailer, email="bounds@example.com")
+    assert (
+        client.post(
+            "/api/auth/login",
+            headers={"Origin": ORIGIN},
+            json={
+                "email": "bounds@example.com",
+                "password": "password-12345",
+            },
+        ).status_code
+        == 200
+    )
+    csrf = client.get("/api/auth/csrf").json()["csrf_token"]
+    oversized = client.post(
+        "/api/auth/change-password",
+        headers={"Origin": ORIGIN, "X-CSRF-Token": csrf},
+        json={
+            "current_password": "p" * 129,
+            "new_password": "valid-password-123",
+        },
+    )
+    assert oversized.status_code == 422
+    assert oversized.json()["detail"]["code"] == "request_validation"

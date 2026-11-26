@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, onBeforeUnmount, ref } from "vue";
 import type { Citation } from "@/api/types";
+import { copyTextToClipboard } from "@/api/tools";
 import { formatLegalRef } from "@/utils/format";
-import { ExternalLink } from "lucide-vue-next";
+import { legalSource } from "@/live/presentation";
+import { Check, ChevronRight, Copy, ExternalLink } from "lucide-vue-next";
 
 interface Props {
   citations: Citation[];
@@ -23,6 +25,34 @@ const generalCitations = computed(() =>
   props.citations.filter((c) => c.basis_scope === "general")
 );
 
+const copiedRef = ref("");
+let copyTimer: ReturnType<typeof setTimeout> | null = null;
+
+async function handleCopyCitation(citation: Citation) {
+  const title = formatLegalRef(citation.ref);
+  const parts = [title, citation.content];
+  if (citation.effective_date) {
+    parts.push(`（${citation.effective_date} 生效）`);
+  }
+  const ok = await copyTextToClipboard(parts.join("\n"));
+  if (ok) {
+    copiedRef.value = citation.ref;
+    if (copyTimer) clearTimeout(copyTimer);
+    copyTimer = setTimeout(() => {
+      if (copiedRef.value === citation.ref) {
+        copiedRef.value = "";
+      }
+      copyTimer = null;
+    }, 2000);
+  }
+}
+
+onBeforeUnmount(() => {
+  if (copyTimer) {
+    clearTimeout(copyTimer);
+    copyTimer = null;
+  }
+});
 </script>
 
 <template>
@@ -47,6 +77,7 @@ const generalCitations = computed(() =>
           :open="idx === 0"
         >
           <summary class="citation-summary">
+            <ChevronRight :size="15" class="citation-chevron" aria-hidden="true" />
             <span class="citation-ref-title">{{ formatLegalRef(citation.ref) }}</span>
             <span v-if="citation.effective_date" class="citation-date">
               {{ citation.effective_date }} 生效
@@ -61,15 +92,27 @@ const generalCitations = computed(() =>
               {{ citation.content }}
             </blockquote>
 
-            <div v-if="citation.source_url" class="citation-source-row">
+            <div class="citation-source-row">
+              <button
+                type="button"
+                class="citation-copy-btn"
+                :class="{ 'is-copied': copiedRef === citation.ref }"
+                :aria-label="copiedRef === citation.ref ? '已复制法条' : '复制法条'"
+                @click="handleCopyCitation(citation)"
+              >
+                <Check v-if="copiedRef === citation.ref" :size="12" aria-hidden="true" />
+                <Copy v-else :size="12" aria-hidden="true" />
+                <span>{{ copiedRef === citation.ref ? "已复制" : "复制条文" }}</span>
+              </button>
               <a
-                :href="citation.source_url"
+                v-if="legalSource(citation.source_url)"
+                :href="legalSource(citation.source_url)"
                 target="_blank"
                 rel="noopener noreferrer"
                 class="citation-link"
               >
                 <span>查看来源</span>
-                <ExternalLink :size="12" />
+                <ExternalLink :size="12" aria-hidden="true" />
               </a>
             </div>
           </div>
@@ -88,6 +131,7 @@ const generalCitations = computed(() =>
           :open="caseCitations.length === 0 && idx === 0"
         >
           <summary class="citation-summary">
+            <ChevronRight :size="15" class="citation-chevron" aria-hidden="true" />
             <span class="citation-ref-title">{{ formatLegalRef(citation.ref) }}</span>
             <span v-if="citation.effective_date" class="citation-date">
               {{ citation.effective_date }} 生效
@@ -102,20 +146,31 @@ const generalCitations = computed(() =>
               {{ citation.content }}
             </blockquote>
 
-            <div v-if="citation.source_url" class="citation-source-row">
+            <div class="citation-source-row">
+              <button
+                type="button"
+                class="citation-copy-btn"
+                :class="{ 'is-copied': copiedRef === citation.ref }"
+                :aria-label="copiedRef === citation.ref ? '已复制法条' : '复制法条'"
+                @click="handleCopyCitation(citation)"
+              >
+                <Check v-if="copiedRef === citation.ref" :size="12" aria-hidden="true" />
+                <Copy v-else :size="12" aria-hidden="true" />
+                <span>{{ copiedRef === citation.ref ? "已复制" : "复制条文" }}</span>
+              </button>
               <a
-                :href="citation.source_url"
+                v-if="legalSource(citation.source_url)"
+                :href="legalSource(citation.source_url)"
                 target="_blank"
                 rel="noopener noreferrer"
                 class="citation-link"
               >
                 <span>查看来源</span>
-                <ExternalLink :size="12" />
+                <ExternalLink :size="12" aria-hidden="true" />
               </a>
             </div>
           </div>
         </details>
-
       </div>
     </div>
   </div>
@@ -137,7 +192,7 @@ const generalCitations = computed(() =>
 .citations-title {
   font-size: var(--text-lg);
   font-weight: var(--weight-bold);
-  color: var(--ink-900);
+  color: var(--color-text-strong);
   margin: 0;
   letter-spacing: -0.01em;
 }
@@ -175,21 +230,37 @@ const generalCitations = computed(() =>
   margin: 0 0 var(--space-2) 0;
   font-size: var(--text-base);
   font-weight: var(--weight-bold);
-  color: var(--gray-700);
+  color: var(--color-text-regular);
 }
 
 .citation-details {
   border-bottom: 1px solid var(--color-divider);
+  border-radius: var(--radius-sm);
+  transition: background-color 280ms var(--ease-standard);
 }
 
 .citation-details:last-child {
   border-bottom: none;
 }
 
+.citation-details.is-highlighted {
+  animation: citation-pulse 1.5s var(--ease-standard);
+}
+
+@keyframes citation-pulse {
+  0% {
+    background-color: var(--brand-100);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
 .citation-summary {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: var(--space-2);
   min-height: 44px;
   padding: var(--space-2) 0;
   cursor: pointer;
@@ -203,18 +274,16 @@ const generalCitations = computed(() =>
   display: none;
 }
 
-.citation-summary::before {
-  content: "›";
-  display: inline-block;
-  font-size: 16px;
-  line-height: 1;
+.citation-chevron {
   color: var(--color-text-tertiary);
-  margin-right: var(--space-2);
-  transition: transform var(--duration-fast) var(--ease-standard);
+  flex-shrink: 0;
+  transition: transform var(--duration-fast) var(--ease-standard),
+              color var(--duration-fast) var(--ease-standard);
 }
 
-.citation-details[open] > .citation-summary::before {
+.citation-details[open] > .citation-summary .citation-chevron {
   transform: rotate(90deg);
+  color: var(--color-primary);
 }
 
 .citation-ref-title {
@@ -224,7 +293,7 @@ const generalCitations = computed(() =>
 }
 
 .citation-summary:hover .citation-ref-title {
-  color: var(--ink-700);
+  color: var(--color-primary);
 }
 
 .citation-date {
@@ -238,7 +307,8 @@ const generalCitations = computed(() =>
 .citation-body {
   padding: var(--space-4);
   background-color: var(--color-surface-sunken);
-  border-radius: var(--radius-sm);
+  border-left: 2px solid var(--color-primary-border);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
   margin-bottom: var(--space-3);
 }
 
@@ -247,13 +317,42 @@ const generalCitations = computed(() =>
   font-family: var(--font-serif);
   font-size: var(--text-body);
   line-height: 1.9;
-  color: var(--ink-950);
+  color: var(--color-text-strong);
   white-space: pre-line;
 }
 
 .citation-source-row {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
+  gap: var(--space-3);
+}
+
+.citation-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-xs);
+  cursor: pointer;
+  transition: border-color var(--duration-fast) var(--ease-standard),
+              color var(--duration-fast) var(--ease-standard),
+              background-color var(--duration-fast) var(--ease-standard);
+}
+
+.citation-copy-btn:hover {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+}
+
+.citation-copy-btn.is-copied {
+  background: var(--color-success-soft);
+  border-color: var(--color-success-border);
+  color: var(--color-success-text);
 }
 
 .citation-link {
@@ -271,9 +370,15 @@ const generalCitations = computed(() =>
 }
 
 .general-notice-text {
-  margin-top: var(--space-2);
+  margin: 0 0 var(--space-2) 0;
   font-size: var(--text-xs);
   color: var(--color-text-tertiary);
   line-height: var(--leading-normal);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .citation-details.is-highlighted {
+    animation: none;
+  }
 }
 </style>

@@ -304,10 +304,14 @@ def test_fake_provider_recognizes_every_unverified_topic(
     topic_id: str,
     message: str,
 ) -> None:
-    result = run(FakeProvider().extract_facts(message, topic_context()))
+    ctx = topic_context()
+    result = run(FakeProvider().extract_facts(message, ctx))
 
     assert result.candidate_topic_id == topic_id
-    assert result.candidate_topic_id in UNVERIFIED_TOPIC_IDS
+    if topic_id in UNVERIFIED_TOPIC_IDS:
+        assert result.candidate_topic_id in UNVERIFIED_TOPIC_IDS
+    else:
+        assert result.candidate_topic_id in ctx["scenario_definitions"]
     assert result.confidence == 0.99
 
 
@@ -440,13 +444,25 @@ def test_qwen_platform_missing_key_is_unavailable_without_fallback():
 def test_qwen_platform_default_health_uses_gateway_identity(monkeypatch):
     from types import SimpleNamespace
     from app.api import health as health_api
-    seen = []
-    def status(provider):
-        seen.append(provider)
-        return SimpleNamespace(status="healthy")
     monkeypatch.setattr(health_api, "_readiness_checks", lambda request, settings: {})
-    health_api.health(SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace())), Settings(_env_file=None, llm_provider="qwen_flash", qwen_api_key="test-only"), SimpleNamespace(status=status))
-    assert seen == ["qwen"]
+    req = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
+    cfg = Settings(_env_file=None, llm_provider="qwen_flash", qwen_api_key="test-only")
+
+    seen_model = []
+    def status_model(provider):
+        seen_model.append(provider)
+        return SimpleNamespace(status="degraded" if provider == "qwen_flash" else "healthy")
+    res_model = health_api.health(req, cfg, SimpleNamespace(status=status_model))
+    assert seen_model == ["qwen_flash"]
+    assert res_model["checks"]["provider"] == "degraded"
+
+    seen_fallback = []
+    def status_gateway(provider):
+        seen_fallback.append(provider)
+        return SimpleNamespace(status="unknown" if provider == "qwen_flash" else "healthy")
+    res_gateway = health_api.health(req, cfg, SimpleNamespace(status=status_gateway))
+    assert seen_fallback == ["qwen_flash", "qwen"]
+    assert res_gateway["checks"]["provider"] == "healthy"
 
 
 @pytest.mark.parametrize('boundary', ['需核对约定和证据。', '后续需重点核对交接记录。'])

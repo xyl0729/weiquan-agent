@@ -515,7 +515,7 @@ const handleScrollToCitation = (ref: string) => {
   gap: var(--space-2);
   height: 44px;
   background-color: var(--color-status-escalate);
-  color: var(--white);
+  color: var(--color-on-danger);
   border-radius: var(--radius-sm);
   font-size: var(--text-md);
   font-weight: var(--weight-bold);

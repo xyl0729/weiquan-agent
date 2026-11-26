@@ -11,8 +11,16 @@ withDefaults(
 
 <template>
   <div class="async-panel-loading" role="status" aria-live="polite">
-    <span class="async-panel-spinner" aria-hidden="true" />
-    <span class="async-panel-loading-text">{{ label }}</span>
+    <div class="async-panel-status-row">
+      <span class="async-panel-spinner" aria-hidden="true" />
+      <span class="async-panel-loading-text">{{ label }}</span>
+    </div>
+    <div class="async-panel-skeletons" aria-hidden="true">
+      <span class="skeleton-shimmer skeleton-line-lg" />
+      <span class="skeleton-shimmer skeleton-line" />
+      <span class="skeleton-shimmer skeleton-line-md" />
+      <span class="skeleton-shimmer skeleton-line-sm" />
+    </div>
   </div>
 </template>
 
@@ -20,11 +28,11 @@ withDefaults(
 .async-panel-loading {
   display: flex;
   flex-direction: column;
-  align-items: center;
+  align-items: stretch;
   justify-content: center;
-  gap: var(--space-3);
+  gap: var(--space-4);
   min-height: 200px;
-  padding: var(--space-8) var(--space-4);
+  padding: var(--space-6) var(--space-5);
   color: var(--color-text-secondary);
   font-size: var(--text-sm);
   background: var(--color-surface);
@@ -32,18 +40,33 @@ withDefaults(
   border-radius: var(--radius-md);
 }
 
+.async-panel-status-row {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
 .async-panel-spinner {
-  width: 22px;
-  height: 22px;
+  width: 18px;
+  height: 18px;
   border-radius: var(--radius-full);
   border: 2px solid var(--color-border);
   border-top-color: var(--color-primary);
   animation: async-panel-spin 0.8s linear infinite;
+  flex-shrink: 0;
 }
 
 .async-panel-loading-text {
   color: var(--color-text-secondary);
   line-height: var(--leading-normal);
+}
+
+.async-panel-skeletons {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  max-width: 560px;
 }
 
 @keyframes async-panel-spin {

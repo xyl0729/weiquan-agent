@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+import re
 import warnings
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
@@ -549,6 +550,13 @@ class LocalDocumentExtractor:
                 if span is not None
             )
             ordered = _reading_order(normalized)
+            chat_formatted = _format_chat_screenshot_lines(
+                ordered,
+                image.width,
+            )
+            final_spans = (
+                chat_formatted if chat_formatted is not None else ordered
+            )
         except AttachmentError:
             raise
         except Exception:
@@ -561,7 +569,7 @@ class LocalDocumentExtractor:
                 text=span.text,
                 confidence=span.confidence,
             )
-            for block_index, span in enumerate(ordered)
+            for block_index, span in enumerate(final_spans)
         )
 
     def _get_ocr_engine(self) -> OcrEngine:
@@ -708,3 +716,254 @@ def _same_text_line(
         candidate.height,
     )
     return overlap >= reference_height * 0.5
+
+
+_CHAT_TIMESTAMP_RE = re.compile(
+    r"^(?:"
+    r"(?:今天|昨天|前天|星期[一二三四五六日天]|周[一二三四五六日天])?\s*"
+    r"(?:凌晨|早上|上午|中午|下午|晚上)?\s*\d{1,2}[:：]\d{2}"
+    r"|\d{4}[年/\-.]\d{1,2}[月/\-.]\d{1,2}日?(?:\s*(?:凌晨|早上|上午|中午|下午|晚上)?\s*\d{1,2}[:：]\d{2})?"
+    r"|\d{1,2}月\d{1,2}日(?:\s*(?:凌晨|早上|上午|中午|下午|晚上)?\s*\d{1,2}[:：]\d{2})?"
+    r"|\d{1,2}[-/]\d{1,2}\s+\d{1,2}[:：]\d{2}"
+    r")$"
+)
+
+
+def _join_line_texts(texts: Sequence[str]) -> str:
+    merged = ""
+    for part in texts:
+        cleaned = part.strip()
+        if not cleaned:
+            continue
+        if not merged:
+            merged = cleaned
+            continue
+        if merged[-1].isascii() and merged[-1].isalnum() and cleaned[0].isascii() and cleaned[0].isalnum():
+            merged = f"{merged} {cleaned}"
+        else:
+            merged = f"{merged}{cleaned}"
+    return merged
+
+
+@dataclass(frozen=True, slots=True)
+class _ChatLine:
+    text: str
+    confidence: float
+    left: float
+    top: float
+    right: float
+    bottom: float
+    is_timestamp: bool
+
+    @property
+    def height(self) -> float:
+        return max(1.0, self.bottom - self.top)
+
+
+@dataclass(slots=True)
+class _ChatBlock:
+    lines: list[_ChatLine]
+    left: float
+    top: float
+    right: float
+    bottom: float
+    confidence: float
+    is_timestamp: bool
+    role: str = "other"
+
+    @property
+    def text(self) -> str:
+        return _join_line_texts([line.text for line in self.lines])
+
+    def norm_left(self, width: float) -> float:
+        return self.left / width
+
+    def norm_right(self, width: float) -> float:
+        return self.right / width
+
+    def norm_width(self, width: float) -> float:
+        return (self.right - self.left) / width
+
+    def norm_center(self, width: float) -> float:
+        return ((self.left + self.right) * 0.5) / width
+
+
+def _is_chat_timestamp(
+    text: str,
+    left: float,
+    right: float,
+    image_width: float,
+) -> bool:
+    norm_center = ((left + right) * 0.5) / image_width
+    norm_width = (right - left) / image_width
+    return (
+        0.25 <= norm_center <= 0.75
+        and norm_width <= 0.55
+        and bool(_CHAT_TIMESTAMP_RE.fullmatch(text.strip()))
+    )
+
+
+def _format_chat_screenshot_lines(
+    spans: Sequence[_OrderedSpan],
+    image_width: int,
+) -> tuple[_OrderedSpan, ...] | None:
+    """Detect bimodal left/right chat bubbles geometrically and annotate speakers.
+
+    Returns ``None`` whenever the layout does not clearly match a chat screenshot
+    (such as contracts, invoices, forms, or multi-column tables) so normal OCR
+    output remains 100% untouched.
+    """
+    if image_width <= 0 or len(spans) < 2:
+        return None
+    width = float(image_width)
+
+    raw_lines: list[list[_OrderedSpan]] = []
+    for span in sorted(spans, key=lambda item: (item.top, item.left)):
+        if not raw_lines or not _same_text_line(raw_lines[-1], span):
+            raw_lines.append([span])
+        else:
+            raw_lines[-1].append(span)
+
+    max_bottom = max(span.bottom for span in spans)
+    chat_lines: list[_ChatLine] = []
+    for line_index, line in enumerate(raw_lines):
+        sorted_line = sorted(line, key=lambda item: (item.left, item.top))
+        line_top = min(item.top for item in sorted_line)
+        line_bottom = max(item.bottom for item in sorted_line)
+        # Reject multi-column tabular rows (allow a single top phone status bar).
+        if len(sorted_line) >= 2:
+            max_gap = max(
+                sorted_line[idx + 1].left - sorted_line[idx].right
+                for idx in range(len(sorted_line) - 1)
+            )
+            is_top_status_bar = (
+                line_index == 0
+                and max_bottom > 0
+                and line_bottom <= max_bottom * 0.08
+                and all(len(item.text) <= 8 for item in sorted_line)
+            )
+            if max_gap > width * 0.15 and not is_top_status_bar:
+                return None
+            if is_top_status_bar:
+                continue
+
+        left = min(item.left for item in sorted_line)
+        right = max(item.right for item in sorted_line)
+        text = _join_line_texts([item.text for item in sorted_line])
+        confidence = min(item.confidence for item in sorted_line)
+        chat_lines.append(
+            _ChatLine(
+                text=text,
+                confidence=confidence,
+                left=left,
+                top=line_top,
+                right=right,
+                bottom=line_bottom,
+                is_timestamp=_is_chat_timestamp(text, left, right, width),
+            )
+        )
+
+    if len(chat_lines) < 2:
+        return None
+
+    # Merge vertically contiguous wrapped lines within the same chat bubble.
+    blocks: list[_ChatBlock] = []
+    for line in chat_lines:
+        if blocks and not line.is_timestamp and not blocks[-1].is_timestamp:
+            prev_block = blocks[-1]
+            prev_line = prev_block.lines[-1]
+            vertical_gap = line.top - prev_line.bottom
+            max_line_height = max(prev_line.height, line.height)
+            same_left_edge = abs(line.left - prev_block.left) <= width * 0.05
+            if (
+                -max_line_height * 0.2 <= vertical_gap <= max_line_height * 0.95
+                and same_left_edge
+            ):
+                prev_block.lines.append(line)
+                prev_block.left = min(prev_block.left, line.left)
+                prev_block.right = max(prev_block.right, line.right)
+                prev_block.bottom = max(prev_block.bottom, line.bottom)
+                prev_block.confidence = min(
+                    prev_block.confidence, line.confidence
+                )
+                continue
+        blocks.append(
+            _ChatBlock(
+                lines=[line],
+                left=line.left,
+                top=line.top,
+                right=line.right,
+                bottom=line.bottom,
+                confidence=line.confidence,
+                is_timestamp=line.is_timestamp,
+            )
+        )
+
+    # Classify each merged block geometrically.
+    for block in blocks:
+        if block.is_timestamp:
+            block.role = "timestamp"
+            continue
+        norm_l = block.norm_left(width)
+        norm_r = block.norm_right(width)
+        norm_w = block.norm_width(width)
+        if norm_w > 0.78:
+            # Full-width document paragraph -> not a chat screenshot.
+            return None
+        left_margin = norm_l
+        right_margin = 1.0 - norm_r
+        if norm_l <= 0.28 and norm_r <= 0.82 and (right_margin - left_margin) >= 0.04:
+            block.role = "left"
+        elif norm_r >= 0.72 and norm_l >= 0.18 and (left_margin - right_margin) >= 0.04:
+            block.role = "right"
+        else:
+            block.role = "other"
+
+    left_blocks = [b for b in blocks if b.role == "left"]
+    right_blocks = [b for b in blocks if b.role == "right"]
+    ts_blocks = [b for b in blocks if b.role == "timestamp"]
+
+    if not left_blocks or not right_blocks:
+        return None
+    bubble_count = len(left_blocks) + len(right_blocks)
+    if bubble_count < 3 and not (bubble_count >= 2 and len(ts_blocks) >= 1):
+        return None
+
+    avg_left_center = sum(b.norm_center(width) for b in left_blocks) / len(left_blocks)
+    avg_right_center = sum(b.norm_center(width) for b in right_blocks) / len(right_blocks)
+    avg_left_edge = sum(b.norm_left(width) for b in left_blocks) / len(left_blocks)
+    avg_right_left_edge = sum(b.norm_left(width) for b in right_blocks) / len(right_blocks)
+    avg_left_right_edge = sum(b.norm_right(width) for b in left_blocks) / len(left_blocks)
+    avg_right_edge = sum(b.norm_right(width) for b in right_blocks) / len(right_blocks)
+    if (
+        avg_right_center - avg_left_center < 0.10
+        or avg_right_left_edge - avg_left_edge < 0.08
+        or avg_right_edge - avg_left_right_edge < 0.08
+    ):
+        return None
+
+    classified_ratio = (bubble_count + len(ts_blocks)) / len(blocks)
+    if classified_ratio < 0.70:
+        return None
+
+    formatted: list[_OrderedSpan] = []
+    for block in blocks:
+        if block.role == "left":
+            annotated_text = f"[对方/左侧] {block.text}"
+        elif block.role == "right":
+            annotated_text = f"[我方/右侧] {block.text}"
+        elif block.role == "timestamp":
+            annotated_text = f"[时间] {block.text}"
+        else:
+            annotated_text = block.text
+        formatted.append(
+            _OrderedSpan(
+                text=annotated_text,
+                confidence=block.confidence,
+                left=block.left,
+                top=block.top,
+                right=block.right,
+                bottom=block.bottom,
+            )
+        )
+    return tuple(formatted)

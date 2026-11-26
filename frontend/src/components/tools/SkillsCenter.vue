@@ -467,12 +467,14 @@ onMounted(async () => {
   padding: 14px 16px;
   cursor: pointer;
   transition: background-color var(--duration-fast) var(--ease-standard),
-              border-color var(--duration-fast) var(--ease-standard);
+              border-color var(--duration-fast) var(--ease-standard),
+              box-shadow var(--duration-fast) var(--ease-standard);
 }
 
 .skill-card:hover {
-  border-color: var(--color-border-strong);
+  border-color: var(--color-primary-border);
   background: var(--color-surface-subtle);
+  box-shadow: var(--shadow-1);
 }
 
 .skill-card:focus-visible {
@@ -510,11 +512,13 @@ onMounted(async () => {
 .action-arrow {
   color: var(--color-text-disabled);
   flex-shrink: 0;
-  transition: color var(--duration-fast) var(--ease-standard);
+  transition: color var(--duration-fast) var(--ease-standard),
+              transform var(--duration-fast) var(--ease-standard);
 }
 
 .skill-card:hover .action-arrow {
-  color: var(--ink-800);
+  color: var(--color-primary);
+  transform: translateX(2px);
 }
 
 .skill-desc {

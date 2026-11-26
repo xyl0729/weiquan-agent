@@ -855,7 +855,7 @@ watch(
 .form-input:focus {
   outline: none;
   border-color: var(--color-primary);
-  box-shadow: 0 0 0 2px rgba(30, 58, 138, 0.15);
+  box-shadow: var(--focus-halo);
 }
 
 .form-input[readonly] {
@@ -882,7 +882,7 @@ watch(
 .form-textarea:focus {
   outline: none;
   border-color: var(--color-primary);
-  box-shadow: 0 0 0 2px rgba(30, 58, 138, 0.15);
+  box-shadow: var(--focus-halo);
 }
 
 .form-textarea[readonly] {
@@ -1005,7 +1005,7 @@ watch(
   left: 0;
   right: 0;
   bottom: 0;
-  background-color: rgba(15, 23, 42, 0.45);
+  background-color: var(--color-overlay);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1018,7 +1018,7 @@ watch(
   border-radius: var(--radius-md, 8px);
   padding: 20px;
   max-width: 340px;
-  box-shadow: var(--shadow-lg, 0 10px 15px -3px rgba(0, 0, 0, 0.1));
+  box-shadow: var(--shadow-lg);
   display: flex;
   flex-direction: column;
   gap: 12px;

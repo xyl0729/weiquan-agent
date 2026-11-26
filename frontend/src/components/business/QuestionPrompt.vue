@@ -61,7 +61,7 @@ const scrollToLatest = () => {
 .question-prompt-block {
   margin: var(--space-4) 0;
   padding: var(--space-3) var(--space-4);
-  background-color: var(--white);
+  background-color: var(--color-surface);
   border: 1px solid var(--color-status-need-border);
   border-left: 3px solid var(--color-status-need);
   border-radius: var(--radius-sm);

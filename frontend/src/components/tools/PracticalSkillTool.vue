@@ -115,6 +115,7 @@ const props = withDefaults(
     selectedProviderId?: string | null;
     activeProvider?: ProviderItem | null;
     initialCards?: Array<{ id: string; name: string; text: string }>;
+    hideBackButton?: boolean;
   }>(),
   {
     userId: null,
@@ -125,6 +126,7 @@ const props = withDefaults(
     selectedProviderId: null,
     activeProvider: null,
     initialCards: undefined,
+    hideBackButton: false,
   }
 );
 
@@ -942,6 +944,7 @@ defineExpose({
     <header class="tool-header">
       <div class="tool-header-left">
         <button
+          v-if="!hideBackButton"
           type="button"
           class="live-button live-button-sm back-skills-btn"
           aria-label="返回技能中心"
@@ -1249,7 +1252,7 @@ defineExpose({
 
         <button
           type="button"
-          class="live-button live-button-primary start-btn"
+          class="live-button live-primary start-btn"
           :disabled="!canSubmit || busy"
           @click="startAnalysis"
         >
@@ -1293,7 +1296,7 @@ defineExpose({
           </button>
           <button
             type="button"
-            class="live-button live-button-sm live-button-danger confirm-clear-btn"
+            class="live-button live-button-sm live-danger confirm-clear-btn"
             @click="confirmClear"
           >
             确认清空

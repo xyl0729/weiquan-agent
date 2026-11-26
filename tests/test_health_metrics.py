@@ -107,3 +107,20 @@ def test_internal_metrics_keeps_distinct_qwen_platform_catalog_ids(
     assert metrics["providers"]["qwen_flash"]["status"] == "degraded"
     assert metrics["providers"]["qwen"]["status"] == "healthy"
     assert metrics["providers"]["deepseek"]["status"] == "healthy"
+
+    health = client.get("/health").json()
+    assert health["checks"]["provider"] == "degraded"
+
+    flash_status = client.get("/api/providers/qwen_flash/status")
+    assert flash_status.status_code == 200
+    assert flash_status.json()["provider"] == "qwen_flash"
+    assert flash_status.json()["status"] == "degraded"
+
+    deepseek_status = client.get("/api/providers/deepseek/status")
+    assert deepseek_status.status_code == 200
+    assert deepseek_status.json()["provider"] == "deepseek"
+    assert deepseek_status.json()["status"] == "healthy"
+
+    invalid_status = client.get("/api/providers/nonexistent/status")
+    assert invalid_status.status_code == 422
+    assert invalid_status.json()["detail"]["code"] == "invalid_provider"

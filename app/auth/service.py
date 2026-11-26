@@ -10,6 +10,7 @@ from urllib.parse import urlencode
 from email_validator import EmailNotValidError, validate_email
 
 from app.auth.errors import (
+    AuthError,
     AuthenticationFailedError,
     AuthRateLimitError,
     CaptchaFailedError,
@@ -50,6 +51,7 @@ DEFAULT_RATE_LIMITS: dict[str, int] = {
     "login": 20,
     "forgot_password": 5,
     "reset_password": 10,
+    "change_password": 10,
 }
 DEFAULT_EMAIL_RATE_LIMITS: dict[str, int] = {
     "register": 5,
@@ -57,8 +59,19 @@ DEFAULT_EMAIL_RATE_LIMITS: dict[str, int] = {
     "verify_email": 10,
     "login": 20,
     "forgot_password": 5,
+    "change_password": 10,
 }
 DEFAULT_MAX_VERIFICATION_CODE_ATTEMPTS = 5
+
+
+class PasswordUnchangedError(PasswordInvalidError):
+    def __init__(self) -> None:
+        AuthError.__init__(
+            self,
+            "password_unchanged",
+            "新密码不能与当前密码相同",
+            status_code=422,
+        )
 
 
 def normalize_email(value: str) -> str:
@@ -531,6 +544,61 @@ class AuthService:
         if user is None:
             raise TokenInvalidError()
         return user
+
+    def change_password(
+        self,
+        *,
+        user_id: str,
+        current_password: str,
+        new_password: str,
+        client_key: str,
+    ) -> LoginResult:
+        now = self._clock()
+        self._consume_rate_limit(
+            action="change_password",
+            client_key=client_key,
+            now=now,
+        )
+        user = self.store.get_user_by_id(user_id)
+        if user is None or user.status != "active":
+            raise AuthenticationFailedError()
+        self._consume_email_rate_limit(
+            action="change_password",
+            email=user.email,
+            now=now,
+        )
+        verification = self.passwords.verify(
+            current_password,
+            user.password_hash,
+        )
+        if not verification.valid:
+            raise AuthenticationFailedError()
+        try:
+            self.passwords.validate(new_password)
+        except PasswordPolicyError as exc:
+            raise PasswordInvalidError() from exc
+        if hmac.compare_digest(current_password, new_password):
+            raise PasswordUnchangedError()
+
+        password_hash = self._hash_password(new_password)
+        issued = issue_opaque_token()
+        expires_at = now + self._session_ttl
+        try:
+            self.store.change_password_and_create_session(
+                user_id=user.id,
+                password_hash=password_hash,
+                token_digest=issued.digest,
+                now=now,
+                expires_at=expires_at,
+            )
+        except (KeyError, ValueError) as exc:
+            raise AuthenticationFailedError() from exc
+        updated_user = self.store.get_user_by_id(user.id) or user
+        return LoginResult(
+            user=updated_user,
+            session_token=issued.value,
+            expires_at=expires_at,
+        )
 
     def issue_csrf(self, session_token: str) -> str:
         self.authenticate(session_token)

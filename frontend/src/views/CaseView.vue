@@ -610,7 +610,7 @@ const handleAccountClick = () => {
   height: 36px;
   padding: 0 var(--space-2);
   border-radius: var(--radius-sm);
-  background-color: var(--white);
+  background-color: var(--color-surface);
   border: 1px solid var(--color-border);
   color: var(--ink-700);
   cursor: pointer;

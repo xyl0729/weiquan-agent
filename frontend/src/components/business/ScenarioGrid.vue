@@ -1,18 +1,23 @@
 <script setup lang="ts">
-import { ref } from "vue";
-import { ChevronDown, ChevronUp } from "lucide-vue-next";
+import { computed, ref } from "vue";
+import { ArrowUpRight, ChevronDown, ChevronUp } from "lucide-vue-next";
 
 export interface ScenarioItem {
   id: string;
   starterKey: string;
   title: string;
   example: string;
+  preview?: string;
   isPopular?: boolean;
 }
 
 interface ScenarioGroup {
   category: string;
   items: ScenarioItem[];
+}
+
+interface PopularScenarioCard extends ScenarioItem {
+  category: string;
 }
 
 const scenarioGroups: ScenarioGroup[] = [
@@ -23,6 +28,7 @@ const scenarioGroups: ScenarioGroup[] = [
         id: "deposit",
         starterKey: "deposit",
         title: "押金被扣不退",
+        preview: "退租后无正当理由扣留押金，梳理合同依据与催告步骤",
         example: "房东扣押金2000元不退，没说正当理由，合同没写可以扣。",
         isPopular: true,
       },
@@ -41,6 +47,7 @@ const scenarioGroups: ScenarioGroup[] = [
         id: "return",
         starterKey: "return",
         title: "退货被拒",
+        preview: "质量问题商品被以特价为由拒退，核对三包与退货权",
         example: "商品有质量问题商家拒绝退货，说是特价商品不退不换。",
         isPopular: true,
       },
@@ -48,6 +55,7 @@ const scenarioGroups: ScenarioGroup[] = [
         id: "counterfeit",
         starterKey: "counterfeit",
         title: "买到假货",
+        preview: "网购疑似假冒商品遭拒赔，评估退一赔三适用条件",
         example: "网购名牌运动鞋经鉴定为假货，要求商家退一赔三但被拒绝。",
         isPopular: true,
       },
@@ -78,6 +86,7 @@ const scenarioGroups: ScenarioGroup[] = [
         id: "overtime",
         starterKey: "overtime",
         title: "公司拖欠加班费",
+        preview: "拒绝结算加班报酬，梳理考勤工资证据与仲裁时效",
         example: "公司明确拒绝支付加班费8600元，有考勤记录和工资条，怎么维权？",
         isPopular: true,
       },
@@ -90,6 +99,23 @@ const scenarioGroups: ScenarioGroup[] = [
     ],
   },
 ];
+
+const popularCards = computed<PopularScenarioCard[]>(() =>
+  scenarioGroups.flatMap((group) =>
+    group.items
+      .filter((item) => item.isPopular)
+      .map((item) => ({ ...item, category: group.category }))
+  )
+);
+
+const secondaryGroups = computed<ScenarioGroup[]>(() =>
+  scenarioGroups
+    .map((group) => ({
+      category: group.category,
+      items: group.items.filter((item) => !item.isPopular),
+    }))
+    .filter((group) => group.items.length > 0)
+);
 
 const mobileExpanded = ref(false);
 
@@ -105,10 +131,30 @@ const emit = defineEmits<{
       <span class="scenario-grid-hint">点选后可修改，确认后再发送；也可以直接问其他事情。</span>
     </div>
 
-    <!-- Row-by-category semantic layout -->
+    <!-- Popular Scenarios: Compact 2x2 Prompt Cards -->
+    <div class="scenario-prompt-grid">
+      <button
+        v-for="item in popularCards"
+        :key="item.id"
+        type="button"
+        class="starter prompt-card item-popular"
+        :data-starter="item.starterKey"
+        :aria-label="item.title"
+        @click="emit('select', item)"
+      >
+        <div class="prompt-card-top" aria-hidden="true">
+          <span class="prompt-card-category">{{ item.category }}</span>
+          <ArrowUpRight :size="14" class="prompt-card-arrow" />
+        </div>
+        <span class="prompt-card-title">{{ item.title }}</span>
+        <span class="prompt-card-preview" aria-hidden="true">{{ item.preview || item.example }}</span>
+      </button>
+    </div>
+
+    <!-- Secondary Scenarios: Compact Category Chips -->
     <div class="scenario-rows-container" :class="{ 'is-expanded': mobileExpanded }">
       <div
-        v-for="group in scenarioGroups"
+        v-for="group in secondaryGroups"
         :key="group.category"
         class="scenario-category-row"
       >
@@ -118,8 +164,7 @@ const emit = defineEmits<{
             v-for="item in group.items"
             :key="item.id"
             type="button"
-            class="starter"
-            :class="{ 'item-popular': item.isPopular, 'item-secondary': !item.isPopular }"
+            class="starter item-secondary"
             :data-starter="item.starterKey"
             @click="emit('select', item)"
           >
@@ -137,9 +182,9 @@ const emit = defineEmits<{
         :aria-expanded="mobileExpanded"
         @click="mobileExpanded = !mobileExpanded"
       >
-        <span>{{ mobileExpanded ? "收起部分情形" : "查看全部 9 项情形" }}</span>
-        <ChevronUp v-if="mobileExpanded" :size="14" />
-        <ChevronDown v-else :size="14" />
+        <span>{{ mobileExpanded ? "收起更多情形" : "查看全部 9 项情形" }}</span>
+        <ChevronUp v-if="mobileExpanded" :size="14" aria-hidden="true" />
+        <ChevronDown v-else :size="14" aria-hidden="true" />
       </button>
     </div>
   </div>
@@ -147,7 +192,7 @@ const emit = defineEmits<{
 
 <style scoped>
 .scenario-grid-wrap {
-  margin-top: 28px;
+  margin-top: 24px;
   padding-top: 20px;
   border-top: 1px solid var(--color-divider);
   width: 100%;
@@ -160,9 +205,9 @@ const emit = defineEmits<{
   gap: 8px;
   font-size: var(--text-xs);
   color: var(--color-text-secondary);
-  font-weight: var(--weight-medium);
+  font-weight: var(--weight-semibold);
   letter-spacing: 0.02em;
-  margin-bottom: 14px;
+  margin-bottom: 12px;
   text-align: left;
 }
 
@@ -172,10 +217,94 @@ const emit = defineEmits<{
   font-weight: var(--weight-regular);
 }
 
+/* 2x2 Prompt Cards for Popular Scenarios */
+.scenario-prompt-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.prompt-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  height: auto;
+  padding: 12px 14px;
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  color: var(--color-text);
+  text-align: left;
+  cursor: pointer;
+  white-space: normal;
+  transition: transform var(--duration-fast) var(--ease-standard),
+              border-color var(--duration-fast) var(--ease-standard),
+              background-color var(--duration-fast) var(--ease-standard),
+              box-shadow var(--duration-fast) var(--ease-standard);
+}
+
+.prompt-card:hover {
+  transform: translateY(-1px);
+  border-color: var(--color-primary-border);
+  background-color: var(--color-primary-soft);
+  box-shadow: var(--shadow-1);
+}
+
+.prompt-card:active {
+  transform: translateY(0);
+}
+
+.prompt-card-top {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.prompt-card-category {
+  font-size: 11px;
+  font-weight: var(--weight-medium);
+  color: var(--color-primary);
+}
+
+.prompt-card-arrow {
+  color: var(--color-text-disabled);
+  flex-shrink: 0;
+  transition: color var(--duration-fast) var(--ease-standard),
+              transform var(--duration-fast) var(--ease-standard);
+}
+
+.prompt-card:hover .prompt-card-arrow {
+  color: var(--color-primary);
+  transform: translate(1px, -1px);
+}
+
+.prompt-card-title {
+  font-size: var(--text-base);
+  font-weight: var(--weight-semibold);
+  color: var(--color-text-strong);
+  line-height: var(--leading-tight);
+}
+
+.prompt-card-preview {
+  font-size: var(--text-xs);
+  color: var(--color-text-tertiary);
+  line-height: 1.45;
+  display: -webkit-box;
+  -webkit-line-clamp: 1;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  width: 100%;
+}
+
+/* Secondary Scenario Chips */
 .scenario-rows-container {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 
 .scenario-category-row {
@@ -202,7 +331,7 @@ const emit = defineEmits<{
   flex: 1;
 }
 
-.starter {
+.starter.item-secondary {
   display: inline-flex;
   align-items: center;
   height: 30px;
@@ -210,7 +339,7 @@ const emit = defineEmits<{
   background-color: var(--color-surface-sunken);
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
-  color: var(--gray-700);
+  color: var(--color-text-regular);
   font-size: var(--text-sm);
   font-weight: var(--weight-regular);
   text-align: left;
@@ -222,19 +351,19 @@ const emit = defineEmits<{
   white-space: nowrap;
 }
 
-.starter:hover {
-  background-color: var(--color-surface-hover);
-  border-color: var(--color-border);
-  color: var(--ink-950);
+.starter.item-secondary:hover {
+  background-color: var(--color-primary-soft);
+  border-color: var(--color-primary-border);
+  color: var(--color-primary);
 }
 
-.starter:active {
-  background-color: var(--ink-100);
+.starter.item-secondary:active {
+  background-color: var(--color-primary-light);
 }
 
 .scenario-toggle-wrap {
   display: none;
-  margin-top: var(--space-2);
+  margin-top: var(--space-3);
   justify-content: center;
 }
 
@@ -255,8 +384,8 @@ const emit = defineEmits<{
 }
 
 .scenario-toggle-btn:hover {
-  background-color: var(--ink-50);
-  color: var(--ink-900);
+  background-color: var(--color-surface-hover);
+  color: var(--color-text);
 }
 
 .mobile-only {
@@ -268,8 +397,9 @@ const emit = defineEmits<{
     display: flex;
   }
 
-  .category-name {
-    text-align: left;
+  .scenario-prompt-grid {
+    grid-template-columns: 1fr;
+    gap: 8px;
   }
 
   .scenario-category-row {
@@ -283,19 +413,14 @@ const emit = defineEmits<{
     font-size: var(--text-xs);
   }
 
-  .starter {
+  .starter.item-secondary {
     height: 36px;
     padding: 0 var(--space-3);
     font-size: var(--text-sm);
   }
 
-  /* When collapsed on mobile, show only popular items */
-  .scenario-rows-container:not(.is-expanded) .item-secondary {
-    display: none !important;
-  }
-
-  /* Hide category label if all items inside are secondary and collapsed */
-  .scenario-rows-container:not(.is-expanded) .scenario-category-row:has(.category-pills:not(:has(.item-popular))) {
+  /* When collapsed on mobile, hide secondary chip rows */
+  .scenario-rows-container:not(.is-expanded) {
     display: none;
   }
 }

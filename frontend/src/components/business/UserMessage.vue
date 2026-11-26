@@ -1,10 +1,33 @@
 <script setup lang="ts">
+import { computed } from 'vue';
+import { shortDate } from '@/live/presentation';
+
 interface Props {
   message: string;
   createdAt?: string;
 }
 
-defineProps<Props>();
+const props = defineProps<Props>();
+
+const formattedTime = computed(() => {
+  const raw = props.createdAt?.trim();
+  if (!raw) return '';
+  const date = new Date(raw);
+  if (!Number.isNaN(date.getTime()) && raw.includes('T')) {
+    const now = new Date();
+    const hh = String(date.getHours()).padStart(2, '0');
+    const mm = String(date.getMinutes()).padStart(2, '0');
+    const sameDay =
+      date.getFullYear() === now.getFullYear() &&
+      date.getMonth() === now.getMonth() &&
+      date.getDate() === now.getDate();
+    if (sameDay) {
+      return `${hh}:${mm}`;
+    }
+    return `${shortDate(raw)} ${hh}:${mm}`;
+  }
+  return shortDate(raw) || raw;
+});
 </script>
 
 <template>
@@ -13,7 +36,7 @@ defineProps<Props>();
       <div class="message-bubble">
         <p class="message-text">{{ message }}</p>
       </div>
-      <div v-if="createdAt" class="message-time">{{ createdAt }}</div>
+      <div v-if="formattedTime" class="message-time">{{ formattedTime }}</div>
     </div>
   </div>
 </template>
@@ -33,9 +56,9 @@ defineProps<Props>();
 }
 
 .message-bubble {
-  background-color: var(--color-surface-sunken);
-  border: 1px solid var(--color-border);
-  color: var(--ink-950);
+  background-color: var(--brand-50);
+  border: 1px solid var(--brand-border);
+  color: var(--color-text);
   padding: var(--space-3) var(--space-4);
   border-radius: var(--radius-md) var(--radius-xs) var(--radius-md) var(--radius-md);
 }
@@ -51,6 +74,7 @@ defineProps<Props>();
   font-size: var(--text-xs);
   color: var(--color-text-tertiary);
   margin-top: var(--space-1);
+  font-variant-numeric: tabular-nums;
 }
 
 @media (max-width: 768px) {

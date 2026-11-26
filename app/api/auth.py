@@ -11,6 +11,7 @@ from app.api.schemas import (
     AuthCsrfResponse,
     AuthUserResponse,
     CaptchaConfigResponse,
+    ChangePasswordRequest,
     ForgotPasswordRequest,
     LoginRequest,
     RegisteredQuotaResponse,
@@ -280,6 +281,41 @@ def reset_password(
         client_key=request_client_ip(request),
     )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/change-password",
+    response_model=AuthUserResponse,
+)
+def change_password(
+    payload: ChangePasswordRequest,
+    request: Request,
+    response: Response,
+    settings: Settings = Depends(get_active_settings),
+    context: AuthContext = Depends(require_csrf_context),
+    service: AuthService = Depends(get_auth_service),
+    quota: QuotaService = Depends(get_quota_service),
+) -> AuthUserResponse:
+    result = service.change_password(
+        user_id=context.user.id,
+        current_password=payload.current_password.get_secret_value(),
+        new_password=payload.new_password.get_secret_value(),
+        client_key=request_client_ip(request),
+    )
+    response.set_cookie(
+        key=settings.cookie_name,
+        value=result.session_token,
+        max_age=settings.auth_session_ttl_seconds,
+        path="/",
+        secure=settings.cookie_secure,
+        httponly=True,
+        samesite="lax",
+    )
+    return _auth_user_response(
+        result.user,
+        service=service,
+        quota=quota,
+    )
 
 
 def _auth_user_response(

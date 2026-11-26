@@ -3,10 +3,13 @@ import { computed, ref } from 'vue';
 import type { ConsultResponse } from '@/api/types';
 import { deduplicatePlanSummary } from '@/utils/format';
 import { resolveVerdictLabel } from '@/utils/labels';
-import { legalSource } from './presentation';
 import AttachmentReview from './AttachmentReview.vue';
 import GenerationDisclosure from './GenerationDisclosure.vue';
 import PlanDocument from '@/components/business/PlanDocument.vue';
+import EvidenceChecklist from '@/components/business/EvidenceChecklist.vue';
+import ActionSteps from '@/components/business/ActionSteps.vue';
+import CitationList from '@/components/business/CitationList.vue';
+import TimeLimitCard from '@/components/business/TimeLimitCard.vue';
 import DocumentExportReview from '@/components/common/DocumentExportReview.vue';
 import { useDocumentExportReview } from '@/composables/useDocumentExportReview';
 import { copyTextToClipboard } from '@/api/tools';
@@ -393,8 +396,7 @@ async function copyLetter() {
         <summary class="emergency-summary-btn">安全之后再处理：证据、沟通函与法律说明</summary>
         <div class="emergency-details-body">
           <section v-if="evidence.length" class="live-document-section">
-            <h3>先整理这些证据</h3>
-            <ul><li v-for="(item, index) in evidence" :key="index">{{ item }}</li></ul>
+            <EvidenceChecklist :evidence-list="evidence" section-number="一" />
           </section>
 
           <section v-if="letter" class="live-document-section live-letter">
@@ -424,15 +426,10 @@ async function copyLetter() {
           </section>
 
           <section v-if="response.citations?.length" class="live-document-section">
-            <h3>法律依据</h3>
-            <details v-for="(citation, index) in response.citations" :key="`${citation.ref}-${index}`" class="live-citation">
-              <summary>{{ citation.law_name }} · {{ citation.article_no }}</summary>
-              <p v-if="citation.basis_scope === 'general'" class="live-muted">一般法律依据，需结合具体事实判断适用性。</p>
-              <p v-if="citation.applicability_notice">{{ citation.applicability_notice }}</p>
-              <p class="live-plain">{{ citation.content }}</p>
-              <p v-if="citation.effective_date" class="live-muted">生效日期：{{ citation.effective_date }}</p>
-              <a v-if="legalSource(citation.source_url)" :href="legalSource(citation.source_url)" target="_blank" rel="noopener noreferrer">查看法条来源（新窗口）</a>
-            </details>
+            <CitationList
+              :citations="response.citations"
+              :section-number="evidence.length && letter ? '三' : (evidence.length || letter ? '二' : '一')"
+            />
           </section>
 
           <section v-if="limitations.length" class="live-limitations">
@@ -456,23 +453,16 @@ async function copyLetter() {
       <SafeMarkdownText v-if="guidance?.direct_answer" :content="guidance.direct_answer" class="live-direct-text" />
       <SafeMarkdownText v-if="response.reply?.text" :content="response.reply.text" class="live-direct-text" />
 
-      <section v-if="plan?.time_limit" class="live-time-limit">
-        <h3>{{ plan.time_limit.label }}</h3>
-        <p v-if="plan.time_limit.deadline">
-          参考截止日期：{{ plan.time_limit.deadline }}
-          <span v-if="plan.time_limit.remaining_days !== null"> · 剩余 {{ plan.time_limit.remaining_days }} 天</span>
-        </p>
-        <p>{{ plan.time_limit.reminder }}</p>
+      <section v-if="plan?.time_limit" class="live-document-section">
+        <TimeLimitCard :time-limit="plan.time_limit" />
       </section>
 
       <section v-if="evidence.length" class="live-document-section">
-        <h3>先整理这些证据</h3>
-        <ul><li v-for="(item, index) in evidence" :key="index">{{ item }}</li></ul>
+        <EvidenceChecklist :evidence-list="evidence" section-number="一" />
       </section>
 
       <section v-if="actions.length" class="live-document-section">
-        <h3>接下来怎么做</h3>
-        <ol><li v-for="(item, index) in actions" :key="index">{{ item }}</li></ol>
+        <ActionSteps :actions="actions" :section-number="evidence.length ? '二' : '一'" />
       </section>
 
       <section v-if="letter" class="live-document-section live-letter">
@@ -502,15 +492,10 @@ async function copyLetter() {
       </section>
 
       <section v-if="response.citations?.length" class="live-document-section">
-        <h3>法律依据</h3>
-        <details v-for="(citation, index) in response.citations" :key="`${citation.ref}-${index}`" class="live-citation">
-          <summary>{{ citation.law_name }} · {{ citation.article_no }}</summary>
-          <p v-if="citation.basis_scope === 'general'" class="live-muted">一般法律依据，需结合具体事实判断适用性。</p>
-          <p v-if="citation.applicability_notice">{{ citation.applicability_notice }}</p>
-          <p class="live-plain">{{ citation.content }}</p>
-          <p v-if="citation.effective_date" class="live-muted">生效日期：{{ citation.effective_date }}</p>
-          <a v-if="legalSource(citation.source_url)" :href="legalSource(citation.source_url)" target="_blank" rel="noopener noreferrer">查看法条来源（新窗口）</a>
-        </details>
+        <CitationList
+          :citations="response.citations"
+          :section-number="[evidence.length > 0, actions.length > 0, Boolean(letter)].filter(Boolean).length === 3 ? '四' : [evidence.length > 0, actions.length > 0, Boolean(letter)].filter(Boolean).length === 2 ? '三' : [evidence.length > 0, actions.length > 0, Boolean(letter)].filter(Boolean).length === 1 ? '二' : '一'"
+        />
       </section>
     </template>
 

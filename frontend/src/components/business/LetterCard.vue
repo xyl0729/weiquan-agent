@@ -5,7 +5,7 @@ import { copyTextToClipboard } from "@/api/tools";
 import BaseButton from "@/components/common/BaseButton.vue";
 import DocumentExportReview from "@/components/common/DocumentExportReview.vue";
 import { useDocumentExportReview } from "@/composables/useDocumentExportReview";
-import { Copy, Check } from "lucide-vue-next";
+import { Copy, Check, Send, User } from "lucide-vue-next";
 
 interface Props {
   guide: CommunicationGuide;
@@ -75,30 +75,37 @@ const handleCopy = async () => {
     </div>
     <p v-if="copyError" class="letter-copy-error" role="alert">{{ copyError }}</p>
 
-    <!-- 2-Column Meta Definition List (no background) -->
-    <dl class="letter-meta-dl">
-      <div class="meta-row">
-        <dt class="meta-label">发给</dt>
-        <dd class="meta-val">{{ guide.recipient }}</dd>
+    <!-- Elevated Paper-Letter Sheet -->
+    <div class="letter-paper-sheet">
+      <div class="letter-chips-bar">
+        <span v-if="guide.recipient" class="letter-chip">
+          <User :size="12" aria-hidden="true" />
+          <span>发给：{{ guide.recipient }}</span>
+        </span>
+        <span v-if="guide.channels?.length" class="letter-chip">
+          <Send :size="12" aria-hidden="true" />
+          <span>渠道：{{ guide.channels.join("、") }}</span>
+        </span>
       </div>
-      <div class="meta-row">
-        <dt class="meta-label">渠道</dt>
-        <dd class="meta-val">{{ guide.channels.join("、") }}</dd>
-      </div>
-      <div class="meta-row">
-        <dt class="meta-label">时机</dt>
-        <dd class="meta-val">{{ guide.when_to_send }}</dd>
-      </div>
-      <div class="meta-row">
-        <dt class="meta-label">目的</dt>
-        <dd class="meta-val">{{ guide.objective }}</dd>
-      </div>
-    </dl>
 
-    <!-- Sunken pre-line message box -->
-    <div class="message-box">
-      <pre class="message-text">{{ guide.message }}</pre>
+      <!-- Remaining Meta Definition List -->
+      <dl class="letter-meta-dl">
+        <div v-if="guide.when_to_send" class="meta-row">
+          <dt class="meta-label">时机</dt>
+          <dd class="meta-val">{{ guide.when_to_send }}</dd>
+        </div>
+        <div v-if="guide.objective" class="meta-row">
+          <dt class="meta-label">目的</dt>
+          <dd class="meta-val">{{ guide.objective }}</dd>
+        </div>
+      </dl>
+
+      <!-- Paper Message Body -->
+      <div class="message-box">
+        <pre class="message-text">{{ guide.message }}</pre>
+      </div>
     </div>
+
     <DocumentExportReview
       mode="communication"
       title="沟通文字"
@@ -153,7 +160,7 @@ const handleCopy = async () => {
 .letter-title {
   font-size: var(--text-lg);
   font-weight: var(--weight-bold);
-  color: var(--ink-900);
+  color: var(--color-text-strong);
   margin: 0;
   letter-spacing: -0.01em;
 }
@@ -165,12 +172,45 @@ const handleCopy = async () => {
   line-height: var(--leading-normal);
 }
 
+.letter-paper-sheet {
+  background-color: var(--color-surface-elevated);
+  border: 1px solid var(--color-border);
+  border-top: 2px solid var(--color-primary-border);
+  border-radius: var(--radius-md);
+  padding: var(--space-4) var(--space-5);
+  box-shadow: var(--shadow-1);
+  margin-bottom: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.letter-chips-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.letter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border-radius: var(--radius-full);
+  background-color: var(--color-primary-soft);
+  border: 1px solid var(--color-primary-border);
+  color: var(--color-primary);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+}
+
 .letter-meta-dl {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
   gap: var(--space-2) var(--space-4);
-  margin: 0 0 var(--space-3) 0;
-  padding: 0;
+  margin: 0;
+  padding: 0 0 var(--space-2) 0;
+  border-bottom: 1px dashed var(--color-divider);
 }
 
 .meta-row {
@@ -180,24 +220,24 @@ const handleCopy = async () => {
 }
 
 .meta-label {
-  font-size: var(--text-sm);
-  color: var(--color-text-secondary);
-  width: 48px;
+  font-size: var(--text-xs);
+  color: var(--color-text-tertiary);
+  width: 36px;
   flex-shrink: 0;
 }
 
 .meta-val {
   margin: 0;
-  font-size: var(--text-base);
-  color: var(--color-text);
+  font-size: var(--text-sm);
+  color: var(--color-text-secondary);
   line-height: var(--leading-normal);
 }
 
 .message-box {
-  background-color: var(--color-surface-sunken);
-  border-radius: var(--radius-md);
-  padding: var(--space-4) var(--space-5);
-  margin-bottom: var(--space-3);
+  background-color: var(--color-surface-subtle);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-sm);
+  padding: var(--space-4);
 }
 
 .message-text {
@@ -227,7 +267,7 @@ const handleCopy = async () => {
   margin: 0;
   font-size: var(--text-sm);
   font-weight: var(--weight-bold);
-  color: var(--gray-700);
+  color: var(--color-text-regular);
 }
 
 .sublist-items {
@@ -246,6 +286,10 @@ const handleCopy = async () => {
 }
 
 @media (max-width: 768px) {
+  .letter-paper-sheet {
+    padding: var(--space-3) var(--space-4);
+  }
+
   .letter-meta-dl {
     grid-template-columns: 1fr;
     gap: var(--space-1);
@@ -257,7 +301,7 @@ const handleCopy = async () => {
   }
 
   .message-box {
-    padding: var(--space-3) var(--space-4);
+    padding: var(--space-3);
   }
 }
 </style>

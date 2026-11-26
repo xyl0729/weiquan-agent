@@ -396,7 +396,7 @@ def test_unknown_city_still_computes_national_time_limit() -> None:
     outcome = evaluate_jurisdiction(
         playbook,
         registry,
-        jurisdiction="北京",
+        jurisdiction="未登记城市",
         facts={"lease_end_date": "2025-01-10"},
         today=date(2026, 1, 10),
     )

@@ -528,6 +528,27 @@ def initialize_custom_llm_executor(
         return executor
 
 
+def initialize_content_review_executor(
+    application: FastAPI,
+) -> BoundedExecutor:
+    existing = getattr(application.state, "content_review_executor", None)
+    if isinstance(existing, BoundedExecutor):
+        return existing
+    with _SINGLETON_LOCK:
+        existing = getattr(application.state, "content_review_executor", None)
+        if isinstance(existing, BoundedExecutor):
+            return existing
+        settings: Settings = application.state.settings
+        executor = BoundedExecutor(
+            name="content_review",
+            max_concurrency=settings.deepseek_max_concurrency,
+            max_waiting=settings.deepseek_max_waiting,
+            wait_timeout_seconds=settings.deepseek_queue_timeout_seconds,
+        )
+        application.state.content_review_executor = executor
+        return executor
+
+
 def initialize_llm_http_client(
     application: FastAPI,
 ) -> httpx.AsyncClient:
@@ -791,10 +812,16 @@ def get_consultation_pipeline(request: Request) -> ConsultationPipeline:
             _, deepseek_executor, provider_health = (
                 initialize_execution_dependencies(request.app)
             )
+            reviewer_executor = (
+                initialize_content_review_executor(request.app)
+                if settings.content_review_provider is not None
+                else None
+            )
             provider_resolver = ProviderResolver.from_settings(
                 settings,
                 client=initialize_llm_http_client(request.app),
                 executor=deepseek_executor,
+                reviewer_executor=reviewer_executor,
                 health_service=provider_health,
                 platform_quota=get_quota_service(request) if settings.deployment_mode == "production" else None,
             )

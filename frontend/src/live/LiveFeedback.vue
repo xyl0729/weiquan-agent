@@ -22,9 +22,15 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <div class="live-feedback-region" aria-live="polite">
+  <TransitionGroup
+    name="live-toast"
+    tag="div"
+    class="live-feedback-region"
+    aria-live="polite"
+  >
     <div
       v-if="error"
+      key="error"
       class="live-feedback-item live-feedback-error"
       role="alert"
     >
@@ -44,6 +50,7 @@ const emit = defineEmits<{
 
     <div
       v-if="notice"
+      key="notice"
       class="live-feedback-item live-feedback-notice"
       role="status"
     >
@@ -63,6 +70,7 @@ const emit = defineEmits<{
 
     <div
       v-if="pollingNotice && pollingNotice !== notice"
+      key="polling"
       class="live-feedback-item live-feedback-warning"
       role="status"
     >
@@ -79,7 +87,7 @@ const emit = defineEmits<{
         <X :size="14" aria-hidden="true" />
       </button>
     </div>
-  </div>
+  </TransitionGroup>
 </template>
 
 <style scoped>
@@ -105,6 +113,21 @@ const emit = defineEmits<{
   box-shadow: var(--shadow-2);
   font-size: var(--text-sm);
   line-height: var(--leading-normal);
+}
+
+.live-toast-enter-active,
+.live-toast-leave-active {
+  transition: opacity 160ms var(--ease-standard), transform 160ms var(--ease-standard);
+}
+
+.live-toast-enter-from,
+.live-toast-leave-to {
+  opacity: 0;
+  transform: translateY(-6px) scale(0.98);
+}
+
+.live-toast-move {
+  transition: transform 160ms var(--ease-standard);
 }
 
 .live-feedback-icon {
@@ -158,6 +181,14 @@ const emit = defineEmits<{
   background: var(--color-status-need-soft);
   border: 1px solid var(--color-status-need-border);
   color: var(--color-status-need);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .live-toast-enter-active,
+  .live-toast-leave-active,
+  .live-toast-move {
+    transition: none;
+  }
 }
 
 @media (max-width: 480px) {

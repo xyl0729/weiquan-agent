@@ -602,7 +602,7 @@ function onSubmit() {
   font-size: 10px;
   color: var(--cinnabar-600);
   background-color: var(--cinnabar-50);
-  border: 1px solid rgba(181, 65, 47, 0.2);
+  border: 1px solid var(--color-danger-border);
   padding: 1px 4px;
   border-radius: var(--radius-xs);
 }
@@ -679,7 +679,7 @@ function onSubmit() {
 .field-select-input:focus {
   outline: none;
   border-color: var(--color-primary);
-  box-shadow: 0 0 0 2px rgba(29, 61, 99, 0.15);
+  box-shadow: var(--focus-halo);
 }
 
 .field-error-text {

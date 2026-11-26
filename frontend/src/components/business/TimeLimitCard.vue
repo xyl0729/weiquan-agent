@@ -2,6 +2,7 @@
 import { computed } from "vue";
 import type { TimeLimit } from "@/api/types";
 import { formatLegalRef } from "@/utils/format";
+import { resolveDeadlineVerb } from "@/utils/timeLimit";
 import { CalendarClock } from "lucide-vue-next";
 
 interface Props {
@@ -26,6 +27,8 @@ const formatChineseDate = (isoStr?: string | null) => {
   }
   return isoStr;
 };
+
+const deadlineVerb = computed(() => resolveDeadlineVerb(props.timeLimit?.label));
 
 const totalDays = computed(() => {
   const startStr = props.timeLimit?.start_date;
@@ -74,22 +77,23 @@ const isExpired = computed(() => {
       v-else
       class="timelimit-active-block"
       :class="{
-        'is-warning': isWarning,
+        'is-warning': isWarning && !isExpired,
         'is-expired': isExpired,
       }"
     >
       <!-- Label row -->
       <div class="limit-type-label">
-        {{ timeLimit.label || "法定期限与时效" }}
+        <CalendarClock :size="14" class="limit-label-icon" aria-hidden="true" />
+        <span>{{ timeLimit.label || "法定期限与时效" }}</span>
       </div>
 
       <!-- Main Headline Row -->
       <div class="limit-main-row">
         <div v-if="isExpired" class="limit-expired-headline">
-          已超过申请期限，请尽快咨询专业人士
+          已超过法定期限，请尽快咨询专业人士
         </div>
         <div v-else class="limit-headline">
-          {{ formatChineseDate(timeLimit.deadline) }}前申请仲裁
+          {{ formatChineseDate(timeLimit.deadline) }}前{{ deadlineVerb }}
         </div>
 
         <div v-if="timeLimit.remaining_days !== null && !isExpired" class="limit-counter">
@@ -107,7 +111,7 @@ const isExpired = computed(() => {
           class="scale-segment"
           :class="{
             'is-elapsed': idx <= elapsedSegments,
-            'is-warning': isWarning && idx <= elapsedSegments,
+            'is-warning': isWarning && !isExpired && idx <= elapsedSegments,
             'is-expired': isExpired && idx <= elapsedSegments,
           }"
         ></span>
@@ -169,17 +173,46 @@ const isExpired = computed(() => {
   color: var(--color-text-secondary);
 }
 
-/* Active State */
+/* Active State: Soft status-tinted container card */
 .timelimit-active-block {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  background-color: var(--brand-50);
+  border: 1px solid var(--brand-border);
+}
+
+.timelimit-active-block.is-warning {
+  background-color: var(--color-warning-soft);
+  border-color: var(--color-warning-border);
+}
+
+.timelimit-active-block.is-expired {
+  background-color: var(--color-danger-soft);
+  border-color: var(--color-danger-border);
 }
 
 .limit-type-label {
-  font-size: var(--text-sm);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-xs);
   font-weight: var(--weight-bold);
-  color: var(--gray-700);
+  color: var(--color-primary);
+}
+
+.timelimit-active-block.is-warning .limit-type-label {
+  color: var(--color-warning-text);
+}
+
+.timelimit-active-block.is-expired .limit-type-label {
+  color: var(--color-danger-text);
+}
+
+.limit-label-icon {
+  flex-shrink: 0;
 }
 
 .limit-main-row {
@@ -190,9 +223,9 @@ const isExpired = computed(() => {
 }
 
 .limit-headline {
-  font-size: var(--text-xl);
+  font-size: var(--text-lg);
   font-weight: var(--weight-bold);
-  color: var(--ink-900);
+  color: var(--color-text-strong);
   line-height: var(--leading-tight);
 }
 
@@ -211,14 +244,14 @@ const isExpired = computed(() => {
 }
 
 .counter-prefix {
-  font-size: var(--text-base);
+  font-size: var(--text-sm);
   color: var(--color-text-secondary);
 }
 
 .counter-number {
-  font-size: 28px;
+  font-size: 26px;
   font-weight: var(--weight-bold);
-  color: var(--ink-900);
+  color: var(--color-primary);
   line-height: 1;
   font-variant-numeric: tabular-nums;
 }
@@ -232,7 +265,7 @@ const isExpired = computed(() => {
 }
 
 .counter-unit {
-  font-size: var(--text-base);
+  font-size: var(--text-sm);
   color: var(--color-text-secondary);
 }
 
@@ -241,17 +274,17 @@ const isExpired = computed(() => {
   display: grid;
   grid-template-columns: repeat(20, 1fr);
   gap: 3px;
-  height: 8px;
+  height: 7px;
   margin: var(--space-1) 0;
 }
 
 .scale-segment {
   border-radius: 2px;
-  background-color: var(--gray-200);
+  background-color: color-mix(in srgb, var(--color-border-strong) 55%, transparent);
 }
 
 .scale-segment.is-elapsed {
-  background-color: var(--ink-700);
+  background-color: var(--color-primary);
 }
 
 .scale-segment.is-warning {
@@ -294,6 +327,7 @@ const isExpired = computed(() => {
   text-decoration: underline;
   cursor: pointer;
   font-size: inherit;
+  font-weight: var(--weight-medium);
 }
 
 .meta-dot {

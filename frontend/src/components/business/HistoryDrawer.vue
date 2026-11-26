@@ -236,7 +236,7 @@ const handleNew = () => {
 .new-session-btn {
   width: 100%;
   height: 36px;
-  background-color: var(--white);
+  background-color: var(--color-surface);
   border: 1px solid var(--color-border);
   color: var(--ink-700);
   font-weight: var(--weight-medium);

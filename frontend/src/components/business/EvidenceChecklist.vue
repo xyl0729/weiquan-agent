@@ -39,8 +39,19 @@ const toggleItem = (index: number) => {
   <div class="evidence-checklist-wrap">
     <div class="evidence-header-row">
       <h4 class="evidence-title">{{ sectionNumber }}、现在先保全这些证据</h4>
-      <span class="evidence-count-meta">已准备 {{ checkedCount }}/{{ totalCount }}</span>
+      <span class="evidence-count-meta" :class="{ 'is-complete': totalCount > 0 && checkedCount === totalCount }">
+        已准备 {{ checkedCount }}/{{ totalCount }}
+      </span>
     </div>
+
+    <progress
+      v-if="totalCount > 0"
+      class="evidence-progress"
+      :class="{ 'is-complete': checkedCount === totalCount }"
+      :value="checkedCount"
+      :max="totalCount"
+      :aria-label="`已准备 ${checkedCount} / ${totalCount} 项证据`"
+    />
 
     <ul class="evidence-list" role="list">
       <li
@@ -74,13 +85,13 @@ const toggleItem = (index: number) => {
   align-items: baseline;
   justify-content: space-between;
   gap: var(--space-3);
-  margin-bottom: var(--space-3);
+  margin-bottom: var(--space-2);
 }
 
 .evidence-title {
   font-size: var(--text-lg);
   font-weight: var(--weight-bold);
-  color: var(--ink-900);
+  color: var(--color-text-strong);
   margin: 0;
   letter-spacing: -0.01em;
 }
@@ -90,6 +101,50 @@ const toggleItem = (index: number) => {
   color: var(--color-text-secondary);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  transition: color var(--duration-fast) var(--ease-standard);
+}
+
+.evidence-count-meta.is-complete {
+  color: var(--color-status-ready);
+  font-weight: var(--weight-semibold);
+}
+
+.evidence-progress {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 100%;
+  height: 5px;
+  border: none;
+  border-radius: var(--radius-full);
+  background-color: var(--color-surface-sunken);
+  overflow: hidden;
+  display: block;
+  margin-bottom: var(--space-2);
+}
+
+.evidence-progress::-webkit-progress-bar {
+  background-color: var(--color-surface-sunken);
+  border-radius: var(--radius-full);
+}
+
+.evidence-progress::-webkit-progress-value {
+  background-color: var(--color-primary);
+  border-radius: var(--radius-full);
+  transition: width 220ms var(--ease-standard), background-color var(--duration-fast) var(--ease-standard);
+}
+
+.evidence-progress.is-complete::-webkit-progress-value {
+  background-color: var(--color-status-ready);
+}
+
+.evidence-progress::-moz-progress-bar {
+  background-color: var(--color-primary);
+  border-radius: var(--radius-full);
+  transition: width 220ms var(--ease-standard), background-color var(--duration-fast) var(--ease-standard);
+}
+
+.evidence-progress.is-complete::-moz-progress-bar {
+  background-color: var(--color-status-ready);
 }
 
 .evidence-list {
@@ -117,8 +172,8 @@ const toggleItem = (index: number) => {
   width: 18px;
   height: 18px;
   border-radius: var(--radius-sm);
-  border: 1px solid var(--gray-400);
-  background-color: var(--white);
+  border: 1px solid var(--color-border-strong);
+  background-color: var(--color-surface);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -127,13 +182,13 @@ const toggleItem = (index: number) => {
 }
 
 .evidence-row:hover .checkbox-indicator {
-  border-color: var(--ink-700);
+  border-color: var(--color-primary);
 }
 
 .evidence-row.is-checked .checkbox-indicator {
-  background-color: var(--ink-700);
-  border-color: var(--ink-700);
-  color: var(--white);
+  background-color: var(--color-primary);
+  border-color: var(--color-primary);
+  color: var(--color-primary-text);
 }
 
 .check-icon {
@@ -149,6 +204,8 @@ const toggleItem = (index: number) => {
 }
 
 .evidence-row.is-checked .evidence-text {
-  color: var(--color-text-secondary);
+  color: var(--color-text-tertiary);
+  text-decoration: line-through;
+  text-decoration-color: var(--color-border-strong);
 }
 </style>

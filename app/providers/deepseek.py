@@ -200,6 +200,7 @@ class DeepSeekProvider:
         content_review_enabled: bool = False,
         platform_quota: QuotaService | None = None,
         health_provider_id: str | None = None,
+        reviewer_provider: DeepSeekProvider | None = None,
     ) -> None:
         if isinstance(api_key, str):
             api_key = SecretStr(api_key.strip()) if api_key.strip() else None
@@ -216,11 +217,16 @@ class DeepSeekProvider:
         self._health_service = health_service
         self._platform_quota = platform_quota
         self._health_provider_id = health_provider_id
+        self._reviewer_provider = reviewer_provider
         self.content_review_enabled = content_review_enabled
 
     @property
     def health_key(self) -> str:
         return self._health_provider_id or self.name
+
+    @property
+    def reviewer_provider(self) -> DeepSeekProvider | None:
+        return self._reviewer_provider
 
     def _json_response_format(self, schema, *, name):
         return {'type': 'json_object'}
@@ -1281,6 +1287,66 @@ actions/evidence可在allowed_actions/evidence_targets批准范围内，结合�
             raise
         return await self._review_candidate(task, packet, repaired, measured_usage)
 
+    async def execute_review_request(
+        self,
+        payload: Mapping[str, Any],
+    ) -> tuple[str, UsageInfo, str | None]:
+        started = monotonic()
+        deadline = _active_provider_deadline.get()
+        total_timeout = self._total_timeout
+        if deadline is not None:
+            remaining = deadline - started
+            if remaining <= 0:
+                error = ProviderError("provider_timeout", retryable=True)
+                await self._record_health(
+                    outcome="timeout",
+                    duration_ms=_duration_ms(started),
+                )
+                raise error
+            total_timeout = min(total_timeout, remaining)
+
+        async def operation() -> tuple[str, UsageInfo, str | None]:
+            return await self._request(payload)
+
+        try:
+            if self._executor is None:
+                result = await operation()
+            else:
+                result = await self._executor.run(
+                    operation,
+                    total_timeout_seconds=total_timeout,
+                )
+        except BoundedExecutionBusyError:
+            raise ProviderBusyError() from None
+        except BoundedExecutionTimeoutError:
+            error = ProviderError("provider_timeout", retryable=True)
+            await self._record_health(
+                outcome="timeout",
+                duration_ms=_duration_ms(started),
+            )
+            raise error from None
+        except ProviderError as exc:
+            await self._record_completed_health(
+                outcome=classify_provider_outcome(exc.category),
+                duration_ms=_duration_ms(started),
+                usage=getattr(exc, "usage", None),
+            )
+            raise
+        except Exception:
+            await self._record_health(
+                outcome="provider_error",
+                duration_ms=_duration_ms(started),
+            )
+            raise
+
+        _, review_usage, _ = result
+        await self._record_completed_health(
+            outcome="success",
+            duration_ms=_duration_ms(started),
+            usage=review_usage,
+        )
+        return result
+
     async def _review_candidate(self, task, packet, candidate, measured_usage):
         if not self.content_review_enabled:
             return candidate
@@ -1289,18 +1355,24 @@ actions/evidence可在allowed_actions/evidence_targets批准范围内，结合�
             ContentReviewRequired, ContentReviewUnavailable, ContentReviewProtocolError,
         )
         usage = candidate.usage
+        reviewer = (
+            self._reviewer_provider
+            if self._reviewer_provider is not None
+            else self
+        )
+        use_independent_reviewer = reviewer is not self
         try:
             review = build_review_packet(task, packet, candidate)
             feedback = None
             previous_review = None
-            review_format = self._json_response_format(
+            review_format = reviewer._json_response_format(
                 review_response_schema(),
                 name='content_review',
             )
             for attempt in range(2):
                 payload = {
                     **review_payload(review, repair_feedback=feedback),
-                    'model': self.model,
+                    'model': reviewer.model,
                     'response_format': review_format,
                 }
                 if previous_review is not None:
@@ -1308,7 +1380,10 @@ actions/evidence可在allowed_actions/evidence_targets批准范围内，结合�
                         {'role':'assistant','content':previous_review},
                         {'role':'user','content':'上面的审核未通过引用协议。根据repair_feedback补查明确缺失的来源，重新审查全部units并返回完整审核JSON。'
                             '不得自动补引、沿用错误结论或修改候选；如果来源不能支持它，应判负向并说明。'}])
-                content, review_usage, _ = await self._request(payload)
+                if use_independent_reviewer:
+                    content, review_usage, _ = await reviewer.execute_review_request(payload)
+                else:
+                    content, review_usage, _ = await self._request(payload)
                 usage = _merge_usage(usage, review_usage)
                 if measured_usage is not None:
                     measured_usage[:] = [usage]
