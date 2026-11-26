@@ -22,9 +22,10 @@ after(async () => {
 // 1. Theme Controller (system / light / dark persistence + matchMedia cleanup)
 // =========================================================================
 
-test('theme.ts: resolves system/light/dark modes, persists cleanly, reacts to matchMedia and disposes listener', async () => {
+test('theme.ts: defaults to light even on dark OS, resolves system/light/dark modes, persists cleanly, reacts to matchMedia and disposes listener', async () => {
   const {
     parseThemeMode,
+    readStoredThemeMode,
     resolveTheme,
     createThemeController,
     THEME_STORAGE_KEY,
@@ -33,8 +34,9 @@ test('theme.ts: resolves system/light/dark modes, persists cleanly, reacts to ma
   assert.equal(parseThemeMode('dark'), 'dark');
   assert.equal(parseThemeMode('light'), 'light');
   assert.equal(parseThemeMode('system'), 'system');
-  assert.equal(parseThemeMode('invalid'), 'system');
-  assert.equal(parseThemeMode(null), 'system');
+  assert.equal(parseThemeMode('invalid'), 'light');
+  assert.equal(parseThemeMode(null), 'light');
+  assert.equal(readStoredThemeMode(null), 'light');
 
   assert.equal(resolveTheme('system', true), 'dark');
   assert.equal(resolveTheme('system', false), 'light');
@@ -53,7 +55,8 @@ test('theme.ts: resolves system/light/dark modes, persists cleanly, reacts to ma
       getAttribute: (k) => attrs.get(k) ?? null,
     },
   };
-  let mediaMatches = false;
+  // Even when OS prefers dark mode, default unstored theme MUST start in light mode
+  let mediaMatches = true;
   const listeners = new Set();
   const mockMatchMedia = () => ({
     get matches() { return mediaMatches; },
@@ -67,12 +70,24 @@ test('theme.ts: resolves system/light/dark modes, persists cleanly, reacts to ma
     doc: mockDoc,
   });
 
-  assert.equal(ctrl.mode.value, 'system');
+  assert.equal(ctrl.mode.value, 'light');
   assert.equal(ctrl.resolved.value, 'light');
   assert.equal(attrs.get('data-theme'), 'light');
   assert.equal(listeners.size, 1);
 
-  // OS switches to dark while in system mode
+  // Explicit switch to system mode follows OS dark preference and reacts to changes
+  ctrl.setMode('system');
+  assert.equal(ctrl.mode.value, 'system');
+  assert.equal(ctrl.resolved.value, 'dark');
+  assert.equal(storeMap.get(THEME_STORAGE_KEY), 'system');
+  assert.equal(attrs.get('data-theme'), 'dark');
+
+  mediaMatches = false;
+  for (const fn of listeners) fn({ matches: false });
+  assert.equal(ctrl.resolved.value, 'light');
+  assert.equal(attrs.get('data-theme'), 'light');
+
+  // OS switches back to dark while in system mode
   mediaMatches = true;
   for (const fn of listeners) fn({ matches: true });
   assert.equal(ctrl.resolved.value, 'dark');
@@ -231,13 +246,18 @@ test('Package A structural & styling audit across App, Tools, Tokens, Base and L
   assert.match(liveCss, /\.live-button\.live-danger\s*\{/);
   assert.match(appVue, /confirmation\.kind === 'delete' \? 'live-danger' : 'live-primary'/);
 
-  // 2. Legal Ink-Indigo brand scale, bold weight, legal serif, dark theme block
-  assert.match(tokensCss, /--brand-700:\s*#1e3a5f;/);
-  assert.match(tokensCss, /--brand-600:\s*#274c77;/);
-  assert.match(tokensCss, /--brand-50:\s*#f0f5fa;/);
+  // 2. Minimalist Ink-Black light brand scale + pure-neutral charcoal dark mode (zero navy/baby-blue)
+  assert.match(tokensCss, /--brand-700:\s*#171717;/);
+  assert.match(tokensCss, /--brand-600:\s*#262626;/);
+  assert.match(tokensCss, /--brand-50:\s*#f5f5f5;/);
+  assert.match(tokensCss, /--color-icon-rail:\s*#f4f4f5;/);
   assert.match(tokensCss, /--weight-bold:\s*700;/);
   assert.match(tokensCss, /--font-serif:\s*"Songti SC"/);
   assert.match(tokensCss, /:root\[data-theme="dark"\]\s*\{/);
+  assert.match(tokensCss, /--color-bg:\s*#121212;/);
+  assert.match(tokensCss, /--color-primary:\s*#f2f2f2;/);
+  assert.match(tokensCss, /--color-primary-text:\s*#121212;/);
+  assert.doesNotMatch(tokensCss, /#1e3a5f|#274c77|#6ea8fe|#0f141b/i);
 
   // 3. UserMessage passes :created-at (never stale :time)
   assert.match(appVue, /:created-at="turn\.created_at"/);

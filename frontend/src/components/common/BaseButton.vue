@@ -99,7 +99,7 @@ const isDisabled = computed(() => props.disabled || props.loading);
 /* Variants */
 .variant-primary {
   background-color: var(--color-primary);
-  color: var(--color-text-inverse);
+  color: var(--color-primary-text);
   border-color: var(--color-primary);
 }
 
@@ -151,7 +151,7 @@ const isDisabled = computed(() => props.disabled || props.loading);
 
 .variant-danger:hover:not(:disabled) {
   background-color: var(--color-status-escalate);
-  color: var(--color-text-inverse);
+  color: var(--color-on-danger);
   border-color: var(--color-status-escalate);
 }
 

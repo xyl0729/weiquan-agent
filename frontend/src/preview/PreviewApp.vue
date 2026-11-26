@@ -211,7 +211,7 @@ const selectOption = (opt: PreviewOption) => {
 .preview-chip.is-active {
   background-color: var(--color-primary);
   border-color: var(--color-primary);
-  color: var(--white);
+  color: var(--color-primary-text);
   font-weight: var(--weight-medium);
 }
 

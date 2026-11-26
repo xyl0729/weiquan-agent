@@ -386,7 +386,7 @@ summary:focus-visible {
   border-color: var(--ink-300);
 }
 
-/* Primary Button High-Contrast Styling (Legal Ink-Indigo) */
+/* Primary Button High-Contrast Styling (Minimalist Ink) */
 .live-button.live-primary {
   background-color: var(--color-primary);
   border-color: var(--color-primary);

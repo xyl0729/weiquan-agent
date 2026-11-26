@@ -678,6 +678,107 @@ test('Contract Parity (Bug 1): validateConsultResponse accepts followup_answer w
   assert.throws(() => http.validateConsultResponse(makeFollowup(21)));
 });
 
+test('Contract Parity (Bug 3): validateConsultResponse allows general citations and matching reply.citation_refs on fact_collection turns', async () => {
+  const http = await server.ssrLoadModule('/src/api/http.js');
+  const generalCitations = [
+    {
+      ref: '民法典.第四百五十八条',
+      law_name: '中华人民共和国民法典',
+      article_no: '第四百五十八条',
+      content: '基于合同关系等产生的占有，有关不动产或者动产的使用、收益、违约责任等，按照合同约定。',
+      effective_date: '2021-01-01',
+      source_url: 'https://flk.npc.gov.cn/detail.html',
+      basis_scope: 'general',
+      applicability_notice: '仅作一般法律背景参考，须结合补充事实进一步核对。',
+    },
+    {
+      ref: '民法典.第九百七十二条',
+      law_name: '中华人民共和国民法典',
+      article_no: '第九百七十二条',
+      content: '物业服务人应当按照约定和物业的使用性质，妥善维修、养护、清洁、绿化和经营管理物业服务区域内的业主共有部分。',
+      effective_date: '2021-01-01',
+      source_url: 'https://flk.npc.gov.cn/detail.html',
+      basis_scope: 'general',
+      applicability_notice: '仅作一般法律背景参考，须结合补充事实进一步核对。',
+    },
+  ];
+
+  const makeFactCollection = (overrides = {}) => ({
+    session_id: 'bc9f5504-a7b4-4d01-b44e-a8e6f72003cc',
+    turn_id: 'dc0d6e54-954d-497c-bd54-94b55c188e86',
+    audit_id: '44444444-4444-4444-8444-444444444444',
+    status: 'need_more_facts',
+    turn_kind: 'fact_collection',
+    followup_round: 0,
+    can_ask_more: true,
+    questions: ['请问争议发生的具体时间和涉及金额是多少？'],
+    limitations: ['当前仍缺少关键事实，暂不给出最终结论。'],
+    coverage: null,
+    guidance: null,
+    verdict: null,
+    plan: null,
+    reply: {
+      text: '已收到初步情况，请先补充关键时间和合同约定。',
+      suggested_actions: [],
+      citation_refs: generalCitations.map((c) => c.ref),
+      new_case: null,
+    },
+    citations: generalCitations,
+    attachments: [],
+    usage: {
+      provider: 'fake',
+      model: 'fake-model',
+      request_id: null,
+      input_tokens: 100,
+      output_tokens: 50,
+      total_tokens: 150,
+      estimated_cost_usd: null,
+    },
+    degraded: false,
+    regeneration_available: false,
+    provider_error_code: null,
+    case_facts: [],
+    ...overrides,
+  });
+
+  // Valid fact_collection with general citations + matching reply.citation_refs MUST pass
+  const parsed = http.validateConsultResponse(makeFactCollection());
+  assert.equal(parsed.turn_kind, 'fact_collection');
+  assert.equal(parsed.citations.length, 2);
+  assert.deepEqual(parsed.reply.citation_refs, ['民法典.第四百五十八条', '民法典.第九百七十二条']);
+
+  // Valid fact_collection with empty citations and no reply MUST also pass
+  const parsedPlain = http.validateConsultResponse(makeFactCollection({ reply: null, citations: [] }));
+  assert.equal(parsedPlain.turn_kind, 'fact_collection');
+
+  // case_specific citations MUST still be rejected on fact_collection
+  assert.throws(() => http.validateConsultResponse(makeFactCollection({
+    citations: [{ ...generalCitations[0], basis_scope: 'case_specific' }],
+    reply: { text: '提示', suggested_actions: [], citation_refs: [generalCitations[0].ref], new_case: null },
+  })));
+
+  // Mismatched reply.citation_refs MUST still be rejected
+  assert.throws(() => http.validateConsultResponse(makeFactCollection({
+    reply: { text: '提示', suggested_actions: [], citation_refs: ['民法典.第四百五十八条'], new_case: null },
+  })));
+
+  // reply.new_case !== null MUST still be rejected
+  assert.throws(() => http.validateConsultResponse(makeFactCollection({
+    reply: {
+      text: '提示',
+      suggested_actions: [],
+      citation_refs: generalCitations.map((c) => c.ref),
+      new_case: { scenario_id: 'rent_deposit', label: '租房押金' },
+    },
+  })));
+
+  // Empty questions + empty limitations MUST still be rejected
+  assert.throws(() => http.validateConsultResponse(makeFactCollection({
+    questions: [],
+    limitations: [],
+  })));
+});
+
 test('Contract Parity (Bug 2): getAttachment allows blocks: [] for confirmed/bound while requiring blocks for review_required', async () => {
   const http = await server.ssrLoadModule('/src/api/http.js');
   const originalFetch = globalThis.fetch;

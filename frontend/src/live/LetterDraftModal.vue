@@ -1057,7 +1057,7 @@ watch(
 
 .live-danger {
   background-color: var(--color-danger) !important;
-  color: var(--color-text-inverse) !important;
+  color: var(--color-on-danger) !important;
   border-color: var(--color-danger) !important;
 }
 

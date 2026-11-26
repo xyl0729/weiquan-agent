@@ -38,7 +38,7 @@ export function parseThemeMode(raw: unknown): ThemeMode {
   if (raw === 'light' || raw === 'dark' || raw === 'system') {
     return raw;
   }
-  return 'system';
+  return 'light';
 }
 
 export function resolveTheme(mode: ThemeMode, prefersDark: boolean): ResolvedTheme {
@@ -74,11 +74,11 @@ function safeGetMatchMedia(
 
 export function readStoredThemeMode(storage?: ThemeStorageLike | null): ThemeMode {
   const store = safeGetStorage(storage);
-  if (!store) return 'system';
+  if (!store) return 'light';
   try {
     return parseThemeMode(store.getItem(THEME_STORAGE_KEY));
   } catch {
-    return 'system';
+    return 'light';
   }
 }
 

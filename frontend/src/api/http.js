@@ -1675,13 +1675,12 @@ function validateTurnCombination(payload) {
     payload.turn_kind === "fact_collection" &&
     (
       hasPlan ||
-      payload.citations.length > 0 ||
+      payload.citations.some(
+        (citation) => citation.basis_scope !== "general",
+      ) ||
       (
         payload.reply !== null &&
-        (
-          payload.reply.new_case !== null ||
-          payload.reply.citation_refs.length > 0
-        )
+        payload.reply.new_case !== null
       ) ||
       (
         payload.questions.length === 0 &&

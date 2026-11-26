@@ -705,6 +705,7 @@ function statusLabel(status?: string): string {
   padding: 4px 8px;
   border: 1px solid var(--color-primary);
   border-radius: var(--radius-xs);
+  background: var(--color-surface);
   font-size: 12px;
   color: var(--color-text);
 }

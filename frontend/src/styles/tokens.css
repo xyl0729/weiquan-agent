@@ -1,18 +1,18 @@
 /*
- * 维权咨询助手 v2 设计令牌：克制法务墨蓝品牌色、纯白阅读表面、法定衬线与完整暗色模式令牌。
- * 保持 ≥90% 界面为素净白/灰，仅以墨蓝承接主操作、链接、激活态与焦点环。
+ * 维权咨询助手 v2 设计令牌：克制纯中性墨黑品牌色、纯白阅读表面、法定衬线与纯中性炭灰暗色模式令牌。
+ * 保持 ≥90% 界面为素净白/灰，以纯墨黑承接主操作、链接、激活态与焦点环。
  * 组件只引用语义令牌，正文对比度均满足 WCAG AA（≥ 4.5:1）。
  */
 :root {
   color-scheme: light;
 
-  /* 法务墨蓝品牌阶（Legal Ink-Indigo） */
-  --brand-700: #1e3a5f;
-  --brand-600: #274c77;
-  --brand-500: #356396;
-  --brand-50: #f0f5fa;
-  --brand-100: #e2ecf6;
-  --brand-border: #c5d6e8;
+  /* 纯中性墨黑品牌阶（Minimalist Ink-Black） */
+  --brand-700: #171717;
+  --brand-600: #262626;
+  --brand-500: #404040;
+  --brand-50: #f5f5f5;
+  --brand-100: #ececec;
+  --brand-border: #d4d4d4;
 
   /* 纯中性墨黑阶 */
   --ink-950: #0a0a0a;
@@ -47,7 +47,7 @@
   /* 语义主色 */
   --color-primary: var(--brand-700);
   --color-primary-hover: var(--brand-600);
-  --color-primary-active: #162c49;
+  --color-primary-active: #0a0a0a;
   --color-primary-soft: var(--brand-50);
   --color-primary-subtle: var(--brand-50);
   --color-primary-border: var(--brand-border);
@@ -58,6 +58,7 @@
   --color-accent-soft: var(--cinnabar-50);
 
   --color-text: var(--gray-900);
+  --color-text-primary: var(--gray-900);
   --color-text-strong: var(--ink-950);
   --color-text-regular: var(--gray-700);
   --color-text-secondary: var(--gray-600);
@@ -70,7 +71,7 @@
   /* 整体纯白底色 + 层次分明的侧栏与功能轨表面 */
   --color-bg: var(--white);
   --color-canvas: var(--white);
-  --color-icon-rail: #f3f5f8;
+  --color-icon-rail: #f4f4f5;
   --color-sidebar: #f8f8f8;
   --color-sidebar-border: #ececec;
   --color-surface: var(--white);
@@ -84,13 +85,13 @@
   --color-border-muted: #ececec;
   --color-border-strong: #d4d4d4;
   --color-divider: #efefef;
-  --color-overlay: rgb(15 23 42 / 0.42);
+  --color-overlay: rgb(10 10 10 / 0.42);
   --color-code-bg: #f5f5f5;
   --color-code-text: var(--ink-900);
   --color-mark-bg: #fef3c7;
   --color-mark-text: #78350f;
-  --color-skeleton-base: #eef1f5;
-  --color-skeleton-shine: #f8fafc;
+  --color-skeleton-base: #efefef;
+  --color-skeleton-shine: #f8f8f8;
 
   /* 语义状态色：克制低饱和，统一用于咨询、独立工具与弹窗（均满足 WCAG AA） */
   --color-danger: var(--cinnabar-600);
@@ -117,7 +118,7 @@
 
   --color-info: var(--brand-700);
   --color-info-text: var(--brand-700);
-  --color-info-strong: #162c49;
+  --color-info-strong: #0a0a0a;
   --color-info-soft: var(--brand-50);
   --color-info-bg: var(--brand-50);
   --color-info-border: var(--brand-border);
@@ -188,9 +189,9 @@
   --radius-full: 999px;
 
   /* 阴影：极轻克制 */
-  --shadow-1: 0 1px 2px rgb(15 23 42 / 0.04);
-  --shadow-2: 0 4px 14px rgb(15 23 42 / 0.06), 0 1px 2px rgb(15 23 42 / 0.03);
-  --shadow-3: 0 12px 28px rgb(15 23 42 / 0.1), 0 2px 6px rgb(15 23 42 / 0.04);
+  --shadow-1: 0 1px 2px rgb(0 0 0 / 0.04);
+  --shadow-2: 0 4px 14px rgb(0 0 0 / 0.06), 0 1px 2px rgb(0 0 0 / 0.03);
+  --shadow-3: 0 12px 28px rgb(0 0 0 / 0.1), 0 2px 6px rgb(0 0 0 / 0.04);
   --shadow-sm: var(--shadow-1);
   --shadow-md: var(--shadow-2);
   --shadow-lg: var(--shadow-3);
@@ -232,128 +233,129 @@
 }
 
 /* ==========================================================================
-   暗色模式令牌（WCAG AA 对比度达标的深石板炭灰表面 + 柔和法务蓝强调）
+   暗色模式令牌（纯中性曜石/炭灰单色系，零高饱和蓝，满足 WCAG AA 对比度）
    ========================================================================== */
 :root[data-theme="dark"] {
   color-scheme: dark;
 
-  --brand-700: #7bb0e8;
-  --brand-600: #93c1f2;
-  --brand-500: #5d98d6;
-  --brand-50: #172436;
-  --brand-100: #1e314a;
-  --brand-border: #2c4668;
+  --brand-700: #f2f2f2;
+  --brand-600: #ffffff;
+  --brand-500: #d4d4d4;
+  --brand-50: #242424;
+  --brand-100: #2e2e2e;
+  --brand-border: #3a3a3a;
 
-  --ink-950: #f4f7fb;
-  --ink-900: #e6edf5;
-  --ink-800: #cfd8e3;
-  --ink-700: #b2c0d1;
-  --ink-600: #93a4b8;
-  --ink-500: #7e92a8;
-  --ink-300: #394657;
-  --ink-200: #2b3646;
-  --ink-100: #1f2937;
-  --ink-50: #19222f;
+  --ink-950: #ffffff;
+  --ink-900: #f2f2f2;
+  --ink-800: #d4d4d4;
+  --ink-700: #b8b8b8;
+  --ink-600: #a8a8a8;
+  --ink-500: #7c7c7c;
+  --ink-300: #3f3f46;
+  --ink-200: #2c2c2c;
+  --ink-100: #232323;
+  --ink-50: #1c1c1c;
 
   --cinnabar-700: #fca5a5;
   --cinnabar-600: #ef6767;
-  --cinnabar-50: #2c1619;
+  --cinnabar-50: #2a1717;
 
-  --gray-900: #e6edf5;
-  --gray-800: #cfd8e3;
-  --gray-700: #b2c0d1;
-  --gray-600: #9fb0c4;
-  --gray-500: #8799ae;
-  --gray-400: #66788e;
-  --gray-300: #394657;
-  --gray-200: #2b3646;
-  --gray-100: #1f2937;
-  --gray-50: #161e29;
+  --gray-900: #f2f2f2;
+  --gray-800: #d4d4d4;
+  --gray-700: #b8b8b8;
+  --gray-600: #a8a8a8;
+  --gray-500: #7c7c7c;
+  --gray-400: #636363;
+  --gray-300: #3f3f46;
+  --gray-200: #2c2c2c;
+  --gray-100: #232323;
+  --gray-50: #181818;
 
-  --color-primary: #6ea8fe;
-  --color-primary-hover: #8bb9fe;
-  --color-primary-active: #5494f5;
+  --color-primary: #f2f2f2;
+  --color-primary-hover: #ffffff;
+  --color-primary-active: #d4d4d4;
   --color-primary-soft: var(--brand-50);
   --color-primary-subtle: var(--brand-50);
   --color-primary-border: var(--brand-border);
   --color-primary-light: var(--brand-100);
-  --color-primary-text: #0b1118;
+  --color-primary-text: #121212;
   --color-on-danger: #ffffff;
   --color-accent: #ef6767;
-  --color-accent-soft: #2c1619;
+  --color-accent-soft: #2a1717;
 
-  --color-text: #e6edf5;
-  --color-text-strong: #f4f7fb;
-  --color-text-regular: #cfd8e3;
-  --color-text-secondary: #9fb0c4;
-  --color-text-tertiary: #8799ae;
-  --color-text-muted: #8799ae;
-  --color-text-disabled: #5c6f85;
-  --color-text-inverse: #0b1118;
-  --color-link: #8bb9fe;
+  --color-text: #f2f2f2;
+  --color-text-primary: #f2f2f2;
+  --color-text-strong: #ffffff;
+  --color-text-regular: #d4d4d4;
+  --color-text-secondary: #a8a8a8;
+  --color-text-tertiary: #7c7c7c;
+  --color-text-muted: #7c7c7c;
+  --color-text-disabled: #5c5c5c;
+  --color-text-inverse: #121212;
+  --color-link: #e5e5e5;
 
-  --color-bg: #0f141b;
-  --color-canvas: #0f141b;
-  --color-icon-rail: #0b1016;
-  --color-sidebar: #131a24;
-  --color-sidebar-border: #222d3d;
-  --color-surface: #161d27;
-  --color-surface-elevated: #1c2533;
-  --color-surface-subtle: #131922;
-  --color-surface-muted: #18202c;
-  --color-surface-sunken: #111720;
-  --color-surface-hover: #212c3b;
-  --color-border: #273345;
-  --color-border-subtle: #1e2836;
-  --color-border-muted: #222d3d;
-  --color-border-strong: #37475e;
-  --color-divider: #202a38;
-  --color-overlay: rgb(0 0 0 / 0.64);
-  --color-code-bg: #111720;
-  --color-code-text: #e6edf5;
-  --color-mark-bg: #4a3712;
+  --color-bg: #121212;
+  --color-canvas: #121212;
+  --color-icon-rail: #141414;
+  --color-sidebar: #171717;
+  --color-sidebar-border: #262626;
+  --color-surface: #1c1c1c;
+  --color-surface-elevated: #232323;
+  --color-surface-subtle: #181818;
+  --color-surface-muted: #1a1a1a;
+  --color-surface-sunken: #181818;
+  --color-surface-hover: #262626;
+  --color-border: #2c2c2c;
+  --color-border-subtle: #242424;
+  --color-border-muted: #262626;
+  --color-border-strong: #3f3f46;
+  --color-divider: #242424;
+  --color-overlay: rgb(0 0 0 / 0.68);
+  --color-code-bg: #181818;
+  --color-code-text: #f2f2f2;
+  --color-mark-bg: #423315;
   --color-mark-text: #fde68a;
-  --color-skeleton-base: #1d2633;
-  --color-skeleton-shine: #273345;
+  --color-skeleton-base: #222222;
+  --color-skeleton-shine: #2c2c2c;
 
   --color-danger: #dc4c4c;
   --color-danger-text: #fca5a5;
   --color-danger-strong: #fecaca;
   --color-danger-hover: #ef5e5e;
-  --color-danger-soft: #2c1619;
-  --color-danger-bg: #2c1619;
-  --color-danger-border: #63282e;
+  --color-danger-soft: #2a1717;
+  --color-danger-bg: #2a1717;
+  --color-danger-border: #552828;
 
-  --color-warning: #e5a93c;
+  --color-warning: #d99b38;
   --color-warning-text: #fcd382;
   --color-warning-strong: #fde68a;
-  --color-warning-soft: #2a2113;
-  --color-warning-bg: #2a2113;
-  --color-warning-border: #5c441c;
+  --color-warning-soft: #282115;
+  --color-warning-bg: #282115;
+  --color-warning-border: #524020;
 
-  --color-success: #46b27d;
+  --color-success: #46a876;
   --color-success-text: #86efac;
   --color-success-strong: #bbf7d0;
-  --color-success-soft: #13281e;
-  --color-success-bg: #13281e;
-  --color-success-border: #23533c;
+  --color-success-soft: #16261d;
+  --color-success-bg: #16261d;
+  --color-success-border: #274a36;
 
-  --color-info: #7bb0e8;
-  --color-info-text: #93c1f2;
-  --color-info-strong: #bfdbfe;
-  --color-info-soft: #172436;
-  --color-info-bg: #172436;
-  --color-info-border: #2c4668;
+  --color-info: #d4d4d4;
+  --color-info-text: #e5e5e5;
+  --color-info-strong: #ffffff;
+  --color-info-soft: #222222;
+  --color-info-bg: #222222;
+  --color-info-border: #3a3a3a;
 
-  --color-diff-added-bg: #13281e;
+  --color-diff-added-bg: #16261d;
   --color-diff-added-text: #86efac;
-  --color-diff-added-border: #23533c;
-  --color-diff-removed-bg: #2c1619;
+  --color-diff-added-border: #274a36;
+  --color-diff-removed-bg: #2a1717;
   --color-diff-removed-text: #fca5a5;
-  --color-diff-removed-border: #63282e;
-  --color-diff-changed-bg: #2a2113;
+  --color-diff-removed-border: #552828;
+  --color-diff-changed-bg: #282115;
   --color-diff-changed-text: #fcd382;
-  --color-diff-changed-border: #5c441c;
+  --color-diff-changed-border: #524020;
 
   --color-status-need: var(--color-warning);
   --color-status-need-soft: var(--color-warning-soft);
@@ -369,11 +371,11 @@
   --shadow-2: 0 4px 16px rgb(0 0 0 / 0.36), 0 1px 3px rgb(0 0 0 / 0.22);
   --shadow-3: 0 14px 32px rgb(0 0 0 / 0.5), 0 2px 8px rgb(0 0 0 / 0.3);
 
-  --focus-ring: 0 0 0 2px var(--color-surface), 0 0 0 4px var(--color-primary);
-  --focus-halo: 0 0 0 3px color-mix(in srgb, var(--color-primary) 24%, transparent);
+  --focus-ring: 0 0 0 2px var(--color-surface), 0 0 0 4px #d4d4d4;
+  --focus-halo: 0 0 0 3px color-mix(in srgb, var(--color-primary) 20%, transparent);
 
   --color-model-pill-text: var(--color-text-secondary);
-  --color-model-free-dot: #46b27d;
+  --color-model-free-dot: #46a876;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -1312,7 +1312,7 @@ onBeforeUnmount(() => {
 .page-number-btn.is-active {
   background: var(--color-primary);
   border-color: var(--color-primary);
-  color: var(--color-text-inverse);
+  color: var(--color-primary-text);
   cursor: default;
 }
 
