@@ -572,15 +572,17 @@ test('App.vue confirmAction leave-tool: >12000 invalid sources clear older snaps
   assert.equal(store.get('account', 'u1', 's1', 1), null);
 });
 
-test('ToolsWorkspace.vue: desktop hides empty nav when activeTool has no sub-tabs (skills, laws)', async () => {
-  // Test SSR output for laws and skills
+test('ToolsWorkspace.vue: desktop hides empty nav when activeTool has no sub-tabs (skills) and exposes laws/calculators/channels sub-tabs', async () => {
+  // Laws group now exposes sub-tabs for laws, calculators, and official channels
   const lawsApp = createSSRApp(ToolsWorkspace, {
     activeTool: 'laws',
     generation: 1,
     identity: 'account',
   });
   const lawsHtml = await renderToString(lawsApp);
-  assert.match(lawsHtml, /has-no-desktop-tabs/);
+  assert.doesNotMatch(lawsHtml, /has-no-desktop-tabs/);
+  assert.match(lawsHtml, /赔偿计算器/);
+  assert.match(lawsHtml, /渠道与反制话术/);
 
   const skillsApp = createSSRApp(ToolsWorkspace, {
     activeTool: 'skills',

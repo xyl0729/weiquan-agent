@@ -38,6 +38,7 @@ from app.api.streaming import drain_background_consults
 from app.api.trial import router as trial_router
 from app.api.tools import router as tools_router
 from app.api.calculators import router as calculators_router
+from app.api.channels import router as channels_router
 from app.auth.dependencies import initialize_auth_dependencies
 from app.config import Settings, get_settings
 from app.deps import (
@@ -235,6 +236,7 @@ def create_app(
     application.include_router(admin_router)
     application.include_router(tools_router)
     application.include_router(calculators_router)
+    application.include_router(channels_router)
     application.include_router(document_generation_router)
     application.include_router(material_analysis_router)
     application.include_router(material_crosscheck_router)

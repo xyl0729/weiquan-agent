@@ -12,6 +12,11 @@ import {
 import { copyTextToClipboard } from '@/api/tools';
 import { formatVersionUsageConditions } from '@/api/workbench';
 import { downloadBlob } from '@/utils/download';
+import {
+  buildStructuredTableDocxBlob,
+  buildWorkbenchHandoffDocxSpec,
+  generateSafeDocxFilename,
+} from '@/utils/documentDocx';
 import type { DocumentVersionItem, ClaimRelation } from '@/api/workbench-types';
 import type { TurnAttachment } from '@/api/types';
 import Modal from './Modal.vue';
@@ -381,6 +386,76 @@ function downloadVersionText(v: DocumentVersionItem) {
   const blob = new Blob([fullText], { type: 'text/plain;charset=utf-8' });
   const filename = `${v.title.replace(/[\\/:*?"<>|]/g, '_').slice(0, 30) || 'version'}.txt`;
   downloadBlob(blob, filename);
+}
+
+const docxExportNotice = ref('');
+const docxExportError = ref('');
+
+function downloadHandoffDocx() {
+  docxExportError.value = '';
+  docxExportNotice.value = '';
+  try {
+    const currentSession = (props.session.sessions?.value || []).find(
+      (s) => s.session_id === props.session.sessionId.value
+    );
+    const caseTitle = currentSession?.title?.trim() || '维权案件';
+    const latestPlan = props.session.latestPlan?.value;
+    const latestResp = props.session.latestResponse?.value;
+    const rawFacts = latestResp?.case_facts ?? [];
+    const evidenceMap = new Map(localEvidence.value.map((e) => [e.id, e.name || '未命名证据']));
+    const relationLabel: Record<string, string> = {
+      supports: '支持',
+      opposes: '反向/风险',
+      related: '相关',
+    };
+
+    const spec = buildWorkbenchHandoffDocxSpec({
+      caseTitle,
+      redacted: handoffRedact.value,
+      redactionNotice: handoffData.value?.notice,
+      summary: latestPlan?.plan?.summary || latestResp?.plan?.summary || latestResp?.guidance?.direct_answer || '',
+      facts: rawFacts
+        .filter((f) => f && f.label && f.value)
+        .map((f) => ({ label: f.label, value: f.value })),
+      evidence: localEvidence.value.map((e) => ({
+        name: e.name,
+        status: e.status,
+        purpose: e.purpose,
+        notes: e.notes,
+      })),
+      timeline: sortedTimeline.value.map((t) => ({
+        happened_on: t.happened_on,
+        title: t.title,
+        confirmed: t.confirmed,
+        notes: t.notes,
+      })),
+      claims: localClaims.value.map((c) => ({
+        title: c.title,
+        linksSummary: c.links
+          .map((l) => {
+            const evName = evidenceMap.get(l.evidence_id) || '已关联证据';
+            const rel = relationLabel[l.relation] || '关联';
+            return l.locator ? `[${rel}] ${evName}（${l.locator}）` : `[${rel}] ${evName}`;
+          })
+          .join('；'),
+        gaps: c.gaps,
+      })),
+      reminders: localReminders.value.map((r) => ({
+        date: r.date,
+        title: r.title,
+        done: r.done,
+      })),
+    });
+
+    const blob = buildStructuredTableDocxBlob(spec);
+    const filename = generateSafeDocxFilename('case-handoff');
+    downloadBlob(blob, filename);
+    docxExportNotice.value = handoffRedact.value
+      ? `已导出脱敏 Word 交接包（${filename}）。`
+      : `已导出 Word 交接包（${filename}）。`;
+  } catch (err: any) {
+    docxExportError.value = err?.message || '导出 Word 交接包失败，请稍后重试。';
+  }
 }
 </script>
 
@@ -1402,6 +1477,16 @@ function downloadVersionText(v: DocumentVersionItem) {
 
               <button
                 type="button"
+                class="live-button live-button-sm download-handoff-docx-btn"
+                :disabled="loading || handoffLoading"
+                @click="downloadHandoffDocx"
+              >
+                <Download :size="13" aria-hidden="true" />
+                <span>导出 Word 交接包 (.docx)</span>
+              </button>
+
+              <button
+                type="button"
                 class="live-button live-button-sm download-tables-zip-btn"
                 :disabled="isDirty || tableExporting || !canExportTables"
                 :title="isDirty ? '工作台有未保存修改，请先去对应标签页保存后再下载表格 ZIP' : '下载已保存记录表格压缩包 (ZIP)'"
@@ -1415,6 +1500,16 @@ function downloadVersionText(v: DocumentVersionItem) {
             <p v-if="isDirty" class="pane-dirty-warning" role="status">
               工作台有未保存修改，表格仅导出已保存记录，请先去对应标签页保存。
             </p>
+          </div>
+
+          <div v-if="docxExportError" class="workbench-feedback error-banner" role="alert">
+            <AlertCircle :size="14" aria-hidden="true" />
+            <span>{{ docxExportError }}</span>
+          </div>
+
+          <div v-else-if="docxExportNotice" class="workbench-feedback notice-banner" role="status">
+            <CheckCircle2 :size="14" aria-hidden="true" />
+            <span>{{ docxExportNotice }}</span>
           </div>
 
           <div v-if="tableExportError" class="workbench-feedback error-banner" role="alert">

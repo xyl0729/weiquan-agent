@@ -16,6 +16,7 @@ import {
   type ContractReviewResponse,
   type ContractReviewSource,
   type ContractReviewRequest,
+  type ContractType,
 } from '@/api/workbench';
 import {
   analyzeMaterials,
@@ -134,6 +135,16 @@ const isOnlineModel = computed(() => {
 
 const reviewMethod = ref<'ai' | 'rule'>(isOnlineModel.value ? 'ai' : 'rule');
 const focusText = ref('');
+const contractType = ref<ContractType>('general');
+
+const CONTRACT_TYPE_OPTIONS: ReadonlyArray<{ value: ContractType; label: string }> = [
+  { value: 'general', label: '通用合同' },
+  { value: 'rental', label: '租房合同' },
+  { value: 'labor', label: '劳动合同' },
+  { value: 'renovation', label: '装修合同' },
+  { value: 'lending', label: '民间借贷' },
+  { value: 'prepaid', label: '预付消费' },
+];
 
 const pastedText = ref('');
 const materialAttachments = ref<AttachmentReview[]>([]);
@@ -438,6 +449,7 @@ function reset() {
   clearModalOpen.value = false;
   copiedSuggestionIndex.value = null;
   focusText.value = '';
+  contractType.value = 'general';
   reviewMethod.value = isOnlineModel.value ? 'ai' : 'rule';
   materialWorkbenchSave.resetSaveState();
   contractWorkbenchSave.resetSaveState();
@@ -1055,9 +1067,9 @@ async function startContractReview() {
     } else {
       let payload: ContractReviewRequest;
       if (mode.value === 'paste') {
-        payload = { text: pastedText.value.trim() };
+        payload = { text: pastedText.value.trim(), contract_type: contractType.value };
       } else {
-        payload = { attachment_ids: materialAttachments.value.map((a) => a.id) };
+        payload = { attachment_ids: materialAttachments.value.map((a) => a.id), contract_type: contractType.value };
       }
 
       const res = await reviewContract(payload, controller.signal);
@@ -1539,6 +1551,20 @@ defineExpose({
 
       <!-- Actions Row -->
       <div class="material-actions-bar">
+        <div v-if="reviewMethod === 'rule'" class="contract-type-picker">
+          <label for="material-contract-type" class="contract-type-label">合同类型：</label>
+          <select
+            id="material-contract-type"
+            v-model="contractType"
+            class="contract-type-select"
+            :disabled="reviewBusy || contractReviewBusy"
+          >
+            <option v-for="opt in CONTRACT_TYPE_OPTIONS" :key="opt.value" :value="opt.value">
+              {{ opt.label }}
+            </option>
+          </select>
+        </div>
+
         <button
           type="button"
           class="live-button live-primary submit-review-btn"
@@ -1771,6 +1797,9 @@ defineExpose({
               <h3 class="results-title">
                 合同风险审查（共 {{ contractReviewResult.sources.reduce((acc: number, s: ContractReviewSource) => acc + (s.findings?.length || 0), 0) }} 处风险/疑问）
               </h3>
+              <span v-if="contractReviewResult.contract_type_label" class="contract-type-badge">
+                {{ contractReviewResult.contract_type_label }}
+              </span>
             </div>
             <button
               type="button"
@@ -1864,8 +1893,66 @@ defineExpose({
                     </div>
                     <p class="suggestion-content">{{ f.suggestion }}</p>
                   </div>
+
+                  <!-- Contract Check 2.0: Suggested Replacement Clause -->
+                  <div v-if="f.suggested_replacement" class="finding-replacement-box">
+                    <div class="suggestion-header">
+                      <span class="replacement-label">建议替换条款（可直接复制写入合同）：</span>
+                      <button
+                        type="button"
+                        class="live-button live-button-xs copy-replacement-btn"
+                        @click="onCopySuggestion(f.suggested_replacement, `rep-${src.source_id}-${fIdx}`)"
+                      >
+                        <component :is="copiedSuggestionIndex === `rep-${src.source_id}-${fIdx}` ? Check : Copy" :size="12" aria-hidden="true" />
+                        <span>{{ copiedSuggestionIndex === `rep-${src.source_id}-${fIdx}` ? '已复制条款' : '复制替换条款' }}</span>
+                      </button>
+                    </div>
+                    <p class="replacement-content">{{ f.suggested_replacement }}</p>
+                    <p v-if="f.citation" class="finding-citation-tag">参考依据：{{ f.citation }}</p>
+                  </div>
+                  <p v-else-if="f.citation" class="finding-citation-tag">参考依据：{{ f.citation }}</p>
                 </div>
               </div>
+            </div>
+          </div>
+
+          <!-- Contract Check 2.0: Missing Mandatory Clauses -->
+          <div
+            v-if="contractReviewResult.missing_clauses && contractReviewResult.missing_clauses.length > 0"
+            class="missing-clauses-section"
+            role="region"
+            aria-label="缺失关键保护条款提示"
+          >
+            <h4 class="missing-clauses-title">
+              疑似缺失的关键保护条款（{{ contractReviewResult.missing_clauses.length }} 项）
+            </h4>
+            <div class="missing-clauses-list">
+              <article
+                v-for="(mc, mIdx) in contractReviewResult.missing_clauses"
+                :key="mc.id || mIdx"
+                class="missing-clause-card"
+              >
+                <div class="missing-clause-head">
+                  <strong class="missing-clause-name">{{ mc.title }}</strong>
+                  <span class="missing-clause-importance">{{ mc.importance }}</span>
+                </div>
+                <p v-if="mc.reason" class="missing-clause-reason">{{ mc.reason }}</p>
+                <div v-if="mc.suggested_clause" class="missing-clause-suggest">
+                  <div class="suggestion-header">
+                    <span class="replacement-label">建议补充条款：</span>
+                    <button
+                      type="button"
+                      class="live-button live-button-xs copy-missing-clause-btn"
+                      @click="onCopySuggestion(mc.suggested_clause, `mc-${mc.id || mIdx}`)"
+                    >
+                      <component :is="copiedSuggestionIndex === `mc-${mc.id || mIdx}` ? Check : Copy" :size="12" aria-hidden="true" />
+                      <span>{{ copiedSuggestionIndex === `mc-${mc.id || mIdx}` ? '已复制条款' : '复制补充条款' }}</span>
+                    </button>
+                  </div>
+                  <p class="replacement-content">{{ mc.suggested_clause }}</p>
+                </div>
+                <p v-if="mc.citation" class="finding-citation-tag">参考依据：{{ mc.citation }}</p>
+              </article>
             </div>
           </div>
         </section>
@@ -2772,6 +2859,153 @@ defineExpose({
   width: 140px;
 }
 
+.contract-type-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.contract-type-label {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+}
+
+.contract-type-select {
+  padding: 6px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: var(--text-xs);
+  font-family: inherit;
+}
+
+.contract-type-select:focus {
+  outline: none;
+  border-color: var(--color-primary);
+  box-shadow: var(--focus-halo);
+}
+
+.contract-type-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--radius-full);
+  background: var(--color-primary-soft);
+  border: 1px solid var(--color-primary-border);
+  color: var(--color-primary);
+  font-size: 11px;
+  font-weight: var(--weight-semibold);
+}
+
+.finding-replacement-box {
+  margin-top: 8px;
+  padding: 10px 12px;
+  background: var(--color-success-soft);
+  border: 1px solid var(--color-success-border);
+  border-radius: var(--radius-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.replacement-label {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  color: var(--color-success-text);
+}
+
+.replacement-content {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--color-text);
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+
+.finding-citation-tag {
+  margin: 6px 0 0;
+  font-size: 11px;
+  color: var(--color-text-tertiary);
+  font-family: var(--font-serif);
+}
+
+.missing-clauses-section {
+  margin-top: 16px;
+  padding: 14px 16px;
+  background: var(--color-warning-soft);
+  border: 1px solid var(--color-warning-border);
+  border-radius: var(--radius-md);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.missing-clauses-title {
+  margin: 0;
+  font-size: var(--text-base);
+  font-weight: var(--weight-semibold);
+  color: var(--color-warning-strong);
+}
+
+.missing-clauses-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.missing-clause-card {
+  padding: 12px 14px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.missing-clause-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.missing-clause-name {
+  font-size: var(--text-sm);
+  color: var(--color-text-strong);
+}
+
+.missing-clause-importance {
+  padding: 2px 7px;
+  border-radius: var(--radius-xs);
+  background: var(--color-warning-soft);
+  border: 1px solid var(--color-warning-border);
+  color: var(--color-warning-text);
+  font-size: 11px;
+  font-weight: var(--weight-semibold);
+}
+
+.missing-clause-reason {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+  line-height: 1.55;
+}
+
+.missing-clause-suggest {
+  padding: 8px 10px;
+  background: var(--color-surface-subtle);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-xs);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
 @media (max-width: 480px) {
   .results-header-bar {
     flex-direction: column;
@@ -2788,6 +3022,13 @@ defineExpose({
   .material-actions-bar {
     flex-direction: column;
     align-items: stretch;
+  }
+  .contract-type-picker {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .contract-type-select {
+    flex: 1;
   }
   .reset-btn {
     margin-left: 0;

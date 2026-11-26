@@ -8,6 +8,7 @@ from app.auth.dependencies import require_write_principal
 from app.auth.principal import Principal
 from app.config import Settings
 from app.deps import get_active_settings, get_attachment_service
+from app.tools.contracts import ContractReviewRequest
 from app.tools.documents import preview_document
 from app.tools.laws import browse_laws
 from app.tools.materials import review_sources
@@ -48,10 +49,13 @@ def materials(payload: MaterialReviewRequest, principal: Principal = Depends(req
 
 
 @router.post('/contracts/review')
-def contracts(payload: MaterialReviewRequest, principal: Principal = Depends(require_write_principal),
+def contracts(payload: ContractReviewRequest, principal: Principal = Depends(require_write_principal),
               service: AttachmentService = Depends(get_attachment_service)):
     from app.tools.contracts import review_contract
-    return review_contract(material_sources(payload, principal, service))
+    return review_contract(
+        material_sources(payload, principal, service),
+        contract_type=payload.contract_type,
+    )
 
 
 @router.post('/documents/preview')

@@ -350,6 +350,10 @@ export function validateContractReviewResponse(val: unknown): ContractReviewResp
         issue: f.issue,
         question: f.question,
         suggestion: f.suggestion,
+        ...(typeof f.rule_id === 'string' ? { rule_id: f.rule_id } : {}),
+        ...(typeof f.severity === 'string' ? { severity: f.severity } : {}),
+        ...(typeof f.suggested_replacement === 'string' ? { suggested_replacement: f.suggested_replacement } : {}),
+        ...(typeof f.citation === 'string' ? { citation: f.citation } : {}),
       });
     }
 
@@ -360,8 +364,25 @@ export function validateContractReviewResponse(val: unknown): ContractReviewResp
     });
   }
 
+  const missing_clauses = Array.isArray(val.missing_clauses)
+    ? val.missing_clauses
+        .filter(isObject)
+        .map((m) => ({
+          id: typeof m.id === 'string' ? m.id : '',
+          title: typeof m.title === 'string' ? m.title : '',
+          importance: typeof m.importance === 'string' ? m.importance : '建议补充',
+          reason: typeof m.reason === 'string' ? m.reason : '',
+          suggested_clause: typeof m.suggested_clause === 'string' ? m.suggested_clause : '',
+          ...(typeof m.citation === 'string' ? { citation: m.citation } : {}),
+        }))
+        .filter((m) => Boolean(m.title))
+    : undefined;
+
   return {
     notice: val.notice,
+    ...(typeof val.contract_type === 'string' ? { contract_type: val.contract_type } : {}),
+    ...(typeof val.contract_type_label === 'string' ? { contract_type_label: val.contract_type_label } : {}),
+    ...(missing_clauses !== undefined ? { missing_clauses } : {}),
     sources,
   };
 }
@@ -603,6 +624,10 @@ export async function reviewContract(
     body.attachment_ids = payload.attachment_ids;
   }
 
+  if (payload.contract_type && payload.contract_type !== 'general') {
+    body.contract_type = payload.contract_type;
+  }
+
   return requestWorkbenchJson(
     '/api/tools/contracts/review',
     {
@@ -617,6 +642,9 @@ export async function reviewContract(
 export function formatContractReviewAsText(review: ContractReviewResponse): string {
   const lines: string[] = [];
   lines.push('【合同风险审查意见】');
+  if (review.contract_type_label) {
+    lines.push(`合同类型：${review.contract_type_label}`);
+  }
   lines.push(`导出时间：${new Date().toLocaleString('zh-CN')}`);
   if (review.notice) {
     lines.push(`提示：${review.notice}`);
@@ -634,9 +662,21 @@ export function formatContractReviewAsText(review: ContractReviewResponse): stri
         if (f.issue) lines.push(`    风险分析：${f.issue}`);
         if (f.question) lines.push(`    待核实问题：${f.question}`);
         if (f.suggestion) lines.push(`    修改与应对建议：${f.suggestion}`);
+        if (f.suggested_replacement) lines.push(`    建议替换条款：${f.suggested_replacement}`);
+        if (f.citation) lines.push(`    参考依据：${f.citation}`);
       });
     }
     lines.push('--------------------------------------------------');
+  }
+  if (Array.isArray(review.missing_clauses) && review.missing_clauses.length > 0) {
+    lines.push('');
+    lines.push('【疑似缺失的关键保护条款】');
+    review.missing_clauses.forEach((m, idx) => {
+      lines.push(`  ${idx + 1}. ${m.title}（${m.importance}）`);
+      if (m.reason) lines.push(`     缺失风险：${m.reason}`);
+      if (m.suggested_clause) lines.push(`     建议补充条款：${m.suggested_clause}`);
+      if (m.citation) lines.push(`     参考依据：${m.citation}`);
+    });
   }
   lines.push('');
   lines.push('声明：本审查意见由维权工作台辅助分析生成，仅供参考，不构成法定司法裁判或完整法律意见书。');

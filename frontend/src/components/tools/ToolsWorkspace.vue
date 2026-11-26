@@ -14,11 +14,13 @@ import {
   isMaterialsGroup,
   isCommunicationGroup,
   isDocumentsGroup,
+  isLawsGroup,
   getToolGroup,
   type WorkspaceGroup,
   type ToolType,
 } from '@/utils/workspace-groups';
 import type { SharedMaterialSource } from '@/utils/shared-material';
+import type { CalculatorDraftHandoff } from './CalculatorTool.vue';
 import {
   BookOpen,
   FileCheck,
@@ -32,12 +34,16 @@ import {
   MessageSquareReply,
   GitCompare,
   Handshake,
+  Calculator,
+  Compass,
 } from 'lucide-vue-next';
 
 export type { ToolType } from '@/utils/workspace-groups';
 
 const DocumentDraftTool = defineAsyncPanel(() => import('./DocumentDraftTool.vue'));
 const LawSearchTool = defineAsyncPanel(() => import('./LawSearchTool.vue'));
+const CalculatorTool = defineAsyncPanel(() => import('./CalculatorTool.vue'));
+const ChannelGuideTool = defineAsyncPanel(() => import('./ChannelGuideTool.vue'));
 const MaterialReviewTool = defineAsyncPanel(() => import('./MaterialReviewTool.vue'));
 const SkillsCenter = defineAsyncPanel(() => import('./SkillsCenter.vue'));
 const MaterialCrosscheckTool = defineAsyncPanel(() => import('./MaterialCrosscheckTool.vue'));
@@ -58,6 +64,7 @@ const props = withDefaults(
     currentSessionId?: string | null;
     currentSessionTitle?: string;
     pendingRecoverVersion?: RecoverableDocumentVersion | null;
+    pendingDraftPrefill?: CalculatorDraftHandoff | null;
   }>(),
   {
     activeTool: 'skills',
@@ -70,6 +77,7 @@ const props = withDefaults(
     selectedProviderId: null,
     activeProvider: null,
     pendingRecoverVersion: null,
+    pendingDraftPrefill: null,
   }
 );
 
@@ -81,6 +89,8 @@ const emit = defineEmits<{
   'quota-refresh': [];
   'open-workbench': [];
   'recovered-version-consumed': [];
+  'handoff-to-draft': [payload: CalculatorDraftHandoff];
+  'draft-prefill-consumed': [];
 }>();
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -230,7 +240,8 @@ const hasDesktopSubtabs = computed(() => {
   return (
     isMaterialsGroup(props.activeTool) ||
     isCommunicationGroup(props.activeTool) ||
-    isDocumentsGroup(props.activeTool)
+    isDocumentsGroup(props.activeTool) ||
+    isLawsGroup(props.activeTool)
   );
 });
 
@@ -324,8 +335,8 @@ defineExpose({
             type="button"
             role="tab"
             class="tool-tab-btn tool-group-tab-btn live-mobile-only"
-            :class="{ 'is-active': activeTool === 'laws' }"
-            :aria-selected="activeTool === 'laws'"
+            :class="{ 'is-active': isLawsGroup(activeTool) }"
+            :aria-selected="isLawsGroup(activeTool)"
             aria-label="切换到法规查询"
             @click="emit('select-tool', 'laws')"
           >
@@ -465,6 +476,46 @@ defineExpose({
             <span>版本对比</span>
           </button>
         </template>
+
+        <!-- Sub-tabs for Laws / Calculators / Official Channels Group -->
+        <template v-else-if="isLawsGroup(activeTool)">
+          <button
+            type="button"
+            role="tab"
+            class="tool-tab-btn tool-subtab-btn"
+            :class="{ 'is-active': activeTool === 'laws' }"
+            :aria-selected="activeTool === 'laws'"
+            aria-label="法规查询"
+            @click="emit('select-tool', 'laws')"
+          >
+            <BookOpen :size="15" aria-hidden="true" />
+            <span>法规查询</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="tool-tab-btn tool-subtab-btn"
+            :class="{ 'is-active': activeTool === 'calculators' }"
+            :aria-selected="activeTool === 'calculators'"
+            aria-label="赔偿与诉讼费计算器"
+            @click="emit('select-tool', 'calculators')"
+          >
+            <Calculator :size="15" aria-hidden="true" />
+            <span>赔偿计算器</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="tool-tab-btn tool-subtab-btn"
+            :class="{ 'is-active': activeTool === 'channels' }"
+            :aria-selected="activeTool === 'channels'"
+            aria-label="官方维权渠道与反制话术"
+            @click="emit('select-tool', 'channels')"
+          >
+            <Compass :size="15" aria-hidden="true" />
+            <span>渠道与反制话术</span>
+          </button>
+        </template>
         </div>
       </nav>
     </header>
@@ -572,6 +623,26 @@ defineExpose({
           :generation="generation"
         />
 
+        <!-- Tool 1.1: Legal Calculators -->
+        <CalculatorTool
+          v-else-if="activeTool === 'calculators'"
+          :generation="generation"
+          :identity="identity"
+          :user-id="userId"
+          :session-id="currentSessionId"
+          @login-request="emit('login-request')"
+          @handoff-to-draft="emit('handoff-to-draft', $event)"
+        />
+
+        <!-- Tool 1.2: Official Channels, 12315 Form & Objection Rebuttals -->
+        <ChannelGuideTool
+          v-else-if="activeTool === 'channels'"
+          :generation="generation"
+          :identity="identity"
+          :user-id="userId"
+          @login-request="emit('login-request')"
+        />
+
         <!-- Tool 2: Material Review -->
         <MaterialReviewTool
           v-else-if="activeTool === 'materials'"
@@ -604,10 +675,12 @@ defineExpose({
           :selected-provider-id="selectedProviderId"
           :active-provider="activeProvider"
           :pending-recover-version="pendingRecoverVersion"
+          :pending-draft-prefill="pendingDraftPrefill"
           @login-request="emit('login-request')"
           @quota-update="emit('quota-update', $event)"
           @quota-refresh="emit('quota-refresh')"
           @recovered-version-consumed="emit('recovered-version-consumed')"
+          @draft-prefill-consumed="emit('draft-prefill-consumed')"
         />
       </div>
     </div>

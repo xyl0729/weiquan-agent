@@ -45,8 +45,11 @@ import { defineAsyncPanel } from '@/utils/asyncComponent';
 import type { RecoverableDocumentVersion, ToolsWorkspaceHandle } from '@/utils/toolHelpers';
 import { ArrowLeft, ArrowUp, FileText, ChevronLeft, ChevronRight, Plus, BookOpen, FileCheck, FileEdit, MessageSquare, Briefcase, LayoutGrid, Handshake, Monitor, Sun, Moon } from 'lucide-vue-next';
 import { createThemeController, type ThemeMode } from './theme';
-import { isMaterialsGroup, isCommunicationGroup, isDocumentsGroup, isPracticalSkill, type ToolType } from '@/utils/workspace-groups';
+import { isMaterialsGroup, isCommunicationGroup, isDocumentsGroup, isLawsGroup, isPracticalSkill, type ToolType } from '@/utils/workspace-groups';
 import { sharedMaterialStore } from '@/utils/shared-material';
+import { getWorkbench, updateWorkbench } from '@/api/workbench';
+import { mergePlanIntoWorkbench } from '@/utils/workbenchSync';
+import type { CalculatorDraftHandoff } from '@/components/tools/CalculatorTool.vue';
 import { createCustomModelManager } from '@/composables/useCustomModel';
 import { usePanelWidths } from '@/composables/usePanelWidths';
 import { createPlatformModelsManager } from '@/composables/usePlatformModels';
@@ -98,6 +101,10 @@ const activeTool = ref<ToolType>('laws');
 const toolsGeneration = ref(0);
 const toolsWorkspaceRef = ref<ToolsWorkspaceHandle | null>(null);
 const pendingRecoverVersion = ref<RecoverableDocumentVersion | null>(null);
+const pendingDraftPrefill = ref<CalculatorDraftHandoff | null>(null);
+const syncingTurnId = ref<string | null>(null);
+const syncedTurnNotices = ref<Record<string, string>>({});
+const syncedTurnErrors = ref<Record<string, string>>({});
 const attachmentDraftTexts = ref<Record<string, string>>({});
 const attachmentPreviewFiles = ref<Record<string, File>>({});
 const confirmation = ref<{
@@ -546,6 +553,9 @@ watch(
     toolsWorkspaceRef.value?.resetAllTools();
     attachmentDraftTexts.value = {};
     attachmentPreviewFiles.value = {};
+    syncingTurnId.value = null;
+    syncedTurnNotices.value = {};
+    syncedTurnErrors.value = {};
     if (confirmation.value?.kind === 'leave-tool') {
       confirmation.value = null;
     }
@@ -930,6 +940,58 @@ function onRecoverVersionFromWorkbench(version: RecoverableDocumentVersion) {
   pendingRecoverVersion.value = version;
   currentView.value = 'tools';
   activeTool.value = 'documents';
+}
+
+function onHandoffCalculatorToDraft(payload: CalculatorDraftHandoff) {
+  if (locked.value) return;
+  pendingDraftPrefill.value = payload;
+  currentView.value = 'tools';
+  activeTool.value = 'documents';
+}
+
+async function onSyncPlanToWorkbench(turn: { turn_id: string; response: { plan?: { evidence_now?: string[]; time_limit?: any } | null } }) {
+  const sid = sessionId.value;
+  if (!sid || !canUseHistory.value || syncingTurnId.value) return;
+  const plan = turn.response?.plan;
+  if (!plan) return;
+
+  const targetTurnId = turn.turn_id;
+  const latestTurnId = turns.value.at(-1)?.turn_id ?? turns.value.at(-1)?.response?.turn_id ?? targetTurnId;
+  syncingTurnId.value = targetTurnId;
+  syncedTurnErrors.value = { ...syncedTurnErrors.value, [targetTurnId]: '' };
+  syncedTurnNotices.value = { ...syncedTurnNotices.value, [targetTurnId]: '' };
+
+  try {
+    const currentWb = await getWorkbench(sid);
+    if (sessionId.value !== sid) return;
+
+    const merged = mergePlanIntoWorkbench({
+      workbench: currentWb,
+      evidenceNow: plan.evidence_now ?? [],
+      timeLimit: plan.time_limit ?? null,
+      latestTurnId: currentWb.latest_turn_id || latestTurnId,
+    });
+
+    if (merged.hasChanges) {
+      await updateWorkbench(sid, merged.payload);
+      if (sessionId.value !== sid) return;
+    }
+
+    syncedTurnNotices.value = {
+      ...syncedTurnNotices.value,
+      [targetTurnId]: merged.summaryMessage,
+    };
+  } catch (cause: any) {
+    if (sessionId.value !== sid) return;
+    syncedTurnErrors.value = {
+      ...syncedTurnErrors.value,
+      [targetTurnId]: safeMessage(cause, '同步至办理工作台失败，请稍后重试。'),
+    };
+  } finally {
+    if (syncingTurnId.value === targetTurnId) {
+      syncingTurnId.value = null;
+    }
+  }
 }
 
 async function onFactsSubmit(updates: Record<string, string | number | boolean | null>) {
@@ -1508,7 +1570,7 @@ function turnSourceText(index: number): string {
         <button
           type="button"
           class="rail-item"
-          :class="{ 'is-active': currentView === 'tools' && activeTool === 'laws' }"
+          :class="{ 'is-active': currentView === 'tools' && isLawsGroup(activeTool) }"
           aria-label="法规查询"
           title="法规查询"
           @click="switchTool('laws')"
@@ -1662,6 +1724,7 @@ function turnSourceText(index: number): string {
           :selected-provider-id="effectiveToolProviderId"
           :active-provider="platformModels.activeProvider.value"
           :pending-recover-version="pendingRecoverVersion"
+          :pending-draft-prefill="pendingDraftPrefill"
           @select-tool="onSelectTool"
           @back-to-consultation="onBackToConsultation"
           @login-request="openAuth"
@@ -1669,6 +1732,8 @@ function turnSourceText(index: number): string {
           @quota-refresh="session.refreshQuota"
           @open-workbench="onOpenWorkbenchFromTools"
           @recovered-version-consumed="pendingRecoverVersion = null"
+          @handoff-to-draft="onHandoffCalculatorToDraft"
+          @draft-prefill-consumed="pendingDraftPrefill = null"
         />
 
         <template v-else>
@@ -1965,9 +2030,14 @@ function turnSourceText(index: number): string {
                   :can-regenerate="index === turns.length - 1 && canUseHistory && eligibleForRegeneration(turn.response)"
                   :busy="locked"
                   :questions-in-dock="index === turns.length - 1 && activeFollowupQuestions.length > 0"
+                  :can-sync-workbench="Boolean(sessionId && canUseHistory)"
+                  :syncing-workbench="syncingTurnId === turn.turn_id"
+                  :sync-status-message="syncedTurnNotices[turn.turn_id] || ''"
+                  :sync-error-message="syncedTurnErrors[turn.turn_id] || ''"
                   @regenerate="regenerate"
                   @new-case="requestNew"
                   @jump-latest="jumpToTurn(turns.at(-1)?.turn_id)"
+                  @sync-workbench="onSyncPlanToWorkbench(turn)"
                 />
               </div>
 

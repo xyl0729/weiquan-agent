@@ -112,12 +112,33 @@ export interface ReminderCalendarResponse {
   content: string;
 }
 
+export type ContractType =
+  | 'general'
+  | 'rental'
+  | 'labor'
+  | 'renovation'
+  | 'lending'
+  | 'prepaid';
+
+export interface MissingClauseItem {
+  id: string;
+  title: string;
+  importance: string;
+  reason: string;
+  suggested_clause: string;
+  citation?: string;
+}
+
 export interface ContractFinding {
   paragraph: number | null;
   quote: string;
   issue: string;
   question: string;
   suggestion: string;
+  rule_id?: string;
+  severity?: string;
+  suggested_replacement?: string;
+  citation?: string;
 }
 
 export type ContractReviewSource = ContractSource;
@@ -130,10 +151,14 @@ export interface ContractSource {
 
 export interface ContractReviewResponse {
   notice: string;
+  contract_type?: ContractType | string;
+  contract_type_label?: string;
+  missing_clauses?: MissingClauseItem[];
   sources: ContractSource[];
 }
 
 export interface ContractReviewRequest {
   text?: string | null;
   attachment_ids?: string[];
+  contract_type?: ContractType;
 }

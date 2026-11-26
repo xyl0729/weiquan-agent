@@ -10,6 +10,8 @@ export interface UrlAppState {
 
 const VALID_TOOLS: ReadonlySet<ToolType> = new Set<ToolType>([
   'laws',
+  'calculators',
+  'channels',
   'materials',
   'documents',
   'skills',

@@ -13,6 +13,8 @@ export type ToolType =
   | 'documents'
   | 'comparison'
   | 'laws'
+  | 'calculators'
+  | 'channels'
   | 'skills';
 
 export type PracticalSkillType =
@@ -40,6 +42,12 @@ export const DOCUMENTS_TOOLS: ToolType[] = [
   'comparison',
 ];
 
+export const LAWS_TOOLS: ToolType[] = [
+  'laws',
+  'calculators',
+  'channels',
+];
+
 export function isPracticalSkill(tool?: unknown): tool is PracticalSkillType {
   return (
     tool === 'timeline' ||
@@ -61,7 +69,7 @@ export function getToolGroup(tool?: ToolType | string): WorkspaceGroup {
   if (tool === 'documents' || tool === 'comparison') {
     return 'documents';
   }
-  if (tool === 'laws') {
+  if (tool === 'laws' || tool === 'calculators' || tool === 'channels') {
     return 'laws';
   }
   return 'skills';
@@ -93,4 +101,8 @@ export function isCommunicationGroup(tool?: ToolType | string): boolean {
 
 export function isDocumentsGroup(tool?: ToolType | string): boolean {
   return getToolGroup(tool) === 'documents';
+}
+
+export function isLawsGroup(tool?: ToolType | string): boolean {
+  return getToolGroup(tool) === 'laws';
 }

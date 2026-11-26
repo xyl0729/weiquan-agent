@@ -15,7 +15,7 @@ import { useDocumentExportReview } from '@/composables/useDocumentExportReview';
 import { copyTextToClipboard } from '@/api/tools';
 import BrandMark from '@/components/common/BrandMark.vue';
 import SafeMarkdownText from '@/components/common/SafeMarkdownText.vue';
-import { RefreshCw, FileClock, Phone } from 'lucide-vue-next';
+import { RefreshCw, FileClock, Phone, Briefcase, CheckCircle2, Loader2, AlertCircle } from 'lucide-vue-next';
 
 const props = withDefaults(
   defineProps<{
@@ -25,14 +25,28 @@ const props = withDefaults(
     canRegenerate?: boolean;
     busy?: boolean;
     questionsInDock?: boolean;
+    canSyncWorkbench?: boolean;
+    syncingWorkbench?: boolean;
+    syncStatusMessage?: string;
+    syncErrorMessage?: string;
   }>(),
-  { answered: false, canRegenerate: false, busy: false, questionsInDock: false }
+  {
+    answered: false,
+    canRegenerate: false,
+    busy: false,
+    questionsInDock: false,
+    canSyncWorkbench: false,
+    syncingWorkbench: false,
+    syncStatusMessage: '',
+    syncErrorMessage: '',
+  }
 );
 
 const emit = defineEmits<{
   regenerate: [];
   newCase: [];
   jumpLatest: [];
+  syncWorkbench: [];
 }>();
 
 const plan = computed(() => props.response.plan);
@@ -343,6 +357,33 @@ async function copyLetter() {
         :citations="response.citations"
         :limitations="limitations"
       />
+
+      <div
+        v-if="canSyncWorkbench && (evidence.length > 0 || Boolean(plan?.time_limit?.deadline))"
+        class="live-sync-workbench-bar"
+      >
+        <button
+          type="button"
+          class="live-button live-button-sm sync-workbench-btn"
+          :disabled="busy || syncingWorkbench"
+          @click="emit('syncWorkbench')"
+        >
+          <Loader2 v-if="syncingWorkbench" :size="13" class="sync-btn-spinner" aria-hidden="true" />
+          <Briefcase v-else :size="13" aria-hidden="true" />
+          <span>{{ syncingWorkbench ? '正在同步…' : '同步至办理工作台' }}</span>
+        </button>
+        <span v-if="syncStatusMessage" class="sync-status-ok" role="status">
+          <CheckCircle2 :size="13" aria-hidden="true" />
+          <span>{{ syncStatusMessage }}</span>
+        </span>
+        <span v-else-if="syncErrorMessage" class="sync-status-err" role="alert">
+          <AlertCircle :size="13" aria-hidden="true" />
+          <span>{{ syncErrorMessage }}</span>
+        </span>
+        <span v-else class="sync-status-hint">
+          一键将方案中的证据清单与法定期限同步到案件工作台（自动去重）
+        </span>
+      </div>
 
       <section v-if="letter && !guide" class="live-document-section live-letter">
         <header class="live-section-heading">

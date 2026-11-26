@@ -63,6 +63,7 @@ const props = withDefaults(
     activeProvider?: ProviderItem | null;
     sessionId?: string | null;
     pendingRecoverVersion?: { title: string; body: string; kind?: string; metadata?: DocumentVersionMetadata | null } | null;
+    pendingDraftPrefill?: { facts: string; amount?: string; subject?: string } | null;
   }>(),
   {
     userId: null,
@@ -73,6 +74,7 @@ const props = withDefaults(
     selectedProviderId: null,
     activeProvider: null,
     pendingRecoverVersion: null,
+    pendingDraftPrefill: null,
   }
 );
 
@@ -82,6 +84,7 @@ const emit = defineEmits<{
   'quota-update': [quota: Quota];
   'quota-refresh': [];
   'recovered-version-consumed': [];
+  'draft-prefill-consumed': [];
 }>();
 
 const selectedKind = ref<DocumentKind>('refund_request');
@@ -1040,6 +1043,28 @@ watch(
     if (version) {
       recoverVersion(version);
       emit('recovered-version-consumed');
+    }
+  },
+  { immediate: true }
+);
+
+watch(
+  () => props.pendingDraftPrefill,
+  (prefill) => {
+    if (prefill && prefill.facts) {
+      previewResult.value = null;
+      editedTitle.value = '';
+      editedBody.value = '';
+      form.facts = prefill.facts.slice(0, 4000);
+      if (prefill.amount) {
+        form.amount = prefill.amount.slice(0, 80);
+      }
+      if (prefill.subject) {
+        form.subject = prefill.subject.slice(0, 200);
+      }
+      error.value = '';
+      notice.value = '已带入计算器试算说明，请核对事实与金额后起草文书。';
+      emit('draft-prefill-consumed');
     }
   },
   { immediate: true }

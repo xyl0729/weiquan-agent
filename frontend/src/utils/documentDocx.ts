@@ -442,3 +442,545 @@ export function downloadDocumentDocx(title: string, body: string, customFilename
 
   return filename;
 }
+
+// ---------------------------------------------------------------------------
+// Structured OOXML Table (<w:tbl>) DOCX Builders (Milestone 2)
+// ---------------------------------------------------------------------------
+
+export interface StructuredDocxTable {
+  heading?: string;
+  columns: string[];
+  columnWidthsPct?: number[];
+  rows: string[][];
+}
+
+export interface StructuredDocxSection {
+  heading?: string;
+  paragraphs?: string[];
+  table?: StructuredDocxTable;
+}
+
+export interface StructuredTableDocxSpec {
+  title: string;
+  subtitle?: string;
+  notice?: string;
+  sections: StructuredDocxSection[];
+  disclaimer?: string;
+}
+
+export interface PleadingTemplateRow {
+  label?: string;
+  field?: string;
+  name?: string;
+  value?: string | null;
+  hint?: string | null;
+  placeholder?: string | null;
+}
+
+export interface PleadingTemplateSection {
+  title?: string;
+  heading?: string;
+  rows?: Array<PleadingTemplateRow | [string, string]>;
+  notes?: string[];
+}
+
+export interface PleadingTemplateInput {
+  title: string;
+  subtitle?: string;
+  notice?: string;
+  sections: PleadingTemplateSection[];
+  disclaimer?: string;
+}
+
+export interface WorkbenchHandoffDocxInput {
+  caseTitle: string;
+  exportedAt?: string;
+  redacted: boolean;
+  redactionNotice?: string;
+  summary?: string;
+  facts?: Array<{ label: string; value: string }>;
+  evidence: Array<{ name: string; status: string; purpose: string; notes: string }>;
+  timeline: Array<{ happened_on: string | null; title: string; confirmed: boolean; notes: string }>;
+  claims: Array<{ title: string; linksSummary: string; gaps: string }>;
+  reminders: Array<{ date: string; title: string; done: boolean }>;
+  disclaimer?: string;
+}
+
+const USABLE_PAGE_WIDTH_DXA = 9026; // A4 (11906) - left(1440) - right(1440)
+
+const STRUCTURED_DEFAULT_DISCLAIMER =
+  '免责与核对声明：本文档由维权助手工具依据用户填写内容与本地结构化模板生成，仅供参考与整理留档，不构成正式法律意见或司法裁判结论。正式提交前请务必核对当事人信息、金额、日期与原件材料。';
+
+/**
+ * Redacts Chinese mobile numbers, 18-digit ID card numbers, and email addresses
+ * for safe lawyer/filing handoff exports when redaction is enabled.
+ */
+export function redactSensitiveText(input: string): string {
+  if (!input) return '';
+  return input
+    // 18-digit PRC Resident ID numbers
+    .replace(
+      /(?<!\d)(\d{4})\d{10}(\d{3}[\dXx])(?!\d)/g,
+      '$1**********$2'
+    )
+    // Mainland China 11-digit mobile numbers
+    .replace(
+      /(?<!\d)(1[3-9]\d)\d{4}(\d{4})(?!\d)/g,
+      '$1****$2'
+    )
+    // Email addresses
+    .replace(
+      /([A-Za-z0-9._%+-])([A-Za-z0-9._%+-]*)(@[A-Za-z0-9.-]+\.[A-Za-z]{2,})/g,
+      '$1***$3'
+    );
+}
+
+function normalizeColumnWidthsDxa(colCount: number, widthsPct?: number[]): number[] {
+  if (colCount <= 0) return [];
+  let weights: number[];
+  if (Array.isArray(widthsPct) && widthsPct.length === colCount && widthsPct.every((w) => Number.isFinite(w) && w > 0)) {
+    weights = widthsPct;
+  } else if (colCount === 2) {
+    weights = [28, 72];
+  } else {
+    weights = Array.from({ length: colCount }, () => 1);
+  }
+  const sum = weights.reduce((acc, w) => acc + w, 0);
+  const widths = weights.map((w) => Math.max(600, Math.floor((USABLE_PAGE_WIDTH_DXA * w) / sum)));
+  const allocated = widths.reduce((acc, w) => acc + w, 0);
+  const diff = USABLE_PAGE_WIDTH_DXA - allocated;
+  if (widths.length > 0) {
+    widths[widths.length - 1] = (widths[widths.length - 1] ?? 0) + diff;
+  }
+  return widths;
+}
+
+function buildStyledParagraphXml(
+  text: string,
+  options: {
+    sizeHalfPt?: number;
+    bold?: boolean;
+    color?: string;
+    align?: 'left' | 'center' | 'right';
+    spaceBefore?: number;
+    spaceAfter?: number;
+    line?: number;
+    shadingFill?: string;
+    leftBorderColor?: string;
+    bottomBorderColor?: string;
+    topBorderColor?: string;
+  } = {}
+): string {
+  const sz = options.sizeHalfPt ?? 22;
+  const line = options.line ?? 320;
+  const before = options.spaceBefore ?? 40;
+  const after = options.spaceAfter ?? 100;
+  const sanitized = sanitizeXmlText(text || '');
+
+  const pBdrParts: string[] = [];
+  if (options.topBorderColor) {
+    pBdrParts.push(`<w:top w:val="single" w:sz="6" w:space="8" w:color="${options.topBorderColor}"/>`);
+  }
+  if (options.leftBorderColor) {
+    pBdrParts.push(`<w:left w:val="single" w:sz="18" w:space="8" w:color="${options.leftBorderColor}"/>`);
+  }
+  if (options.bottomBorderColor) {
+    pBdrParts.push(`<w:bottom w:val="single" w:sz="6" w:space="4" w:color="${options.bottomBorderColor}"/>`);
+  }
+  const pBdrXml = pBdrParts.length > 0 ? `<w:pBdr>${pBdrParts.join('')}</w:pBdr>` : '';
+  const shdXml = options.shadingFill
+    ? `<w:shd w:val="clear" w:color="auto" w:fill="${options.shadingFill}"/>`
+    : '';
+  const jcXml = options.align ? `<w:jc w:val="${options.align}"/>` : '';
+
+  const rPrInner = [
+    '<w:rFonts w:ascii="SimSun" w:eastAsia="SimSun" w:hAnsi="SimSun" w:cs="SimSun"/>',
+    options.bold ? '<w:b/><w:bCs/>' : '',
+    options.color ? `<w:color w:val="${options.color}"/>` : '',
+    `<w:sz w:val="${sz}"/><w:szCs w:val="${sz}"/>`,
+  ].join('');
+
+  const pPrXml = `<w:pPr>${pBdrXml}${shdXml}<w:spacing w:before="${before}" w:after="${after}" w:line="${line}" w:lineRule="auto"/>${jcXml}<w:rPr>${rPrInner}</w:rPr></w:pPr>`;
+
+  if (!sanitized) {
+    return `<w:p>${pPrXml}</w:p>`;
+  }
+
+  const contentXml = renderParagraphContent(sanitized);
+  return `<w:p>${pPrXml}<w:r><w:rPr>${rPrInner}</w:rPr>${contentXml}</w:r></w:p>`;
+}
+
+function buildCellParagraphsXml(cellText: string, isHeader: boolean): string {
+  const sanitized = sanitizeXmlText(cellText ?? '');
+  const lines = sanitized.split(/\r\n|\r|\n/);
+  const effectiveLines = lines.length > 0 ? lines : [''];
+  return effectiveLines
+    .map((line) =>
+      buildStyledParagraphXml(line, {
+        sizeHalfPt: isHeader ? 21 : 20,
+        bold: isHeader,
+        color: isHeader ? '1E3A5F' : '171717',
+        spaceBefore: 20,
+        spaceAfter: 20,
+        line: 280,
+      })
+    )
+    .join('');
+}
+
+function buildTableXml(table: StructuredDocxTable): string {
+  const colCount = Math.max(
+    table.columns.length,
+    ...table.rows.map((r) => (Array.isArray(r) ? r.length : 0))
+  );
+  if (colCount === 0) {
+    return '';
+  }
+
+  const widths = normalizeColumnWidthsDxa(colCount, table.columnWidthsPct);
+  const gridColsXml = widths.map((w) => `<w:gridCol w:w="${w}"/>`).join('');
+
+  const headerCells = Array.from({ length: colCount }, (_, idx) => table.columns[idx] ?? '');
+  const headerRowXml =
+    `<w:tr><w:trPr><w:cantSplit/><w:tblHeader/></w:trPr>` +
+    headerCells
+      .map(
+        (colLabel, idx) =>
+          `<w:tc><w:tcPr><w:tcW w:w="${widths[idx] ?? 2000}" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="EEF2F7"/><w:vAlign w:val="center"/></w:tcPr>${buildCellParagraphsXml(colLabel, true)}</w:tc>`
+      )
+      .join('') +
+    `</w:tr>`;
+
+  const safeRows = table.rows.length > 0 ? table.rows : [Array.from({ length: colCount }, (_, i) => (i === 0 ? '暂无记录' : '—'))];
+  const bodyRowsXml = safeRows
+    .map((row) => {
+      const cellsXml = Array.from({ length: colCount }, (_, idx) => {
+        const cellVal = row[idx] ?? '';
+        const shadeKeyCol = colCount === 2 && idx === 0;
+        const shdXml = shadeKeyCol
+          ? '<w:shd w:val="clear" w:color="auto" w:fill="F8FAFC"/>'
+          : '';
+        return `<w:tc><w:tcPr><w:tcW w:w="${widths[idx] ?? 2000}" w:type="dxa"/>${shdXml}<w:vAlign w:val="center"/></w:tcPr>${buildCellParagraphsXml(cellVal, shadeKeyCol)}</w:tc>`;
+      }).join('');
+      return `<w:tr><w:trPr><w:cantSplit/></w:trPr>${cellsXml}</w:tr>`;
+    })
+    .join('');
+
+  const tblPrXml = `<w:tblPr><w:tblW w:w="${USABLE_PAGE_WIDTH_DXA}" w:type="dxa"/><w:tblBorders><w:top w:val="single" w:sz="6" w:space="0" w:color="B8C4D4"/><w:left w:val="single" w:sz="6" w:space="0" w:color="B8C4D4"/><w:bottom w:val="single" w:sz="6" w:space="0" w:color="B8C4D4"/><w:right w:val="single" w:sz="6" w:space="0" w:color="B8C4D4"/><w:insideH w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/><w:insideV w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/></w:tblBorders><w:tblLayout w:type="fixed"/><w:tblCellMar><w:top w:w="80" w:type="dxa"/><w:left w:w="120" w:type="dxa"/><w:bottom w:w="80" w:type="dxa"/><w:right w:w="120" w:type="dxa"/></w:tblCellMar></w:tblPr>`;
+
+  const headingXml = table.heading
+    ? buildStyledParagraphXml(table.heading, {
+        sizeHalfPt: 24,
+        bold: true,
+        color: '1E3A5F',
+        spaceBefore: 160,
+        spaceAfter: 80,
+      })
+    : '';
+
+  // Spacer paragraph after table prevents adjacent OOXML tables from merging
+  const spacerXml = buildStyledParagraphXml('', { sizeHalfPt: 12, spaceBefore: 0, spaceAfter: 80, line: 160 });
+
+  return `${headingXml}<w:tbl>${tblPrXml}<w:tblGrid>${gridColsXml}</w:tblGrid>${headerRowXml}${bodyRowsXml}</w:tbl>${spacerXml}`;
+}
+
+/**
+ * Pure function: generates a structured DOCX (OOXML ZIP Uint8Array) with real
+ * Word tables (<w:tbl>), shaded headers, borders, narrative sections, and disclaimer.
+ */
+export function createStructuredTableDocx(spec: StructuredTableDocxSpec): Uint8Array {
+  const cleanTitle = (spec.title || '').trim();
+  if (!cleanTitle) {
+    throw new Error('文档标题不可为空，无法导出 Word 文件。');
+  }
+  if (!Array.isArray(spec.sections) || spec.sections.length === 0) {
+    throw new Error('文档内容不可为空，至少需要一个章节或表格。');
+  }
+
+  const bodyParts: string[] = [];
+
+  // Title (18pt bold centered)
+  bodyParts.push(
+    buildStyledParagraphXml(cleanTitle, {
+      sizeHalfPt: 36,
+      bold: true,
+      color: '1E3A5F',
+      align: 'center',
+      spaceBefore: 120,
+      spaceAfter: spec.subtitle ? 80 : 200,
+      line: 400,
+    })
+  );
+
+  // Subtitle
+  if (spec.subtitle && spec.subtitle.trim()) {
+    bodyParts.push(
+      buildStyledParagraphXml(spec.subtitle.trim(), {
+        sizeHalfPt: 20,
+        color: '525252',
+        align: 'center',
+        spaceBefore: 0,
+        spaceAfter: 180,
+        line: 300,
+      })
+    );
+  }
+
+  // Optional notice callout
+  if (spec.notice && spec.notice.trim()) {
+    bodyParts.push(
+      buildStyledParagraphXml(spec.notice.trim(), {
+        sizeHalfPt: 20,
+        color: '3F3F46',
+        spaceBefore: 40,
+        spaceAfter: 160,
+        line: 300,
+        shadingFill: 'F0F5FA',
+        leftBorderColor: '1E3A5F',
+      })
+    );
+  }
+
+  // Sections
+  for (const section of spec.sections) {
+    if (section.heading && section.heading.trim()) {
+      bodyParts.push(
+        buildStyledParagraphXml(section.heading.trim(), {
+          sizeHalfPt: 26,
+          bold: true,
+          color: '1E3A5F',
+          spaceBefore: 200,
+          spaceAfter: 100,
+          bottomBorderColor: 'CBD5E1',
+        })
+      );
+    }
+
+    if (Array.isArray(section.paragraphs)) {
+      for (const para of section.paragraphs) {
+        const lines = sanitizeXmlText(para ?? '').split(/\r\n|\r|\n/);
+        for (const line of lines) {
+          bodyParts.push(
+            buildStyledParagraphXml(line, {
+              sizeHalfPt: 22,
+              color: '171717',
+              spaceBefore: 20,
+              spaceAfter: 80,
+              line: 340,
+            })
+          );
+        }
+      }
+    }
+
+    if (section.table) {
+      bodyParts.push(buildTableXml(section.table));
+    }
+  }
+
+  // Disclaimer footer
+  const disclaimerText = (spec.disclaimer || '').trim() || STRUCTURED_DEFAULT_DISCLAIMER;
+  bodyParts.push(
+    buildStyledParagraphXml(disclaimerText, {
+      sizeHalfPt: 18,
+      color: '666666',
+      spaceBefore: 280,
+      spaceAfter: 100,
+      line: 280,
+      topBorderColor: 'CCCCCC',
+    })
+  );
+
+  const documentXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <w:body>
+    ${bodyParts.join('\n    ')}
+    <w:sectPr>
+      <w:pgSz w:w="11906" w:h="16838"/>
+      <w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>
+      <w:cols w:space="720"/>
+      <w:docGrid w:linePitch="312"/>
+    </w:sectPr>
+  </w:body>
+</w:document>`;
+
+  const encoder = new TextEncoder();
+  const entries: ZipEntry[] = [
+    { name: '[Content_Types].xml', data: encoder.encode(CONTENT_TYPES_XML) },
+    { name: '_rels/.rels', data: encoder.encode(ROOT_RELS_XML) },
+    { name: 'word/document.xml', data: encoder.encode(documentXml) },
+    { name: 'word/styles.xml', data: encoder.encode(STYLES_XML) },
+    { name: 'word/_rels/document.xml.rels', data: encoder.encode(DOCUMENT_RELS_XML) },
+  ];
+
+  return createStoredZip(entries);
+}
+
+/**
+ * Generates a browser Blob for a structured table DOCX document.
+ */
+export function buildStructuredTableDocxBlob(spec: StructuredTableDocxSpec): Blob {
+  const bytes = createStructuredTableDocx(spec);
+  return new Blob([bytes as any], {
+    type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  });
+}
+
+/**
+ * Converts a Supreme Court elements-style pleading / labor arbitration template
+ * into a StructuredTableDocxSpec ready for buildStructuredTableDocxBlob.
+ */
+export function buildPleadingDocxSpec(template: PleadingTemplateInput): StructuredTableDocxSpec {
+  const sections: StructuredDocxSection[] = (template.sections || []).map((sec, idx) => {
+    const heading = (sec.title || sec.heading || `第 ${idx + 1} 部分`).trim();
+    const rows: string[][] = (sec.rows || []).map((row) => {
+      if (Array.isArray(row)) {
+        return [String(row[0] ?? ''), String(row[1] ?? '')];
+      }
+      const label = (row.label || row.field || row.name || '要素项').trim();
+      const rawVal = typeof row.value === 'string' ? row.value.trim() : '';
+      const hint = (row.hint || row.placeholder || '').trim();
+      const valueText = rawVal || (hint ? `【待填写：${hint}】` : '【待填写】');
+      return [label, valueText];
+    });
+    return {
+      heading,
+      paragraphs: Array.isArray(sec.notes) && sec.notes.length > 0 ? sec.notes : undefined,
+      table: {
+        columns: ['要素栏目', '填写内容 / 说明'],
+        columnWidthsPct: [30, 70],
+        rows,
+      },
+    };
+  });
+
+  return {
+    title: (template.title || '').trim() || '要素式起诉状 / 仲裁申请书（草稿）',
+    subtitle: template.subtitle || '参照最高人民法院要素式示范文本结构整理 · 提交前请逐项核对补充',
+    notice:
+      template.notice ||
+      '填写提示：带【待填写】字样的栏目请结合身份证件、工商公示信息、合同及付款凭证补充完整；落款处请手写签名并注明日期。',
+    sections: sections.length > 0 ? sections : [{ heading: '基本要素', table: { columns: ['要素栏目', '填写内容'], rows: [['说明', '请补充案件事实与诉求']] } }],
+    disclaimer:
+      template.disclaimer ||
+      '声明：本要素式文书草稿仅供参考整理使用，不构成律师代理意见。正式立案或仲裁申请前请核对受理机关最新格式要求并附齐证据清单。',
+  };
+}
+
+/**
+ * Converts Case Workbench state into a lawyer/filing-ready structured DOCX handoff package,
+ * honoring the user's PII redaction setting identically to Markdown handoff export.
+ */
+export function buildWorkbenchHandoffDocxSpec(input: WorkbenchHandoffDocxInput): StructuredTableDocxSpec {
+  const safe = (text: string | null | undefined): string => {
+    const raw = (text ?? '').trim();
+    return input.redacted ? redactSensitiveText(raw) : raw;
+  };
+
+  const title = `${safe(input.caseTitle) || '案件'} — 办理交接材料包`;
+  const exportedAt = input.exportedAt || new Date().toLocaleString('zh-CN');
+  const subtitle = `导出时间：${exportedAt} · ${input.redacted ? '已启用敏感信息部分隐匿（手机号/身份证号/邮箱）' : '未启用脱敏（导出前请自行核对隐私信息）'}`;
+  const notice =
+    input.redactionNotice ||
+    (input.redacted
+      ? '脱敏说明：已对导出内容中的中国大陆手机号、18位身份证号与电子邮箱作部分遮蔽；姓名、住址、银行卡号等仍须您在发送给律师或受理机构前人工核对。'
+      : '隐私提示：当前未开启自动脱敏，发送前请确认接收方身份并核对是否需要隐去无关个人隐私信息。');
+
+  const sections: StructuredDocxSection[] = [];
+
+  if (input.summary && input.summary.trim()) {
+    sections.push({
+      heading: '一、案情摘要',
+      paragraphs: [safe(input.summary)],
+    });
+  }
+
+  if (Array.isArray(input.facts) && input.facts.length > 0) {
+    sections.push({
+      heading: '二、已整理案件事实要点',
+      table: {
+        columns: ['事实维度', '当前记录内容'],
+        columnWidthsPct: [28, 72],
+        rows: input.facts.map((f) => [safe(f.label) || '事实项', safe(f.value) || '待补充']),
+      },
+    });
+  }
+
+  sections.push({
+    heading: '证据台账清单',
+    table: {
+      columns: ['序号', '证据名称', '状态', '拟证明目的', '备忘说明'],
+      columnWidthsPct: [8, 24, 10, 30, 28],
+      rows:
+        input.evidence.length > 0
+          ? input.evidence.map((item, idx) => [
+              String(idx + 1),
+              safe(item.name) || '未命名证据',
+              item.status === 'collected' ? '已备齐' : '待补齐',
+              safe(item.purpose) || '待填写',
+              safe(item.notes) || '—',
+            ])
+          : [['—', '暂无登记证据项', '—', '—', '—']],
+    },
+  });
+
+  sections.push({
+    heading: '事件时间线',
+    table: {
+      columns: ['发生日期', '事件标题', '核对状态', '经过与说明'],
+      columnWidthsPct: [16, 26, 14, 44],
+      rows:
+        input.timeline.length > 0
+          ? input.timeline.map((item) => [
+              item.happened_on ? safe(item.happened_on) : '日期未知',
+              safe(item.title) || '未命名事件',
+              item.confirmed ? '本人已核对' : '待核对',
+              safe(item.notes) || '—',
+            ])
+          : [['—', '暂无时间线记录', '—', '—']],
+    },
+  });
+
+  sections.push({
+    heading: '主张与证据对照矩阵',
+    table: {
+      columns: ['序号', '核心主张', '关联证据及定位', '证据缺口与补强说明'],
+      columnWidthsPct: [8, 26, 36, 30],
+      rows:
+        input.claims.length > 0
+          ? input.claims.map((item, idx) => [
+              String(idx + 1),
+              safe(item.title) || '未命名主张',
+              safe(item.linksSummary) || '暂未关联证据',
+              safe(item.gaps) || '—',
+            ])
+          : [['—', '暂无登记主张', '—', '—']],
+    },
+  });
+
+  sections.push({
+    heading: '办理节点与期限提醒',
+    table: {
+      columns: ['提醒日期', '提醒事项', '完成状态'],
+      columnWidthsPct: [20, 62, 18],
+      rows:
+        input.reminders.length > 0
+          ? input.reminders.map((item) => [
+              safe(item.date) || '—',
+              safe(item.title) || '未命名提醒',
+              item.done ? '已完成' : '待办理',
+            ])
+          : [['—', '暂无办理提醒', '—']],
+    },
+  });
+
+  return {
+    title,
+    subtitle,
+    notice,
+    sections,
+    disclaimer:
+      input.disclaimer ||
+      '声明：本交接材料包由案件办理工作台整理导出，所列台账、时间线与提醒仅反映当事人当前自行整理进度，不构成律师正式法律意见或法院认定的客观事实。',
+  };
+}
