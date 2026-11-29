@@ -1,7 +1,7 @@
 import { computed, ref } from 'vue';
 import * as network from '@/api/client';
 import type { Account, AttachmentReview, PrivacyPolicy } from '@/api/account-types';
-import type { ConsultResponse, CustomProviderRequest, ListSessionsOptions, Quota, SessionSummary, SessionTurn, StageEvent } from '@/api/types';
+import type { ConsultPreviewEvent, ConsultResponse, CustomProviderRequest, ListSessionsOptions, Quota, SessionSummary, SessionTurn, StageEvent } from '@/api/types';
 
 type Identity = 'guest' | 'trial' | 'account' | 'local';
 export type ConsultationClient = Pick<typeof network,
@@ -43,6 +43,8 @@ export function createConsultation(client: ConsultationClient = network) {
   const busy = ref(false);
   const working = ref(false);
   const stage = ref<StageEvent | null>(null);
+  const preview = ref<ConsultPreviewEvent | null>(null);
+  const freshTurnId = ref<string | null>(null);
   const historyError = ref<unknown>(null);
   const historyRequestVersion = ref(0);
   const sessionExpired = ref(false);
@@ -84,12 +86,21 @@ export function createConsultation(client: ConsultationClient = network) {
     attachments.value = [];
     draft.value = '';
     stage.value = null;
+    preview.value = null;
+    freshTurnId.value = null;
+  }
+
+  function markTurnRevealed(turnId?: string | null) {
+    if (!turnId || freshTurnId.value === turnId) {
+      freshTurnId.value = null;
+    }
   }
 
   function cancelSend(): boolean {
     if (!activeSendController || !busy.value) return false;
     activeSendController.abort();
     activeSendController = null;
+    preview.value = null;
     return true;
   }
 
@@ -259,6 +270,8 @@ export function createConsultation(client: ConsultationClient = network) {
     turns.value = detail.turns;
     attachments.value = [];
     draft.value = '';
+    preview.value = null;
+    freshTurnId.value = null;
   }
 
   async function deleteSession(id: string) {
@@ -299,6 +312,8 @@ export function createConsultation(client: ConsultationClient = network) {
     draft.value = text;
     busy.value = true;
     stage.value = { step: 'understand', index: 0, label: '理解你的描述' };
+    preview.value = null;
+    freshTurnId.value = null;
     const sentAttachments = [...attachments.value];
     const version = context;
     const controller = new AbortController();
@@ -316,12 +331,17 @@ export function createConsultation(client: ConsultationClient = network) {
           trial: identity.value === 'trial',
           signal: controller.signal,
           onStage: value => {
-            if (version === context) stage.value = value;
+            if (version === context && !controller.signal.aborted) stage.value = value;
+          },
+          onPreview: value => {
+            if (version === context && !controller.signal.aborted) preview.value = value;
           },
         }
       );
       if (version !== context) throw failure('账户状态已改变，请重新查看记录。');
       sessionId.value = result.session_id;
+      preview.value = null;
+      freshTurnId.value = result.turn_id;
       turns.value = [
         ...turns.value,
         {
@@ -358,6 +378,7 @@ export function createConsultation(client: ConsultationClient = network) {
       }
       busy.value = false;
       stage.value = null;
+      preview.value = null;
     }
   }
 
@@ -449,6 +470,8 @@ export function createConsultation(client: ConsultationClient = network) {
     busy,
     working,
     stage,
+    preview,
+    freshTurnId,
     historyError,
     historyRequestVersion,
     sessionExpired,
@@ -456,6 +479,7 @@ export function createConsultation(client: ConsultationClient = network) {
     latestPlan,
     latestResponse,
     setHistoryOptionsProvider,
+    markTurnRevealed,
     refreshHistory,
     refreshQuota,
     newCase,

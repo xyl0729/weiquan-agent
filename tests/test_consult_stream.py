@@ -275,9 +275,11 @@ def test_stream_reports_steps_in_order_then_same_result_as_json(
         (first_events, first_json),
         (second_events, second_json),
     ):
-        assert [event for event, _ in events[:-1]] == ["stage"] * (
-            len(events) - 1
-        )
+        non_terminal = [event for event, _ in events[:-1]]
+        assert set(non_terminal) <= {"stage", "preview"}
+        assert non_terminal.count("preview") <= 1
+        if "preview" in non_terminal:
+            assert non_terminal[-1] == "preview"
         assert events[-1][0] == "result"
         assert all(
             data["total"] == len(streaming.PROGRESS_STEPS)

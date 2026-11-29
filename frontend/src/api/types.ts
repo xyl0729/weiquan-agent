@@ -433,6 +433,23 @@ export interface StageEvent {
   label: string;
 }
 
+export interface PreviewStatute {
+  ref: string;
+  law_name: string;
+  article_no: string;
+  summary: string;
+  basis_scope: BasisScope;
+}
+
+export interface ConsultPreviewEvent {
+  kind: "deterministic_preview";
+  topic_label: string | null;
+  coverage_mode: CoverageMode;
+  statutes: PreviewStatute[];
+  evidence_directions: string[];
+  notice: string;
+}
+
 export interface StreamErrorEvent {
   status: number;
   detail: { code: string; message: string };
@@ -440,5 +457,6 @@ export interface StreamErrorEvent {
 
 export type ConsultStreamEvent =
   | { event: "stage"; data: StageEvent }
+  | { event: "preview"; data: ConsultPreviewEvent }
   | { event: "result"; data: ConsultResponse }
   | { event: "error"; data: StreamErrorEvent };

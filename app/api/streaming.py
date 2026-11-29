@@ -19,17 +19,39 @@ from typing import Any
 
 import anyio
 from fastapi.responses import StreamingResponse
+from pydantic import ValidationError
 from starlette.types import Receive, Scope, Send
 
 from app.agent.errors import SafeApplicationError
 from app.api.errors import safe_error_detail, safe_error_status
-from app.api.schemas import ConsultResponse
+from app.api.schemas import ConsultPreviewResponse, ConsultResponse
 from app.observability.metrics import OperationalMetrics
 from app.observability.request_context import current_request_id
 
 
 ProgressCallback = Callable[[str], None]
+PreviewCallback = Callable[[dict[str, Any]], None]
 ConsultRunner = Callable[[ProgressCallback | None], Awaitable[ConsultResponse]]
+
+
+class _StreamProgressReporter:
+    """Backward-compatible progress callable that also forwards deterministic previews."""
+
+    __slots__ = ("_on_stage", "_on_preview")
+
+    def __init__(
+        self,
+        on_stage: ProgressCallback,
+        on_preview: PreviewCallback,
+    ) -> None:
+        self._on_stage = on_stage
+        self._on_preview = on_preview
+
+    def __call__(self, stage: str) -> None:
+        self._on_stage(stage)
+
+    def emit_preview(self, payload: dict[str, Any]) -> None:
+        self._on_preview(payload)
 
 # 用户可见的五个步骤。内部阶段名只在服务端使用，不对外暴露。
 PROGRESS_STEPS: tuple[tuple[str, str], ...] = (
@@ -133,12 +155,14 @@ async def consult_events(
     metrics: OperationalMetrics | None = None,
     provider_id: str | None = None,
 ) -> AsyncIterator[str]:
-    # Each stage can be emitted once, with space for the terminal event and sentinel.
+    # Each stage can be emitted once, plus at most one deterministic preview,
+    # one terminal event (result/error), and the completion sentinel.
     queue: asyncio.Queue[tuple[str, dict[str, Any]] | None] = asyncio.Queue(
-        maxsize=len(PROGRESS_STEPS) + 1,
+        maxsize=len(PROGRESS_STEPS) + 3,
     )
     subscriber: asyncio.Queue[tuple[str, dict[str, Any]] | None] | None = queue
     reached = 0
+    preview_sent = False
 
     def publish(item: tuple[str, dict[str, Any]] | None) -> None:
         if subscriber is not None:
@@ -157,9 +181,25 @@ async def consult_events(
         if subscriber is not None:
             publish(("stage", _stage_payload(step)))
 
+    def preview(payload: dict[str, Any]) -> None:
+        # 等待期仅推送至多一次确定性已核法条/证据方向预览，经严格 Schema 校验。
+        nonlocal preview_sent
+        if preview_sent or subscriber is None:
+            return
+        try:
+            validated = ConsultPreviewResponse.model_validate(payload).model_dump(
+                mode="json"
+            )
+        except ValidationError:
+            return
+        preview_sent = True
+        publish(("preview", validated))
+
+    reporter = _StreamProgressReporter(progress, preview)
+
     async def produce() -> None:
         try:
-            response = await runner(progress)
+            response = await runner(reporter)
         except SafeApplicationError as exc:
             status = safe_error_status(exc)
             if metrics is not None:
@@ -210,7 +250,7 @@ async def consult_events(
                 return
             event, data = item
             yield _frame(event, data)
-            if event != "stage":
+            if event not in {"stage", "preview"}:
                 return
     finally:
         subscriber = None

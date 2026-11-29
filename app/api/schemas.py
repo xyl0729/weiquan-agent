@@ -808,3 +808,42 @@ class PrivacyPolicyResponse(BaseModel):
 
     version: str = Field(min_length=1, max_length=100)
     text: str = Field(min_length=1)
+
+
+class PreviewStatuteResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    ref: str = Field(min_length=1, max_length=120)
+    law_name: str = Field(min_length=1, max_length=120)
+    article_no: str = Field(min_length=1, max_length=60)
+    summary: str = Field(min_length=1, max_length=120)
+    basis_scope: Literal["case_specific", "general"]
+
+
+class ConsultPreviewResponse(BaseModel):
+    """Deterministic waiting-period SSE preview payload (zero unreviewed AI text)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    kind: Literal["deterministic_preview"] = "deterministic_preview"
+    topic_label: str | None = Field(default=None, min_length=1, max_length=60)
+    coverage_mode: CoverageModeResponse
+    statutes: list[PreviewStatuteResponse] = Field(default_factory=list, max_length=4)
+    evidence_directions: list[str] = Field(default_factory=list, max_length=5)
+    notice: str = Field(min_length=1, max_length=120)
+
+    @field_validator("evidence_directions")
+    @classmethod
+    def evidence_directions_are_clean(cls, values: list[str]) -> list[str]:
+        normalized = [value.strip() for value in values]
+        if any(not value or len(value) > 120 for value in normalized):
+            raise ValueError("预览证据准备方向条目长度无效")
+        if len(normalized) != len(set(normalized)):
+            raise ValueError("预览证据准备方向条目不得重复")
+        return normalized
+
+    @model_validator(mode="after")
+    def has_deterministic_preview_content(self) -> "ConsultPreviewResponse":
+        if not self.statutes and not self.evidence_directions:
+            raise ValueError("等待期预览至少需要包含已核法条或证据准备方向")
+        return self

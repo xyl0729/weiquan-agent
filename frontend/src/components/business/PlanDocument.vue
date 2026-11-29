@@ -9,6 +9,7 @@ import LimitationsNote from "@/components/business/LimitationsNote.vue";
 import TimeLimitCard from "@/components/business/TimeLimitCard.vue";
 import { deduplicatePlanSummary } from "@/utils/format";
 import { resolveVerdictLabel } from "@/utils/labels";
+import { splitTextByCodePoints } from "@/composables/useProgressiveReveal";
 
 interface Props {
   turnId: string;
@@ -16,6 +17,7 @@ interface Props {
   isUpdate?: boolean;
   verdict?: Verdict | null;
   summary?: string;
+  summaryRevealChars?: number | null;
   timeLimit?: TimeLimit | null;
   evidence?: string[];
   actions?: string[];
@@ -30,6 +32,7 @@ const props = withDefaults(defineProps<Props>(), {
   isUpdate: false,
   verdict: null,
   summary: "",
+  summaryRevealChars: null,
   timeLimit: undefined,
   evidence: () => [],
   actions: () => [],
@@ -44,6 +47,10 @@ const displayVerdictLabel = computed(() => resolveVerdictLabel(props.verdict));
 const cleanSummary = computed(() => {
   return deduplicatePlanSummary(props.summary, props.verdict);
 });
+
+const summaryRevealSplit = computed(() =>
+  splitTextByCodePoints(cleanSummary.value, props.summaryRevealChars)
+);
 
 const dossierStatus = computed(() => {
   const s = props.verdict?.status;
@@ -182,7 +189,10 @@ const handleSelectCitationRef = (ref: string) => {
       </div>
 
       <p v-if="cleanSummary" class="verdict-summary-text">
-        {{ cleanSummary }}
+        <template v-if="summaryRevealSplit">
+          <span class="reveal-visible">{{ summaryRevealSplit.visible }}</span><span v-if="summaryRevealSplit.pending" class="reveal-pending" aria-hidden="true">{{ summaryRevealSplit.pending }}</span>
+        </template>
+        <template v-else>{{ cleanSummary }}</template>
       </p>
 
       <!-- Interactive Anchor-Pill TOC -->
@@ -460,6 +470,12 @@ const handleSelectCitationRef = (ref: string) => {
   color: var(--color-text);
   line-height: var(--leading-body);
   white-space: pre-line;
+}
+
+.reveal-pending {
+  opacity: 0;
+  pointer-events: none;
+  user-select: none;
 }
 
 /* Interactive Anchor-Pill TOC */

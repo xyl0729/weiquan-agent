@@ -1,9 +1,18 @@
 <script setup lang="ts">
-import type { StageEvent } from '@/api/types';
+import type { ConsultPreviewEvent, StageEvent } from '@/api/types';
 import { PROGRESS_STEPS } from '@/api/types';
+import WaitingPreviewCard from './WaitingPreviewCard.vue';
+
 withDefaults(
-  defineProps<{ stage: StageEvent | null; canCancel?: boolean }>(),
-  { canCancel: false }
+  defineProps<{
+    stage: StageEvent | null;
+    preview?: ConsultPreviewEvent | null;
+    canCancel?: boolean;
+  }>(),
+  {
+    preview: null,
+    canCancel: false,
+  }
 );
 const emit = defineEmits<{ cancel: [] }>();
 </script>
@@ -44,7 +53,9 @@ const emit = defineEmits<{ cancel: [] }>();
       </li>
     </ol>
 
-    <div class="live-progress-skeleton" aria-hidden="true">
+    <WaitingPreviewCard v-if="preview" :preview="preview" />
+
+    <div v-else class="live-progress-skeleton" aria-hidden="true">
       <span class="skeleton-shimmer skeleton-line-lg" />
       <span class="skeleton-shimmer skeleton-line" />
       <span class="skeleton-shimmer skeleton-line-md" />

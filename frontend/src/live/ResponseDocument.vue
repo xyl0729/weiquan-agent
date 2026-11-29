@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import type { ConsultResponse } from '@/api/types';
-import { deduplicatePlanSummary } from '@/utils/format';
+import { deduplicatePlanSummary, parseSafeMarkdown } from '@/utils/format';
 import { resolveVerdictLabel } from '@/utils/labels';
+import { countCodePoints, splitTextByCodePoints, useProgressiveReveal } from '@/composables/useProgressiveReveal';
 import AttachmentReview from './AttachmentReview.vue';
 import GenerationDisclosure from './GenerationDisclosure.vue';
 import PlanDocument from '@/components/business/PlanDocument.vue';
@@ -15,7 +16,7 @@ import { useDocumentExportReview } from '@/composables/useDocumentExportReview';
 import { copyTextToClipboard } from '@/api/tools';
 import BrandMark from '@/components/common/BrandMark.vue';
 import SafeMarkdownText from '@/components/common/SafeMarkdownText.vue';
-import { RefreshCw, FileClock, Phone, Briefcase, CheckCircle2, Loader2, AlertCircle } from 'lucide-vue-next';
+import { RefreshCw, FileClock, Phone, Briefcase, CheckCircle2, Loader2, AlertCircle, SkipForward } from 'lucide-vue-next';
 
 const props = withDefaults(
   defineProps<{
@@ -29,6 +30,7 @@ const props = withDefaults(
     syncingWorkbench?: boolean;
     syncStatusMessage?: string;
     syncErrorMessage?: string;
+    animateReveal?: boolean;
   }>(),
   {
     answered: false,
@@ -39,6 +41,7 @@ const props = withDefaults(
     syncingWorkbench: false,
     syncStatusMessage: '',
     syncErrorMessage: '',
+    animateReveal: false,
   }
 );
 
@@ -47,6 +50,7 @@ const emit = defineEmits<{
   newCase: [];
   jumpLatest: [];
   syncWorkbench: [];
+  revealComplete: [];
 }>();
 
 const plan = computed(() => props.response.plan);
@@ -279,6 +283,60 @@ const showRetryButton = computed(() => {
   return Boolean(props.canRegenerate && props.response.regeneration_available !== false);
 });
 
+function countMarkdownRenderedChars(content: string | null | undefined): number {
+  if (!content) return 0;
+  let total = 0;
+  for (const block of parseSafeMarkdown(content)) {
+    if (block.type === 'paragraph') {
+      for (const token of block.inlines) {
+        if (token.text) total += countCodePoints(token.text);
+      }
+    } else {
+      for (const item of block.items) {
+        for (const token of item.inlines) {
+          if (token.text) total += countCodePoints(token.text);
+        }
+      }
+    }
+  }
+  return total;
+}
+
+const directAnswerChars = computed(() => countMarkdownRenderedChars(guidance.value?.direct_answer));
+const activeReplyText = computed(() => {
+  if (plan.value && props.response.verdict) {
+    return props.response.turn_kind === 'plan_update' ? (props.response.reply?.text ?? '') : '';
+  }
+  return props.response.reply?.text ?? '';
+});
+const replyTextChars = computed(() => countMarkdownRenderedChars(activeReplyText.value));
+const summaryChars = computed(() => countCodePoints(summary.value));
+const totalNarrativeChars = computed(() =>
+  directAnswerChars.value + replyTextChars.value + summaryChars.value
+);
+
+const reveal = useProgressiveReveal({
+  key: () => props.response.turn_id,
+  enabled: () => Boolean(props.animateReveal && !isEmergency.value),
+  totalChars: () => totalNarrativeChars.value,
+  onComplete: () => emit('revealComplete'),
+});
+
+const directAnswerRevealChars = computed(() => reveal.revealedChars.value);
+const replyTextRevealChars = computed(() => {
+  const budget = reveal.revealedChars.value;
+  if (budget === null) return null;
+  return Math.max(0, budget - directAnswerChars.value);
+});
+const summaryRevealChars = computed(() => {
+  const budget = reveal.revealedChars.value;
+  if (budget === null) return null;
+  return Math.max(0, budget - directAnswerChars.value - replyTextChars.value);
+});
+const summaryRevealSplit = computed(() =>
+  splitTextByCodePoints(summary.value, summaryRevealChars.value)
+);
+
 const copyStatus = ref('');
 async function copyLetter() {
   if (!exportReview.requireConfirmation()) return;
@@ -293,6 +351,7 @@ async function copyLetter() {
     :class="{ 'live-emergency': isEmergency }"
     :data-turn-kind="response.turn_kind"
     :data-status="response.status"
+    :data-reveal-state="reveal.state.value"
     aria-label="维权助手答复"
   >
     <!-- Header line with BrandMark & turn label -->
@@ -301,6 +360,16 @@ async function copyLetter() {
       <span class="live-assistant-name">维权助手</span>
       <span class="live-kind-badge">{{ label }}</span>
       <span v-if="actualModelBadge" class="live-kind-badge live-model-badge" :title="actualModelTitle">{{ actualModelBadge }}</span>
+      <button
+        v-if="reveal.isRevealing.value"
+        type="button"
+        class="live-reveal-skip-btn"
+        aria-label="跳过逐字显现，直接显示全文"
+        @click="reveal.skip()"
+      >
+        <SkipForward :size="13" aria-hidden="true" />
+        <span>直接显示全文</span>
+      </button>
     </header>
 
     <!-- Consolidated Generation Disclosure (Preserving accurate disclosure while merging workflow hint) -->
@@ -340,8 +409,8 @@ async function copyLetter() {
 
     <!-- Case 1: Plan with verdict (Initial Plan or Plan Update) -->
     <template v-if="plan && response.verdict">
-      <SafeMarkdownText v-if="guidance?.direct_answer" :content="guidance.direct_answer" class="live-direct-text" />
-      <SafeMarkdownText v-if="response.reply?.text && response.turn_kind === 'plan_update'" :content="response.reply.text" class="live-direct-text" />
+      <SafeMarkdownText v-if="guidance?.direct_answer" :content="guidance.direct_answer" :reveal-chars="directAnswerRevealChars" class="live-direct-text" />
+      <SafeMarkdownText v-if="response.reply?.text && response.turn_kind === 'plan_update'" :content="response.reply.text" :reveal-chars="replyTextRevealChars" class="live-direct-text" />
 
       <PlanDocument
         :turn-id="response.turn_id"
@@ -349,6 +418,7 @@ async function copyLetter() {
         :is-update="response.turn_kind === 'plan_update'"
         :verdict="response.verdict"
         :summary="plan.summary"
+        :summary-reveal-chars="summaryRevealChars"
         :time-limit="plan.time_limit"
         :evidence="evidence"
         :actions="actions"
@@ -489,10 +559,15 @@ async function copyLetter() {
         <p v-if="response.verdict?.key_point && response.verdict.key_point !== displayVerdictLabel" class="live-plain">{{ response.verdict.key_point }}</p>
       </header>
 
-      <p v-if="summary" class="live-plain live-summary">{{ summary }}</p>
+      <p v-if="summary" class="live-plain live-summary">
+        <template v-if="summaryRevealSplit">
+          <span class="reveal-visible">{{ summaryRevealSplit.visible }}</span><span v-if="summaryRevealSplit.pending" class="reveal-pending" aria-hidden="true">{{ summaryRevealSplit.pending }}</span>
+        </template>
+        <template v-else>{{ summary }}</template>
+      </p>
 
-      <SafeMarkdownText v-if="guidance?.direct_answer" :content="guidance.direct_answer" class="live-direct-text" />
-      <SafeMarkdownText v-if="response.reply?.text" :content="response.reply.text" class="live-direct-text" />
+      <SafeMarkdownText v-if="guidance?.direct_answer" :content="guidance.direct_answer" :reveal-chars="directAnswerRevealChars" class="live-direct-text" />
+      <SafeMarkdownText v-if="response.reply?.text" :content="response.reply.text" :reveal-chars="replyTextRevealChars" class="live-direct-text" />
 
       <section v-if="plan?.time_limit" class="live-document-section">
         <TimeLimitCard :time-limit="plan.time_limit" />

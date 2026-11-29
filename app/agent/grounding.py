@@ -2002,3 +2002,115 @@ def _has_context_anchor(text: str, packet: GroundingPacket) -> bool:
     )
     current = packet.current_message
     return sum(bool(re.search(pattern,current) and re.search(pattern,text)) for pattern in concepts) >= 2
+
+
+PREVIEW_MAX_STATUTES = 4
+PREVIEW_MAX_EVIDENCE = 5
+PREVIEW_STATUTE_SUMMARY_CHARS = 120
+PREVIEW_EVIDENCE_ITEM_CHARS = 120
+PREVIEW_TOPIC_LABEL_CHARS = 60
+PREVIEW_NOTICE = (
+    "以下为本地法规库已核法条与规则整理的准备方向，完整答复仍在核对生成中。"
+)
+_GENERIC_PREVIEW_TOPICS = frozenset({
+    "你描述的这件事",
+    "你描述的这件事情",
+    "你描述的这件事件",
+    "一般咨询",
+    "未知主题",
+})
+
+
+def _compact_preview_text(text: str, max_chars: int) -> str:
+    compact = re.sub(r"\s+", " ", text).strip()
+    if not compact:
+        return ""
+    if len(compact) <= max_chars:
+        return compact
+    return compact[: max_chars - 1].rstrip() + "…"
+
+
+def build_waiting_preview(packet: GroundingPacket) -> dict[str, Any] | None:
+    """Build a strictly deterministic waiting preview from verified local data.
+
+    Security & review boundary:
+    - Sources ONLY verified local statutes (`packet.verified_statutes`, built
+      from `StatuteRecord`) and deterministic rule/template evidence directions
+      (`packet.evidence_targets`).
+    - Never reads `direct_answer`, `letter_draft`, `current_message`,
+      `case_summary`, `confirmed_facts`, `review_sources`, `saved_drafts`,
+      `formal_findings`, or any unreviewed LLM prose.
+    """
+    if packet.coverage_mode == "emergency_guidance":
+        return None
+
+    ordered_statutes = [
+        *[
+            statute
+            for statute in packet.verified_statutes
+            if statute.basis_scope == "case_specific"
+        ],
+        *[
+            statute
+            for statute in packet.verified_statutes
+            if statute.basis_scope != "case_specific"
+        ],
+    ]
+    statutes: list[dict[str, str]] = []
+    seen_refs: set[str] = set()
+    for statute in ordered_statutes:
+        ref = _compact_preview_text(statute.statute_id, 120)
+        if not ref or ref in seen_refs:
+            continue
+        law_name = _compact_preview_text(statute.law_name, 120)
+        article_no = _compact_preview_text(statute.article_no, 60)
+        summary = _compact_preview_text(
+            statute.verified_text,
+            PREVIEW_STATUTE_SUMMARY_CHARS,
+        )
+        if not (law_name and article_no and summary):
+            continue
+        seen_refs.add(ref)
+        statutes.append(
+            {
+                "ref": ref,
+                "law_name": law_name,
+                "article_no": article_no,
+                "summary": summary,
+                "basis_scope": statute.basis_scope,
+            }
+        )
+        if len(statutes) >= PREVIEW_MAX_STATUTES:
+            break
+
+    evidence_directions: list[str] = []
+    seen_evidence: set[str] = set()
+    for raw_item in packet.evidence_targets:
+        item = _compact_preview_text(raw_item, PREVIEW_EVIDENCE_ITEM_CHARS)
+        if not item or item in seen_evidence:
+            continue
+        seen_evidence.add(item)
+        evidence_directions.append(item)
+        if len(evidence_directions) >= PREVIEW_MAX_EVIDENCE:
+            break
+
+    if not statutes and not evidence_directions:
+        return None
+
+    raw_topic = _compact_preview_text(
+        packet.topic_label,
+        PREVIEW_TOPIC_LABEL_CHARS,
+    )
+    topic_label = (
+        raw_topic
+        if raw_topic and raw_topic not in _GENERIC_PREVIEW_TOPICS
+        else None
+    )
+    return {
+        "kind": "deterministic_preview",
+        "topic_label": topic_label,
+        "coverage_mode": packet.coverage_mode,
+        "statutes": statutes,
+        "evidence_directions": evidence_directions,
+        "notice": PREVIEW_NOTICE,
+    }

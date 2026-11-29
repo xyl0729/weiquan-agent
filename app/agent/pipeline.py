@@ -63,6 +63,7 @@ from app.agent.grounding import (
     GroundingStatute,
     SavedCaseDraft,
     build_local_answer,
+    build_waiting_preview,
     general_basis_refs,
     merge_grounded_answer,
     should_compose_grounded_answer,
@@ -391,6 +392,8 @@ class _RunState:
     current_evidence: tuple[AttachmentEvidenceContext, ...] = ()
     # 进度流接口传入的回调：每进入一个阶段就通知一次，供前端展示真实进度。
     progress: Callable[[str], None] | None = None
+    # 等待期确定性预览回调：仅推送已核法条与确定性规则证据准备方向，绝不包含未审 AI 草稿。
+    preview: Callable[[dict[str, Any]], None] | None = None
 
     def begin(self, stage: str) -> None:
         self.active_stage = stage
@@ -401,6 +404,15 @@ class _RunState:
             except Exception:
                 # 进度通知只是展示用途，任何失败都不能影响咨询本身。
                 self.progress = None
+
+    def emit_preview(self, payload: dict[str, Any] | None) -> None:
+        if payload is None or self.preview is None:
+            return
+        try:
+            self.preview(payload)
+        except Exception:
+            # 预览通知只是展示用途，任何失败都不能影响咨询本身。
+            self.preview = None
 
     def finish(
         self,
@@ -529,9 +541,15 @@ class ConsultationPipeline:
         transient_store: ConversationRepository | None = None,
         quota_call: QuotaCallController | None = None,
         progress: Callable[[str], None] | None = None,
+        preview: Callable[[dict[str, Any]], None] | None = None,
         request_key: UUID | None = None,
     ) -> PipelineResult:
         normalized_owner_id = self._owner_id(owner_id)
+        effective_preview = (
+            preview
+            if preview is not None
+            else getattr(progress, "emit_preview", None)
+        )
         run = _RunState(
             persist=persist,
             transient_store=transient_store,
@@ -540,6 +558,7 @@ class ConsultationPipeline:
                 monotonic() + self.settings.llm_total_timeout_seconds
             ),
             progress=progress,
+            preview=effective_preview if callable(effective_preview) else None,
         )
         audit_id = str(uuid4())
         turn_id = str(uuid4())
@@ -2682,6 +2701,7 @@ class ConsultationPipeline:
                 )
             if usage_controls is not None:
                 usage_controls.before_call(client_identifier)
+            run.emit_preview(build_waiting_preview(packet))
             composition = await provider.compose_grounded_answer(
                 packet,
                 timeout_seconds=remaining,

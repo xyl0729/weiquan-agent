@@ -80,6 +80,8 @@ const {
   busy,
   working,
   stage,
+  preview,
+  freshTurnId,
   historyError,
   sessionExpired,
   canUseHistory,
@@ -1039,6 +1041,9 @@ async function jumpToTurn(id?: string) {
 function switchView(target: 'consultation' | 'tools') {
   if (locked.value) return;
   if (currentView.value === target) return;
+  if (target === 'tools') {
+    session.markTurnRevealed();
+  }
   if (currentView.value === 'tools' && target === 'consultation') {
     if (toolsWorkspaceRef.value?.isDirty()) {
       confirmation.value = {
@@ -1067,6 +1072,7 @@ function switchTool(targetTool: ToolType) {
     return;
   }
   currentView.value = 'tools';
+  session.markTurnRevealed();
   activeTool.value = targetTool;
   drawer.value = null;
 }
@@ -2034,10 +2040,12 @@ function turnSourceText(index: number): string {
                   :syncing-workbench="syncingTurnId === turn.turn_id"
                   :sync-status-message="syncedTurnNotices[turn.turn_id] || ''"
                   :sync-error-message="syncedTurnErrors[turn.turn_id] || ''"
+                  :animate-reveal="turn.turn_id === freshTurnId"
                   @regenerate="regenerate"
                   @new-case="requestNew"
                   @jump-latest="jumpToTurn(turns.at(-1)?.turn_id)"
                   @sync-workbench="onSyncPlanToWorkbench(turn)"
+                  @reveal-complete="session.markTurnRevealed(turn.turn_id)"
                 />
               </div>
 
@@ -2048,7 +2056,7 @@ function turnSourceText(index: number): string {
                   :message="pendingMessage"
                   :created-at="pendingSentAt"
                 />
-                <LiveProgress :stage="stage" :can-cancel="busy" @cancel="cancelSend" />
+                <LiveProgress :stage="stage" :preview="preview" :can-cancel="busy" @cancel="cancelSend" />
               </div>
             </div>
           </div>

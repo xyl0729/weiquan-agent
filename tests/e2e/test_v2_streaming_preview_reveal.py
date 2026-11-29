@@ -1,0 +1,188 @@
+"""Playwright v2 E2E for Phase 2-1: deterministic waiting preview card, skippable smooth reveal,
+no-replay on reload/history switch, and prefers-reduced-motion compliance."""
+
+from __future__ import annotations
+
+import asyncio
+import threading
+import time
+from collections.abc import Iterator
+from pathlib import Path
+
+import httpx
+import pytest
+import uvicorn
+from playwright.sync_api import expect
+
+import tests.e2e.test_local_full_test_flow as legacy
+from tests.e2e.test_local_full_test_flow import browser, playwright  # noqa: F401
+from app.attachments.service import AttachmentService
+from app.config import Settings
+from app.main import create_app
+from app.providers.fake import FakeProvider
+from tests.test_api import ApiExtractionWorker
+from tests.test_pipeline import make_pipeline
+
+ROOT = Path(__file__).resolve().parents[2]
+E2E_PORT = 8779
+E2E_BASE_URL = f"http://127.0.0.1:{E2E_PORT}"
+
+
+class _HoldComposeProvider(FakeProvider):
+    """Pauses composition until released by the test so the browser observes `event: preview` live."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.hold_enabled = True
+        self.entered = threading.Event()
+        self.release = threading.Event()
+
+    async def compose_grounded_answer(self, packet, *, timeout_seconds=None):
+        if self.hold_enabled:
+            self.entered.set()
+            while not self.release.is_set():
+                await asyncio.sleep(0.02)
+        return await super().compose_grounded_answer(packet, timeout_seconds=timeout_seconds)
+
+
+@pytest.fixture
+def gated_preview_server(tmp_path: Path) -> Iterator[_HoldComposeProvider]:
+    assert (ROOT / "frontend/dist/index.html").exists(), "Build frontend before live browser tests"
+    provider = _HoldComposeProvider()
+    pipeline, store = make_pipeline(tmp_path, provider=provider)
+    settings = Settings(
+        _env_file=None,
+        deployment_mode="local",
+        public_base_url=E2E_BASE_URL,
+        cors_origins=E2E_BASE_URL,
+        llm_provider="fake",
+        db_path=store.path,
+        statutes_db_path=pipeline.settings.statutes_db_path,
+        attachment_temp_dir=tmp_path / "browser-attachments",
+    )
+    pipeline.settings = settings
+    service = AttachmentService(
+        pipeline.attachments,
+        temp_dir=settings.attachment_temp_path,
+        max_file_bytes=settings.max_attachment_bytes,
+        max_pdf_pages=settings.max_attachment_pdf_pages,
+        max_image_pixels=settings.max_attachment_image_pixels,
+        max_extracted_chars=settings.max_attachment_extracted_chars,
+        low_confidence_threshold=settings.attachment_low_confidence_threshold,
+        extraction_timeout_seconds=settings.attachment_extraction_timeout_seconds,
+        worker=ApiExtractionWorker(),
+    )
+    app = create_app(
+        settings,
+        pipeline=pipeline,
+        web_root=ROOT / "frontend/dist",
+    )
+    app.state.attachment_store = pipeline.attachments
+    app.state.attachment_service = service
+    config = uvicorn.Config(app, host="127.0.0.1", port=E2E_PORT, log_level="error")
+    server = uvicorn.Server(config)
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        try:
+            resp = httpx.get(f"{E2E_BASE_URL}/api/runtime-config", timeout=1.0)
+            if resp.status_code == 200:
+                break
+        except httpx.HTTPError:
+            time.sleep(0.1)
+    else:
+        server.should_exit = True
+        pytest.fail("Gated preview E2E server did not start in time")
+
+    try:
+        yield provider
+    finally:
+        provider.release.set()
+        server.should_exit = True
+        thread.join(timeout=5)
+
+
+def test_waiting_preview_card_skippable_reveal_and_no_history_replay(
+    gated_preview_server: _HoldComposeProvider,
+    browser,  # noqa: F811
+) -> None:
+    provider = gated_preview_server
+    context = browser.new_context(viewport={"width": 1440, "height": 900})
+    page = context.new_page()
+    errors: list[str] = []
+    page.on("pageerror", lambda err: errors.append(str(err)))
+    try:
+        page.goto(E2E_BASE_URL)
+        field = page.locator("#live-message")
+        expect(field).to_be_enabled()
+        field.fill(legacy.FOLLOWUP_MESSAGE)
+        page.locator("#live-composer button[type=submit]").click()
+
+        # 1. While LLM composition is paused, waiting preview card appears with verified statutes & evidence.
+        assert provider.entered.wait(timeout=10), "compose_grounded_answer was not reached"
+        preview_card = page.get_by_test_id("waiting-preview-card")
+        expect(preview_card).to_be_visible(timeout=10000)
+        expect(preview_card).to_contain_text("已核法条与证据准备预览")
+        expect(preview_card).to_contain_text("已核法条")
+        expect(preview_card).to_contain_text("证据准备方向")
+        expect(preview_card).to_contain_text("中华人民共和国民法典")
+
+        # 2. Release gate -> preview card collapses cleanly, finalized response starts smooth reveal with skip button.
+        provider.release.set()
+        expect(preview_card).to_have_count(0, timeout=10000)
+        expect(page.locator(".plan-document-box")).to_be_visible(timeout=10000)
+
+        skip_btn = page.get_by_role("button", name="跳过逐字显现，直接显示全文", exact=True)
+        expect(skip_btn).to_be_visible(timeout=3000)
+        expect(page.locator(".live-response").first).to_have_attribute("data-reveal-state", "revealing")
+        expect(page.locator(".live-response .reveal-pending").first).to_be_attached()
+
+        # 3. Clicking skip immediately displays full text and removes skip button + pending spans.
+        skip_btn.focus()
+        page.keyboard.press("Enter")
+        expect(skip_btn).to_have_count(0, timeout=3000)
+        expect(page.locator(".live-response").first).to_have_attribute("data-reveal-state", "complete")
+        expect(page.locator(".live-response .reveal-pending")).to_have_count(0)
+
+        # 4. Reload & open historical session -> NEVER replays reveal animation.
+        page.reload()
+        expect(page.locator("#live-message")).to_be_enabled()
+        page.locator(".live-sidebar .live-history-open").first.click()
+        expect(page.locator(".plan-document-box")).to_be_visible(timeout=10000)
+        expect(page.locator(".live-response").first).to_have_attribute("data-reveal-state", "complete")
+        expect(page.get_by_role("button", name="跳过逐字显现，直接显示全文")).to_have_count(0)
+        expect(page.locator(".live-response .reveal-pending")).to_have_count(0)
+        assert not errors
+    finally:
+        context.close()
+
+
+def test_prefers_reduced_motion_renders_finalized_turn_immediately(
+    gated_preview_server: _HoldComposeProvider,
+    browser,  # noqa: F811
+) -> None:
+    provider = gated_preview_server
+    provider.hold_enabled = False
+    context = browser.new_context(
+        viewport={"width": 1440, "height": 900},
+        reduced_motion="reduce",
+    )
+    page = context.new_page()
+    errors: list[str] = []
+    page.on("pageerror", lambda err: errors.append(str(err)))
+    try:
+        page.goto(E2E_BASE_URL)
+        field = page.locator("#live-message")
+        expect(field).to_be_enabled()
+        field.fill(legacy.FOLLOWUP_MESSAGE)
+        page.locator("#live-composer button[type=submit]").click()
+
+        expect(page.locator(".plan-document-box")).to_be_visible(timeout=15000)
+        expect(page.locator(".live-response").first).to_have_attribute("data-reveal-state", "complete")
+        expect(page.get_by_role("button", name="跳过逐字显现，直接显示全文")).to_have_count(0)
+        expect(page.locator(".live-response .reveal-pending")).to_have_count(0)
+        assert not errors
+    finally:
+        context.close()

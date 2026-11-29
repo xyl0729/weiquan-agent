@@ -5,18 +5,91 @@ export * from './case-overview';
 export type * from './account-types';
 import { ApiError, safeFetch, responseError, validateConsultResponse } from './http.js';
 import { PROGRESS_STEPS } from './types';
-import type { ConsultRequest, ConsultResponse, StageEvent } from './types';
+import type { ConsultPreviewEvent, ConsultRequest, ConsultResponse, CoverageMode, PreviewStatute, StageEvent } from './types';
 
 export interface StreamOptions {
   trial?: boolean;
   signal?: AbortSignal;
   onStage?: (stage: StageEvent) => void;
+  onPreview?: (preview: ConsultPreviewEvent) => void;
 }
 function protocolError(): ApiError {
   return new ApiError({ code: 'invalid_response', message: 'Invalid consultation stream', userMessage: '答复传输不完整，请先查看历史记录，避免重复提交。', retryable: false });
 }
 function object(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+const VALID_COVERAGE_MODES: ReadonlySet<string> = new Set(['formal', 'unverified_guidance', 'emergency_guidance']);
+const VALID_BASIS_SCOPES: ReadonlySet<string> = new Set(['case_specific', 'general']);
+const DEFAULT_PREVIEW_NOTICE = '以下为本地法规库已核法条与规则整理的准备方向，完整答复仍在核对生成中。';
+const PREVIEW_MAX_STATUTES = 4;
+const PREVIEW_MAX_EVIDENCE = 5;
+
+function boundedText(value: unknown, maxChars: number): string {
+  if (typeof value !== 'string') return '';
+  const compact = value.replace(/\s+/g, ' ').trim();
+  if (!compact) return '';
+  const chars = Array.from(compact);
+  return chars.length <= maxChars ? compact : `${chars.slice(0, maxChars - 1).join('').trimEnd()}…`;
+}
+
+/** Strictly parse and sanitize a deterministic SSE `event: preview` payload. */
+export function parseConsultPreviewEvent(raw: unknown): ConsultPreviewEvent | null {
+  if (!object(raw) || raw.kind !== 'deterministic_preview') return null;
+  if (typeof raw.coverage_mode !== 'string' || !VALID_COVERAGE_MODES.has(raw.coverage_mode)) return null;
+  if (raw.coverage_mode === 'emergency_guidance') return null;
+
+  const statutes: PreviewStatute[] = [];
+  const seenRefs = new Set<string>();
+  if (Array.isArray(raw.statutes)) {
+    for (const entry of raw.statutes) {
+      if (!object(entry)) continue;
+      const ref = boundedText(entry.ref, 120);
+      const lawName = boundedText(entry.law_name, 120);
+      const articleNo = boundedText(entry.article_no, 60);
+      const summary = boundedText(entry.summary, 120);
+      const scope = typeof entry.basis_scope === 'string' && VALID_BASIS_SCOPES.has(entry.basis_scope)
+        ? (entry.basis_scope as 'case_specific' | 'general')
+        : null;
+      if (!ref || !lawName || !articleNo || !summary || !scope || seenRefs.has(ref)) continue;
+      seenRefs.add(ref);
+      statutes.push({
+        ref,
+        law_name: lawName,
+        article_no: articleNo,
+        summary,
+        basis_scope: scope,
+      });
+      if (statutes.length >= PREVIEW_MAX_STATUTES) break;
+    }
+  }
+
+  const evidenceDirections: string[] = [];
+  const seenEvidence = new Set<string>();
+  if (Array.isArray(raw.evidence_directions)) {
+    for (const entry of raw.evidence_directions) {
+      const item = boundedText(entry, 120);
+      if (!item || seenEvidence.has(item)) continue;
+      seenEvidence.add(item);
+      evidenceDirections.push(item);
+      if (evidenceDirections.length >= PREVIEW_MAX_EVIDENCE) break;
+    }
+  }
+
+  if (!statutes.length && !evidenceDirections.length) return null;
+
+  const topicLabel = boundedText(raw.topic_label, 60) || null;
+  const notice = boundedText(raw.notice, 120) || DEFAULT_PREVIEW_NOTICE;
+
+  return {
+    kind: 'deterministic_preview',
+    topic_label: topicLabel,
+    coverage_mode: raw.coverage_mode as CoverageMode,
+    statutes,
+    evidence_directions: evidenceDirections,
+    notice,
+  };
 }
 
 export async function consultStream(payload: ConsultRequest, options: StreamOptions = {}): Promise<ConsultResponse> {
@@ -76,15 +149,28 @@ export async function consultStream(payload: ConsultRequest, options: StreamOpti
           if (field === 'event') event = content;
           if (field === 'data') data.push(content);
         }
-        if (!data.length || !['stage', 'result', 'error'].includes(event)) continue;
+        if (!data.length || !['stage', 'preview', 'result', 'error'].includes(event)) continue;
         let item: unknown;
-        try { item = JSON.parse(data.join('\n')); } catch { throw protocolError(); }
+        try {
+          item = JSON.parse(data.join('\n'));
+        } catch {
+          if (event === 'preview') continue;
+          throw protocolError();
+        }
         if (event === 'stage') {
           if (!object(item) || typeof item.index !== 'number' || !Number.isInteger(item.index)) continue;
           const step = PROGRESS_STEPS[item.index];
           if (!step || item.step !== step.id || item.index <= reached) continue;
           reached = item.index;
-          options.onStage?.({ step: step.id, index: reached, label: step.label });
+          if (!controller.signal.aborted && !options.signal?.aborted) {
+            options.onStage?.({ step: step.id, index: reached, label: step.label });
+          }
+        } else if (event === 'preview') {
+          if (controller.signal.aborted || options.signal?.aborted) continue;
+          const parsedPreview = parseConsultPreviewEvent(item);
+          if (parsedPreview) {
+            options.onPreview?.(parsedPreview);
+          }
         } else if (event === 'error') {
           const status = object(item) && typeof item.status === 'number' && item.status >= 400 && item.status <= 599 ? item.status : 500;
           throw await responseError(new Response(JSON.stringify(item), { status, headers: { 'Content-Type': 'application/json' } }));

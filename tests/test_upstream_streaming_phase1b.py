@@ -1115,7 +1115,10 @@ def test_end_to_end_consult_stream_protocol_with_upstream_sse_composition(tmp_pa
 
     assert response.status_code == 200
     events = parse_events(response.text)
-    assert [name for name, _ in events[:-1]] == ["stage"] * (len(events) - 1)
+    non_terminal = [name for name, _ in events[:-1]]
+    assert set(non_terminal) <= {"stage", "preview"}
+    assert non_terminal.count("preview") == 1
+    assert non_terminal[-1] == "preview"
     assert stage_steps(events)[-1] == "compose"
     assert events[-1][0] == "result"
     result_payload = events[-1][1]
