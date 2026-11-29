@@ -174,7 +174,7 @@ def create_app(
         allow_origins=active_settings.allowed_origins,
         allow_credentials=True,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
-        allow_headers=["Content-Type", "X-CSRF-Token"],
+        allow_headers=["Content-Type", "X-CSRF-Token", "Idempotency-Key"],
     )
     application.add_middleware(
         RequestContextMiddleware,

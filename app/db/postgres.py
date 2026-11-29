@@ -178,6 +178,7 @@ class PostgresApplicationStore(PostgresWorkbenchMixin,PostgresLetterDraftMixin,P
         jurisdiction: str | None = None,
         now: datetime | None = None,
         session_id: str | None = None,
+        reuse_existing: bool = False,
     ) -> SessionRecord:
         current = self._utc(now)
         normalized_owner_id = _uuid(owner_id)
@@ -196,14 +197,21 @@ class PostgresApplicationStore(PostgresWorkbenchMixin,PostgresLetterDraftMixin,P
             "expires_at": current + self.retention,
         }
         with self.engine.begin() as connection:
-            connection.execute(insert(consultation_sessions).values(**values))
+            statement = postgresql_insert(consultation_sessions).values(**values)
+            if reuse_existing:
+                statement = statement.on_conflict_do_nothing(index_elements=[consultation_sessions.c.id])
+            connection.execute(statement)
             row = connection.execute(
                 select(consultation_sessions).where(
                     consultation_sessions.c.id == normalized_session_id,
                     consultation_sessions.c.owner_id
                     == normalized_owner_id,
+                    consultation_sessions.c.expires_at > current,
+                    consultation_sessions.c.deleted_at.is_(None),
                 )
-            ).mappings().one()
+            ).mappings().one_or_none()
+            if row is None:
+                raise SessionNotFoundError()
         return _session_from_row(row)
 
     def get_session(
@@ -2135,7 +2143,7 @@ def _recheck_consultation_commit(
 ) -> None:
     from app.agent.progression import comparison_is_equivalent
 
-    guard_enabled = bool(command.comparison_units) or (
+    guard_enabled = command.check_latest_turn or bool(command.comparison_units) or (
         command.expected_latest_turn_id is not None
     )
     if not guard_enabled:

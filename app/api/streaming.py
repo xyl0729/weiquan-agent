@@ -17,7 +17,9 @@ import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
+import anyio
 from fastapi.responses import StreamingResponse
+from starlette.types import Receive, Scope, Send
 
 from app.agent.errors import SafeApplicationError
 from app.api.errors import safe_error_detail, safe_error_status
@@ -88,6 +90,25 @@ async def drain_background_consults(timeout: float = 5.0) -> None:
     await asyncio.gather(*still_pending, return_exceptions=True)
 
 
+class _ConsultStreamingResponse(StreamingResponse):
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        # Listen even while send is blocked by transport backpressure.
+        async with anyio.create_task_group() as group:
+            async def stream() -> None:
+                try:
+                    await self.stream_response(send)
+                except OSError:
+                    pass
+                finally:
+                    with anyio.CancelScope(shield=True):
+                        await self.body_iterator.aclose()
+                    group.cancel_scope.cancel()
+
+            group.start_soon(stream)
+            await self.listen_for_disconnect(receive)
+            group.cancel_scope.cancel()
+
+
 def consult_event_stream(
     runner: ConsultRunner,
     *,
@@ -96,7 +117,7 @@ def consult_event_stream(
     metrics: OperationalMetrics | None = None,
     provider_id: str | None = None,
 ) -> StreamingResponse:
-    return StreamingResponse(
+    return _ConsultStreamingResponse(
         consult_events(runner, heartbeat_seconds=heartbeat_seconds, metrics=metrics, provider_id=provider_id),
         media_type="text/event-stream",
         headers={**STREAM_HEADERS, 'X-Consult-Timeout-Ms': str(
@@ -112,10 +133,16 @@ async def consult_events(
     metrics: OperationalMetrics | None = None,
     provider_id: str | None = None,
 ) -> AsyncIterator[str]:
-    queue: asyncio.Queue[tuple[str, dict[str, Any]] | None] = (
-        asyncio.Queue()
+    # Each stage can be emitted once, with space for the terminal event and sentinel.
+    queue: asyncio.Queue[tuple[str, dict[str, Any]] | None] = asyncio.Queue(
+        maxsize=len(PROGRESS_STEPS) + 1,
     )
+    subscriber: asyncio.Queue[tuple[str, dict[str, Any]] | None] | None = queue
     reached = 0
+
+    def publish(item: tuple[str, dict[str, Any]] | None) -> None:
+        if subscriber is not None:
+            subscriber.put_nowait(item)
 
     def progress(stage: str) -> None:
         # 流水线在事件循环线程里同步调用本回调；步骤只进不退，
@@ -125,7 +152,8 @@ async def consult_events(
         if step is None or step <= reached:
             return
         reached = step
-        queue.put_nowait(("stage", _stage_payload(step)))
+        if subscriber is not None:
+            publish(("stage", _stage_payload(step)))
 
     async def produce() -> None:
         try:
@@ -135,7 +163,7 @@ async def consult_events(
             if metrics is not None:
                 metrics.record("consult_stream", "failure" if status >= 500 else "rejected")
             _log_error(status, exc.code, provider_id)
-            queue.put_nowait(
+            publish(
                 ("error", _error_payload(status, exc.code, exc.safe_message,
                                          getattr(exc, 'review_issues', None)))
             )
@@ -143,7 +171,7 @@ async def consult_events(
             if metrics is not None:
                 metrics.record("consult_stream", "failure")
             _log_error(500, _FAILED[0], provider_id)
-            queue.put_nowait(("error", _error_payload(500, *_FAILED)))
+            publish(("error", _error_payload(500, *_FAILED)))
         else:
             if metrics is not None:
                 metrics.record("consult_stream", "success")
@@ -153,35 +181,39 @@ async def consult_events(
                 "model": response.usage.model,
                 "category": "degraded" if response.degraded else "delivered",
             })
-            queue.put_nowait(("result", response.model_dump(mode="json")))
+            if subscriber is not None:
+                publish(("result", response.model_dump(mode="json")))
 
     task = asyncio.create_task(produce())
     _BACKGROUND_CONSULTS.add(task)
     task.add_done_callback(_BACKGROUND_CONSULTS.discard)
     # 任务结束后总会补一个哨兵：正常情况下它排在终止事件之后、不会被
     # 读到；任务在给出结果前被取消（例如服务停机）时，它让流及时结束。
-    task.add_done_callback(lambda _: queue.put_nowait(None))
+    task.add_done_callback(lambda _: publish(None))
 
-    yield _frame("stage", _stage_payload(0))
-    while True:
-        try:
-            item = await asyncio.wait_for(
-                queue.get(),
-                timeout=heartbeat_seconds,
-            )
-        except TimeoutError:
-            # SSE 注释行，客户端会忽略；用来防止代理把长时间无数据的
-            # 连接当成空闲连接断开。
-            yield ": keep-alive\n\n"
-            continue
-        if item is None:
-            _log_error(503, _INTERRUPTED[0])
-            yield _frame("error", _error_payload(503, *_INTERRUPTED))
-            return
-        event, data = item
-        yield _frame(event, data)
-        if event != "stage":
-            return
+    try:
+        yield _frame("stage", _stage_payload(0))
+        while True:
+            try:
+                item = await asyncio.wait_for(
+                    queue.get(),
+                    timeout=heartbeat_seconds,
+                )
+            except TimeoutError:
+                yield ": keep-alive\n\n"
+                continue
+            if item is None:
+                _log_error(503, _INTERRUPTED[0])
+                yield _frame("error", _error_payload(503, *_INTERRUPTED))
+                return
+            event, data = item
+            yield _frame(event, data)
+            if event != "stage":
+                return
+    finally:
+        subscriber = None
+        while not queue.empty():
+            queue.get_nowait()
 
 
 def _stage_payload(step: int) -> dict[str, Any]:

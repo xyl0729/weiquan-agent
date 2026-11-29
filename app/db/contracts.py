@@ -61,6 +61,8 @@ class ConsultationCommitCommand:
     occurred_at: datetime | None = None
     expected_latest_turn_id: str | None = None
     comparison_units: tuple[str, ...] = ()
+    # An explicit None snapshot means the session must still have no turns.
+    check_latest_turn: bool = False
 
 
 @runtime_checkable
@@ -83,6 +85,7 @@ class ConversationRepository(ConsultationUnitOfWork, Protocol):
         jurisdiction: str | None = None,
         now: datetime | None = None,
         session_id: str | None = None,
+        reuse_existing: bool = False,
     ) -> SessionRecord: ...
 
     def require_session(

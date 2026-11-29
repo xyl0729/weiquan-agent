@@ -9,7 +9,7 @@ import threading
 from time import monotonic
 from typing import Any, TypeVar
 
-from app.agent.errors import ProviderError
+from app.agent.errors import ProviderError, ProviderOutputError
 from app.agent.grounding import GroundedAnswerComposition, GroundingPacket
 from app.agent.models import (
     CaseContinuationContext,
@@ -21,6 +21,7 @@ from app.attachments.models import AttachmentEvidenceContext
 from app.health.service import ProviderHealthService
 from app.observability.request_context import current_request_id
 from app.providers.base import LLMProvider
+from app.providers.content_review import ContentReviewUnavailable
 from app.providers.document_drafting import DocumentComposition, DocumentDraftPacket
 from app.providers.material_analysis import (
     MaterialAnalysisComposition,
@@ -35,6 +36,8 @@ from app.providers.practical_skills import SkillComposition, SkillPacket
 
 T = TypeVar("T")
 
+# Shared by generation and review. Validation, rejected credentials,
+# and content-review verdicts must propagate without trying another model.
 FAILOVER_ERROR_CODES: frozenset[str] = frozenset(
     {
         "provider_rate_limited",
@@ -49,6 +52,9 @@ _LOGGER = logging.getLogger("weiquan.provider")
 
 
 def is_failover_error(error: ProviderError) -> bool:
+    if type(error) is ContentReviewUnavailable and isinstance(error.__cause__, ProviderError):
+        # Preserve the public review error while classifying the upstream cause.
+        return error.__cause__.code in FAILOVER_ERROR_CODES
     return error.code in FAILOVER_ERROR_CODES
 
 
@@ -265,7 +271,12 @@ class FailoverProvider:
                         raise last_error
                     raise ProviderError("provider_timeout", retryable=True)
             try:
-                return await invoker(provider, remaining)
+                result = await invoker(provider, remaining)
+                if operation_name in {"extract_facts", "continue_case", "compose_grounded_answer"}:
+                    identity = (getattr(result, "provider", None), getattr(result, "model", None))
+                    if identity != (provider.name, provider.model):
+                        raise ProviderOutputError("模型身份元数据无效")
+                return result
             except ProviderError as exc:
                 last_error = exc
                 has_next = index + 1 < len(ordered_candidates)
@@ -291,14 +302,21 @@ class FailoverProvider:
         self,
         operation_name: str,
     ) -> list[tuple[str, LLMProvider]]:
-        if self._health_service is None or len(self.provider_chain) == 1:
-            return list(self.provider_chain)
+        candidates = [
+            (provider_id, provider)
+            for provider_id, provider in self.provider_chain
+            if provider is self.primary
+            or not self.content_review_enabled
+            or getattr(provider, "content_review_enabled", False)
+        ]
+        if self._health_service is None or len(candidates) == 1:
+            return candidates
 
         now = self._current_utc()
         eligible: list[tuple[str, LLMProvider]] = []
         skipped: list[tuple[str, LLMProvider]] = []
 
-        for provider_id, provider in self.provider_chain:
+        for provider_id, provider in candidates:
             health_key = getattr(provider, "health_key", provider_id)
             if await self._is_candidate_eligible(health_key, now=now):
                 eligible.append((provider_id, provider))
@@ -330,7 +348,7 @@ class FailoverProvider:
                 "primary_provider": self.primary_id,
             },
         )
-        return list(self.provider_chain)
+        return candidates
 
     async def _is_candidate_eligible(
         self,

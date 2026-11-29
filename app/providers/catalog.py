@@ -261,27 +261,26 @@ class ProviderResolver:
         *,
         client: httpx.AsyncClient | None = None,
         executor: BoundedExecutor | None = None,
-        reviewer_executor: BoundedExecutor | None = None,
         health_service: ProviderHealthService | None = None,
         platform_quota: QuotaService | None = None,
     ) -> "ProviderResolver":
         catalog = ProviderCatalog.from_settings(settings)
+        if executor is None:
+            executor = BoundedExecutor(
+                name="deepseek",
+                max_concurrency=settings.deepseek_max_concurrency,
+                max_waiting=settings.deepseek_max_waiting,
+                wait_timeout_seconds=settings.deepseek_queue_timeout_seconds,
+            )
         independent_reviewer: DeepSeekProvider | None = None
         review_provider_id = settings.content_review_provider
         if review_provider_id is not None:
-            dedicated_executor = reviewer_executor
-            if dedicated_executor is None:
-                dedicated_executor = BoundedExecutor(
-                    name="content_review",
-                    max_concurrency=settings.deepseek_max_concurrency,
-                    max_waiting=settings.deepseek_max_waiting,
-                    wait_timeout_seconds=settings.deepseek_queue_timeout_seconds,
-                )
+            # A review can hit the same upstream as a user-selected platform model.
             independent_reviewer = cls._build_platform_provider(
                 review_provider_id,
                 settings,
                 client=client,
-                executor=dedicated_executor,
+                executor=executor,
                 health_service=health_service,
                 platform_quota=platform_quota,
                 content_review_enabled=False,

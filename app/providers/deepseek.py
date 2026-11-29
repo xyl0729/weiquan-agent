@@ -66,6 +66,7 @@ _active_provider_deadline: ContextVar[float | None] = ContextVar(
     "provider_deadline",
     default=None,
 )
+_request_slots: ContextVar[bool] = ContextVar("provider_request_slots", default=False)
 
 
 async def _run_shielded_quota_call(
@@ -217,6 +218,10 @@ class DeepSeekProvider:
         self._health_service = health_service
         self._platform_quota = platform_quota
         self._health_provider_id = health_provider_id
+        if reviewer_provider is not None and (
+            reviewer_provider.name, reviewer_provider.model, reviewer_provider._endpoint
+        ) == (self.name, self.model, self._endpoint):
+            reviewer_provider = None
         self._reviewer_provider = reviewer_provider
         self.content_review_enabled = content_review_enabled
 
@@ -247,7 +252,10 @@ class DeepSeekProvider:
                 attempts=2, measured_usage=measured_usage)
             return await self._review_with_repair('skill', packet, result, measured_usage, payload,
                 lambda content, usage, _: validate_skill(content, packet).model_copy(update={'usage': usage}))
-        return await self._run_provider_call(operation, timeout_seconds=timeout_seconds, measured_usage=measured_usage)
+        return await self._run_provider_call(
+            operation, timeout_seconds=timeout_seconds, measured_usage=measured_usage,
+            request_slots=self.content_review_enabled,
+        )
 
     async def crosscheck_materials(self, packet, *, timeout_seconds=None):
         from app.providers.material_crosscheck import SYSTEM_INSTRUCTION, CrossCheckProse, validate_crosscheck
@@ -291,7 +299,10 @@ class DeepSeekProvider:
                     measured_usage[:] = [repair_error.usage]
                     raise
                 return await self._review_candidate('crosscheck', packet, result, measured_usage)
-        return await self._run_provider_call(operation, timeout_seconds=timeout_seconds, measured_usage=measured_usage)
+        return await self._run_provider_call(
+            operation, timeout_seconds=timeout_seconds, measured_usage=measured_usage,
+            request_slots=self.content_review_enabled,
+        )
 
     async def analyze_materials(self, packet, *, timeout_seconds=None):
         from app.providers.material_analysis import SYSTEM_INSTRUCTION, MaterialAnalysisProse, MaterialAnalysisComposition, validate_material_analysis, validate_material_analysis_with_omissions
@@ -312,7 +323,10 @@ class DeepSeekProvider:
                 attempts=2, measured_usage=measured_usage)
             return await self._review_with_repair('materials', packet, result, measured_usage, payload,
                 lambda content, usage, _: MaterialAnalysisComposition(**validate_material(content, packet).model_dump(), usage=usage))
-        return await self._run_provider_call(operation, timeout_seconds=timeout_seconds, measured_usage=measured_usage)
+        return await self._run_provider_call(
+            operation, timeout_seconds=timeout_seconds, measured_usage=measured_usage,
+            request_slots=self.content_review_enabled,
+        )
 
     async def generate_document(self, packet, *, timeout_seconds=None):
         from app.providers.document_drafting import (
@@ -338,7 +352,10 @@ class DeepSeekProvider:
                 attempts=2, measured_usage=measured_usage)
             return await self._review_with_repair('document', packet, result, measured_usage, payload,
                 lambda content, usage, _: DocumentComposition(**validate_composition(content, packet).model_dump(), usage=usage))
-        return await self._run_provider_call(operation, timeout_seconds=timeout_seconds, measured_usage=measured_usage)
+        return await self._run_provider_call(
+            operation, timeout_seconds=timeout_seconds, measured_usage=measured_usage,
+            request_slots=self.content_review_enabled,
+        )
 
     async def extract_facts(
         self,
@@ -1056,6 +1073,7 @@ class DeepSeekProvider:
         return await self._run_provider_call(
             lambda: self._compose_grounded_answer(packet, measured_usage=measured_usage),
             timeout_seconds=timeout_seconds, measured_usage=measured_usage,
+            request_slots=True,
         )
 
     async def _compose_grounded_answer(
@@ -1306,10 +1324,14 @@ actions/evidence可在allowed_actions/evidence_targets批准范围内，结合�
             total_timeout = min(total_timeout, remaining)
 
         async def operation() -> tuple[str, UsageInfo, str | None]:
-            return await self._request(payload)
+            token = _active_provider_deadline.set(started + total_timeout)
+            try:
+                return await self._request(payload)
+            finally:
+                _active_provider_deadline.reset(token)
 
         try:
-            if self._executor is None:
+            if self._executor is None or _request_slots.get():
                 result = await operation()
             else:
                 result = await self._executor.run(
@@ -1606,6 +1628,7 @@ actions/evidence可在allowed_actions/evidence_targets批准范围内，结合�
         *,
         timeout_seconds: float | None = None,
         measured_usage: list[UsageInfo] | None = None,
+        request_slots: bool = False,
     ) -> T:
         if self._api_key is None:
             raise ProviderConfigurationError("未配置 DEEPSEEK_API_KEY")
@@ -1621,13 +1644,15 @@ actions/evidence可在allowed_actions/evidence_targets批准范围内，结合�
 
         async def timed_operation() -> T:
             token = _active_provider_deadline.set(deadline)
+            slot_token = _request_slots.set(request_slots)
             try:
                 return await operation()
             finally:
+                _request_slots.reset(slot_token)
                 _active_provider_deadline.reset(token)
 
         try:
-            if self._executor is None:
+            if self._executor is None or request_slots:
                 task = asyncio.create_task(timed_operation())
                 try:
                     done, _ = await asyncio.wait(
@@ -1773,10 +1798,7 @@ actions/evidence可在allowed_actions/evidence_targets批准范围内，结合�
                 )
             retry_delay: float | None = None
             try:
-                response = await self._post(
-                    headers=headers,
-                    payload=request_payload,
-                )
+                response = await self._post_attempt(headers, request_payload)
                 self._raise_for_status(response)
                 parsed = self._parse_response(response, max_output_tokens=request_payload.get(
                     'max_completion_tokens', request_payload.get('max_tokens')))
@@ -1834,6 +1856,28 @@ actions/evidence可在allowed_actions/evidence_targets批准范围内，结合�
         if last_error is not None:
             raise last_error
         raise ProviderError("provider_unavailable")
+
+    async def _post_attempt(
+        self, headers: Mapping[str, str], payload: Mapping[str, Any],
+    ) -> httpx.Response:
+        if self._executor is None or not _request_slots.get():
+            return await self._post(headers=headers, payload=payload)
+        deadline = _active_provider_deadline.get()
+        assert deadline is not None
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            raise ProviderError("provider_timeout", retryable=True)
+        try:
+            return await self._executor.run(
+                lambda: self._post(headers=headers, payload=payload),
+                total_timeout_seconds=remaining,
+                long_request=True,
+                release_on_cancel=True,
+            )
+        except BoundedExecutionBusyError:
+            raise ProviderBusyError() from None
+        except BoundedExecutionTimeoutError:
+            raise ProviderError("provider_timeout", retryable=True) from None
 
     def _effective_timeout(self) -> float:
         deadline = _active_provider_deadline.get()
@@ -1935,7 +1979,7 @@ actions/evidence可在allowed_actions/evidence_targets批准范围内，结合�
                 "provider_timeout",
                 retryable=True,
             ) from exc
-        except httpx.RequestError as exc:
+        except (httpx.RequestError, httpx.StreamClosed) as exc:
             raise ProviderError(
                 "provider_network",
                 retryable=True,

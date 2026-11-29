@@ -69,6 +69,27 @@ def test_repeated_provider_failure_preserves_original(tmp_path):
     assert store.list_turns(initial.session_id)[0].response == old
 
 
+def test_regeneration_keeps_the_successful_backup_identity(tmp_path):
+    from app.providers.failover import FailoverProvider
+
+    primary = FakeProvider(composition_error=ProviderError("provider_timeout"))
+    pipeline, store = make_pipeline(tmp_path, provider=primary)
+    initial = run(pipeline.consult(message=MESSAGE, jurisdiction="CN"))
+
+    class Backup(CountingProvider):
+        name = "backup"
+        model = "backup-model"
+
+    pipeline.provider = FailoverProvider(primary=primary, fallbacks=[("backup", Backup())])
+    result = run(RegenerationService(pipeline).regenerate(
+        initial.session_id, initial.turn_id, owner_id=LOCAL_DEVELOPMENT_OWNER_ID,
+        client_identifier="test",
+    ))
+    assert not result["degraded"]
+    assert (result["usage"]["provider"], result["usage"]["model"]) == ("backup", "backup-model")
+    assert store.list_turns(initial.session_id)[0].response["usage"] == result["usage"]
+
+
 @pytest.mark.parametrize('failure', ['required', 'unavailable', 'provider_timeout', 'outer_timeout', 'platform_quota'])
 def test_content_review_failure_keeps_old_version_and_raises_specific_issue(tmp_path, failure):
     from app.limits.quota import QuotaExceededError

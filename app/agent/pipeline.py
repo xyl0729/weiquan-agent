@@ -8,7 +8,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from time import monotonic, perf_counter
 from typing import Any, Literal
-from uuid import UUID, uuid4
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 from app.agent.fact_assertions import (
     explicitly_asserted_fact,
@@ -24,6 +24,7 @@ from app.agent.short_answers import PendingAnswer, parse_pending_answer, bind_di
 from app.agent.delivery_resolution import delivery_resolution, has_delivery_context
 from app.agent.errors import (
     CaseNoProgressError,
+    ConsultationConflictError,
     DataIntegrityError,
     InvalidProviderError,
     ProviderError,
@@ -56,6 +57,7 @@ from app.agent.progression import (
 )
 from app.agent.grounding import (
     MAX_GROUNDING_STATUTES,
+    GroundedAnswerComposition,
     GroundedAnswerDraft,
     GroundingPacket,
     GroundingStatute,
@@ -128,6 +130,7 @@ from app.playbooks.schema import Playbook
 from app.agent.fact_summary import summarize_case_facts
 from app.providers.base import LLMProvider
 from app.providers.catalog import ProviderResolver
+from app.providers.failover import FailoverProvider
 from app.rendering.models import (
     ActionStep,
     EvidenceItem,
@@ -383,6 +386,7 @@ class _RunState:
     provider_deadline: float | None = None
     pending_answer: PendingAnswer | None = None
     provider_degraded: bool = False
+    composition_identity: tuple[str, str] | None = None
     regeneration_snapshot: dict[str, Any] | None = None
     current_evidence: tuple[AttachmentEvidenceContext, ...] = ()
     # 进度流接口传入的回调：每进入一个阶段就通知一次，供前端展示真实进度。
@@ -486,6 +490,30 @@ class ConsultationPipeline:
     def regeneration_usage_controls(self, provider: LLMProvider) -> ProviderUsageControls | None:
         return self._usage_controls_for(provider)
 
+    @staticmethod
+    def _request_ids(owner_id: str, request_key: UUID, session_id: str | None) -> tuple[str, str]:
+        if session_id is None:
+            session_id = str(uuid5(NAMESPACE_URL, f"weiquan/session/{owner_id}/{request_key}"))
+        else:
+            session_id = str(UUID(session_id))
+        turn_id = str(uuid5(NAMESPACE_URL, f"weiquan/turn/{owner_id}/{session_id}/{request_key}"))
+        return session_id, turn_id
+
+    def consultation_result(
+        self, *, owner_id: str, request_key: UUID, session_id: str | None,
+    ) -> dict[str, Any] | None:
+        session_id, turn_id = self._request_ids(self._owner_id(owner_id), request_key, session_id)
+        for turn in self.store.list_turns(session_id, owner_id=owner_id):
+            if turn.id == turn_id:
+                return {
+                    **turn.response,
+                    "attachments": [
+                        attachment_turn_public(record).model_dump(mode="json")
+                        for record in self.attachments.list_for_turn(turn_id, owner_id=owner_id)
+                    ],
+                }
+        return None
+
     async def consult(
         self,
         *,
@@ -501,6 +529,7 @@ class ConsultationPipeline:
         transient_store: ConversationRepository | None = None,
         quota_call: QuotaCallController | None = None,
         progress: Callable[[str], None] | None = None,
+        request_key: UUID | None = None,
     ) -> PipelineResult:
         normalized_owner_id = self._owner_id(owner_id)
         run = _RunState(
@@ -514,6 +543,9 @@ class ConsultationPipeline:
         )
         audit_id = str(uuid4())
         turn_id = str(uuid4())
+        keyed_session_id = None
+        if persist and request_key is not None:
+            keyed_session_id, turn_id = self._request_ids(normalized_owner_id, request_key, session_id)
         extraction: ExtractionResult | None = None
         evidence: tuple[AttachmentEvidenceContext, ...] = ()
         turns: list[TurnRecord] = []
@@ -580,6 +612,19 @@ class ConsultationPipeline:
                         run.session.id,
                         owner_id=normalized_owner_id,
                     )
+            elif keyed_session_id is not None:
+                if session_id is None:
+                    run.session = self.store.create_session(
+                        owner_id=normalized_owner_id,
+                        jurisdiction=normalized_jurisdiction,
+                        session_id=keyed_session_id,
+                        reuse_existing=True,
+                    )
+                else:
+                    run.session = self.store.require_session(keyed_session_id, owner_id=normalized_owner_id)
+                turns = self.store.list_turns(keyed_session_id, owner_id=normalized_owner_id)
+                if any(turn.id == turn_id for turn in turns):
+                    raise ConsultationConflictError()
             elif session_id is None:
                 run.session = self.store.create_session(
                     owner_id=normalized_owner_id,
@@ -2641,11 +2686,7 @@ class ConsultationPipeline:
                 packet,
                 timeout_seconds=remaining,
             )
-            if (
-                composition.provider != provider.name
-                or composition.model != provider.model
-            ):
-                raise ProviderOutputError("成文模型身份元数据无效")
+            self._verify_provider_identity(composition, provider)
             composition_usage = composition.usage
             if usage_controls is not None:
                 composition_usage = usage_controls.after_call(
@@ -2659,6 +2700,7 @@ class ConsultationPipeline:
             except ValueError as exc:
                 raise ProviderOutputError("成文结果超出依据包边界") from exc
             usage = _merge_usage_info(base_usage, composition_usage)
+            run.composition_identity = (composition.provider, composition.model)
             run.finish(
                 citations=tuple(merged.used_statute_ids),
             )
@@ -3817,10 +3859,11 @@ class ConsultationPipeline:
 
     def _verify_provider_identity(
         self,
-        result: ExtractionResult | CaseContinuationResult,
+        result: ExtractionResult | CaseContinuationResult | GroundedAnswerComposition,
         provider: LLMProvider,
     ) -> None:
-        if (
+        # FailoverProvider validates against the exact provider that returned this result.
+        if not isinstance(provider, FailoverProvider) and (
             result.provider != provider.name
             or result.model != provider.model
         ):
@@ -4180,6 +4223,9 @@ class ConsultationPipeline:
     ) -> PipelineResult:
         if run.session is None:
             raise RuntimeError("持久化前缺少会话")
+        if run.composition_identity is not None:
+            name, model = run.composition_identity
+            result = replace(result, provider_name=name, provider_model=model)
         if run.provider_degraded:
             from app.agent.errors import PUBLIC_PROVIDER_ERROR_CODES
             consume_quota = False
@@ -4297,6 +4343,7 @@ class ConsultationPipeline:
                 expected_latest_turn_id=(
                     run.turns[-1].id if run.turns else None
                 ),
+                check_latest_turn=True,
                 comparison_units=(),
             )
         )

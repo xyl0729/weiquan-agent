@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import asyncio
+from uuid import UUID
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
-from app.agent.errors import RequestInputError
+from app.agent.errors import RequestInputError, SafeApplicationError
 from app.agent.pipeline import ConsultationPipeline
 from app.api.schemas import ConsultRequest, ConsultResponse
 from app.api.providers import resolve_custom_provider
@@ -16,6 +17,7 @@ from app.api.streaming import (
 )
 from app.auth.dependencies import (
     get_auth_service,
+    require_read_principal,
     require_write_principal,
 )
 from app.auth.errors import PrivacyRequiredError
@@ -48,6 +50,7 @@ async def consult(
     pipeline: ConsultationPipeline = Depends(get_consultation_pipeline),
     auth: AuthService = Depends(get_auth_service),
     quota: QuotaService = Depends(get_quota_service),
+    request_key: UUID | None = Header(default=None, alias="Idempotency-Key"),
 ) -> ConsultResponse:
     runner = await _prepare_consult(
         payload,
@@ -57,6 +60,7 @@ async def consult(
         pipeline=pipeline,
         auth=auth,
         quota=quota,
+        request_key=request_key,
     )
     return await runner(None)
 
@@ -74,6 +78,7 @@ async def consult_stream(
     pipeline: ConsultationPipeline = Depends(get_consultation_pipeline),
     auth: AuthService = Depends(get_auth_service),
     quota: QuotaService = Depends(get_quota_service),
+    request_key: UUID | None = Header(default=None, alias="Idempotency-Key"),
 ) -> StreamingResponse:
     # 前置检查在开始推送之前完成，失败时仍按普通 JSON 错误返回。
     runner = await _prepare_consult(
@@ -84,6 +89,7 @@ async def consult_stream(
         pipeline=pipeline,
         auth=auth,
         quota=quota,
+        request_key=request_key,
     )
     return consult_event_stream(
         runner,
@@ -91,6 +97,30 @@ async def consult_stream(
         metrics=request.app.state.operational_metrics,
         provider_id="custom" if payload.custom_provider is not None else payload.provider_id or settings.llm_provider,
     )
+
+
+@router.get("/consult/result/{request_key}", response_model=ConsultResponse)
+async def consult_result(
+    request_key: UUID,
+    session_id: UUID | None = None,
+    principal: Principal = Depends(require_read_principal),
+    pipeline: ConsultationPipeline = Depends(get_consultation_pipeline),
+    quota: QuotaService = Depends(get_quota_service),
+) -> ConsultResponse:
+    payload = await asyncio.to_thread(
+        pipeline.consultation_result, owner_id=principal.user_id,
+        request_key=request_key, session_id=str(session_id) if session_id else None,
+    )
+    if payload is None:
+        raise HTTPException(404, detail={"code": "consult_result_not_found", "message": "未找到可访问的咨询结果"})
+    return await _consult_response(payload, principal, quota)
+
+
+async def _consult_response(payload: dict, principal: Principal, quota: QuotaService) -> ConsultResponse:
+    if not isinstance(principal, LocalPrincipal):
+        quota_status = await asyncio.to_thread(quota.registered_status, principal.user_id)
+        payload["quota"] = quota_status.model_dump(mode="json")
+    return ConsultResponse.model_validate(payload)
 
 
 async def _prepare_consult(
@@ -102,8 +132,10 @@ async def _prepare_consult(
     pipeline: ConsultationPipeline,
     auth: AuthService,
     quota: QuotaService,
+    request_key: UUID | None = None,
 ) -> ConsultRunner:
-    await asyncio.to_thread(require_new_work_capacity, settings)
+    if request_key is None:
+        await asyncio.to_thread(require_new_work_capacity, settings)
     if len(payload.message) > settings.max_message_length:
         raise RequestInputError(
             f"message 长度不能超过 {settings.max_message_length}"
@@ -115,36 +147,47 @@ async def _prepare_consult(
             context="consultation",
         ):
             raise PrivacyRequiredError()
+    session_id = str(payload.session_id) if payload.session_id else None
+
+    async def recover() -> dict | None:
+        if request_key is None:
+            return None
+        return await asyncio.to_thread(
+            pipeline.consultation_result, owner_id=principal.user_id,
+            request_key=request_key, session_id=session_id,
+        )
+
+    recovered = await recover()
+    if recovered is not None:
+        async def replay(progress: ProgressCallback | None) -> ConsultResponse:
+            return await _consult_response(recovered, principal, quota)
+        return replay
+
+    if request_key is not None:
+        await asyncio.to_thread(require_new_work_capacity, settings)
     custom_provider = resolve_custom_provider(payload.custom_provider, request, settings)
     platform_provider = pipeline.platform_provider(payload.provider_id) if payload.provider_id is not None else None
     client_identifier = request_client_ip(request)
 
     async def run(progress: ProgressCallback | None) -> ConsultResponse:
-        with token_quota_scope(quota, principal.user_id if isinstance(principal, RegisteredPrincipal) and custom_provider is None else None):
-            result = await pipeline.consult(
-                message=payload.message,
-                session_id=(
-                    str(payload.session_id)
-                    if payload.session_id is not None
-                    else None
-                ),
-                jurisdiction=payload.jurisdiction,
-                client_identifier=client_identifier,
-                attachment_ids=[
-                    str(attachment_id)
-                    for attachment_id in payload.attachment_ids
-                ],
-                owner_id=principal.user_id,
-                provider_override=custom_provider if custom_provider is not None else platform_provider,
-                progress=progress,
-            )
-        public_payload = result.public_payload()
-        if not isinstance(principal, LocalPrincipal):
-            quota_status = await asyncio.to_thread(
-                quota.registered_status,
-                principal.user_id,
-            )
-            public_payload["quota"] = quota_status.model_dump(mode="json")
-        return ConsultResponse.model_validate(public_payload)
+        try:
+            with token_quota_scope(quota, principal.user_id if isinstance(principal, RegisteredPrincipal) and custom_provider is None else None):
+                result = await pipeline.consult(
+                    message=payload.message,
+                    session_id=session_id,
+                    jurisdiction=payload.jurisdiction,
+                    client_identifier=client_identifier,
+                    attachment_ids=[str(attachment_id) for attachment_id in payload.attachment_ids],
+                    owner_id=principal.user_id,
+                    provider_override=custom_provider if custom_provider is not None else platform_provider,
+                    progress=progress,
+                    **({"request_key": request_key} if request_key is not None else {}),
+                )
+        except SafeApplicationError:
+            terminal = await recover()
+            if terminal is None:
+                raise
+            return await _consult_response(terminal, principal, quota)
+        return await _consult_response(result.public_payload(), principal, quota)
 
     return run

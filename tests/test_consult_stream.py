@@ -8,6 +8,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+import httpx
 from fastapi.testclient import TestClient
 import pytest
 
@@ -30,6 +31,145 @@ ORIGIN = "http://testserver"
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 FIRST_MESSAGE = "房东不退押金"
 FACTS_MESSAGE = "押金2000元，房东扣2000元，没理由，合同没写可以扣。"
+
+
+def test_keyed_stream_result_recovers_without_resubmission(tmp_path):
+    from uuid import uuid4
+
+    from app.auth.dependencies import require_read_principal
+    from app.auth.principal import LocalPrincipal
+
+    client, store = local_client(tmp_path)
+    key = str(uuid4())
+    headers = {"Idempotency-Key": key}
+    first = client.post("/api/consult/stream", json={"message": FIRST_MESSAGE}, headers=headers)
+    event, result = parse_events(first.text)[-1]
+    assert event == "result"
+    recovered = client.get(f"/api/consult/result/{key}")
+    assert recovered.status_code == 200
+    assert recovered.json() == result
+    retry = client.post("/api/consult", json={"message": FIRST_MESSAGE}, headers=headers)
+    assert retry.json() == result
+    assert len(store.list_turns(result["session_id"])) == 1
+    assert client.get(f"/api/consult/result/{uuid4()}").status_code == 404
+
+    client.app.dependency_overrides[require_read_principal] = lambda: LocalPrincipal(user_id=str(uuid4()))
+    assert client.get(f"/api/consult/result/{key}", params={"session_id": result["session_id"]}).status_code == 404
+    del client.app.dependency_overrides[require_read_principal]
+
+    followup_key = str(uuid4())
+    followup = client.post("/api/consult", json={"message": FACTS_MESSAGE,
+                          "session_id": result["session_id"]}, headers={"Idempotency-Key": followup_key})
+    assert followup.status_code == 200
+    assert client.get(f"/api/consult/result/{followup_key}").status_code == 404
+    replay = client.get(f"/api/consult/result/{followup_key}", params={"session_id": result["session_id"]})
+    assert replay.json() == followup.json()
+
+
+def test_two_calls_from_empty_snapshot_cannot_both_commit(tmp_path):
+    async def scenario():
+        provider = GatedProvider(fail=False)
+        pipeline, store = make_pipeline(tmp_path, provider=provider)
+        session = store.create_session()
+        arrived = [asyncio.Event(), asyncio.Event()]
+        tasks = [
+            asyncio.create_task(pipeline.consult(
+                message=FIRST_MESSAGE, session_id=session.id,
+                progress=lambda stage, event=event: event.set() if stage == "composition" else None,
+            ))
+            for event in arrived
+        ]
+        try:
+            await asyncio.wait_for(asyncio.gather(*(event.wait() for event in arrived)), 2)
+            provider.gate.set()
+            outcomes = await asyncio.gather(*tasks, return_exceptions=True)
+            assert sum(isinstance(item, ConsultationConflictError) for item in outcomes) == 1
+            assert len(store.list_turns(session.id)) == 1
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+    run(scenario())
+
+
+def test_concurrent_keyed_requests_replay_one_terminal_result(tmp_path):
+    from uuid import uuid4
+
+    async def scenario():
+        both_generating = asyncio.Event()
+
+        class Provider(GatedProvider):
+            async def compose_grounded_answer(self, *args, **kwargs):
+                if self.waiting:
+                    both_generating.set()
+                self.waiting = True
+                return await super().compose_grounded_answer(*args, **kwargs)
+
+        provider = Provider(fail=False)
+        provider.waiting = False
+        pipeline, store = make_pipeline(tmp_path, provider=provider)
+        app = create_app(pipeline.settings, pipeline=pipeline)
+        headers = {"Idempotency-Key": str(uuid4())}
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN) as client:
+            requests = [asyncio.create_task(client.post("/api/consult", json={"message": FIRST_MESSAGE},
+                                                        headers=headers)) for _ in range(2)]
+            try:
+                await asyncio.wait_for(both_generating.wait(), 2)
+                provider.gate.set()
+                first, second = await asyncio.gather(*requests)
+            finally:
+                for request in requests:
+                    request.cancel()
+                await asyncio.gather(*requests, return_exceptions=True)
+        assert first.status_code == second.status_code == 200
+        assert first.json() == second.json()
+        sessions = store.list_sessions()
+        assert len(sessions) == 1
+        assert len(store.list_turns(sessions[0].id)) == 1
+
+    run(scenario())
+
+
+def test_disconnect_while_send_is_blocked_releases_subscription(monkeypatch):
+    async def scenario():
+        class Queue(asyncio.Queue):
+            pass
+
+        queues = []
+
+        def make_queue(*args, **kwargs):
+            queue = Queue(*args, **kwargs)
+            queues.append(queue)
+            return queue
+
+        monkeypatch.setattr(streaming.asyncio, "Queue", make_queue)
+        release = asyncio.Event()
+        sent = asyncio.Event()
+
+        async def runner(progress):
+            progress("facts_validation")
+            await release.wait()
+            progress("composition")
+            raise ConsultationConflictError()
+
+        async def send(message):
+            if message["type"] == "http.response.body":
+                sent.set()
+                await asyncio.Event().wait()
+
+        async def receive():
+            await sent.wait()
+            return {"type": "http.disconnect"}
+
+        response = streaming.consult_event_stream(runner)
+        await asyncio.wait_for(response({"type": "http", "asgi": {"spec_version": "2.4"}}, receive, send), 1)
+        assert queues and queues[0].empty()
+        release.set()
+        await streaming.drain_background_consults()
+        assert queues[0].empty()
+
+    run(scenario())
 
 
 def parse_events(text: str) -> list[tuple[str, dict[str, Any]]]:

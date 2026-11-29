@@ -293,8 +293,11 @@ def test_empty_candidate_request_is_repaired_and_reviewed_before_assembly(use):
     asyncio.run(run())
 
 
-@pytest.mark.parametrize('review_status', ['supported', 'contradicted', 'unavailable', 'timeout'])
-def test_content_review_checks_final_document_and_accounts_both_calls(review_status):
+@pytest.mark.parametrize('review_status,cross_model', [
+    ('supported', False), ('contradicted', False), ('unavailable', False),
+    ('timeout', False), ('supported', True),
+])
+def test_content_review_checks_final_document_and_accounts_both_calls(review_status, cross_model):
     from app.providers.content_review import ContentReviewRequired, ContentReviewUnavailable
     captured = []
     original = packet()
@@ -321,7 +324,18 @@ def test_content_review_checks_final_document_and_accounts_both_calls(review_sta
         return deepseek_response(json.dumps({'units': units, 'unresolved_needs': []}, ensure_ascii=False))
     async def exercise():
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-            provider = QwenProvider(api_key='fixture', model='fixture', client=client, content_review_enabled=True)
+            if cross_model:
+                from app.config import Settings
+                from app.providers.catalog import ProviderResolver
+
+                settings = Settings(
+                    _env_file=None, llm_provider="deepseek", deepseek_api_key="fixture-author",
+                    qwen_api_key="fixture-reviewer", content_review_provider="qwen",
+                    deepseek_max_concurrency=1, deepseek_max_waiting=0,
+                )
+                provider = ProviderResolver.from_settings(settings, client=client).resolve()
+            else:
+                provider = QwenProvider(api_key='fixture', model='fixture', client=client, content_review_enabled=True)
             if review_status == 'supported':
                 result = await provider.generate_document(original)
                 assert result.facts == original.facts
@@ -331,7 +345,7 @@ def test_content_review_checks_final_document_and_accounts_both_calls(review_sta
                     await provider.generate_document(original)
                 assert caught.value.usage.total_tokens > 0
         assert len(captured) == (4 if review_status == 'contradicted' else 3 if review_status == 'unavailable' else 2)
-    asyncio.run(exercise())
+    asyncio.run(asyncio.wait_for(exercise(), 5))
 
 
 def test_consultation_review_includes_delivered_letter_and_final_summary():

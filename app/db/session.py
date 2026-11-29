@@ -415,6 +415,7 @@ class SessionStore(SQLiteWorkbenchMixin,SQLiteLetterDraftMixin,SQLiteCaseProgres
         jurisdiction: str | None = None,
         now: datetime | None = None,
         session_id: str | None = None,
+        reuse_existing: bool = False,
     ) -> SessionRecord:
         created_at = self._utc(now)
         normalized_owner_id = _uuid(owner_id)
@@ -430,7 +431,7 @@ class SessionStore(SQLiteWorkbenchMixin,SQLiteLetterDraftMixin,SQLiteCaseProgres
                     followup_round, status, jurisdiction, created_at,
                     updated_at, expires_at
                 ) VALUES (?, ?, ?, ?, 0, 'collecting', ?, ?, ?, ?)
-                """,
+                """ + (" ON CONFLICT(id) DO NOTHING" if reuse_existing else ""),
                 (
                     normalized_id,
                     normalized_owner_id,
@@ -449,6 +450,8 @@ class SessionStore(SQLiteWorkbenchMixin,SQLiteLetterDraftMixin,SQLiteCaseProgres
                 """,
                 (normalized_id, normalized_owner_id),
             ).fetchone()
+            if reuse_existing:
+                self._require_active(connection, normalized_id, normalized_owner_id, created_at)
         return _session_from_row(_required_row(row))
 
     def get_session(
@@ -1748,7 +1751,7 @@ def _recheck_consultation_commit(
 ) -> None:
     from app.agent.progression import comparison_is_equivalent
 
-    guard_enabled = bool(command.comparison_units) or (
+    guard_enabled = command.check_latest_turn or bool(command.comparison_units) or (
         command.expected_latest_turn_id is not None
     )
     if not guard_enabled:

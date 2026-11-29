@@ -239,10 +239,9 @@ class RegenerationService:
             if controls is not None:
                 accounted = await asyncio.to_thread(controls.after_call, client_identifier, composition.usage)
                 usage = accounted.model_dump(mode="json")
-            usage = usage | {"provider": provider.name, "model": provider.model,
+            pipeline._verify_provider_identity(composition, provider)
+            usage = usage | {"provider": composition.provider, "model": composition.model,
                              "request_id": composition.request_id}
-            if composition.provider != provider.name or composition.model != provider.model:
-                raise ProviderOutputError()
             merged = (GroundedAnswerDraft.model_validate(composition.model_dump(include=set(GroundedAnswerDraft.model_fields)))
                       if getattr(provider, 'content_review_enabled', False)
                       else merge_grounded_answer(packet, draft, composition))
