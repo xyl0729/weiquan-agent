@@ -89,8 +89,7 @@ class OpenAICompatibleProvider(DeepSeekProvider):
             raise ProviderError("provider_rate_limited", "接口触发限流，请稍后重试", retryable=True)
         return DeepSeekProvider._raise_for_status(response)
 
-    def _parse_response(self, response, *, max_output_tokens=None):
-        content, usage, request_id = super()._parse_response(response, max_output_tokens=max_output_tokens)
+    def _verify_parsed_output(self, content, usage, request_id):
         secret = self._api_key.get_secret_value() if self._api_key is not None else ""
         # Structured JSON can disguise a credential with unicode escapes. Check
         # decoded values before extraction/composition may store them as text.
@@ -102,7 +101,9 @@ class OpenAICompatibleProvider(DeepSeekProvider):
             error = ProviderOutputError("接口返回内容未通过安全校验")
             error.usage = usage
             raise error
-        return content, usage, request_id
+
+    def _parse_response(self, response, *, max_output_tokens=None):
+        return super()._parse_response(response, max_output_tokens=max_output_tokens)
 
     async def test_connection(self):
         async def probe():
@@ -133,6 +134,10 @@ def build_custom_provider(profile, settings: Settings, *, executor=None, client=
         reasoning_enabled=profile.reasoning_enabled,
         timeout_seconds=settings.llm_timeout_seconds,
         total_timeout_seconds=settings.llm_total_timeout_seconds,
+        first_content_timeout_seconds=settings.llm_stream_first_content_timeout_seconds,
+        content_idle_timeout_seconds=settings.llm_stream_content_idle_timeout_seconds,
+        review_budget_reserve_seconds=settings.llm_review_budget_reserve_seconds,
+        min_attempt_window_seconds=settings.llm_min_attempt_window_seconds,
         max_retries=0,
         executor=executor, client=client,
     )

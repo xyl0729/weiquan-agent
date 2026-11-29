@@ -37,6 +37,11 @@ SAFE_LOG_FIELDS = frozenset(
         "content_status",
         "reasoning_tokens",
         "text_tokens",
+        "attempt_index",
+        "stream_mode",
+        "billing_state",
+        "received_bytes",
+        "received_chars",
     }
 )
 
@@ -62,6 +67,9 @@ _INTEGER_FIELDS = {
     "max_output_tokens",
     "reasoning_tokens",
     "text_tokens",
+    "attempt_index",
+    "received_bytes",
+    "received_chars",
 }
 _PROVIDER_OPTIONAL_FIELDS = frozenset({'input_tokens', 'output_tokens', 'total_tokens',
     'max_output_tokens', 'reasoning_tokens', 'text_tokens', 'finish_reason'})
@@ -206,6 +214,10 @@ def _safe_value(field: str, value: object) -> object | None:
         return value if value in {'stop', 'length', 'content_filter', 'tool_calls', 'function_call'} else None
     if field == 'content_status':
         return value if value in {'empty', 'nonempty', 'missing', 'invalid'} else None
+    if field == "billing_state":
+        return value if value in {"not_sent", "metered", "cost_unknown"} else None
+    if field == "stream_mode":
+        return value if value in {"sse", "json"} else None
     if field in {"category", "provider", "model", "quota_status"}:
         return value if _SAFE_TOKEN_PATTERN.fullmatch(value) else None
     if field == "reservation_id":

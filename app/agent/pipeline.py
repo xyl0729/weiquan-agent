@@ -4240,7 +4240,7 @@ class ConsultationPipeline:
         def check_goal(value):
             if isinstance(value, str):
                 if contradicts_current_goal(value, message):
-                    raise ContentReviewRequired([{'category': 'unresolved_request', 'excerpt': value[:200],
+                    raise ContentReviewRequired([{'category': 'unresolved_request', 'excerpt': '',
                         'question': '最终内容与当前明确排除的目标冲突，需要重新生成。'}])
             elif isinstance(value, list):
                 for item in value:

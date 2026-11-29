@@ -142,6 +142,8 @@ async def consult_events(
 
     def publish(item: tuple[str, dict[str, Any]] | None) -> None:
         if subscriber is not None:
+            if item is None and subscriber.full():
+                return
             subscriber.put_nowait(item)
 
     def progress(stage: str) -> None:

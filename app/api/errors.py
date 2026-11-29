@@ -63,15 +63,38 @@ def safe_error_status(exc: SafeApplicationError) -> int:
     return 500
 
 
+_SAFE_REVIEW_QUESTIONS: dict[str, str] = {
+    "unsupported_fact": "请提供支持这段事实的原始材料，或确认哪些内容仍待核实。",
+    "role_reversal": "请核对谁向谁提出要求、谁负有义务，以及各方原话。",
+    "unsupported_commitment": "请确认是否明确同意了这项付款、赔偿、和解或权利处分。",
+    "legal_applicability": "请核对所引法条的适用对象、事实条件和本案依据。",
+    "missing_condition": "请补充影响结论的约定、时间、履行情况或相关证据。",
+    "unresolved_request": "请核对这项关键诉求是否已经得到回应，或仍需哪些信息。",
+    "source_conflict": "请核对有冲突的材料原文及各方说法，确认哪些仍有争议。",
+}
+
+
 def safe_error_detail(code: str, message: str, review_issues=None) -> dict[str, Any]:
-    detail = {"code": code, "message": message}
+    detail: dict[str, Any] = {"code": code, "message": message}
     if code in {'content_review_required', 'content_review_unavailable'}:
-        allowed = {'unsupported_fact', 'role_reversal', 'unsupported_commitment',
-                   'legal_applicability', 'missing_condition', 'unresolved_request', 'source_conflict'}
-        detail['review_issues'] = [
-            {key: item[key][:200 if key == 'excerpt' else 300] for key in ('category', 'excerpt', 'question')}
-            for item in (review_issues or [])[:3]
-            if isinstance(item, dict) and item.get('category') in allowed
-            and all(isinstance(item.get(key), str) for key in ('category', 'excerpt', 'question'))
-        ]
+        sanitized: list[dict[str, str]] = []
+        for item in (review_issues or [])[:3]:
+            if not isinstance(item, dict):
+                continue
+            category = item.get('category')
+            if category not in _SAFE_REVIEW_QUESTIONS:
+                continue
+            if not all(isinstance(item.get(key), str) for key in ('category', 'excerpt', 'question')):
+                continue
+            # Never return rejected/unreviewed prose excerpts or internal
+            # repair prompts to clients; emit only safe category metadata.
+            sanitized.append(
+                {
+                    'category': category,
+                    'reason_code': category,
+                    'excerpt': '',
+                    'question': _SAFE_REVIEW_QUESTIONS[category],
+                }
+            )
+        detail['review_issues'] = sanitized
     return {"detail": detail}

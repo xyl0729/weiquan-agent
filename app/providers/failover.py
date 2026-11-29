@@ -22,6 +22,7 @@ from app.health.service import ProviderHealthService
 from app.observability.request_context import current_request_id
 from app.providers.base import LLMProvider
 from app.providers.content_review import ContentReviewUnavailable
+from app.providers.deepseek import _active_provider_deadline
 from app.providers.document_drafting import DocumentComposition, DocumentDraftPacket
 from app.providers.material_analysis import (
     MaterialAnalysisComposition,
@@ -45,6 +46,16 @@ FAILOVER_ERROR_CODES: frozenset[str] = frozenset(
         "provider_network",
         "provider_server_error",
         "provider_busy",
+    }
+)
+
+_REVIEWED_OPERATIONS: frozenset[str] = frozenset(
+    {
+        "compose_grounded_answer",
+        "analyze_skill",
+        "crosscheck_materials",
+        "analyze_materials",
+        "generate_document",
     }
 )
 
@@ -264,12 +275,38 @@ class FailoverProvider:
 
         for index, (provider_id, provider) in enumerate(ordered_candidates):
             remaining = timeout_seconds
-            if timeout_seconds is not None and index > 0:
-                remaining = timeout_seconds - (monotonic() - started)
-                if remaining <= 0:
-                    if last_error is not None:
-                        raise last_error
-                    raise ProviderError("provider_timeout", retryable=True)
+            active_deadline = _active_provider_deadline.get()
+            if index > 0:
+                candidates_remaining: list[float] = []
+                if timeout_seconds is not None:
+                    candidates_remaining.append(timeout_seconds - (monotonic() - started))
+                if active_deadline is not None:
+                    candidates_remaining.append(active_deadline - monotonic())
+                if candidates_remaining:
+                    remaining = min(candidates_remaining)
+                    needs_review = (
+                        operation_name in _REVIEWED_OPERATIONS
+                        and bool(getattr(provider, "content_review_enabled", False))
+                    )
+                    review_reserve = (
+                        float(getattr(provider, "_review_budget_reserve", 0.0))
+                        if needs_review
+                        else 0.0
+                    )
+                    min_window = float(getattr(provider, "_min_attempt_window", 0.0))
+                    required_budget = review_reserve + min_window
+                    if remaining <= required_budget:
+                        _LOGGER.warning(
+                            "provider.failover_skipped_budget",
+                            extra={
+                                "request_id": current_request_id(),
+                                "provider": provider_id,
+                                "category": last_error.code if last_error is not None else "provider_timeout",
+                            },
+                        )
+                        if last_error is not None:
+                            raise last_error
+                        raise ProviderError("provider_timeout", retryable=True)
             try:
                 result = await invoker(provider, remaining)
                 if operation_name in {"extract_facts", "continue_case", "compose_grounded_answer"}:

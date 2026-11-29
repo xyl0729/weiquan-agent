@@ -176,6 +176,26 @@ class Settings(BaseSettings):
         gt=0,
         le=240,
     )
+    llm_stream_first_content_timeout_seconds: float = Field(
+        default=20.0,
+        gt=0,
+        le=120,
+    )
+    llm_stream_content_idle_timeout_seconds: float = Field(
+        default=15.0,
+        gt=0,
+        le=120,
+    )
+    llm_review_budget_reserve_seconds: float = Field(
+        default=15.0,
+        ge=0,
+        le=60,
+    )
+    llm_min_attempt_window_seconds: float = Field(
+        default=5.0,
+        gt=0,
+        le=30,
+    )
     llm_max_retries: int = Field(default=1, ge=0, le=3)
     deepseek_price_input_per_million: float | None = Field(
         default=None,

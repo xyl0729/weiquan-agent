@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import codecs
+from dataclasses import dataclass
 import json
 import logging
 import re
@@ -8,7 +10,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from contextvars import ContextVar
 from datetime import date
 from time import monotonic
-from typing import Any, TypeVar
+from typing import Any, Literal, TypeVar
 from urllib.parse import urlsplit
 
 import httpx
@@ -62,11 +64,49 @@ from app.providers.structured_output import load_json_object as _load_json_objec
 T = TypeVar("T")
 
 MAX_PROVIDER_RESPONSE_BYTES = 2 * 1024 * 1024
+MAX_PROVIDER_STREAM_CONTENT_CHARS = 256 * 1024
+MAX_PROVIDER_STREAM_LINE_BYTES = 512 * 1024
+MAX_PROVIDER_ERROR_BODY_BYTES = 64 * 1024
+
+AttemptBillingState = Literal["not_sent", "metered", "cost_unknown"]
+
+
+@dataclass(slots=True)
+class AttemptMeteringRecord:
+    attempt: int
+    stream: bool
+    billing_state: AttemptBillingState = "not_sent"
+    request_sent: bool = False
+    received_bytes: int = 0
+    received_chars: int = 0
+    reservation_id: str | None = None
+    quota_action: Literal["none", "settled", "refunded"] = "none"
+    usage: UsageInfo | None = None
+    error_category: str | None = None
+    status_code: int | None = None
+
+
 _active_provider_deadline: ContextVar[float | None] = ContextVar(
     "provider_deadline",
     default=None,
 )
 _request_slots: ContextVar[bool] = ContextVar("provider_request_slots", default=False)
+_reserve_review_budget: ContextVar[bool] = ContextVar(
+    "provider_reserve_review_budget",
+    default=False,
+)
+
+
+async def _close_stream_cm(stream_cm: Any) -> None:
+    close_task = asyncio.ensure_future(stream_cm.__aexit__(None, None, None))
+    cancelled = False
+    while not close_task.done():
+        try:
+            await asyncio.shield(close_task)
+        except asyncio.CancelledError:
+            cancelled = True
+    if cancelled:
+        raise asyncio.CancelledError()
 
 
 async def _run_shielded_quota_call(
@@ -194,6 +234,10 @@ class DeepSeekProvider:
         base_url: str = "https://api.deepseek.com",
         timeout_seconds: float = 30.0,
         total_timeout_seconds: float = 60.0,
+        first_content_timeout_seconds: float = 20.0,
+        content_idle_timeout_seconds: float = 15.0,
+        review_budget_reserve_seconds: float = 15.0,
+        min_attempt_window_seconds: float = 5.0,
         max_retries: int = 1,
         client: httpx.AsyncClient | None = None,
         executor: BoundedExecutor | None = None,
@@ -211,7 +255,19 @@ class DeepSeekProvider:
         self._timeout = timeout_seconds
         if total_timeout_seconds <= 0:
             raise ValueError("Provider 总执行预算必须大于零")
+        if first_content_timeout_seconds <= 0:
+            raise ValueError("流式首个有效内容超时必须大于零")
+        if content_idle_timeout_seconds <= 0:
+            raise ValueError("流式有效内容空闲超时必须大于零")
+        if review_budget_reserve_seconds < 0:
+            raise ValueError("内容审核预留预算不能小于零")
+        if min_attempt_window_seconds <= 0:
+            raise ValueError("最小有效尝试窗口必须大于零")
         self._total_timeout = total_timeout_seconds
+        self._first_content_timeout = float(first_content_timeout_seconds)
+        self._content_idle_timeout = float(content_idle_timeout_seconds)
+        self._review_budget_reserve = float(review_budget_reserve_seconds)
+        self._min_attempt_window = float(min_attempt_window_seconds)
         self._max_retries = max_retries
         self._client = client
         self._executor = executor
@@ -249,7 +305,7 @@ class DeepSeekProvider:
             }
             result = await self._request_structured(payload,
                 lambda content, usage, _: validate_skill(content, packet, allow_omissions=True).model_copy(update={'usage': usage}),
-                attempts=2, measured_usage=measured_usage)
+                attempts=2, measured_usage=measured_usage, reserve_review=self.content_review_enabled)
             return await self._review_with_repair('skill', packet, result, measured_usage, payload,
                 lambda content, usage, _: validate_skill(content, packet).model_copy(update={'usage': usage}))
         return await self._run_provider_call(
@@ -271,11 +327,13 @@ class DeepSeekProvider:
             }
             result = await self._request_structured(payload,
                 lambda content, usage, _: validate_crosscheck(content, packet, allow_omissions=True).model_copy(update={'usage': usage}),
-                attempts=2, measured_usage=measured_usage)
+                attempts=2, measured_usage=measured_usage, reserve_review=self.content_review_enabled)
             try:
                 return await self._review_candidate('crosscheck', packet, result, measured_usage)
             except (ContentReviewProtocolError, ContentReviewRequired) as exc:
                 if isinstance(exc, ContentReviewProtocolError) and exc.repair_feedback['reason'] not in {'candidate_reference_scope', 'candidate_relation_mismatch'}:
+                    raise
+                if not self._has_budget_for_another_attempt(reserve_review=True):
                     raise
                 # Repair the candidate, not the reviewer's verdict or allowed
                 # source set. The new complete result must pass all gates.
@@ -320,7 +378,7 @@ class DeepSeekProvider:
             }
             result = await self._request_structured(payload,
                 lambda content, usage, _: MaterialAnalysisComposition(**validate_material(content, packet).model_dump(), usage=usage),
-                attempts=2, measured_usage=measured_usage)
+                attempts=2, measured_usage=measured_usage, reserve_review=self.content_review_enabled)
             return await self._review_with_repair('materials', packet, result, measured_usage, payload,
                 lambda content, usage, _: MaterialAnalysisComposition(**validate_material(content, packet).model_dump(), usage=usage))
         return await self._run_provider_call(
@@ -349,7 +407,7 @@ class DeepSeekProvider:
             }
             result = await self._request_structured(payload,
                 lambda content, usage, _: DocumentComposition(**validate_composition(content, packet).model_dump(), usage=usage),
-                attempts=2, measured_usage=measured_usage)
+                attempts=2, measured_usage=measured_usage, reserve_review=self.content_review_enabled)
             return await self._review_with_repair('document', packet, result, measured_usage, payload,
                 lambda content, usage, _: DocumentComposition(**validate_composition(content, packet).model_dump(), usage=usage))
         return await self._run_provider_call(
@@ -1189,6 +1247,8 @@ actions/evidence可在allowed_actions/evidence_targets批准范围内，结合�
             ],
             "temperature": 0.1,
             "response_format": {"type": "json_object"},
+            "stream": True,
+            "stream_options": {"include_usage": True},
         }
         if repair_context is not None:
             payload['messages'].extend([
@@ -1229,7 +1289,13 @@ actions/evidence可在allowed_actions/evidence_targets批准范围内，结合�
             if result.letter_body and len(result.letter_body) > bounded_packet['output_limits']['letter_body']['maxLength']:
                 raise ProviderOutputError('请缩短分析与沟通稿，保留两部分完整内容后重新成稿')
             return result
-        result = await self._request_structured(payload, validate, attempts=1 if repair_context is not None else 2, measured_usage=measured_usage)
+        result = await self._request_structured(
+            payload,
+            validate,
+            attempts=1 if repair_context is not None else 2,
+            measured_usage=measured_usage,
+            reserve_review=self.content_review_enabled,
+        )
         final = merge_grounded_answer(packet, local_draft, result)
         if self.content_review_enabled:
             # Review precisely the fallback text and bounded summary that the
@@ -1257,6 +1323,8 @@ actions/evidence可在allowed_actions/evidence_targets批准范围内，结合�
             if repair_context is not None or (isinstance(exc, ContentReviewProtocolError)
                     and exc.repair_feedback['reason'] != 'candidate_reference_scope'):
                 raise
+            if not self._has_budget_for_another_attempt(reserve_review=True):
+                raise
             prior_usage = exc.usage
             extra_usage = []
             try:
@@ -1282,6 +1350,8 @@ actions/evidence可在allowed_actions/evidence_targets批准范围内，结合�
         except (ContentReviewRequired, ContentReviewProtocolError) as exc:
             if isinstance(exc, ContentReviewProtocolError) and exc.repair_feedback['reason'] != 'candidate_reference_scope':
                 raise
+            if not self._has_budget_for_another_attempt(reserve_review=True):
+                raise
             feedback = getattr(exc, 'repair_feedback', None) or exc.review_issues
             prior_usage = exc.usage
         raw = candidate.analysis if task == 'skill' else candidate
@@ -1297,7 +1367,12 @@ actions/evidence可在allowed_actions/evidence_targets批准范围内，结合�
             measured_usage[:] = [total]
             return validator(content, total, request_id)
         try:
-            repaired = await self._request_structured(repair, validate, attempts=1)
+            repaired = await self._request_structured(
+                repair,
+                validate,
+                attempts=1,
+                reserve_review=self.content_review_enabled,
+            )
         except ProviderError as exc:
             extra = getattr(exc, 'usage', None)
             exc.usage = _merge_usage(prior_usage, extra) if isinstance(extra, UsageInfo) else prior_usage
@@ -1325,9 +1400,11 @@ actions/evidence可在allowed_actions/evidence_targets批准范围内，结合�
 
         async def operation() -> tuple[str, UsageInfo, str | None]:
             token = _active_provider_deadline.set(started + total_timeout)
+            review_token = _reserve_review_budget.set(False)
             try:
                 return await self._request(payload)
             finally:
+                _reserve_review_budget.reset(review_token)
                 _active_provider_deadline.reset(token)
 
         try:
@@ -1405,7 +1482,11 @@ actions/evidence可在allowed_actions/evidence_targets批准范围内，结合�
                 if use_independent_reviewer:
                     content, review_usage, _ = await reviewer.execute_review_request(payload)
                 else:
-                    content, review_usage, _ = await self._request(payload)
+                    review_token = _reserve_review_budget.set(False)
+                    try:
+                        content, review_usage, _ = await self._request(payload)
+                    finally:
+                        _reserve_review_budget.reset(review_token)
                 usage = _merge_usage(usage, review_usage)
                 if measured_usage is not None:
                     measured_usage[:] = [usage]
@@ -1414,6 +1495,8 @@ actions/evidence可在allowed_actions/evidence_targets批准范围内，结合�
                     break
                 except ContentReviewProtocolError as exc:
                     if attempt or (task != 'consultation' and exc.repair_feedback['reason'] in {'candidate_reference_scope', 'candidate_relation_mismatch'}):
+                        raise
+                    if not self._has_budget_for_another_attempt(reserve_review=False):
                         raise
                     feedback = exc.repair_feedback
                     previous_review = content
@@ -1556,71 +1639,81 @@ actions/evidence可在allowed_actions/evidence_targets批准范围内，结合�
         *,
         attempts: int = _STRUCTURED_OUTPUT_ATTEMPTS,
         measured_usage: list[UsageInfo] | None = None,
+        reserve_review: bool = False,
     ) -> T:
         accumulated_usage: UsageInfo | None = None
         content = ''
         correction_hint = ''
-        for attempt in range(attempts):
-            request_payload = (
-                payload
-                if attempt == 0
-                else {**payload, 'messages': [*payload.get('messages', []),
-                    {'role': 'assistant', 'content': content},
-                    {'role': 'user', 'content': '上次结果未通过原文与结构校验。请重新对照本任务的原始数据和JSON结构生成；不得借用其他任务的字段或标签。删除无法由引用段落支持的内容，不补充法律名称、确定责任、数字或主体，不能把未找到写成已遗失、签收写成完好、不同意改成同意。不要自行计算或统计条目数量，不得省略必填字段。只输出完整JSON，不提及重试。'}]}
-            )
-            if attempt and correction_hint:
-                request_payload['messages'][-1]['content'] += correction_hint
-            try:
-                content, usage, request_id = await self._request(
-                    request_payload
+        review_token = _reserve_review_budget.set(bool(reserve_review and self.content_review_enabled))
+        try:
+            for attempt in range(attempts):
+                request_payload = (
+                    payload
+                    if attempt == 0
+                    else {**payload, 'messages': [*payload.get('messages', []),
+                        {'role': 'assistant', 'content': content},
+                        {'role': 'user', 'content': '上次结果未通过原文与结构校验。请重新对照本任务的原始数据和JSON结构生成；不得借用其他任务的字段或标签。删除无法由引用段落支持的内容，不补充法律名称、确定责任、数字或主体，不能把未找到写成已遗失、签收写成完好、不同意改成同意。不要自行计算或统计条目数量，不得省略必填字段。只输出完整JSON，不提及重试。'}]}
                 )
-                accumulated_usage = _merge_usage(
-                    accumulated_usage,
-                    usage,
-                )
-                if measured_usage is not None:
-                    measured_usage[:] = [accumulated_usage]
-                return validator(
-                    content,
-                    accumulated_usage,
-                    request_id,
-                )
-            except ProviderError as exc:
-                if isinstance(exc, ProviderOutputError):
-                    correction_hint = {
-                        'JSON对象包含重复字段，请每个字段只输出一次。':
-                            '具体问题：JSON对象包含重复字段，包括嵌套对象。请对照原始事实重新生成唯一字段的完整稿件，不能简单保留最后一次值，也不能省略其他必填内容。',
-                        '单项法条引用超过3条，请保留直接支持该项分析的依据后重新生成完整稿件':
-                            '具体问题：单项finding.statute_refs超过3条。按该项分析选择直接相关的至多3条已有依据，不为凑数拆分重复问题；重新输出完整稿件，仍须通过原文校验和内容审核。',
-                        '规则分析的适用条件被改写或遗漏，请完整保留protected_analysis后重新成稿':
-                            '具体问题：direct_reply遗漏或改写了protected_analysis。请完整复制该条件分析，可增加段落换行；精简其他重复内容，再返回完整JSON。',
-                        '法律判断未关联依据，请选择支持该判断的本轮法条，无法支持时删除或改为中性请求':
-                            '具体问题：法律判断缺少used_statute_ids。选择本轮实际支持该判断的依据；没有依据则不作此法律判断，改为向对方索取说明的中性请求。',
-                        '正文将未经原始输入确认的条件写成事实，请保留待核对条件':
-                            '具体问题：将未经原话确认的条件写成事实。一般规则请用“如果满足该条件”说明；已持有证据、已付清等只能使用原话明确支持的信息。',
-                        '文稿新增或改变用户的未来拒绝决定，请保留原始状态和请求':
-                            '具体问题：把当前未行动或未核实改成了未来拒绝，或者改变了用户决定的条件/对象。删除新增决定，以原始状态替换；保留用户要求写进消息的事实及全部请求。communication只发送request，不能把必要状态仅留在facts；按原要求组织完整句数。',
-                        '正文超出事实或依据边界，需要重新成稿':
-                            '具体问题：正文未通过边界检查，不能仅因含法条就认定是错引。核对原始事实、金额、保证结果及本轮verified_statutes中的法律名称和条号；发现不受支持的条号或网址时，只修正对应引用并保留其余准确分析，引用需绑定准确来源，不能补造约定、承诺或已完成行动。仅索要材料不证明其具体内容、持有情况或已拆换零件；写成取得后可核对什么，如有拆换再请列明。保留分析和稿件，不在分析重复沟通稿。',
-                        '请缩短分析与沟通稿，保留两部分完整内容后重新成稿':
-                            '具体问题：正文超过output_limits中的maxLength。压缩重复措辞，保留全部争点、适用条件和补充问题；沟通稿独立放letter_body，不截去末尾争点。',
-                    }.get(exc.safe_message, '')
-                    if isinstance(exc.__cause__, ValidationError):
-                        schema_errors = [
-                            {'path': '.'.join(str(part) for part in error['loc']),
-                             'type': error['type'],
-                             'limits': {key: value for key, value in error.get('ctx', {}).items()
-                                 if key in {'min_length', 'max_length', 'ge', 'gt', 'le', 'lt'}}}
-                            for error in exc.__cause__.errors(include_input=False, include_url=False)[:10]
-                        ]
-                        correction_hint += ('具体结构错误：' + json.dumps(schema_errors, ensure_ascii=False)
-                            + '。按原始output_limits和结构修正完整稿件，压缩重复内容而不删除核心问题、适用条件或所需沟通稿；正文仍须依据原始来源。')
-                if accumulated_usage is not None:
-                    extra = getattr(exc, 'usage', None)
-                    exc.usage = _merge_usage(accumulated_usage, extra) if isinstance(extra, UsageInfo) else accumulated_usage
-                if not isinstance(exc, ProviderOutputError) or attempt + 1 >= attempts:
-                    raise
-        raise ProviderOutputError()
+                if attempt and correction_hint:
+                    request_payload['messages'][-1]['content'] += correction_hint
+                try:
+                    content, usage, request_id = await self._request(
+                        request_payload
+                    )
+                    accumulated_usage = _merge_usage(
+                        accumulated_usage,
+                        usage,
+                    )
+                    if measured_usage is not None:
+                        measured_usage[:] = [accumulated_usage]
+                    return validator(
+                        content,
+                        accumulated_usage,
+                        request_id,
+                    )
+                except ProviderError as exc:
+                    if isinstance(exc, ProviderOutputError):
+                        correction_hint = {
+                            'JSON对象包含重复字段，请每个字段只输出一次。':
+                                '具体问题：JSON对象包含重复字段，包括嵌套对象。请对照原始事实重新生成唯一字段的完整稿件，不能简单保留最后一次值，也不能省略其他必填内容。',
+                            '单项法条引用超过3条，请保留直接支持该项分析的依据后重新生成完整稿件':
+                                '具体问题：单项finding.statute_refs超过3条。按该项分析选择直接相关的至多3条已有依据，不为凑数拆分重复问题；重新输出完整稿件，仍须通过原文校验和内容审核。',
+                            '规则分析的适用条件被改写或遗漏，请完整保留protected_analysis后重新成稿':
+                                '具体问题：direct_reply遗漏或改写了protected_analysis。请完整复制该条件分析，可增加段落换行；精简其他重复内容，再返回完整JSON。',
+                            '法律判断未关联依据，请选择支持该判断的本轮法条，无法支持时删除或改为中性请求':
+                                '具体问题：法律判断缺少used_statute_ids。选择本轮实际支持该判断的依据；没有依据则不作此法律判断，改为向对方索取说明的中性请求。',
+                            '正文将未经原始输入确认的条件写成事实，请保留待核对条件':
+                                '具体问题：将未经原话确认的条件写成事实。一般规则请用“如果满足该条件”说明；已持有证据、已付清等只能使用原话明确支持的信息。',
+                            '文稿新增或改变用户的未来拒绝决定，请保留原始状态和请求':
+                                '具体问题：把当前未行动或未核实改成了未来拒绝，或者改变了用户决定的条件/对象。删除新增决定，以原始状态替换；保留用户要求写进消息的事实及全部请求。communication只发送request，不能把必要状态仅留在facts；按原要求组织完整句数。',
+                            '正文超出事实或依据边界，需要重新成稿':
+                                '具体问题：正文未通过边界检查，不能仅因含法条就认定是错引。核对原始事实、金额、保证结果及本轮verified_statutes中的法律名称和条号；发现不受支持的条号或网址时，只修正对应引用并保留其余准确分析，引用需绑定准确来源，不能补造约定、承诺或已完成行动。仅索要材料不证明其具体内容、持有情况或已拆换零件；写成取得后可核对什么，如有拆换再请列明。保留分析和稿件，不在分析重复沟通稿。',
+                            '请缩短分析与沟通稿，保留两部分完整内容后重新成稿':
+                                '具体问题：正文超过output_limits中的maxLength。压缩重复措辞，保留全部争点、适用条件和补充问题；沟通稿独立放letter_body，不截去末尾争点。',
+                        }.get(exc.safe_message, '')
+                        if isinstance(exc.__cause__, ValidationError):
+                            schema_errors = [
+                                {'path': '.'.join(str(part) for part in error['loc']),
+                                 'type': error['type'],
+                                 'limits': {key: value for key, value in error.get('ctx', {}).items()
+                                     if key in {'min_length', 'max_length', 'ge', 'gt', 'le', 'lt'}}}
+                                for error in exc.__cause__.errors(include_input=False, include_url=False)[:10]
+                            ]
+                            correction_hint += ('具体结构错误：' + json.dumps(schema_errors, ensure_ascii=False)
+                                + '。按原始output_limits和结构修正完整稿件，压缩重复内容而不删除核心问题、适用条件或所需沟通稿；正文仍须依据原始来源。')
+                    if accumulated_usage is not None:
+                        extra = getattr(exc, 'usage', None)
+                        exc.usage = _merge_usage(accumulated_usage, extra) if isinstance(extra, UsageInfo) else accumulated_usage
+                    if (
+                        not isinstance(exc, ProviderOutputError)
+                        or exc.safe_message == "模型响应体积超过上限"
+                        or attempt + 1 >= attempts
+                        or not self._has_budget_for_another_attempt(reserve_review=reserve_review)
+                    ):
+                        raise
+            raise ProviderOutputError()
+        finally:
+            _reserve_review_budget.reset(review_token)
 
     async def _run_provider_call(
         self,
@@ -1767,6 +1860,132 @@ actions/evidence可在allowed_actions/evidence_targets批准范围内，结合�
             return {**body, "enable_thinking": False}
         return {**payload, "thinking": {"type": "disabled"}}
 
+    def _remaining_budget(self) -> float | None:
+        deadline = _active_provider_deadline.get()
+        if deadline is None:
+            return None
+        return deadline - monotonic()
+
+    def _required_retry_budget(self, *, reserve_review: bool) -> float:
+        reserve = (
+            self._review_budget_reserve
+            if reserve_review and self.content_review_enabled
+            else 0.0
+        )
+        return reserve + self._min_attempt_window
+
+    def _has_budget_for_another_attempt(
+        self,
+        *,
+        reserve_review: bool,
+        delay: float = 0.0,
+    ) -> bool:
+        remaining = self._remaining_budget()
+        if remaining is None:
+            return True
+        return (remaining - delay) > self._required_retry_budget(
+            reserve_review=reserve_review,
+        )
+
+    def _verify_parsed_output(
+        self,
+        content: str,
+        usage: UsageInfo,
+        request_id: str | None,
+    ) -> None:
+        del content, usage, request_id
+
+    def _build_usage_info(self, raw_usage: Mapping[str, Any]) -> UsageInfo:
+        try:
+            return UsageInfo(
+                accounting_complete=(
+                    (
+                        type(raw_usage.get("total_tokens")) is int
+                        and raw_usage["total_tokens"] >= 0
+                    )
+                    or all(
+                        type(raw_usage.get(key)) is int and raw_usage[key] >= 0
+                        for key in ("prompt_tokens", "completion_tokens")
+                    )
+                ),
+                input_tokens=int(raw_usage.get("prompt_tokens", 0) or 0),
+                output_tokens=int(raw_usage.get("completion_tokens", 0) or 0),
+                total_tokens=int(raw_usage.get("total_tokens", 0) or 0),
+            )
+        except (TypeError, ValueError, ValidationError) as exc:
+            raise ProviderOutputError() from exc
+
+    def _log_provider_response(
+        self,
+        *,
+        status_code: int,
+        max_output_tokens: int | None,
+        finish_reason: Any,
+        content: Any,
+        raw_usage: Mapping[str, Any],
+        stream_mode: str,
+    ) -> None:
+        details = raw_usage.get("completion_tokens_details")
+        details = details if isinstance(details, dict) else {}
+        logging.getLogger("weiquan.provider").info(
+            "provider.response",
+            extra={
+                "request_id": current_request_id(),
+                "provider": self.name,
+                "model": self.model,
+                "status_code": status_code,
+                "max_output_tokens": max_output_tokens,
+                "finish_reason": finish_reason,
+                "stream_mode": stream_mode,
+                "content_status": (
+                    "empty" if not content.strip() else "nonempty"
+                )
+                if isinstance(content, str)
+                else "missing"
+                if content is None
+                else "invalid",
+                "input_tokens": raw_usage.get("prompt_tokens"),
+                "output_tokens": raw_usage.get("completion_tokens"),
+                "total_tokens": raw_usage.get("total_tokens"),
+                "reasoning_tokens": details.get("reasoning_tokens"),
+                "text_tokens": details.get("text_tokens"),
+            },
+        )
+
+    def _log_attempt_metering(
+        self,
+        record: AttemptMeteringRecord,
+        *,
+        duration_ms: int,
+    ) -> None:
+        logger = logging.getLogger("weiquan.provider")
+        extra: dict[str, Any] = {
+            "request_id": current_request_id(),
+            "provider": self.health_key,
+            "model": self.model,
+            "attempt_index": record.attempt,
+            "stream_mode": "sse" if record.stream else "json",
+            "billing_state": record.billing_state,
+            "quota_status": record.quota_action,
+            "received_bytes": record.received_bytes,
+            "received_chars": record.received_chars,
+            "duration_ms": duration_ms,
+        }
+        if record.reservation_id is not None:
+            extra["reservation_id"] = record.reservation_id
+        if record.status_code is not None:
+            extra["status_code"] = record.status_code
+        if record.error_category is not None:
+            extra["category"] = record.error_category
+        if record.usage is not None and record.usage.accounting_complete:
+            extra["input_tokens"] = record.usage.input_tokens
+            extra["output_tokens"] = record.usage.output_tokens
+            extra["total_tokens"] = record.usage.total_tokens
+        if record.billing_state == "cost_unknown":
+            logger.warning("provider.attempt_metering", extra=extra)
+        else:
+            logger.info("provider.attempt_metering", extra=extra)
+
     async def _request(
         self,
         payload: Mapping[str, Any],
@@ -1775,6 +1994,8 @@ actions/evidence可在allowed_actions/evidence_targets批准范围内，结合�
             raise ProviderConfigurationError("未配置 DEEPSEEK_API_KEY")
 
         request_payload = self._prepare_request_payload(payload)
+        stream_requested = bool(request_payload.get("stream"))
+        reserve_review = _reserve_review_budget.get()
         headers = {
             "Authorization": (
                 f"Bearer {self._api_key.get_secret_value()}"
@@ -1784,57 +2005,115 @@ actions/evidence可在allowed_actions/evidence_targets批准范围内，结合�
         last_error: ProviderError | None = None
         quota_context = active_token_quota.get()
         quota, user_id = quota_context if quota_context is not None else (self._platform_quota, None)
+        attempt_records: list[AttemptMeteringRecord] = []
+        had_cost_unknown = False
+
         for attempt in range(self._max_retries + 1):
+            attempt_started = monotonic()
+            record = AttemptMeteringRecord(attempt=attempt, stream=stream_requested)
+            attempt_records.append(record)
             reservation = None
             settled = False
             if quota is not None:
                 # UTF-8 bytes are a conservative reservation, not billed usage.
                 reserve = len(json.dumps(request_payload, ensure_ascii=False).encode('utf8')) + 2048
                 reserve += request_payload.get('max_completion_tokens', request_payload.get('max_tokens', 8192))
-                reservation = await _reserve_tokens_safe(
-                    quota,
-                    user_id=user_id,
-                    tokens=reserve,
-                )
+                try:
+                    reservation = await _reserve_tokens_safe(
+                        quota,
+                        user_id=user_id,
+                        tokens=reserve,
+                    )
+                    record.reservation_id = reservation.id
+                except BaseException as exc:
+                    record.billing_state = "not_sent"
+                    record.error_category = getattr(exc, "code", type(exc).__name__)
+                    self._log_attempt_metering(record, duration_ms=_duration_ms(attempt_started))
+                    raise
             retry_delay: float | None = None
             try:
-                response = await self._post_attempt(headers, request_payload)
-                self._raise_for_status(response)
-                parsed = self._parse_response(response, max_output_tokens=request_payload.get(
-                    'max_completion_tokens', request_payload.get('max_tokens')))
-                if reservation is not None and parsed[1].accounting_complete:
-                    settled = True
-                    try:
-                        await _run_shielded_quota_call(
-                            quota.settle_tokens,
-                            reservation.id,
-                            parsed[1].total_tokens,
-                        )
-                    except Exception:
-                        settled = False
-                        raise
-                return parsed
+                content, attempt_usage, request_id = await self._execute_http_attempt(
+                    headers=headers,
+                    payload=request_payload,
+                    record=record,
+                    reserve_review=reserve_review,
+                )
+                record.usage = attempt_usage
+                if attempt_usage.accounting_complete:
+                    record.billing_state = "metered"
+                    if reservation is not None:
+                        settled = True
+                        try:
+                            await _run_shielded_quota_call(
+                                quota.settle_tokens,
+                                reservation.id,
+                                attempt_usage.total_tokens,
+                            )
+                            record.quota_action = "settled"
+                        except Exception:
+                            settled = False
+                            raise
+                else:
+                    record.billing_state = "cost_unknown"
+                    had_cost_unknown = True
+                returned_usage = (
+                    attempt_usage.model_copy(update={"accounting_complete": False})
+                    if had_cost_unknown and attempt_usage.accounting_complete
+                    else attempt_usage
+                )
+                return content, returned_usage, request_id
             except ProviderError as exc:
+                record.error_category = exc.category
                 measured = getattr(exc, 'usage', None)
-                if reservation is not None and isinstance(measured, UsageInfo) and measured.accounting_complete:
-                    settled = True
-                    try:
-                        await _run_shielded_quota_call(
-                            quota.settle_tokens,
-                            reservation.id,
-                            measured.total_tokens,
-                        )
-                    except Exception:
-                        settled = False
+                if isinstance(measured, UsageInfo) and measured.accounting_complete:
+                    record.usage = measured
+                    record.billing_state = "metered"
+                    if reservation is not None:
+                        settled = True
+                        try:
+                            await _run_shielded_quota_call(
+                                quota.settle_tokens,
+                                reservation.id,
+                                measured.total_tokens,
+                            )
+                            record.quota_action = "settled"
+                        except Exception:
+                            settled = False
+                elif record.request_sent:
+                    record.billing_state = "cost_unknown"
+                    had_cost_unknown = True
+                    if isinstance(measured, UsageInfo):
+                        exc.usage = measured.model_copy(update={"accounting_complete": False})
+                    else:
+                        exc.usage = UsageInfo(accounting_complete=False)
+                else:
+                    record.billing_state = "not_sent"
+                if had_cost_unknown and isinstance(getattr(exc, "usage", None), UsageInfo):
+                    exc.usage = exc.usage.model_copy(update={"accounting_complete": False})
+                exc.billing_state = record.billing_state
+                exc.attempt_metering = tuple(attempt_records)
                 last_error = exc
                 if not exc.retryable or attempt >= self._max_retries:
                     raise
-                deadline = _active_provider_deadline.get()
-                if deadline is not None and deadline - monotonic() <= 0:
-                    raise
                 retry_delay = min(0.05 * (attempt + 1), 0.2)
+                if not self._has_budget_for_another_attempt(
+                    reserve_review=reserve_review,
+                    delay=retry_delay,
+                ):
+                    raise
+                deadline = _active_provider_deadline.get()
                 if deadline is not None:
                     retry_delay = min(retry_delay, max(0.0, deadline - monotonic()))
+            except asyncio.CancelledError as exc:
+                record.error_category = "cancelled"
+                record.billing_state = "cost_unknown" if record.request_sent else "not_sent"
+                exc.billing_state = record.billing_state
+                exc.attempt_metering = tuple(attempt_records)
+                raise
+            except Exception:
+                record.error_category = "provider_error"
+                record.billing_state = "cost_unknown" if record.request_sent else "not_sent"
+                raise
             finally:
                 if quota is not None and reservation is not None and not settled:
                     try:
@@ -1842,6 +2121,7 @@ actions/evidence可在allowed_actions/evidence_targets批准范围内，结合�
                             quota.refund,
                             reservation.id,
                         )
+                        record.quota_action = "refunded"
                     except Exception:
                         logging.getLogger('weiquan.provider').warning(
                             'provider.quota_refund_failed',
@@ -1850,12 +2130,48 @@ actions/evidence可在allowed_actions/evidence_targets批准范围内，结合�
                                 'provider': self.health_key,
                             },
                         )
+                self._log_attempt_metering(record, duration_ms=_duration_ms(attempt_started))
             if retry_delay is not None and retry_delay > 0:
                 await asyncio.sleep(retry_delay)
 
         if last_error is not None:
             raise last_error
         raise ProviderError("provider_unavailable")
+
+    async def _execute_http_attempt(
+        self,
+        *,
+        headers: Mapping[str, str],
+        payload: Mapping[str, Any],
+        record: AttemptMeteringRecord,
+        reserve_review: bool,
+    ) -> tuple[str, UsageInfo, str | None]:
+        async def send() -> tuple[str, UsageInfo, str | None]:
+            return await self._send_attempt(
+                headers=headers,
+                payload=payload,
+                record=record,
+                reserve_review=reserve_review,
+            )
+
+        if self._executor is None or not _request_slots.get():
+            return await send()
+        deadline = _active_provider_deadline.get()
+        assert deadline is not None
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            raise ProviderError("provider_timeout", retryable=True)
+        try:
+            return await self._executor.run(
+                send,
+                total_timeout_seconds=remaining,
+                long_request=True,
+                release_on_cancel=True,
+            )
+        except BoundedExecutionBusyError:
+            raise ProviderBusyError() from None
+        except BoundedExecutionTimeoutError:
+            raise ProviderError("provider_timeout", retryable=True) from None
 
     async def _post_attempt(
         self, headers: Mapping[str, str], payload: Mapping[str, Any],
@@ -1879,13 +2195,20 @@ actions/evidence可在allowed_actions/evidence_targets批准范围内，结合�
         except BoundedExecutionTimeoutError:
             raise ProviderError("provider_timeout", retryable=True) from None
 
-    def _effective_timeout(self) -> float:
+    def _effective_timeout(self, *, reserve_review: bool = False) -> float:
         deadline = _active_provider_deadline.get()
         if deadline is None:
             return self._timeout
         remaining = deadline - monotonic()
         if remaining <= 0:
             raise ProviderError("provider_timeout", retryable=True)
+        if (
+            reserve_review
+            and self.content_review_enabled
+            and self._review_budget_reserve > 0
+            and remaining > self._review_budget_reserve + self._min_attempt_window
+        ):
+            return min(self._timeout, remaining - self._review_budget_reserve)
         return min(self._timeout, remaining)
 
     @staticmethod
@@ -1905,6 +2228,472 @@ actions/evidence可在allowed_actions/evidence_targets批准范围内，结合�
         cls._enforce_content_length(response)
         if len(response.content) > MAX_PROVIDER_RESPONSE_BYTES:
             raise ProviderOutputError("模型响应体积超过上限")
+
+    async def _read_bounded_bytes(
+        self,
+        response: httpx.Response,
+        *,
+        limit: int,
+        deadline: float,
+        record: AttemptMeteringRecord | None = None,
+        enforce_limit: bool = True,
+    ) -> bytes:
+        chunks = bytearray()
+        byte_iter = response.aiter_bytes().__aiter__()
+        while True:
+            remaining = deadline - monotonic()
+            if remaining <= 0:
+                raise ProviderError("provider_timeout", retryable=True)
+            try:
+                chunk = await asyncio.wait_for(anext(byte_iter), timeout=remaining)
+            except StopAsyncIteration:
+                break
+            except TimeoutError:
+                raise ProviderError("provider_timeout", retryable=True) from None
+            if not chunk:
+                continue
+            if len(chunks) + len(chunk) > limit:
+                if enforce_limit:
+                    if record is not None:
+                        record.received_bytes += len(chunk)
+                    raise ProviderOutputError("模型响应体积超过上限")
+                keep = max(0, limit - len(chunks))
+                chunks.extend(chunk[:keep])
+                if record is not None:
+                    record.received_bytes += keep
+                break
+            chunks.extend(chunk)
+            if record is not None:
+                record.received_bytes += len(chunk)
+        return bytes(chunks)
+
+    async def _consume_sse_stream(
+        self,
+        response: httpx.Response,
+        *,
+        attempt_deadline: float,
+        first_content_deadline: float,
+        record: AttemptMeteringRecord,
+        max_output_tokens: int | None,
+    ) -> tuple[str, UsageInfo, str | None]:
+        self._enforce_content_length(response)
+        decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+        line_buffer = ""
+        event_data_lines: list[str] = []
+        content_parts: list[str] = []
+        first_content_received = False
+        last_content_at: float | None = None
+        raw_usage: dict[str, Any] = {}
+        request_id: str | None = None
+        finish_reason: str | None = None
+        saw_done = False
+        current_line_bytes = 0
+
+        def apply_chunk(chunk: dict[str, Any]) -> None:
+            nonlocal first_content_received, last_content_at, raw_usage, request_id, finish_reason
+            if "error" in chunk and chunk["error"] is not None:
+                raise ProviderError("provider_server_error", retryable=True)
+            chunk_id = chunk.get("id")
+            if request_id is None and chunk_id is not None:
+                request_id = str(chunk_id)
+            chunk_usage = chunk.get("usage")
+            if isinstance(chunk_usage, dict) and chunk_usage:
+                raw_usage = chunk_usage
+            choices = chunk.get("choices")
+            if isinstance(choices, list) and choices and isinstance(choices[0], dict):
+                choice = choices[0]
+                if choice.get("finish_reason") is not None:
+                    finish_reason = str(choice["finish_reason"])
+                delta = choice.get("delta")
+                if isinstance(delta, dict):
+                    piece = delta.get("content")
+                    if isinstance(piece, str) and len(piece) > 0:
+                        record.received_chars += len(piece)
+                        if record.received_chars > MAX_PROVIDER_STREAM_CONTENT_CHARS:
+                            raise ProviderOutputError("模型响应体积超过上限")
+                        content_parts.append(piece)
+                        first_content_received = True
+                        last_content_at = monotonic()
+
+        def flush_event_lines() -> bool:
+            nonlocal saw_done
+            if not event_data_lines:
+                return False
+            lines = list(event_data_lines)
+            event_data_lines.clear()
+            joined = "\n".join(lines).strip()
+            if not joined:
+                return False
+            if joined == "[DONE]":
+                saw_done = True
+                return True
+            try:
+                parsed = json.loads(joined)
+            except json.JSONDecodeError:
+                if len(lines) > 1:
+                    for single in lines:
+                        stripped = single.strip()
+                        if not stripped:
+                            continue
+                        if stripped == "[DONE]":
+                            saw_done = True
+                            return True
+                        try:
+                            item = json.loads(stripped)
+                        except json.JSONDecodeError as exc:
+                            raise ProviderOutputError() from exc
+                        if not isinstance(item, dict):
+                            raise ProviderOutputError()
+                        apply_chunk(item)
+                    return False
+                raise ProviderOutputError() from None
+            if not isinstance(parsed, dict):
+                raise ProviderOutputError()
+            apply_chunk(parsed)
+            return False
+
+        def process_line(raw_line: str) -> bool:
+            nonlocal saw_done
+            line = raw_line[:-1] if raw_line.endswith("\r") else raw_line
+            if not line:
+                return flush_event_lines()
+            if line.startswith(":"):
+                # SSE comment/heartbeat never resets content liveness timers.
+                return False
+            if line.startswith("data:"):
+                data = line[5:]
+                if data.startswith(" "):
+                    data = data[1:]
+                if data.strip() == "[DONE]":
+                    if event_data_lines:
+                        flush_event_lines()
+                    saw_done = True
+                    return True
+                event_data_lines.append(data)
+                candidate = "\n".join(event_data_lines).strip()
+                if candidate.startswith("{"):
+                    try:
+                        parsed = json.loads(candidate)
+                    except json.JSONDecodeError:
+                        return False
+                    event_data_lines.clear()
+                    if not isinstance(parsed, dict):
+                        raise ProviderOutputError()
+                    apply_chunk(parsed)
+                return False
+            return False
+
+        byte_iter = response.aiter_bytes().__aiter__()
+        while not saw_done:
+            now = monotonic()
+            if not first_content_received:
+                active_deadline = min(attempt_deadline, first_content_deadline)
+            else:
+                assert last_content_at is not None
+                active_deadline = min(
+                    attempt_deadline,
+                    last_content_at + self._content_idle_timeout,
+                )
+            wait_timeout = active_deadline - now
+            if wait_timeout <= 0:
+                raise ProviderError("provider_timeout", retryable=True)
+            try:
+                chunk_bytes = await asyncio.wait_for(
+                    anext(byte_iter),
+                    timeout=wait_timeout,
+                )
+            except StopAsyncIteration:
+                break
+            except TimeoutError:
+                raise ProviderError("provider_timeout", retryable=True) from None
+
+            if not chunk_bytes:
+                continue
+            record.received_bytes += len(chunk_bytes)
+            if record.received_bytes > MAX_PROVIDER_RESPONSE_BYTES:
+                raise ProviderOutputError("模型响应体积超过上限")
+
+            last_nl = chunk_bytes.rfind(b"\n")
+            if last_nl == -1:
+                current_line_bytes += len(chunk_bytes)
+                if current_line_bytes > MAX_PROVIDER_STREAM_LINE_BYTES:
+                    raise ProviderOutputError("模型响应体积超过上限")
+            else:
+                first_nl = chunk_bytes.find(b"\n")
+                if current_line_bytes + first_nl > MAX_PROVIDER_STREAM_LINE_BYTES:
+                    raise ProviderOutputError("模型响应体积超过上限")
+                if first_nl != last_nl:
+                    for segment in chunk_bytes[first_nl + 1 : last_nl].split(b"\n"):
+                        if len(segment) > MAX_PROVIDER_STREAM_LINE_BYTES:
+                            raise ProviderOutputError("模型响应体积超过上限")
+                current_line_bytes = len(chunk_bytes) - last_nl - 1
+                if current_line_bytes > MAX_PROVIDER_STREAM_LINE_BYTES:
+                    raise ProviderOutputError("模型响应体积超过上限")
+
+            line_buffer += decoder.decode(chunk_bytes, final=False)
+            while "\n" in line_buffer:
+                raw_line, line_buffer = line_buffer.split("\n", 1)
+                if process_line(raw_line):
+                    break
+
+            if not saw_done:
+                after = monotonic()
+                if not first_content_received:
+                    if after >= min(attempt_deadline, first_content_deadline):
+                        raise ProviderError("provider_timeout", retryable=True)
+                else:
+                    assert last_content_at is not None
+                    if after >= min(
+                        attempt_deadline,
+                        last_content_at + self._content_idle_timeout,
+                    ):
+                        raise ProviderError("provider_timeout", retryable=True)
+
+        if not saw_done:
+            tail = line_buffer + decoder.decode(b"", final=True)
+            if tail:
+                for raw_line in tail.split("\n"):
+                    if process_line(raw_line):
+                        break
+            if event_data_lines:
+                flush_event_lines()
+
+        usage = self._build_usage_info(raw_usage)
+        content = "".join(content_parts)
+        self._log_provider_response(
+            status_code=response.status_code,
+            max_output_tokens=max_output_tokens,
+            finish_reason=finish_reason,
+            content=content if content_parts else None,
+            raw_usage=raw_usage,
+            stream_mode="sse",
+        )
+        if not saw_done and finish_reason is None:
+            error = ProviderError("provider_network", retryable=True)
+            if usage.accounting_complete:
+                error.usage = usage
+            raise error
+        if not content_parts:
+            error = ProviderOutputError()
+            error.usage = usage
+            raise error from None
+        resolved_request_id = request_id or response.headers.get("x-request-id")
+        if resolved_request_id is not None and not isinstance(resolved_request_id, str):
+            resolved_request_id = str(resolved_request_id)
+        self._verify_parsed_output(content, usage, resolved_request_id)
+        return content, usage, resolved_request_id
+
+    async def _send_with_client(
+        self,
+        client: httpx.AsyncClient,
+        *,
+        headers: Mapping[str, str],
+        payload: Mapping[str, Any],
+        timeout: float,
+        record: AttemptMeteringRecord,
+    ) -> tuple[str, UsageInfo, str | None]:
+        max_output_tokens = payload.get(
+            "max_completion_tokens",
+            payload.get("max_tokens"),
+        )
+        stream_requested = bool(payload.get("stream"))
+        if not hasattr(client, "stream"):
+            record.request_sent = True
+            response = await client.post(
+                self._endpoint,
+                headers=headers,
+                json=payload,
+                timeout=timeout,
+            )
+            record.status_code = response.status_code
+            record.received_bytes = len(response.content)
+            self._enforce_response_size(response)
+            self._raise_for_status(response)
+            content, usage, request_id = self._parse_response(
+                response,
+                max_output_tokens=max_output_tokens,
+            )
+            record.received_chars = len(content)
+            return content, usage, request_id
+
+        attempt_started = monotonic()
+        attempt_deadline = attempt_started + timeout
+        global_deadline = _active_provider_deadline.get()
+        if global_deadline is not None:
+            attempt_deadline = min(attempt_deadline, global_deadline)
+        first_content_deadline = min(
+            attempt_deadline,
+            attempt_started + self._first_content_timeout,
+        )
+        header_timeout = (
+            first_content_deadline if stream_requested else attempt_deadline
+        ) - monotonic()
+        if header_timeout <= 0:
+            raise ProviderError("provider_timeout", retryable=True)
+
+        httpx_timeout = httpx.Timeout(
+            timeout=timeout,
+            connect=min(10.0, timeout),
+        )
+        stream_cm = client.stream(
+            "POST",
+            self._endpoint,
+            headers=headers,
+            json=payload,
+            timeout=httpx_timeout,
+        )
+        record.request_sent = True
+        try:
+            response = await asyncio.wait_for(
+                stream_cm.__aenter__(),
+                timeout=header_timeout,
+            )
+        except TimeoutError:
+            raise ProviderError("provider_timeout", retryable=True) from None
+
+        try:
+            record.status_code = response.status_code
+            if response.status_code >= 400:
+                error_body = await self._read_bounded_bytes(
+                    response,
+                    limit=MAX_PROVIDER_ERROR_BODY_BYTES,
+                    deadline=attempt_deadline,
+                    record=record,
+                    enforce_limit=False,
+                )
+                safe_headers = [
+                    (key, value)
+                    for key, value in response.headers.raw
+                    if key.lower()
+                    not in {b"content-encoding", b"transfer-encoding", b"content-length"}
+                ]
+                self._raise_for_status(
+                    httpx.Response(
+                        status_code=response.status_code,
+                        headers=safe_headers,
+                        content=error_body,
+                        request=response.request,
+                    )
+                )
+
+            content_type = (
+                (response.headers.get("content-type") or "")
+                .split(";", 1)[0]
+                .strip()
+                .lower()
+            )
+            is_sse = stream_requested and (
+                content_type == "text/event-stream"
+                or (
+                    content_type not in {"application/json", "application/problem+json"}
+                    and not content_type.endswith("+json")
+                )
+            )
+            if is_sse:
+                return await self._consume_sse_stream(
+                    response,
+                    attempt_deadline=attempt_deadline,
+                    first_content_deadline=first_content_deadline,
+                    record=record,
+                    max_output_tokens=max_output_tokens,
+                )
+
+            self._enforce_content_length(response)
+            body = await self._read_bounded_bytes(
+                response,
+                limit=MAX_PROVIDER_RESPONSE_BYTES,
+                deadline=attempt_deadline,
+                record=record,
+                enforce_limit=True,
+            )
+            safe_headers = [
+                (key, value)
+                for key, value in response.headers.raw
+                if key.lower()
+                not in {b"content-encoding", b"transfer-encoding", b"content-length"}
+            ]
+            materialized = httpx.Response(
+                status_code=response.status_code,
+                headers=safe_headers,
+                content=body,
+                request=response.request,
+            )
+            content, usage, request_id = self._parse_response(
+                materialized,
+                max_output_tokens=max_output_tokens,
+            )
+            record.received_chars = len(content)
+            return content, usage, request_id
+        finally:
+            await _close_stream_cm(stream_cm)
+
+    async def _send_attempt(
+        self,
+        *,
+        headers: Mapping[str, str],
+        payload: Mapping[str, Any],
+        record: AttemptMeteringRecord,
+        reserve_review: bool,
+    ) -> tuple[str, UsageInfo, str | None]:
+        if "_post" in self.__dict__ or type(self)._post is not DeepSeekProvider._post:
+            record.request_sent = True
+            response = await self._post(headers=headers, payload=payload)
+            record.status_code = response.status_code
+            record.received_bytes = len(response.content)
+            self._raise_for_status(response)
+            content, usage, request_id = self._parse_response(
+                response,
+                max_output_tokens=payload.get(
+                    "max_completion_tokens",
+                    payload.get("max_tokens"),
+                ),
+            )
+            record.received_chars = len(content)
+            return content, usage, request_id
+
+        timeout = self._effective_timeout(reserve_review=reserve_review)
+        try:
+            if self._client is not None:
+                return await self._send_with_client(
+                    self._client,
+                    headers=headers,
+                    payload=payload,
+                    timeout=timeout,
+                    record=record,
+                )
+            async with httpx.AsyncClient(
+                trust_env=False,
+                follow_redirects=False,
+            ) as client:
+                return await self._send_with_client(
+                    client,
+                    headers=headers,
+                    payload=payload,
+                    timeout=timeout,
+                    record=record,
+                )
+        except httpx.ConnectTimeout as exc:
+            record.request_sent = False
+            raise ProviderError(
+                "provider_timeout",
+                retryable=True,
+            ) from exc
+        except (httpx.ConnectError, httpx.ProxyError, httpx.UnsupportedProtocol) as exc:
+            record.request_sent = False
+            raise ProviderError(
+                "provider_network",
+                retryable=True,
+            ) from exc
+        except httpx.TimeoutException as exc:
+            raise ProviderError(
+                "provider_timeout",
+                retryable=True,
+            ) from exc
+        except (httpx.RequestError, httpx.StreamClosed, httpx.StreamError) as exc:
+            raise ProviderError(
+                "provider_network",
+                retryable=True,
+            ) from exc
 
     async def _post_with_client(
         self,
@@ -2014,38 +2803,22 @@ actions/evidence可在allowed_actions/evidence_targets批准范围内，结合�
             body = None
         raw_usage = body.get('usage') if isinstance(body, dict) else None
         raw_usage = raw_usage if isinstance(raw_usage, dict) else {}
-        details = raw_usage.get('completion_tokens_details')
-        details = details if isinstance(details, dict) else {}
         choices = body.get('choices') if isinstance(body, dict) else None
         choice = choices[0] if isinstance(choices, list) and choices and isinstance(choices[0], dict) else {}
         message = choice.get('message')
         content = message.get('content') if isinstance(message, dict) else None
-        logging.getLogger('weiquan.provider').info('provider.response', extra={
-            'request_id': current_request_id(), 'provider': self.name, 'model': self.model,
-            'status_code': response.status_code, 'max_output_tokens': max_output_tokens,
-            'finish_reason': choice.get('finish_reason'),
-            'content_status': ('empty' if not content.strip() else 'nonempty') if isinstance(content, str)
-                else 'missing' if content is None else 'invalid',
-            'input_tokens': raw_usage.get('prompt_tokens'), 'output_tokens': raw_usage.get('completion_tokens'),
-            'total_tokens': raw_usage.get('total_tokens'), 'reasoning_tokens': details.get('reasoning_tokens'),
-            'text_tokens': details.get('text_tokens'),
-        })
+        self._log_provider_response(
+            status_code=response.status_code,
+            max_output_tokens=max_output_tokens,
+            finish_reason=choice.get('finish_reason'),
+            content=content,
+            raw_usage=raw_usage,
+            stream_mode="json",
+        )
         if not isinstance(body, dict):
             raise ProviderOutputError()
 
-        try:
-            usage = UsageInfo(
-                accounting_complete=(type(raw_usage.get('total_tokens')) is int and raw_usage['total_tokens'] >= 0
-                    or all(type(raw_usage.get(key)) is int and raw_usage[key] >= 0
-                        for key in ('prompt_tokens', 'completion_tokens'))),
-                input_tokens=int(raw_usage.get("prompt_tokens", 0) or 0),
-                output_tokens=int(
-                    raw_usage.get("completion_tokens", 0) or 0
-                ),
-                total_tokens=int(raw_usage.get("total_tokens", 0) or 0),
-            )
-        except (TypeError, ValueError, ValidationError) as exc:
-            raise ProviderOutputError() from exc
+        usage = self._build_usage_info(raw_usage)
 
         # Usage can be billable even when the upstream content is absent or
         # unusable. Retain only validated counters, never the rejected body.
@@ -2057,6 +2830,7 @@ actions/evidence可在allowed_actions/evidence_targets批准范围内，结合�
         request_id = body.get("id") or response.headers.get("x-request-id")
         if request_id is not None and not isinstance(request_id, str):
             request_id = str(request_id)
+        self._verify_parsed_output(content, usage, request_id)
         return content, usage, request_id
 
 
