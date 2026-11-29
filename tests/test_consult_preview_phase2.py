@@ -148,6 +148,7 @@ def test_build_waiting_preview_skips_emergency_and_generic_topic_labels() -> Non
 
     generic_packet = _sample_packet(
         coverage_mode="unverified_guidance",
+        topic_id="unknown",
         topic_label="你描述的这件事",
         verified_statutes=[],
     )
@@ -156,6 +157,67 @@ def test_build_waiting_preview_skips_emergency_and_generic_topic_labels() -> Non
     assert preview["topic_label"] is None
     assert preview["statutes"] == []
     assert len(preview["evidence_directions"]) == 2
+
+
+def test_build_waiting_preview_topic_label_uses_only_verified_local_registry() -> None:
+    leaked_conclusion = "本案一定胜诉并获赔十万元"
+
+    # 1. Unknown topic with substantive model label -> strictly None.
+    unknown_packet = _sample_packet(
+        coverage_mode="unverified_guidance",
+        topic_id="unknown",
+        topic_label=leaked_conclusion,
+        verified_statutes=[],
+    )
+    unknown_preview = build_waiting_preview(unknown_packet)
+    assert unknown_preview is not None
+    assert unknown_preview["topic_label"] is None
+    assert leaked_conclusion not in json.dumps(unknown_preview, ensure_ascii=False)
+
+    # 2. Unregistered topic_id -> strictly None.
+    unregistered_packet = _sample_packet(
+        coverage_mode="unverified_guidance",
+        topic_id="custom_unregistered_topic",
+        topic_label=leaked_conclusion,
+        verified_statutes=[],
+    )
+    unregistered_preview = build_waiting_preview(unregistered_packet)
+    assert unregistered_preview is not None
+    assert unregistered_preview["topic_label"] is None
+
+    # 3. Registered formal topic -> always resolves local registry label, ignoring packet.topic_label.
+    formal_packet = _sample_packet(
+        coverage_mode="formal",
+        topic_id="deposit_deduction",
+        topic_label=leaked_conclusion,
+    )
+    formal_preview = build_waiting_preview(formal_packet)
+    assert formal_preview is not None
+    assert formal_preview["topic_label"] == "租房押金扣减"
+    assert leaked_conclusion not in json.dumps(formal_preview, ensure_ascii=False)
+
+    # 4. Registered unverified topic -> resolves local registry label, ignoring packet.topic_label.
+    unverified_registered_packet = _sample_packet(
+        coverage_mode="unverified_guidance",
+        topic_id="service_contract",
+        topic_label=leaked_conclusion,
+        verified_statutes=[],
+    )
+    unverified_registered_preview = build_waiting_preview(unverified_registered_packet)
+    assert unverified_registered_preview is not None
+    assert unverified_registered_preview["topic_label"] == "平台和一般服务合同"
+    assert leaked_conclusion not in json.dumps(unverified_registered_preview, ensure_ascii=False)
+
+    # 5. Mismatched coverage_mode vs registry -> strictly None.
+    mismatched_packet = _sample_packet(
+        coverage_mode="unverified_guidance",
+        topic_id="deposit_deduction",
+        topic_label="租房押金扣减",
+        verified_statutes=[],
+    )
+    mismatched_preview = build_waiting_preview(mismatched_packet)
+    assert mismatched_preview is not None
+    assert mismatched_preview["topic_label"] is None
 
 
 def test_consult_preview_schema_forbids_extra_fields_and_empty_payload() -> None:
@@ -412,3 +474,130 @@ def test_emergency_stream_never_emits_preview(tmp_path: Path) -> None:
     assert [name for name, _ in events if name == "preview"] == []
     assert events[-1][0] == "result"
     assert events[-1][1]["turn_kind"] == "emergency_guidance"
+
+
+def test_unknown_topic_model_label_never_leaks_via_preview_under_content_review(
+    tmp_path: Path,
+) -> None:
+    """Real pipeline + SSE stream regression for P1:
+    Unknown topic + model-extracted substantive conclusion label + content_review_enabled=True
+    rejecting composition with 422 content_review_required MUST NOT leak the model label in
+    `event: preview` (`topic_label` must be `None`), while registered known topics still show
+    their verified local registry labels.
+    """
+    from app.agent.models import ExtractionResult, UsageInfo
+
+    leaked_label = "本案一定胜诉并获赔十万元"
+    unknown_message = (
+        "我在某冷门线上拍卖站点竞拍到一枚定制徽章，"
+        "出价成交后对方以内部规则变动为由拒不交付，请问该如何应对？"
+    )
+
+    class UnknownTopicReviewRejectingProvider(FakeProvider):
+        content_review_enabled = True
+
+        def __init__(self) -> None:
+            super().__init__()
+            self.observed_packets: list[GroundingPacket] = []
+
+        async def extract_facts(self, message, context, evidence=(), *, timeout_seconds=None):
+            del message, context, evidence, timeout_seconds
+            return ExtractionResult(
+                candidate_topic_id="unknown",
+                topic_label=leaked_label,
+                turn_intent="question",
+                explicit_question="对方以内部规则变动为由拒不交付，请问该如何应对？",
+                facts={},
+                unknown_slots=[],
+                risk_flags=[],
+                confidence=0.0,
+                provider=self.name,
+                model=self.model,
+                request_id="fake-unknown-extract",
+                usage=UsageInfo(),
+            )
+
+        async def compose_grounded_answer(self, packet, **kwargs):
+            del kwargs
+            self.observed_packets.append(packet)
+            raise ContentReviewRequired(
+                [
+                    {
+                        "category": "unsupported_commitment",
+                        "excerpt": leaked_label,
+                        "question": "未审核结论不可外泄",
+                    }
+                ]
+            )
+
+    provider = UnknownTopicReviewRejectingProvider()
+    pipeline, store = make_pipeline(tmp_path / "unknown_review", provider=provider)
+
+    async def runner(progress: streaming.ProgressCallback | None) -> ConsultResponse:
+        result = await pipeline.consult(
+            message=unknown_message,
+            jurisdiction="CN",
+            progress=progress,
+        )
+        return ConsultResponse.model_validate(result.public_payload())
+
+    async def collect() -> list[str]:
+        return [
+            frame
+            async for frame in streaming.consult_events(runner, heartbeat_seconds=60)
+        ]
+
+    frames = run(asyncio.wait_for(collect(), timeout=5.0))
+    all_sse_text = "".join(frames)
+    events = parse_events(all_sse_text)
+
+    # Confirm the real pipeline actually routed as unknown topic with the model label on packet.
+    assert len(provider.observed_packets) == 1
+    assert provider.observed_packets[0].topic_id == "unknown"
+    assert provider.observed_packets[0].topic_label == leaked_label
+
+    # Strict zero-leak check across the entire SSE stream.
+    assert leaked_label not in all_sse_text
+    assert "一定胜诉" not in all_sse_text
+    assert "获赔十万元" not in all_sse_text
+
+    # If preview is emitted, its topic_label MUST be None.
+    preview_events = [data for name, data in events if name == "preview"]
+    assert len(preview_events) == 1
+    preview_obj = ConsultPreviewResponse.model_validate(preview_events[0])
+    assert preview_obj.topic_label is None
+    assert preview_obj.coverage_mode == "unverified_guidance"
+    assert len(preview_obj.evidence_directions) >= 1
+
+    # Composition review rejection arrives as 422 content_review_required without persistence.
+    assert events[-1][0] == "error"
+    assert events[-1][1]["status"] == 422
+    assert events[-1][1]["detail"]["code"] == "content_review_required"
+    assert store.list_sessions() == []
+
+    # Registered known formal topic still displays its verified local registry label in preview.
+    client, _ = local_client(tmp_path / "known_formal")
+    known_resp = client.post(
+        "/api/consult/stream",
+        json={"message": FACTS_MESSAGE, "jurisdiction": "CN"},
+    )
+    assert known_resp.status_code == 200
+    known_events = parse_events(known_resp.text)
+    known_previews = [data for name, data in known_events if name == "preview"]
+    assert len(known_previews) == 1
+    known_preview_obj = ConsultPreviewResponse.model_validate(known_previews[0])
+    assert known_preview_obj.topic_label == "租房押金扣减"
+    assert known_preview_obj.coverage_mode == "formal"
+
+    # Registered known unverified topic also displays its verified local registry label in preview.
+    unverified_resp = client.post(
+        "/api/consult/stream",
+        json={"message": "我在医院就诊时医生误诊导致病情加重，想申请封存病历并维权", "jurisdiction": "CN"},
+    )
+    assert unverified_resp.status_code == 200
+    unverified_events = parse_events(unverified_resp.text)
+    unverified_previews = [data for name, data in unverified_events if name == "preview"]
+    assert len(unverified_previews) == 1
+    unverified_preview_obj = ConsultPreviewResponse.model_validate(unverified_previews[0])
+    assert unverified_preview_obj.topic_label == "医疗服务纠纷"
+    assert unverified_preview_obj.coverage_mode == "unverified_guidance"

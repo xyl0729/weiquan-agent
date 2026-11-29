@@ -454,6 +454,156 @@ test('LiveProgress renders WaitingPreviewCard when preview is present and skelet
   assert.ok(htmlWithPreview.includes('第十条'));
   assert.ok(htmlWithPreview.includes('保存租赁合同、补充协议和押金支付凭证'));
   assert.equal(htmlWithPreview.includes('live-progress-skeleton'), false);
+
+  // Unknown-topic preview (topic_label: null / empty / whitespace) renders cleanly with no empty pill.
+  const WaitingPreviewCard = (await server.ssrLoadModule('/src/live/WaitingPreviewCard.vue')).default;
+  for (const emptyLabel of [null, '', '   ']) {
+    const htmlWithoutTopic = await renderToString(
+      createSSRApp(WaitingPreviewCard, {
+        preview: {
+          ...SAMPLE_PREVIEW,
+          topic_label: emptyLabel,
+          coverage_mode: 'unverified_guidance',
+          statutes: [],
+        },
+      }),
+    );
+    assert.ok(htmlWithoutTopic.includes('waiting-preview-card'));
+    assert.ok(htmlWithoutTopic.includes('已核法条与证据准备预览'));
+    assert.ok(htmlWithoutTopic.includes('保存租赁合同、补充协议和押金支付凭证'));
+    assert.equal(htmlWithoutTopic.includes('waiting-preview-topic'), false);
+  }
+});
+
+test('popstate away from consultation and back to same case clears freshTurnId, skips replay, and leaves 0 pending rAF', async () => {
+  const { createUrlStateSync } = await server.ssrLoadModule('/src/live/urlState.ts');
+
+  const caseId = '11111111-1111-4111-8111-111111111111';
+  const liveFixture = { ...fixture, session_id: caseId, turn_id: 'turn-popstate-1' };
+  let releaseStream;
+  const state = createConsultation({
+    getRuntimeConfig: async () => ({ identity_mode: 'local_full_test' }),
+    getPrivacyPolicy: async () => ({ version: 'v1', text: 'privacy' }),
+    listSessions: async () => ({ sessions: [] }),
+    getSession: async id => ({ session: { session_id: id, title: '同案咨询' }, turns: [] }),
+    consultStream: () => new Promise((resolve, reject) => { releaseStream = { resolve, reject }; }),
+    clearCsrfToken: () => {},
+  });
+  await state.initialize();
+
+  // Receive a fresh live turn so progressive reveal is active.
+  const pendingSend = state.send('房东无故扣押金');
+  await Promise.resolve();
+  releaseStream.resolve(liveFixture);
+  await pendingSend;
+  assert.equal(state.freshTurnId.value, liveFixture.turn_id);
+
+  // Set up App.vue's unified consultation view reveal guard + real popstate sync.
+  const currentView = ref('consultation');
+  const activeTool = ref('laws');
+  const stopGuard = revealMod.useConsultationViewRevealGuard(
+    () => currentView.value,
+    () => state.markTurnRevealed(),
+  );
+
+  const listeners = new Map();
+  const mockWin = {
+    location: {
+      pathname: '/',
+      search: `?case=${caseId}`,
+      hash: '',
+      href: `http://localhost/?case=${caseId}`,
+    },
+    history: {
+      pushState: () => {},
+      replaceState: () => {},
+    },
+    addEventListener: (type, fn) => listeners.set(type, fn),
+    removeEventListener: (type, fn) => {
+      if (listeners.get(type) === fn) listeners.delete(type);
+    },
+  };
+  const urlSync = createUrlStateSync({ win: mockWin });
+  const stopPop = urlSync.start(target => {
+    if (target.view === 'tools') {
+      currentView.value = 'tools';
+      if (target.tool) activeTool.value = target.tool;
+    } else {
+      currentView.value = 'consultation';
+    }
+  });
+
+  // Mount initial ResponseDocument reveal while animation is mid-flight.
+  let clock = 2000;
+  let nextHandle = 1;
+  const activeFrames = new Map();
+  const cancelledHandles = [];
+  let scheduledCount = 0;
+
+  const revealOptions = () => ({
+    key: () => liveFixture.turn_id,
+    enabled: () => liveFixture.turn_id === state.freshTurnId.value,
+    totalChars: () => 240,
+    now: () => clock,
+    matchMedia: () => ({ matches: false }),
+    requestFrame: cb => {
+      scheduledCount++;
+      const id = nextHandle++;
+      activeFrames.set(id, cb);
+      return id;
+    },
+    cancelFrame: id => {
+      cancelledHandles.push(id);
+      activeFrames.delete(id);
+    },
+  });
+
+  const firstMountReveal = revealMod.useProgressiveReveal(revealOptions());
+  assert.equal(firstMountReveal.isRevealing.value, true);
+  assert.equal(activeFrames.size, 1);
+
+  // Advance one animation frame -> still revealing (not skipped, not complete).
+  clock += 200;
+  const [[firstId, firstCb]] = [...activeFrames.entries()];
+  activeFrames.delete(firstId);
+  firstCb(clock);
+  assert.equal(firstMountReveal.isRevealing.value, true);
+  assert.equal(activeFrames.size, 1);
+  const inFlightHandle = [...activeFrames.keys()][0];
+
+  // Browser history back (`popstate`) to same-case tools view -> leaves consultation & unmounts ResponseDocument.
+  mockWin.location.search = `?view=tools&tool=laws&case=${caseId}`;
+  mockWin.location.href = `http://localhost/?view=tools&tool=laws&case=${caseId}`;
+  listeners.get('popstate')();
+  firstMountReveal.dispose();
+
+  assert.equal(currentView.value, 'tools');
+  assert.equal(state.freshTurnId.value, null);
+  assert.ok(cancelledHandles.includes(inFlightHandle));
+  assert.equal(activeFrames.size, 0);
+
+  // Browser history forward (`popstate`) back to same-case consultation -> remounts ResponseDocument.
+  const scheduledBeforeReturn = scheduledCount;
+  mockWin.location.search = `?case=${caseId}`;
+  mockWin.location.href = `http://localhost/?case=${caseId}`;
+  listeners.get('popstate')();
+  assert.equal(currentView.value, 'consultation');
+
+  const remountedReveal = revealMod.useProgressiveReveal(revealOptions());
+  assert.equal(remountedReveal.isRevealing.value, false);
+  assert.equal(remountedReveal.state.value, 'complete');
+  assert.equal(remountedReveal.revealedChars.value, null);
+  assert.equal(scheduledCount, scheduledBeforeReturn);
+  assert.equal(activeFrames.size, 0);
+
+  remountedReveal.dispose();
+  stopPop();
+  stopGuard();
+
+  // Verify App.vue wires the unified consultation reveal guard across all view transitions including handlePopState.
+  const appSource = await readFile(new URL('../src/live/App.vue', import.meta.url), 'utf8');
+  assert.match(appSource, /useConsultationViewRevealGuard\s*\(\s*\(\)\s*=>\s*currentView\.value\s*,\s*\(\)\s*=>\s*session\.markTurnRevealed\(\)\s*,?\s*\)/);
+  assert.match(appSource, /async function handlePopState\([\s\S]*?currentView\.value\s*=\s*'tools'/);
 });
 
 test('SafeMarkdownText splits tokens cleanly without v-html and ResponseDocument wires skip button & emergency bypass', async () => {

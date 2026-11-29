@@ -4,6 +4,7 @@ no-replay on reload/history switch, and prefers-reduced-motion compliance."""
 from __future__ import annotations
 
 import asyncio
+import re
 import threading
 import time
 from collections.abc import Iterator
@@ -181,6 +182,82 @@ def test_prefers_reduced_motion_renders_finalized_turn_immediately(
 
         expect(page.locator(".plan-document-box")).to_be_visible(timeout=15000)
         expect(page.locator(".live-response").first).to_have_attribute("data-reveal-state", "complete")
+        expect(page.get_by_role("button", name="跳过逐字显现，直接显示全文")).to_have_count(0)
+        expect(page.locator(".live-response .reveal-pending")).to_have_count(0)
+        assert not errors
+    finally:
+        context.close()
+
+
+def test_popstate_back_and_forward_during_reveal_never_replays(
+    gated_preview_server: _HoldComposeProvider,
+    browser,  # noqa: F811
+) -> None:
+    """Browser back/forward (popstate) away from consultation mid-reveal (without clicking skip)
+    and returning to the same case must render full text immediately with no rollback or replay."""
+    provider = gated_preview_server
+    provider.hold_enabled = False
+    context = browser.new_context(viewport={"width": 1440, "height": 900})
+    page = context.new_page()
+    errors: list[str] = []
+    page.on("pageerror", lambda err: errors.append(str(err)))
+    try:
+        page.goto(E2E_BASE_URL)
+        field = page.locator("#live-message")
+        expect(field).to_be_enabled()
+
+        # 1. Establish a same-case session first (turn 1).
+        field.fill(legacy.FIRST_MESSAGE)
+        page.locator("#live-composer button[type=submit]").click()
+        expect(page.locator(".live-response")).to_have_count(1, timeout=15000)
+        expect(page).to_have_url(re.compile(r"[?&]case=[0-9a-f-]+"), timeout=10000)
+        case_url = page.url
+
+        # 2. Push a same-case tools entry into browser history, then return to consultation
+        #    so browser Back (`popstate`) navigates to the same-case tools view.
+        tools_url_pattern = re.compile(r"(?=.*[?&]view=tools)(?=.*[?&]case=[0-9a-f-]+)")
+        page.get_by_role("button", name="法规查询", exact=True).click()
+        expect(page).to_have_url(tools_url_pattern, timeout=5000)
+        page.get_by_role("button", name="智能咨询", exact=True).click()
+        expect(page).to_have_url(case_url, timeout=5000)
+        expect(page.locator(".live-response")).to_have_count(1, timeout=10000)
+
+        # 3. Trigger finalized initial_plan reveal and catch it mid-flight (do NOT click skip).
+        provider.entered.clear()
+        provider.release.clear()
+        provider.hold_enabled = True
+        case_field = page.locator("#live-message")
+        expect(case_field).to_be_enabled()
+        case_field.fill(legacy.FOLLOWUP_MESSAGE)
+        page.locator("#case-send").click()
+
+        assert provider.entered.wait(timeout=10), "compose_grounded_answer was not reached"
+        provider.release.set()
+
+        latest_response = page.locator(".live-response").nth(1)
+        expect(latest_response).to_be_visible(timeout=10000)
+        expect(latest_response).to_have_attribute("data-reveal-state", "revealing", timeout=3000)
+        expect(latest_response.locator(".reveal-pending").first).to_be_attached()
+        expect(page.get_by_role("button", name="跳过逐字显现，直接显示全文", exact=True)).to_be_visible()
+
+        # 4. Mid-reveal, navigate back via browser history (`popstate`) to the same-case tools view.
+        page.go_back()
+        expect(page).to_have_url(tools_url_pattern, timeout=5000)
+        expect(page.locator(".live-response")).to_have_count(0, timeout=5000)
+
+        # 5. Navigate forward (`popstate`) back to the same-case consultation -> full text immediately, no replay.
+        page.go_forward()
+        expect(page).to_have_url(case_url, timeout=5000)
+        expect(page.locator(".plan-document-box")).to_be_visible(timeout=10000)
+
+        returned_latest = page.locator(".live-response").nth(1)
+        expect(returned_latest).to_have_attribute("data-reveal-state", "complete", timeout=3000)
+        expect(page.get_by_role("button", name="跳过逐字显现，直接显示全文")).to_have_count(0)
+        expect(page.locator(".live-response .reveal-pending")).to_have_count(0)
+
+        # Wait briefly and verify no rollback / replay starts asynchronously.
+        page.wait_for_timeout(200)
+        expect(returned_latest).to_have_attribute("data-reveal-state", "complete")
         expect(page.get_by_role("button", name="跳过逐字显现，直接显示全文")).to_have_count(0)
         expect(page.locator(".live-response .reveal-pending")).to_have_count(0)
         assert not errors

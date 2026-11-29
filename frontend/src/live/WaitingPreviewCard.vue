@@ -1,10 +1,13 @@
 <script setup lang="ts">
+import { computed } from 'vue';
 import type { ConsultPreviewEvent } from '@/api/types';
 import { BookOpen, ClipboardCheck, Scale } from 'lucide-vue-next';
 
-defineProps<{
+const props = defineProps<{
   preview: ConsultPreviewEvent;
 }>();
+
+const topicLabel = computed(() => props.preview.topic_label?.trim() || '');
 </script>
 
 <template>
@@ -18,8 +21,8 @@ defineProps<{
       <div class="waiting-preview-title-group">
         <Scale :size="15" class="waiting-preview-icon" aria-hidden="true" />
         <h3 class="waiting-preview-title">已核法条与证据准备预览</h3>
-        <span v-if="preview.topic_label" class="waiting-preview-topic">
-          {{ preview.topic_label }}
+        <span v-if="topicLabel" class="waiting-preview-topic">
+          {{ topicLabel }}
         </span>
       </div>
       <span class="waiting-preview-status">核对生成中</span>

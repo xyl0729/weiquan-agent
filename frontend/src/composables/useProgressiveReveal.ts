@@ -252,3 +252,29 @@ export function useProgressiveReveal(options: ProgressiveRevealOptions) {
     dispose: destroy,
   };
 }
+
+/**
+ * Synchronously clears live-turn reveal state whenever the user leaves the
+ * consultation view (via tab switch, tool handoff, or browser `popstate`), so
+ * returning to the same case never replays an interrupted reveal.
+ */
+export function useConsultationViewRevealGuard(
+  currentView: () => string,
+  onLeaveConsultation: () => void,
+) {
+  const stopWatch = watch(
+    currentView,
+    (nextView, prevView) => {
+      if (prevView === 'consultation' && nextView !== 'consultation') {
+        onLeaveConsultation();
+      }
+    },
+    { flush: 'sync' },
+  );
+
+  if (getCurrentInstance()) {
+    onBeforeUnmount(stopWatch);
+  }
+
+  return stopWatch;
+}

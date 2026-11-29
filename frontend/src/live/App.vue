@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { createConsultation } from '@/composables/useConsultation';
+import { useConsultationViewRevealGuard } from '@/composables/useProgressiveReveal';
 import type { SessionSummary, Quota } from '@/api/types';
 import BrandMark from '@/components/common/BrandMark.vue';
 import Modal from './Modal.vue';
@@ -99,6 +100,10 @@ const resetSecret = ref('');
 const policyMode = ref<'read' | 'trial' | 'accept' | null>(null);
 const drawer = ref<'history' | 'details' | null>(null);
 const currentView = ref<'consultation' | 'tools'>('consultation');
+useConsultationViewRevealGuard(
+  () => currentView.value,
+  () => session.markTurnRevealed(),
+);
 const activeTool = ref<ToolType>('laws');
 const toolsGeneration = ref(0);
 const toolsWorkspaceRef = ref<ToolsWorkspaceHandle | null>(null);
@@ -525,6 +530,7 @@ async function handlePopState(target: UrlAppState) {
       currentView.value = 'consultation';
     }
     if (changingCase) {
+      session.markTurnRevealed();
       if (target.caseId && canUseHistory.value) {
         clearQuickAnswers();
         factsModalOpen.value = false;
@@ -1041,9 +1047,6 @@ async function jumpToTurn(id?: string) {
 function switchView(target: 'consultation' | 'tools') {
   if (locked.value) return;
   if (currentView.value === target) return;
-  if (target === 'tools') {
-    session.markTurnRevealed();
-  }
   if (currentView.value === 'tools' && target === 'consultation') {
     if (toolsWorkspaceRef.value?.isDirty()) {
       confirmation.value = {
@@ -1072,7 +1075,6 @@ function switchTool(targetTool: ToolType) {
     return;
   }
   currentView.value = 'tools';
-  session.markTurnRevealed();
   activeTool.value = targetTool;
   drawer.value = null;
 }

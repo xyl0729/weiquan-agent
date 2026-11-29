@@ -2701,7 +2701,9 @@ class ConsultationPipeline:
                 )
             if usage_controls is not None:
                 usage_controls.before_call(client_identifier)
-            run.emit_preview(build_waiting_preview(packet))
+            run.emit_preview(
+                build_waiting_preview(packet, topic_registry=self.topics)
+            )
             composition = await provider.compose_grounded_answer(
                 packet,
                 timeout_seconds=remaining,

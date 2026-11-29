@@ -5,6 +5,7 @@ import re
 import unicodedata
 from datetime import date
 from decimal import Decimal
+from functools import lru_cache
 from typing import Any, Literal
 from uuid import UUID
 
@@ -2030,16 +2031,62 @@ def _compact_preview_text(text: str, max_chars: int) -> str:
     return compact[: max_chars - 1].rstrip() + "…"
 
 
-def build_waiting_preview(packet: GroundingPacket) -> dict[str, Any] | None:
+@lru_cache(maxsize=1)
+def _default_preview_topic_registry() -> Any:
+    from app.agent.routing import TopicRegistry
+    from app.playbooks.registry import PROJECT_ROOT, PlaybookRegistry
+
+    playbooks = PlaybookRegistry.from_directory(PROJECT_ROOT / "app" / "playbooks")
+    return TopicRegistry.from_playbooks(playbooks)
+
+
+def _resolve_verified_preview_topic_label(
+    packet: GroundingPacket,
+    topic_registry: Any | None = None,
+) -> str | None:
+    """Resolve `topic_label` strictly from the local verified topic registry.
+
+    Never reads or copies `packet.topic_label`, because unknown topics may
+    store unreviewed model-extracted strings in `packet.topic_label`.
+    """
+    topic_id = packet.topic_id
+    if not topic_id or topic_id == "unknown":
+        return None
+    registry = (
+        topic_registry
+        if topic_registry is not None
+        else _default_preview_topic_registry()
+    )
+    try:
+        topic = registry.get(topic_id)
+    except LookupError:
+        return None
+    if getattr(topic, "coverage_mode", None) != packet.coverage_mode:
+        return None
+    label = getattr(topic, "label", None)
+    if not isinstance(label, str):
+        return None
+    compact = _compact_preview_text(label, PREVIEW_TOPIC_LABEL_CHARS)
+    if not compact or compact in _GENERIC_PREVIEW_TOPICS:
+        return None
+    return compact
+
+
+def build_waiting_preview(
+    packet: GroundingPacket,
+    *,
+    topic_registry: Any | None = None,
+) -> dict[str, Any] | None:
     """Build a strictly deterministic waiting preview from verified local data.
 
     Security & review boundary:
     - Sources ONLY verified local statutes (`packet.verified_statutes`, built
-      from `StatuteRecord`) and deterministic rule/template evidence directions
-      (`packet.evidence_targets`).
-    - Never reads `direct_answer`, `letter_draft`, `current_message`,
-      `case_summary`, `confirmed_facts`, `review_sources`, `saved_drafts`,
-      `formal_findings`, or any unreviewed LLM prose.
+      from `StatuteRecord`), deterministic rule/template evidence directions
+      (`packet.evidence_targets`), and local verified `TopicRegistry` labels
+      looked up strictly by `packet.topic_id` + matching `coverage_mode`.
+    - Never reads `packet.topic_label`, `direct_answer`, `letter_draft`,
+      `current_message`, `case_summary`, `confirmed_facts`, `review_sources`,
+      `saved_drafts`, `formal_findings`, or any unreviewed LLM prose.
     """
     if packet.coverage_mode == "emergency_guidance":
         return None
@@ -2097,14 +2144,9 @@ def build_waiting_preview(packet: GroundingPacket) -> dict[str, Any] | None:
     if not statutes and not evidence_directions:
         return None
 
-    raw_topic = _compact_preview_text(
-        packet.topic_label,
-        PREVIEW_TOPIC_LABEL_CHARS,
-    )
-    topic_label = (
-        raw_topic
-        if raw_topic and raw_topic not in _GENERIC_PREVIEW_TOPICS
-        else None
+    topic_label = _resolve_verified_preview_topic_label(
+        packet,
+        topic_registry=topic_registry,
     )
     return {
         "kind": "deterministic_preview",
