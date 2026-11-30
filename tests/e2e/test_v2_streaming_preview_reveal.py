@@ -28,6 +28,189 @@ ROOT = Path(__file__).resolve().parents[2]
 E2E_PORT = 8779
 E2E_BASE_URL = f"http://127.0.0.1:{E2E_PORT}"
 
+_REVEAL_PROBE_SCRIPT = """
+(() => {
+  const prev = window.__revealProbe;
+  if (prev && typeof prev.disconnect === "function") {
+    prev.disconnect();
+  }
+
+  const SKIP_SELECTOR = '.live-reveal-skip-btn, button[aria-label="跳过逐字显现，直接显示全文"]';
+  const states = [];
+  const seenResponses = new Set();
+  let skipButtonSeen = false;
+  let pendingNodeSeen = false;
+  let nonEmptyPendingSeen = false;
+  const pendingSamples = [];
+
+  function recordState(value) {
+    if (value !== null && value !== undefined) {
+      states.push(String(value));
+    }
+  }
+
+  function inspectResponse(el) {
+    if (!el || el.nodeType !== 1) return;
+    if (el.hasAttribute("data-reveal-state")) {
+      if (el.matches(".live-response")) {
+        seenResponses.add(el);
+      }
+      recordState(el.getAttribute("data-reveal-state"));
+    }
+  }
+
+  function inspectSkip(el) {
+    if (el && el.nodeType === 1 && el.matches(SKIP_SELECTOR)) {
+      skipButtonSeen = true;
+    }
+  }
+
+  function inspectPending(el) {
+    if (el && el.nodeType === 1 && el.matches(".reveal-pending")) {
+      pendingNodeSeen = true;
+      const text = el.textContent || "";
+      if (text.length > 0) {
+        nonEmptyPendingSeen = true;
+        if (pendingSamples.length < 5) {
+          pendingSamples.push(text.slice(0, 40));
+        }
+      }
+    }
+  }
+
+  function scanSubtree(root) {
+    if (!root || root.nodeType !== 1) return;
+    inspectResponse(root);
+    inspectSkip(root);
+    inspectPending(root);
+    for (const el of root.querySelectorAll("[data-reveal-state]")) {
+      inspectResponse(el);
+    }
+    if (root.querySelector(SKIP_SELECTOR)) {
+      skipButtonSeen = true;
+    }
+    for (const el of root.querySelectorAll(".reveal-pending")) {
+      inspectPending(el);
+    }
+  }
+
+  function scanDocument() {
+    for (const el of document.querySelectorAll("[data-reveal-state]")) {
+      inspectResponse(el);
+    }
+    if (document.querySelector(SKIP_SELECTOR)) {
+      skipButtonSeen = true;
+    }
+    for (const el of document.querySelectorAll(".reveal-pending")) {
+      inspectPending(el);
+    }
+  }
+
+  function processRecords(records) {
+    for (const record of records) {
+      if (record.type === "attributes" && record.attributeName === "data-reveal-state") {
+        if (record.oldValue !== null && record.oldValue !== undefined) {
+          recordState(record.oldValue);
+        }
+        inspectResponse(record.target);
+        if (record.target && record.target.nodeType === 1) {
+          if (record.target.querySelector(SKIP_SELECTOR)) {
+            skipButtonSeen = true;
+          }
+          for (const el of record.target.querySelectorAll(".reveal-pending")) {
+            inspectPending(el);
+          }
+        }
+      } else if (record.type === "childList") {
+        for (const node of record.addedNodes) {
+          scanSubtree(node);
+        }
+      }
+    }
+  }
+
+  const observer = new MutationObserver((records) => {
+    processRecords(records);
+  });
+
+  observer.observe(document, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ["data-reveal-state"],
+    attributeOldValue: true,
+  });
+
+  scanDocument();
+
+  window.__revealProbe = {
+    snapshot(disconnect = false) {
+      processRecords(observer.takeRecords());
+      scanDocument();
+      if (disconnect) {
+        observer.disconnect();
+      }
+      return {
+        states: states.slice(),
+        uniqueStates: Array.from(new Set(states)),
+        responseCount: seenResponses.size,
+        skipButtonSeen,
+        pendingNodeSeen,
+        nonEmptyPendingSeen,
+        pendingSamples: pendingSamples.slice(),
+      };
+    },
+    disconnect() {
+      observer.disconnect();
+    },
+  };
+})();
+"""
+
+
+def _install_reveal_probe(page) -> None:
+    """Install a MutationObserver before navigation/render to catch even 1-frame reveal replays."""
+    page.evaluate(_REVEAL_PROBE_SCRIPT)
+
+
+def _install_reveal_probe_on_next_load(page) -> None:
+    """Install the same MutationObserver at document creation before page.reload()."""
+    page.add_init_script(_REVEAL_PROBE_SCRIPT)
+
+
+def _assert_no_reveal_replay(
+    page,
+    *,
+    min_response_count: int = 1,
+    disconnect: bool = False,
+) -> dict:
+    probe = page.evaluate(
+        "(disconnect) => window.__revealProbe.snapshot(disconnect)",
+        disconnect,
+    )
+    states = probe["states"]
+    assert probe["responseCount"] >= min_response_count, (
+        f"Expected at least {min_response_count} mounted .live-response node(s), got {probe}"
+    )
+    assert states, f"Expected captured data-reveal-state values, got {probe}"
+    assert states[0] == "complete", (
+        f"First captured data-reveal-state must be 'complete', got {probe}"
+    )
+    assert "revealing" not in states and set(states) == {"complete"}, (
+        f"Unexpected reveal replay/state transition captured: {probe}"
+    )
+    assert not probe["skipButtonSeen"], (
+        f"Skip reveal button must never appear during non-replaying render: {probe}"
+    )
+    assert not probe["pendingNodeSeen"] and not probe["nonEmptyPendingSeen"], (
+        f"Pending reveal spans must never appear during non-replaying render: {probe}"
+    )
+    return probe
+
+
+def _normalized_text(locator) -> str:
+    return " ".join((locator.text_content() or "").split())
+
 
 class _HoldComposeProvider(FakeProvider):
     """Pauses composition until released by the test so the browser observes `event: preview` live."""
@@ -146,15 +329,26 @@ def test_waiting_preview_card_skippable_reveal_and_no_history_replay(
         expect(skip_btn).to_have_count(0, timeout=3000)
         expect(page.locator(".live-response").first).to_have_attribute("data-reveal-state", "complete")
         expect(page.locator(".live-response .reveal-pending")).to_have_count(0)
+        expected_plan_text = _normalized_text(page.locator(".plan-document-box"))
+        assert expected_plan_text
 
         # 4. Reload & open historical session -> NEVER replays reveal animation.
+        _install_reveal_probe_on_next_load(page)
         page.reload()
         expect(page.locator("#live-message")).to_be_enabled()
         page.locator(".live-sidebar .live-history-open").first.click()
         expect(page.locator(".plan-document-box")).to_be_visible(timeout=10000)
-        expect(page.locator(".live-response").first).to_have_attribute("data-reveal-state", "complete")
+        _assert_no_reveal_replay(page, min_response_count=1, disconnect=False)
+        expect(page.locator(".live-response").first).to_have_attribute(
+            "data-reveal-state", "complete", timeout=500
+        )
         expect(page.get_by_role("button", name="跳过逐字显现，直接显示全文")).to_have_count(0)
         expect(page.locator(".live-response .reveal-pending")).to_have_count(0)
+        assert _normalized_text(page.locator(".plan-document-box")) == expected_plan_text
+
+        page.wait_for_timeout(200)
+        _assert_no_reveal_replay(page, min_response_count=1, disconnect=True)
+        assert _normalized_text(page.locator(".plan-document-box")) == expected_plan_text
         assert not errors
     finally:
         context.close()
@@ -177,13 +371,25 @@ def test_prefers_reduced_motion_renders_finalized_turn_immediately(
         page.goto(E2E_BASE_URL)
         field = page.locator("#live-message")
         expect(field).to_be_enabled()
+        _install_reveal_probe(page)
         field.fill(legacy.FOLLOWUP_MESSAGE)
         page.locator("#live-composer button[type=submit]").click()
 
         expect(page.locator(".plan-document-box")).to_be_visible(timeout=15000)
-        expect(page.locator(".live-response").first).to_have_attribute("data-reveal-state", "complete")
+        _assert_no_reveal_replay(page, min_response_count=1, disconnect=False)
+        expect(page.locator(".live-response").first).to_have_attribute(
+            "data-reveal-state", "complete", timeout=500
+        )
         expect(page.get_by_role("button", name="跳过逐字显现，直接显示全文")).to_have_count(0)
         expect(page.locator(".live-response .reveal-pending")).to_have_count(0)
+        plan_text = _normalized_text(page.locator(".plan-document-box"))
+        summary_text = _normalized_text(page.locator(".verdict-summary-text"))
+        assert plan_text and summary_text
+
+        page.wait_for_timeout(200)
+        _assert_no_reveal_replay(page, min_response_count=1, disconnect=True)
+        assert _normalized_text(page.locator(".plan-document-box")) == plan_text
+        assert _normalized_text(page.locator(".verdict-summary-text")) == summary_text
         assert not errors
     finally:
         context.close()
@@ -239,27 +445,36 @@ def test_popstate_back_and_forward_during_reveal_never_replays(
         expect(latest_response).to_have_attribute("data-reveal-state", "revealing", timeout=3000)
         expect(latest_response.locator(".reveal-pending").first).to_be_attached()
         expect(page.get_by_role("button", name="跳过逐字显现，直接显示全文", exact=True)).to_be_visible()
+        expected_plan_text = _normalized_text(latest_response.locator(".plan-document-box"))
+        assert expected_plan_text
 
         # 4. Mid-reveal, navigate back via browser history (`popstate`) to the same-case tools view.
         page.go_back()
         expect(page).to_have_url(tools_url_pattern, timeout=5000)
         expect(page.locator(".live-response")).to_have_count(0, timeout=5000)
 
-        # 5. Navigate forward (`popstate`) back to the same-case consultation -> full text immediately, no replay.
+        # 5. Install MutationObserver BEFORE history forward (`popstate`) back to consultation so
+        #    even a single frame of `data-reveal-state="revealing"`, skip button, or pending text fails.
+        _install_reveal_probe(page)
         page.go_forward()
         expect(page).to_have_url(case_url, timeout=5000)
         expect(page.locator(".plan-document-box")).to_be_visible(timeout=10000)
+        expect(page.locator(".live-response")).to_have_count(2, timeout=5000)
 
         returned_latest = page.locator(".live-response").nth(1)
-        expect(returned_latest).to_have_attribute("data-reveal-state", "complete", timeout=3000)
+        _assert_no_reveal_replay(page, min_response_count=2, disconnect=False)
+        expect(returned_latest).to_have_attribute("data-reveal-state", "complete", timeout=500)
         expect(page.get_by_role("button", name="跳过逐字显现，直接显示全文")).to_have_count(0)
         expect(page.locator(".live-response .reveal-pending")).to_have_count(0)
+        assert _normalized_text(returned_latest.locator(".plan-document-box")) == expected_plan_text
 
         # Wait briefly and verify no rollback / replay starts asynchronously.
         page.wait_for_timeout(200)
-        expect(returned_latest).to_have_attribute("data-reveal-state", "complete")
+        _assert_no_reveal_replay(page, min_response_count=2, disconnect=True)
+        expect(returned_latest).to_have_attribute("data-reveal-state", "complete", timeout=500)
         expect(page.get_by_role("button", name="跳过逐字显现，直接显示全文")).to_have_count(0)
         expect(page.locator(".live-response .reveal-pending")).to_have_count(0)
+        assert _normalized_text(returned_latest.locator(".plan-document-box")) == expected_plan_text
         assert not errors
     finally:
         context.close()
