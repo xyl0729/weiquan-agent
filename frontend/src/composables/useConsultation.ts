@@ -50,6 +50,7 @@ export function createConsultation(client: ConsultationClient = network) {
   const sessionExpired = ref(false);
   let context = 0;
   let selection = 0;
+  let disposed = false;
   let historyOptionsProvider: (() => ListSessionsOptions | undefined) | null = null;
   let activeSendController: AbortController | null = null;
 
@@ -104,6 +105,18 @@ export function createConsultation(client: ConsultationClient = network) {
     return true;
   }
 
+  function dispose(): void {
+    if (disposed) return;
+    disposed = true;
+    context++;
+    selection++;
+    historyRequestVersion.value++;
+    if (activeSendController) {
+      activeSendController.abort();
+      activeSendController = null;
+    }
+  }
+
   function resetIdentity() {
     context++;
     selection++;
@@ -133,6 +146,7 @@ export function createConsultation(client: ConsultationClient = network) {
   }
 
   async function refreshHistory(options?: ListSessionsOptions) {
+    if (disposed) return;
     if (!canUseHistory.value) {
       sessions.value = [];
       return;
@@ -142,12 +156,12 @@ export function createConsultation(client: ConsultationClient = network) {
     try {
       const opts = options !== undefined ? options : (historyOptionsProvider ? historyOptionsProvider() : undefined);
       const response = opts ? await client.listSessions(opts) : await client.listSessions();
-      if (version === context && historyVersion === historyRequestVersion.value) {
+      if (!disposed && version === context && historyVersion === historyRequestVersion.value) {
         sessions.value = response.sessions;
         historyError.value = null;
       }
     } catch (error) {
-      if (version === context && historyVersion === historyRequestVersion.value) {
+      if (!disposed && version === context && historyVersion === historyRequestVersion.value) {
         if (identity.value === 'account' && status(error) === 401) {
           expireAccountSession();
           return;
@@ -185,24 +199,24 @@ export function createConsultation(client: ConsultationClient = network) {
   }
 
   async function refreshQuota(): Promise<'ok' | 'expired' | 'error' | 'skipped'> {
-    if (identity.value !== 'account') return 'skipped';
+    if (disposed || identity.value !== 'account') return 'skipped';
     const version = context;
     try {
       const projection = await client.getCurrentAccount();
-      if (version === context) {
+      if (!disposed && version === context) {
         account.value = projection;
         quota.value = projection.quota;
       }
-      return 'ok';
+      return disposed || version !== context ? 'skipped' : 'ok';
     } catch (error) {
-      if (version === context) {
+      if (!disposed && version === context) {
         if (status(error) === 401) {
           expireAccountSession();
           return 'expired';
         }
         quota.value = null;
       }
-      return 'error';
+      return disposed || version !== context ? 'skipped' : 'error';
     }
   }
 
@@ -265,7 +279,7 @@ export function createConsultation(client: ConsultationClient = network) {
     const request = ++selection;
     const version = context;
     const detail = await client.getSession(id);
-    if (request !== selection || version !== context) return;
+    if (disposed || request !== selection || version !== context) return;
     sessionId.value = detail.session.session_id;
     turns.value = detail.turns;
     attachments.value = [];
@@ -331,14 +345,14 @@ export function createConsultation(client: ConsultationClient = network) {
           trial: identity.value === 'trial',
           signal: controller.signal,
           onStage: value => {
-            if (version === context && !controller.signal.aborted) stage.value = value;
+            if (!disposed && version === context && !controller.signal.aborted) stage.value = value;
           },
           onPreview: value => {
-            if (version === context && !controller.signal.aborted) preview.value = value;
+            if (!disposed && version === context && !controller.signal.aborted) preview.value = value;
           },
         }
       );
-      if (version !== context) throw failure('账户状态已改变，请重新查看记录。');
+      if (disposed || version !== context) throw failure('账户状态已改变，请重新查看记录。');
       sessionId.value = result.session_id;
       preview.value = null;
       freshTurnId.value = result.turn_id;
@@ -364,7 +378,7 @@ export function createConsultation(client: ConsultationClient = network) {
       await refreshHistory();
       return result;
     } catch (error) {
-      if (version === context) {
+      if (!disposed && version === context) {
         if (identity.value === 'account' && status(error) === 401) {
           expireAccountSession();
         } else {
@@ -376,9 +390,11 @@ export function createConsultation(client: ConsultationClient = network) {
       if (activeSendController === controller) {
         activeSendController = null;
       }
-      busy.value = false;
-      stage.value = null;
-      preview.value = null;
+      if (!disposed) {
+        busy.value = false;
+        stage.value = null;
+        preview.value = null;
+      }
     }
   }
 
@@ -402,7 +418,7 @@ export function createConsultation(client: ConsultationClient = network) {
       latest.turn_id,
       Object.keys(payload).length > 0 ? payload : undefined
     ).catch(async error => {
-      if (version === context) {
+      if (!disposed && version === context) {
         if (identity.value === 'account' && status(error) === 401) {
           expireAccountSession();
         } else {
@@ -411,7 +427,7 @@ export function createConsultation(client: ConsultationClient = network) {
       }
       throw error;
     });
-    if (version !== context || sessionId.value !== id) {
+    if (disposed || version !== context || sessionId.value !== id) {
       throw failure('账户或会话状态已改变，请重新查看记录。');
     }
     if (result.session_id !== id || result.turn_id !== latest.turn_id) {
@@ -485,6 +501,7 @@ export function createConsultation(client: ConsultationClient = network) {
     newCase,
     send,
     cancelSend,
+    dispose,
     regenerateLatest: exclusive(regenerateLatest),
     initialize: exclusive(initialize),
     beginTrial: exclusive(beginTrial),

@@ -35,7 +35,7 @@ const emit = defineEmits<{
       role="alert"
     >
       <span class="live-feedback-icon" aria-hidden="true">
-        <AlertCircle :size="16" />
+        <AlertCircle :size="16" aria-hidden="true" />
       </span>
       <span class="live-feedback-message">{{ error }}</span>
       <button
@@ -55,7 +55,7 @@ const emit = defineEmits<{
       role="status"
     >
       <span class="live-feedback-icon" aria-hidden="true">
-        <Info :size="16" />
+        <Info :size="16" aria-hidden="true" />
       </span>
       <span class="live-feedback-message">{{ notice }}</span>
       <button
@@ -75,7 +75,7 @@ const emit = defineEmits<{
       role="status"
     >
       <span class="live-feedback-icon" aria-hidden="true">
-        <AlertTriangle :size="16" />
+        <AlertTriangle :size="16" aria-hidden="true" />
       </span>
       <span class="live-feedback-message">{{ pollingNotice }}</span>
       <button

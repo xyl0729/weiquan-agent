@@ -32,17 +32,25 @@ test('another pointer cannot move or cancel an active panel drag',()=>{
   panels.destroy();
 });
 
-test('unmounting during a drag releases capture and restores existing page styles',()=>{
+test('unmounting during a drag releases capture, clears panel-resizing class, and preserves existing inline body styles',()=>{
   const oldDocument=globalThis.document;
   const style={cursor:'wait',userSelect:'text'};
-  globalThis.document={body:{style}};
+  const classes=new Set();
+  const classList={
+    add(c){classes.add(c);},
+    remove(c){classes.delete(c);},
+    contains(c){return classes.has(c);},
+  };
+  globalThis.document={body:{style,classList}};
   try {
     const panels=usePanelWidths({hasConversation:()=>true});
     const released=begin(panels);
-    assert.equal(style.cursor,'col-resize');
+    assert.equal(classList.contains('panel-resizing'),true);
+    assert.deepEqual(style,{cursor:'wait',userSelect:'text'});
     panels.destroy();
     assert.equal(panels.isDragging.value,null);
     assert.equal(released(),1);
+    assert.equal(classList.contains('panel-resizing'),false);
     assert.deepEqual(style,{cursor:'wait',userSelect:'text'});
   } finally {
     if(oldDocument===undefined) delete globalThis.document;

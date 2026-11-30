@@ -144,7 +144,7 @@ const emit = defineEmits<{
       >
         <div class="prompt-card-top" aria-hidden="true">
           <span class="prompt-card-category">{{ item.category }}</span>
-          <ArrowUpRight :size="14" class="prompt-card-arrow" />
+          <ArrowUpRight :size="14" class="prompt-card-arrow" aria-hidden="true" />
         </div>
         <span class="prompt-card-title">{{ item.title }}</span>
         <span class="prompt-card-preview" aria-hidden="true">{{ item.preview || item.example }}</span>

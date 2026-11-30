@@ -189,8 +189,15 @@ export function usePanelWidths(options?: UsePanelWidthsOptions) {
   let activeTarget: HTMLElement | null = null;
   let startPointerX = 0;
   let startWidth = 0;
-  let prevCursor = '';
-  let prevUserSelect = '';
+
+  function setResizingBodyClass(active: boolean) {
+    if (typeof document === 'undefined' || !document.body?.classList) return;
+    if (active) {
+      document.body.classList.add('panel-resizing');
+    } else {
+      document.body.classList.remove('panel-resizing');
+    }
+  }
 
   function onPointerDown(side: 'left' | 'right', e: any) {
     if (e.button !== undefined && e.button !== 0 && e.pointerType === 'mouse') return;
@@ -215,12 +222,7 @@ export function usePanelWidths(options?: UsePanelWidthsOptions) {
     startPointerX = e.clientX ?? 0;
     startWidth = side === 'left' ? effectiveLeftWidth.value : effectiveRightWidth.value;
 
-    if (typeof document !== 'undefined' && document.body && document.body.style) {
-      prevCursor = document.body.style.cursor || '';
-      prevUserSelect = document.body.style.userSelect || '';
-      document.body.style.cursor = 'col-resize';
-      document.body.style.userSelect = 'none';
-    }
+    setResizingBodyClass(true);
 
     if (typeof window !== 'undefined') {
       window.addEventListener('pointermove', onPointerMove);
@@ -260,10 +262,7 @@ export function usePanelWidths(options?: UsePanelWidthsOptions) {
       window.removeEventListener('pointercancel', onPointerCancel);
     }
 
-    if (typeof document !== 'undefined' && document.body && document.body.style) {
-      document.body.style.cursor = prevCursor;
-      document.body.style.userSelect = prevUserSelect;
-    }
+    setResizingBodyClass(false);
 
     const pid = activePointerId;
     if (activeTarget && pid !== null && typeof activeTarget.releasePointerCapture === 'function') {
@@ -370,10 +369,7 @@ export function usePanelWidths(options?: UsePanelWidthsOptions) {
       window.removeEventListener('pointerup', onPointerUp);
       window.removeEventListener('pointercancel', onPointerCancel);
     }
-    if (typeof document !== 'undefined' && document.body && document.body.style) {
-      document.body.style.cursor = prevCursor;
-      document.body.style.userSelect = prevUserSelect;
-    }
+    setResizingBodyClass(false);
     if (
       typeof document !== 'undefined' &&
       document.documentElement &&

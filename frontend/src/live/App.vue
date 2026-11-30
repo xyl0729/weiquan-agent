@@ -576,12 +576,18 @@ watch([draft, isComposerFocused], () => {
   void nextTick(syncComposerHeight);
 });
 
+let isUnmounted = false;
+
 onBeforeUnmount(() => {
+  isUnmounted = true;
   document.removeEventListener('visibilitychange', refreshExpiredQuota);
   urlStateSync.stop();
   quotaResetScheduler.stop();
   panels.destroy();
   poller.stop();
+  if (typeof session.dispose === 'function') {
+    session.dispose();
+  }
   caseManager.dispose();
   theme.dispose();
   resetSecret.value = '';
@@ -625,13 +631,16 @@ function refreshExpiredQuota() {
 let lastPerformError: unknown = null;
 
 async function perform(task: () => Promise<unknown>, fallback?: string): Promise<boolean> {
+  if (isUnmounted) return false;
   error.value = '';
   notice.value = '';
   try {
     await task();
+    if (isUnmounted) return false;
     lastPerformError = null;
     return true;
   } catch (cause) {
+    if (isUnmounted) return false;
     lastPerformError = cause;
     error.value = sessionExpired.value
       ? '登录状态已过期，请重新登录。当前未发送的草稿已保留。'
@@ -1314,6 +1323,7 @@ async function send(messageOverride?: string | Event) {
     () => session.send(draft.value, { custom_provider: snapshot, provider_id: providerId }),
     '未收到完整答复。草稿已保留，请先查看历史记录，避免重复发送。'
   );
+  if (isUnmounted) return;
   pendingMessage.value = '';
   pendingSentAt.value = '';
   if (ok) {

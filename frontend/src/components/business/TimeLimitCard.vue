@@ -68,7 +68,7 @@ const isExpired = computed(() => {
   <div class="timelimit-wrap">
     <!-- Null state: clean 1 line -->
     <div v-if="!timeLimit" class="timelimit-null-row">
-      <CalendarClock :size="14" class="null-clock-icon" />
+      <CalendarClock :size="14" class="null-clock-icon" aria-hidden="true" />
       <span class="null-clock-text">期限：暂无自动计算的法定期限</span>
     </div>
 

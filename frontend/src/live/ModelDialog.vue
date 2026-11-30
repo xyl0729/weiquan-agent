@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue';
+import { Check } from 'lucide-vue-next';
 import Modal from './Modal.vue';
 import type { ProviderType } from '@/composables/useCustomModel';
 import type { CustomProviderConfigResponse } from '@/api/types';
@@ -292,7 +293,8 @@ function clearKeyInput() {
 
         <!-- Test Results Feedback -->
         <div v-if="testSuccess" class="live-notice test-feedback" role="status">
-          ✓ {{ testSuccess }}
+          <Check :size="14" class="test-feedback-icon" aria-hidden="true" />
+          <span>{{ testSuccess }}</span>
         </div>
         <div v-if="testError" class="live-error-block test-feedback" role="alert">
           {{ testError }}
@@ -535,9 +537,15 @@ function clearKeyInput() {
   border-radius: var(--radius-sm, 6px);
 }
 .live-notice.test-feedback {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   background: var(--color-success-soft);
   border: 1px solid var(--color-success-border);
   color: var(--color-success-text);
+}
+.test-feedback-icon {
+  flex-shrink: 0;
 }
 .live-error-block.test-feedback {
   background: var(--color-danger-soft);

@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, watch } from "vue";
+import { nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { X } from "lucide-vue-next";
 import BaseButton from "./BaseButton.vue";
+import { overlayStack } from "./overlayStack";
 
 interface Props {
   modelValue: boolean;
@@ -20,35 +21,138 @@ const emit = defineEmits<{
   (e: "close"): void;
 }>();
 
+const FOCUSABLE_SELECTOR =
+  'button:not(:disabled), a[href], input:not(:disabled), textarea:not(:disabled), select:not(:disabled), summary, [tabindex]:not([tabindex="-1"])';
+
+const overlayId = Symbol("BaseDrawer");
+const panelRef = ref<HTMLElement | null>(null);
+let previousFocus: HTMLElement | null = null;
+let releaseOverlay: (() => void) | null = null;
+let unmounted = false;
+
+function isImeComposing(e: KeyboardEvent): boolean {
+  return Boolean(e.isComposing || e.keyCode === 229 || e.which === 229);
+}
+
+function getFocusableElements(): HTMLElement[] {
+  const panel = panelRef.value;
+  if (!panel || typeof panel.querySelectorAll !== "function") return [];
+  return [...panel.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)].filter((el) => {
+    if (el.hidden || el.closest?.("[inert]")) return false;
+    if (typeof el.getClientRects === "function" && el.getClientRects().length === 0) return false;
+    return true;
+  });
+}
+
+function restorePreviousFocus() {
+  const target = previousFocus;
+  previousFocus = null;
+  if (
+    target &&
+    target.isConnected &&
+    !target.closest?.("[inert]") &&
+    typeof target.focus === "function"
+  ) {
+    target.focus();
+  }
+}
+
 const close = () => {
   emit("update:modelValue", false);
   emit("close");
 };
 
 const handleKeydown = (e: KeyboardEvent) => {
-  if (e.key === "Escape" && props.modelValue) {
+  if (!props.modelValue || !overlayStack.isTop(overlayId)) return;
+  if (e.key === "Escape") {
+    if (isImeComposing(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.stopImmediatePropagation?.();
     close();
+    return;
+  }
+  if (e.key === "Tab") {
+    const panel = panelRef.value;
+    if (!panel) return;
+    const focusables = getFocusableElements();
+    if (focusables.length === 0) {
+      e.preventDefault();
+      panel.focus?.();
+      return;
+    }
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    const active = typeof document !== "undefined" ? document.activeElement : null;
+    const insidePanel = Boolean(active && (active === panel || panel.contains?.(active)));
+    if (e.shiftKey) {
+      if (!insidePanel || active === first || active === panel) {
+        e.preventDefault();
+        last?.focus();
+      }
+    } else {
+      if (!insidePanel || active === last || active === panel) {
+        e.preventDefault();
+        first?.focus();
+      }
+    }
   }
 };
+
+async function activateOpenState() {
+  if (releaseOverlay) return;
+  if (typeof document !== "undefined") {
+    const active = document.activeElement;
+    previousFocus = active instanceof HTMLElement ? active : null;
+  }
+  releaseOverlay = overlayStack.push({
+    id: overlayId,
+    lockClass: "drawer-open",
+    onKeydown: handleKeydown,
+  });
+  await nextTick();
+  if (unmounted || !props.modelValue || !overlayStack.isTop(overlayId) || !panelRef.value) return;
+  const initialFocus = panelRef.value.querySelector?.<HTMLElement>("[data-initial-focus]");
+  const firstFocusable = getFocusableElements()[0];
+  (initialFocus ?? firstFocusable ?? panelRef.value).focus?.();
+}
+
+function deactivateOpenState() {
+  if (!releaseOverlay) {
+    previousFocus = null;
+    return;
+  }
+  const wasTop = overlayStack.isTop(overlayId);
+  const release = releaseOverlay;
+  releaseOverlay = null;
+  release();
+  if (wasTop) {
+    restorePreviousFocus();
+  } else {
+    previousFocus = null;
+  }
+}
 
 watch(
   () => props.modelValue,
   (open) => {
     if (open) {
-      document.body.classList.add("drawer-open");
+      void activateOpenState();
     } else {
-      document.body.classList.remove("drawer-open");
+      deactivateOpenState();
     }
   }
 );
 
 onMounted(() => {
-  window.addEventListener("keydown", handleKeydown);
+  if (props.modelValue) {
+    void activateOpenState();
+  }
 });
 
 onUnmounted(() => {
-  window.removeEventListener("keydown", handleKeydown);
-  document.body.classList.remove("drawer-open");
+  unmounted = true;
+  deactivateOpenState();
 });
 </script>
 
@@ -66,11 +170,13 @@ onUnmounted(() => {
     <Transition name="drawer-slide">
       <aside
         v-if="modelValue"
+        ref="panelRef"
         class="drawer-panel"
         :class="[`width-${width}`]"
         role="dialog"
         aria-modal="true"
         :aria-label="title || ariaLabel"
+        tabindex="-1"
       >
         <div class="drawer-header">
           <h2 v-if="title" class="drawer-title">{{ title }}</h2>
@@ -83,7 +189,7 @@ onUnmounted(() => {
             @click="close"
           >
             <template #icon>
-              <X :size="18" />
+              <X :size="18" aria-hidden="true" />
             </template>
           </BaseButton>
         </div>

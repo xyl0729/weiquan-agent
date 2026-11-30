@@ -41,7 +41,7 @@ const isDisabled = computed(() => props.disabled || props.loading);
     :aria-disabled="isDisabled ? 'true' : undefined"
     :aria-label="ariaLabel"
   >
-    <Loader2 v-if="loading" class="button-spinner" :size="size === 'sm' ? 14 : 16" />
+    <Loader2 v-if="loading" class="button-spinner" :size="size === 'sm' ? 14 : 16" aria-hidden="true" />
     <span v-if="$slots.icon && !loading" class="button-icon">
       <slot name="icon" />
     </span>
@@ -155,6 +155,12 @@ const isDisabled = computed(() => props.disabled || props.loading);
   border-color: var(--color-status-escalate);
 }
 
+.variant-danger:active:not(:disabled) {
+  background-color: var(--color-danger-strong);
+  color: var(--color-on-danger);
+  border-color: var(--color-danger-strong);
+}
+
 /* States */
 .is-disabled {
   opacity: 0.5;
@@ -180,5 +186,13 @@ const isDisabled = computed(() => props.disabled || props.loading);
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+}
+</style>
+
+<style>
+:root[data-theme="dark"] .base-button.variant-danger:active:not(:disabled) {
+  background-color: var(--color-danger-border);
+  color: var(--color-on-danger);
+  border-color: var(--color-danger);
 }
 </style>

@@ -14,11 +14,17 @@ interface MediaQueryListLike {
   removeListener?: (listener: (e: { matches: boolean }) => void) => void;
 }
 
+interface MetaElementLike {
+  setAttribute(name: string, value: string): void;
+  getAttribute?(name: string): string | null;
+}
+
 interface DocumentLike {
   documentElement: {
     setAttribute(name: string, value: string): void;
     getAttribute(name: string): string | null;
   };
+  querySelector?: (selector: string) => MetaElementLike | null;
 }
 
 export interface ThemeControllerOptions {
@@ -47,10 +53,36 @@ export function resolveTheme(mode: ThemeMode, prefersDark: boolean): ResolvedThe
   return prefersDark ? 'dark' : 'light';
 }
 
+function resolveThemeColor(resolved: ResolvedTheme, doc: DocumentLike): string {
+  try {
+    if (
+      typeof window !== 'undefined' &&
+      typeof window.getComputedStyle === 'function' &&
+      typeof Element !== 'undefined' &&
+      doc.documentElement instanceof Element
+    ) {
+      const computedBg = window
+        .getComputedStyle(doc.documentElement)
+        .getPropertyValue('--color-bg')
+        .trim();
+      if (computedBg) return computedBg;
+    }
+  } catch {
+    // Fallback to neutral RGB matching tokens.css light/dark --color-bg
+  }
+  return resolved === 'dark' ? 'rgb(18, 18, 18)' : 'rgb(255, 255, 255)';
+}
+
 export function applyThemeToDocument(resolved: ResolvedTheme, doc?: DocumentLike | null): void {
   const target = doc ?? (typeof document !== 'undefined' ? document : null);
   if (!target?.documentElement) return;
   target.documentElement.setAttribute('data-theme', resolved);
+  if (typeof target.querySelector === 'function') {
+    const meta = target.querySelector('meta[name="theme-color"]');
+    if (meta && typeof meta.setAttribute === 'function') {
+      meta.setAttribute('content', resolveThemeColor(resolved, target));
+    }
+  }
 }
 
 function safeGetStorage(explicit?: ThemeStorageLike | null): ThemeStorageLike | null {

@@ -320,6 +320,13 @@ function handleCopyDraft() {
 
 .draft-textarea:focus {
   border-color: var(--color-primary);
+  box-shadow: var(--focus-halo);
+}
+
+.draft-textarea:focus-visible {
+  outline: 2px solid transparent;
+  border-color: var(--color-primary);
+  box-shadow: var(--focus-ring);
 }
 
 .draft-actions-bar {

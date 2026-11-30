@@ -385,6 +385,10 @@ summary:focus-visible {
   background: var(--color-surface-hover);
   border-color: var(--ink-300);
 }
+.live-button:active:not(:disabled) {
+  background: var(--color-surface-sunken);
+  border-color: var(--color-border-strong);
+}
 
 /* Primary Button High-Contrast Styling (Minimalist Ink) */
 .live-button.live-primary {
@@ -453,6 +457,10 @@ summary:focus-visible {
 .live-text-button:hover:not(:disabled) {
   background-color: var(--color-surface-hover);
   color: var(--color-text);
+}
+.live-text-button:active:not(:disabled) {
+  background-color: var(--color-surface-sunken);
+  color: var(--color-text-strong);
 }
 
 /* Master Layout Structure */
@@ -546,12 +554,14 @@ summary:focus-visible {
   opacity: 0.45;
 }
 .live-splitter:focus-visible {
-  outline: none;
-  box-shadow: none;
+  outline: 2px solid var(--color-primary);
+  outline-offset: -2px;
+  box-shadow: var(--focus-ring);
 }
 .live-splitter:focus-visible::after {
   box-shadow: none;
-  background-color: var(--color-border-strong);
+  background-color: var(--color-primary);
+  opacity: 1;
 }
 
 
@@ -2241,6 +2251,10 @@ summary:focus-visible {
   background: var(--color-surface-hover);
   color: var(--color-text);
 }
+.live-modal.live-modal-compact .live-icon-button:active:not(:disabled) {
+  background: var(--color-surface-sunken);
+  color: var(--color-text-strong);
+}
 
 /* Clean Borderless Segmented Tab Switch for Login / Register */
 .live-auth-tabs {
@@ -2846,6 +2860,10 @@ summary:focus-visible {
   background: var(--color-surface-hover);
   color: var(--color-text);
 }
+.live-modal .live-icon-button:active:not(:disabled) {
+  background: var(--color-surface-sunken);
+  color: var(--color-text-strong);
+}
 .live-modal .live-modal-close {
   width: 30px;
   height: 30px;
@@ -3412,6 +3430,12 @@ summary:focus-visible {
 .workbench-inline-input:focus {
   outline: none;
   border-color: var(--color-primary);
+  box-shadow: var(--focus-halo);
+}
+.workbench-inline-input:focus-visible {
+  outline: 2px solid transparent;
+  border-color: var(--color-primary);
+  box-shadow: var(--focus-ring);
 }
 
 /* Plain Text Side-by-Side and Line Diff (Safe Plain Text Only) */

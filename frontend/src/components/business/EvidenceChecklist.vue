@@ -67,7 +67,7 @@ const toggleItem = (index: number) => {
         @keydown.enter.prevent="toggleItem(index)"
       >
         <div class="checkbox-indicator" aria-hidden="true">
-          <Check v-if="checkedIndices.has(index)" :size="13" class="check-icon" />
+          <Check v-if="checkedIndices.has(index)" :size="13" class="check-icon" aria-hidden="true" />
         </div>
         <span class="evidence-text">{{ item }}</span>
       </li>

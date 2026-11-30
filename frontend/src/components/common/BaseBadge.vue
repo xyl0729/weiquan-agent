@@ -43,9 +43,9 @@ const defaultIcon = computed(() => {
     class="base-badge"
     :class="[`variant-${variant}`, `size-${size}`]"
   >
-    <span v-if="showIcon" class="badge-icon">
+    <span v-if="showIcon" class="badge-icon" aria-hidden="true">
       <slot name="icon">
-        <component :is="defaultIcon" :size="size === 'sm' ? 12 : 14" />
+        <component :is="defaultIcon" :size="size === 'sm' ? 12 : 14" aria-hidden="true" />
       </slot>
     </span>
     <span class="badge-label">

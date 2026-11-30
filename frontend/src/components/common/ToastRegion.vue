@@ -34,8 +34,8 @@ const getIcon = (type?: string) => {
         :class="[`type-${toast.type || 'info'}`]"
         role="alert"
       >
-        <span class="toast-icon">
-          <component :is="getIcon(toast.type)" :size="16" />
+        <span class="toast-icon" aria-hidden="true">
+          <component :is="getIcon(toast.type)" :size="16" aria-hidden="true" />
         </span>
         <span class="toast-message">{{ toast.message }}</span>
         <button
@@ -44,7 +44,7 @@ const getIcon = (type?: string) => {
           aria-label="关闭提示"
           @click="dismissToast(toast.id)"
         >
-          <X :size="14" />
+          <X :size="14" aria-hidden="true" />
         </button>
       </div>
     </TransitionGroup>

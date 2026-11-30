@@ -1210,6 +1210,17 @@ defineExpose({
   background: var(--color-surface-subtle);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
+  transition: border-color var(--duration-fast) var(--ease-standard),
+              box-shadow var(--duration-fast) var(--ease-standard);
+}
+
+.objections-search-wrap:focus-within {
+  border-color: var(--color-primary);
+  box-shadow: var(--focus-halo);
+}
+
+.objections-search-wrap:has(.objections-search-input:focus-visible) {
+  box-shadow: var(--focus-ring);
 }
 
 .search-icon {
@@ -1225,6 +1236,11 @@ defineExpose({
   outline: none;
   font-size: var(--text-sm);
   color: var(--color-text);
+}
+
+.objections-search-input:focus-visible {
+  outline: none;
+  box-shadow: none;
 }
 
 .objections-cat-pills {

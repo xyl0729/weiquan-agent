@@ -29,6 +29,32 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
+/* Background scroll lock while modal, drawer, or bottom sheet is open */
+html:has(> body.live-modal-open),
+html:has(> body.drawer-open),
+html:has(> body.sheet-open),
+body.live-modal-open,
+body.drawer-open,
+body.sheet-open {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+/* Panel splitter dragging state (replaces inline body.style cursor/userSelect writes) */
+body.panel-resizing {
+  cursor: col-resize;
+  user-select: none;
+}
+
+/* Offscreen fallback textarea for clipboard copy (replaces inline style writes) */
+.clipboard-copy-buffer {
+  position: fixed;
+  left: -9999px;
+  top: -9999px;
+  opacity: 0;
+  pointer-events: none;
+}
+
 h1,
 h2,
 h3,

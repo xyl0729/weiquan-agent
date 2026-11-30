@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref } from 'vue';
+import { Check, ChevronDown, Settings } from 'lucide-vue-next';
 import type { PlatformModelsManager } from '@/composables/usePlatformModels';
 import { getProviderDescription } from '@/composables/usePlatformModels';
 import type { ProviderItem } from '@/api/types';
@@ -316,7 +317,7 @@ onBeforeUnmount(() => {
       >
         <span class="live-model-pill-dot" :class="{ 'is-custom': customActive }"></span>
         <span class="live-model-pill-text">{{ displayLabel }}</span>
-        <span class="model-picker-caret" aria-hidden="true">▾</span>
+        <ChevronDown :size="12" class="model-picker-caret" aria-hidden="true" />
       </button>
 
       <button
@@ -327,7 +328,7 @@ onBeforeUnmount(() => {
         title="模型设置与自有API"
         @click="onGearClick"
       >
-        <span aria-hidden="true">⚙</span>
+        <Settings :size="14" aria-hidden="true" />
       </button>
     </div>
 
@@ -403,7 +404,7 @@ onBeforeUnmount(() => {
               </p>
             </div>
             <div class="model-picker-item-check" aria-hidden="true">
-              <span v-if="isCurrentSelected(provider)">✓</span>
+              <Check v-if="isCurrentSelected(provider)" :size="14" aria-hidden="true" />
             </div>
           </div>
         </div>
@@ -419,7 +420,7 @@ onBeforeUnmount(() => {
             @keydown="onFooterKeydown"
           >
             <span class="model-picker-footer-left">
-              <span class="model-picker-footer-icon" aria-hidden="true">⚙</span>
+              <Settings :size="13" class="model-picker-footer-icon" aria-hidden="true" />
               <span>自有 API 设置 (BYOK)</span>
             </span>
             <span class="model-picker-footer-hint">不耗平台额度</span>
@@ -498,6 +499,11 @@ onBeforeUnmount(() => {
   color: var(--color-text);
 }
 
+.model-picker-gear-btn:active:not(:disabled) {
+  background: var(--color-surface-sunken);
+  color: var(--color-text-strong);
+}
+
 .model-picker-gear-btn:disabled {
   opacity: 0.45;
   cursor: not-allowed;
@@ -529,6 +535,11 @@ onBeforeUnmount(() => {
 
 .model-picker-popover:focus {
   outline: none;
+}
+
+.model-picker-popover:focus-visible {
+  outline: 2px solid transparent;
+  box-shadow: var(--focus-ring), var(--shadow-2);
 }
 
 .model-picker-popover.placement-bottom {
@@ -643,6 +654,11 @@ onBeforeUnmount(() => {
   background-color: var(--color-surface-hover);
 }
 
+.model-picker-item:focus-visible {
+  outline: 2px solid transparent;
+  box-shadow: var(--focus-ring);
+}
+
 .model-picker-item.is-selected {
   background-color: var(--color-surface-sunken);
 }
@@ -695,9 +711,9 @@ onBeforeUnmount(() => {
 
 .model-picker-item-check {
   width: 18px;
-  text-align: right;
-  font-size: 13px;
-  font-weight: bold;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
   color: var(--ink-700);
   flex-shrink: 0;
 }
@@ -732,6 +748,10 @@ onBeforeUnmount(() => {
 
 .model-picker-footer-btn:hover {
   background-color: var(--color-surface-hover);
+}
+
+.model-picker-footer-btn:active {
+  background-color: var(--color-surface-sunken);
 }
 
 .model-picker-footer-btn:focus-visible {

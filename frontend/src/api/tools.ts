@@ -725,20 +725,44 @@ export async function copyTextToClipboard(text: string): Promise<boolean> {
     }
   }
   if (typeof document !== 'undefined') {
+    const active = document.activeElement as HTMLElement | null | undefined;
+    const previousFocus =
+      active && typeof active.focus === 'function' ? active : null;
+    let textarea: HTMLTextAreaElement | null = null;
+    let appended = false;
     try {
-      const textarea = document.createElement('textarea');
+      textarea = document.createElement('textarea');
       textarea.value = text;
-      textarea.style.position = 'fixed';
-      textarea.style.left = '-9999px';
-      textarea.style.top = '-9999px';
+      textarea.className = 'clipboard-copy-buffer';
+      textarea.setAttribute?.('aria-hidden', 'true');
+      textarea.tabIndex = -1;
       document.body.appendChild(textarea);
+      appended = true;
       textarea.focus();
       textarea.select();
-      const success = document.execCommand('copy');
-      document.body.removeChild(textarea);
-      return success;
+      return Boolean(document.execCommand('copy'));
     } catch {
       return false;
+    } finally {
+      if (textarea && appended) {
+        try {
+          document.body?.removeChild?.(textarea);
+        } catch {
+          // ignore cleanup errors
+        }
+      }
+      if (
+        previousFocus &&
+        previousFocus !== textarea &&
+        previousFocus.isConnected &&
+        !previousFocus.closest?.('[inert]')
+      ) {
+        try {
+          previousFocus.focus();
+        } catch {
+          // ignore focus restoration errors
+        }
+      }
     }
   }
   return false;

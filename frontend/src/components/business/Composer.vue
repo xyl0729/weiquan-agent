@@ -195,6 +195,11 @@ defineExpose({
 
 .composer-card:focus-within {
   border-color: var(--color-primary);
+  box-shadow: var(--focus-halo);
+}
+
+.composer-card:has(.composer-textarea:focus-visible) {
+  box-shadow: var(--focus-ring);
 }
 
 .textarea-wrapper {
@@ -253,6 +258,11 @@ defineExpose({
 
 .composer-card-case:focus-within {
   border-color: var(--color-primary);
+  box-shadow: var(--focus-halo);
+}
+
+.composer-card-case:has(.composer-textarea-case:focus-visible) {
+  box-shadow: var(--focus-ring);
 }
 
 .case-textarea-wrap {

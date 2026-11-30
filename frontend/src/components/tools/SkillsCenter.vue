@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import {
   getSkills,
   filterSkills,
@@ -122,16 +122,66 @@ function getAiRequirementLabel(skill: SkillItem): string {
   return '支持规则 / 可选AI';
 }
 
-onMounted(async () => {
+let activeController: AbortController | null = null;
+let requestVersion = 0;
+let isUnmounted = false;
+
+function isAbortError(err: unknown, signal?: AbortSignal): boolean {
+  if (signal?.aborted) return true;
+  return Boolean(
+    err &&
+      typeof err === 'object' &&
+      'name' in err &&
+      (err as { name?: unknown }).name === 'AbortError'
+  );
+}
+
+async function loadSkills() {
+  if (isUnmounted) return;
+  if (activeController) {
+    activeController.abort();
+    activeController = null;
+  }
+  const controller = new AbortController();
+  activeController = controller;
+  const version = ++requestVersion;
   loading.value = true;
   try {
-    const res = await getSkills();
+    const res = await getSkills(controller.signal);
+    if (isUnmounted || version !== requestVersion || controller.signal.aborted) {
+      return;
+    }
     skills.value = res.skills;
-  } catch {
+  } catch (err) {
+    if (isUnmounted || version !== requestVersion || isAbortError(err, controller.signal)) {
+      return;
+    }
     skills.value = [...DEFAULT_SKILLS];
   } finally {
-    loading.value = false;
+    if (activeController === controller) {
+      activeController = null;
+    }
+    if (!isUnmounted && version === requestVersion) {
+      loading.value = false;
+    }
   }
+}
+
+function disposeSkillsRequest() {
+  isUnmounted = true;
+  requestVersion++;
+  if (activeController) {
+    activeController.abort();
+    activeController = null;
+  }
+}
+
+onMounted(() => {
+  void loadSkills();
+});
+
+onBeforeUnmount(() => {
+  disposeSkillsRequest();
 });
 </script>
 
@@ -404,7 +454,24 @@ onMounted(async () => {
 }
 
 .search-input-wrapper:focus-within {
-  border-color: var(--ink-700);
+  border-color: var(--color-primary);
+  box-shadow: var(--focus-halo);
+  outline: 2px solid transparent;
+  outline-offset: 2px;
+}
+
+.search-input-wrapper:has(.skills-search-input:focus-visible) {
+  outline: 2px solid transparent;
+  outline-offset: 2px;
+  box-shadow: var(--focus-ring);
+}
+
+@media (forced-colors: active) {
+  .search-input-wrapper:focus-within,
+  .search-input-wrapper:has(.skills-search-input:focus-visible) {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
 }
 
 .search-icon {
@@ -420,6 +487,11 @@ onMounted(async () => {
   outline: none;
   font-size: var(--text-xs);
   color: var(--color-text);
+}
+
+.skills-search-input:focus-visible {
+  outline: none;
+  box-shadow: none;
 }
 
 .category-tabs {

@@ -67,8 +67,8 @@ const handleCopy = async () => {
         @click="handleCopy"
       >
         <template #icon>
-          <Check v-if="copied" :size="14" class="copied-check" />
-          <Copy v-else :size="14" />
+          <Check v-if="copied" :size="14" class="copied-check" aria-hidden="true" />
+          <Copy v-else :size="14" aria-hidden="true" />
         </template>
         {{ copied ? "已复制" : "复制正文" }}
       </BaseButton>

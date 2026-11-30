@@ -1519,6 +1519,13 @@ defineExpose({
 
 .card-name-input:focus {
   border-color: var(--color-primary);
+  box-shadow: var(--focus-halo);
+}
+
+.card-name-input:focus-visible {
+  outline: 2px solid transparent;
+  border-color: var(--color-primary);
+  box-shadow: var(--focus-ring);
 }
 
 .card-actions-wrap {
@@ -1593,6 +1600,13 @@ defineExpose({
 
 .card-textarea:focus {
   border-color: var(--color-primary);
+  box-shadow: var(--focus-halo);
+}
+
+.card-textarea:focus-visible {
+  outline: 2px solid transparent;
+  border-color: var(--color-primary);
+  box-shadow: var(--focus-ring);
 }
 
 .card-footer {
@@ -1766,6 +1780,13 @@ defineExpose({
 
 .focus-textarea:focus {
   border-color: var(--color-primary);
+  box-shadow: var(--focus-halo);
+}
+
+.focus-textarea:focus-visible {
+  outline: 2px solid transparent;
+  border-color: var(--color-primary);
+  box-shadow: var(--focus-ring);
 }
 
 .submit-action-bar {

@@ -506,8 +506,15 @@ function statusLabel(status?: string): string {
 .history-search-input:focus {
   outline: none;
   background-color: var(--color-surface);
-  border-color: var(--ink-600);
-  box-shadow: none;
+  border-color: var(--color-primary);
+  box-shadow: var(--focus-halo);
+}
+
+.history-search-input:focus-visible {
+  outline: 2px solid transparent;
+  background-color: var(--color-surface);
+  border-color: var(--color-primary);
+  box-shadow: var(--focus-ring);
 }
 
 .history-search-clear {

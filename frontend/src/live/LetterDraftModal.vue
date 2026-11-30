@@ -117,10 +117,90 @@ function onBodyInput(event: Event) {
   emit('update:localBody', target.value);
 }
 
+let previousConfirmFocus: HTMLElement | null = null;
+let inertHeader: { el: HTMLElement; original: boolean } | null = null;
+let unmounted = false;
+
+function isImeComposing(event: KeyboardEvent): boolean {
+  return Boolean(event.isComposing || event.keyCode === 229 || event.which === 229);
+}
+
+function setOuterHeaderInert(locked: boolean) {
+  if (locked) {
+    if (inertHeader || typeof document === 'undefined') return;
+    const modalPanel = confirmOverlayRef.value?.closest?.('.live-modal') as HTMLElement | null | undefined;
+    const header =
+      (modalPanel?.querySelector?.<HTMLElement>('.live-modal-header') ??
+        document.querySelector?.<HTMLElement>('[data-live-modal] .live-modal-header')) ||
+      null;
+    if (header) {
+      inertHeader = { el: header, original: Boolean(header.inert) };
+      header.inert = true;
+    }
+    return;
+  }
+  if (inertHeader) {
+    inertHeader.el.inert = inertHeader.original;
+    inertHeader = null;
+  }
+}
+
+function focusConfirmOverlay() {
+  (continueEditBtn.value ?? confirmOverlayRef.value)?.focus?.();
+}
+
+function captureConfirmTriggerFocus() {
+  if (typeof document === 'undefined') {
+    previousConfirmFocus = null;
+    return;
+  }
+  const active = document.activeElement;
+  previousConfirmFocus = active instanceof HTMLElement ? active : null;
+}
+
+function restoreFocusAfterConfirm(fallbackToBody: boolean) {
+  const targetFocus = previousConfirmFocus;
+  previousConfirmFocus = null;
+  void nextTick(() => {
+    if (unmounted || typeof document === 'undefined') return;
+    if (
+      targetFocus &&
+      targetFocus.isConnected &&
+      !targetFocus.closest?.('[inert]') &&
+      targetFocus !== document.body
+    ) {
+      targetFocus.focus();
+      return;
+    }
+    if (fallbackToBody) {
+      const bodyEl = document.getElementById('letter-body');
+      if (bodyEl) {
+        bodyEl.focus();
+        return;
+      }
+    }
+    const modalPanel = document.querySelector<HTMLElement>('[data-live-modal] .live-modal');
+    modalPanel?.focus();
+  });
+}
+
+function openDiscardConfirm(action: 'close' | 'switch', targetTurnId: string | null = null) {
+  if (confirmActionType.value) {
+    focusConfirmOverlay();
+    return;
+  }
+  captureConfirmTriggerFocus();
+  confirmActionType.value = action;
+  pendingSwitchTurnId.value = targetTurnId;
+}
+
 function handleModalClose() {
+  if (confirmActionType.value) {
+    focusConfirmOverlay();
+    return;
+  }
   if (props.isDirty) {
-    confirmActionType.value = 'close';
-    pendingSwitchTurnId.value = null;
+    openDiscardConfirm('close', null);
     return;
   }
   emit('close');
@@ -134,8 +214,7 @@ function onDraftSelectChange(event: Event) {
   if (props.isDirty) {
     // Revert the visual select temporarily until confirmed
     select.value = props.selectedPlanTurnId ?? (props.letterData?.active_plan_turn_id ? '__current__' : '');
-    confirmActionType.value = 'switch';
-    pendingSwitchTurnId.value = targetValue;
+    openDiscardConfirm('switch', targetValue);
     return;
   }
 
@@ -147,77 +226,118 @@ function onDraftSelectChange(event: Event) {
 }
 
 function cancelDiscard() {
+  setOuterHeaderInert(false);
   confirmActionType.value = null;
   pendingSwitchTurnId.value = null;
-  nextTick(() => {
-    const bodyEl = document.getElementById('letter-body');
-    bodyEl?.focus();
-  });
+  restoreFocusAfterConfirm(true);
 }
 
 function confirmDiscard() {
   const action = confirmActionType.value;
   const targetDraftId = pendingSwitchTurnId.value;
 
+  setOuterHeaderInert(false);
   emit('discard');
   confirmActionType.value = null;
   pendingSwitchTurnId.value = null;
 
   if (action === 'close') {
+    previousConfirmFocus = null;
     emit('close');
   } else if (action === 'switch') {
     emit('selectDraft', targetDraftId);
+    restoreFocusAfterConfirm(false);
+  } else {
+    previousConfirmFocus = null;
   }
+}
+
+function trapConfirmTab(event: KeyboardEvent) {
+  event.preventDefault();
+  event.stopPropagation();
+  event.stopImmediatePropagation?.();
+  const focusables = [continueEditBtn.value, discardBtn.value].filter(Boolean) as HTMLElement[];
+  if (focusables.length === 0) {
+    confirmOverlayRef.value?.focus?.();
+    return;
+  }
+  const active = typeof document !== 'undefined' ? (document.activeElement as HTMLElement | null) : null;
+  const currentIndex = active ? focusables.indexOf(active) : -1;
+  if (currentIndex >= 0) {
+    const nextIndex = event.shiftKey
+      ? (currentIndex - 1 + focusables.length) % focusables.length
+      : (currentIndex + 1) % focusables.length;
+    focusables[nextIndex]?.focus?.();
+    return;
+  }
+  const target = event.shiftKey ? focusables[focusables.length - 1] : focusables[0];
+  target?.focus?.();
 }
 
 function onConfirmKeyDown(event: KeyboardEvent) {
   if (event.key === 'Escape') {
+    if (isImeComposing(event)) return;
     event.preventDefault();
     event.stopPropagation();
-    event.stopImmediatePropagation();
+    event.stopImmediatePropagation?.();
     cancelDiscard();
     return;
   }
   if (event.key === 'Tab') {
-    const focusables = [continueEditBtn.value, discardBtn.value].filter(Boolean) as HTMLElement[];
-    if (focusables.length === 0) return;
-    const first = focusables[0];
-    const last = focusables[focusables.length - 1];
-    if (event.shiftKey) {
-      if (document.activeElement === first || !focusables.includes(document.activeElement as HTMLElement)) {
-        event.preventDefault();
-        last?.focus();
-      }
-    } else {
-      if (document.activeElement === last || !focusables.includes(document.activeElement as HTMLElement)) {
-        event.preventDefault();
-        first?.focus();
-      }
-    }
+    trapConfirmTab(event);
   }
 }
 
 function onWindowKeyDownWhenConfirm(event: KeyboardEvent) {
-  if (confirmActionType.value && event.key === 'Escape') {
+  if (!confirmActionType.value) return;
+  if (event.key === 'Escape') {
+    if (isImeComposing(event)) return;
     event.preventDefault();
     event.stopPropagation();
-    event.stopImmediatePropagation();
+    event.stopImmediatePropagation?.();
     cancelDiscard();
+    return;
   }
+  if (event.key === 'Tab') {
+    trapConfirmTab(event);
+  }
+}
+
+function onWindowFocusInWhenConfirm(event: FocusEvent) {
+  if (!confirmActionType.value) return;
+  const overlay = confirmOverlayRef.value;
+  const target = event.target;
+  if (overlay && target && typeof overlay.contains === 'function' && overlay.contains(target as Node)) {
+    return;
+  }
+  if (target === continueEditBtn.value || target === discardBtn.value || target === overlay) {
+    return;
+  }
+  focusConfirmOverlay();
 }
 
 onMounted(() => {
   window.addEventListener('keydown', onWindowKeyDownWhenConfirm, true);
+  window.addEventListener('focusin', onWindowFocusInWhenConfirm, true);
 });
 
 onBeforeUnmount(() => {
+  unmounted = true;
   window.removeEventListener('keydown', onWindowKeyDownWhenConfirm, true);
+  window.removeEventListener('focusin', onWindowFocusInWhenConfirm, true);
+  setOuterHeaderInert(false);
+  previousConfirmFocus = null;
 });
 
 watch(confirmActionType, async (val) => {
   if (val) {
     await nextTick();
-    continueEditBtn.value?.focus();
+    if (!unmounted && confirmActionType.value) {
+      setOuterHeaderInert(true);
+      focusConfirmOverlay();
+    }
+  } else {
+    setOuterHeaderInert(false);
   }
 });
 
@@ -260,7 +380,7 @@ watch(
       </div>
 
       <!-- Fetch Error State with Retry Button (Never misreported as no plan) -->
-      <div v-else-if="error" class="letter-error-box" role="alert">
+      <div v-else-if="error" class="letter-error-box" role="alert" :inert="Boolean(confirmActionType)">
         <p class="live-error">{{ error }}</p>
         <button
           type="button"
@@ -279,6 +399,7 @@ watch(
         class="letter-empty-state"
         role="region"
         aria-label="无文书方案"
+        :inert="Boolean(confirmActionType)"
       >
         <FileText :size="32" class="empty-icon" aria-hidden="true" />
         <p class="empty-title">暂无协商文书</p>
@@ -298,7 +419,7 @@ watch(
       </div>
 
       <!-- Loaded Content State -->
-      <div v-else class="letter-content-area">
+      <div v-else class="letter-content-area" :inert="Boolean(confirmActionType)">
         <!-- Draft Switcher Bar (when saved drafts exist or historical drafts can be viewed) -->
         <div v-if="savedDrafts.length > 0 || hasDraft" class="draft-picker-bar">
           <label for="draft-select" class="picker-label">文书版本：</label>
@@ -506,7 +627,7 @@ watch(
       </div>
 
       <!-- Bottom Modal Actions -->
-      <div class="live-dialog-actions letter-modal-footer">
+      <div class="live-dialog-actions letter-modal-footer" :inert="Boolean(confirmActionType)">
         <div class="footer-left">
           <button
             type="button"

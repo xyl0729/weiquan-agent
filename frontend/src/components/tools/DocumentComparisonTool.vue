@@ -1291,8 +1291,13 @@ defineExpose({
 }
 .name-input:focus {
   outline: none;
-  border-color: var(--color-border-strong);
-  box-shadow: none;
+  border-color: var(--color-primary);
+  box-shadow: var(--focus-halo);
+}
+.name-input:focus-visible {
+  outline: 2px solid transparent;
+  border-color: var(--color-primary);
+  box-shadow: var(--focus-ring);
 }
 
 .compare-textarea {
@@ -1313,8 +1318,13 @@ defineExpose({
 }
 .compare-textarea:focus {
   outline: none;
-  border-color: var(--color-border-strong);
-  box-shadow: none;
+  border-color: var(--color-primary);
+  box-shadow: var(--focus-halo);
+}
+.compare-textarea:focus-visible {
+  outline: 2px solid transparent;
+  border-color: var(--color-primary);
+  box-shadow: var(--focus-ring);
 }
 
 .attachment-login-prompt,

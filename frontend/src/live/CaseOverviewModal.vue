@@ -599,6 +599,12 @@ function reminderStatus(dateStr: string): 'overdue' | 'today' | 'upcoming' {
 .overview-search-input:focus {
   border-color: var(--color-primary) !important;
   outline: none;
+  box-shadow: var(--focus-halo);
+}
+.overview-search-input:focus-visible {
+  outline: 2px solid transparent;
+  border-color: var(--color-primary) !important;
+  box-shadow: var(--focus-ring);
 }
 .overview-clear-btn {
   position: absolute;
