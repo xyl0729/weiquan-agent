@@ -219,7 +219,7 @@ test('行为测试4: 平台模型 provider_id 与自有API custom_provider 严�
     /互斥|不能同时选择/
   );
 
-  // 4. trial consultation retains platform provider_id when used alone (trial单独provider正常保留)
+  // 4. trial consultation strips user-selected provider_id and custom_provider (试用请求不附带用户自选模型)
   let capturedTrialBody = null;
   globalThis.fetch = async (url, options) => {
     capturedTrialBody = JSON.parse(options.body);
@@ -244,7 +244,7 @@ data: ${JSON.stringify(fixture)}
   );
 
   assert.ok(capturedTrialBody);
-  assert.equal(capturedTrialBody.provider_id, 'qwen', 'Trial mode must retain platform provider_id');
+  assert.equal(capturedTrialBody.provider_id, undefined, 'Trial mode must not send user-selected provider_id');
   assert.equal(capturedTrialBody.custom_provider, undefined, 'Trial mode does not support custom_provider');
 });
 

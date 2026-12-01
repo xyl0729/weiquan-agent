@@ -113,6 +113,7 @@ export async function consultStream(payload: ConsultRequest, options: StreamOpti
     if (options.trial) {
       delete body.attachment_ids;
       delete body.custom_provider;
+      delete body.provider_id;
     }
     const response = await safeFetch(options.trial ? '/api/trial/consult/stream' : '/api/consult/stream', {
       method: 'POST',

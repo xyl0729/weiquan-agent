@@ -70,6 +70,8 @@ const session = createConsultation();
 const {
   identity,
   initialized,
+  anonymousTrialEnabled,
+  canSelectModel,
   account,
   privacy,
   quota,
@@ -257,7 +259,7 @@ function onOpenSessionFromOverview(sessionId: string) {
 }
 
 function onSelectPlatformModel(id: string) {
-  if (locked.value) return;
+  if (locked.value || !canSelectModel.value) return;
   const ok = platformModels.selectProvider(id);
   if (ok) {
     if (customModel.isCustomActive.value) {
@@ -270,7 +272,7 @@ function onSelectPlatformModel(id: string) {
 }
 
 function openModelDialog() {
-  if (locked.value) return;
+  if (locked.value || !canSelectModel.value) return;
   customModel.initForm();
   void customModel.loadConfig();
   modelDialogOpen.value = true;
@@ -312,7 +314,11 @@ const locked = computed(() => busy.value || working.value || authBusy.value || l
 const currentUserId = computed(() => account.value?.user?.id ?? null);
 const maxLength = session.maxMessageLength;
 const draftLength = computed(() => Array.from(draft.value).length);
-const quotaText = computed(() => quotaLabel(identity.value, quota.value));
+const quotaText = computed(() =>
+  quotaLabel(identity.value, quota.value, {
+    anonymousTrialEnabled: initialized.value ? anonymousTrialEnabled.value : true,
+  })
+);
 const quotaDayResetsAt = computed(() => {
   const current = quota.value;
   if (identity.value !== 'account' || !current || 'remaining_total' in current) return null;
@@ -435,7 +441,8 @@ const blockReason = computed(() => {
     attachments: attachments.value,
     quota: quota.value,
     privacyRequired: Boolean(account.value?.privacy_acceptance_required),
-    isCustomProvider: customModel.isCustomActive.value,
+    isCustomProvider: canSelectModel.value && customModel.isCustomActive.value,
+    anonymousTrialEnabled: anonymousTrialEnabled.value,
   });
 });
 
@@ -595,6 +602,15 @@ onBeforeUnmount(() => {
   customModel.clearSecrets();
 });
 
+watch(canSelectModel, allowed => {
+  if (allowed) {
+    void customModel.loadConfig();
+    void platformModels.loadProviders();
+  } else {
+    modelDialogOpen.value = false;
+  }
+});
+
 onMounted(async () => {
   document.addEventListener('visibilitychange', refreshExpiredQuota);
   resetSecret.value = consumeResetFragment(window.location, window.history);
@@ -603,9 +619,11 @@ onMounted(async () => {
     currentView.value = 'tools';
     activeTool.value = initialUrl.tool ?? 'laws';
   }
-  void customModel.loadConfig();
-  void platformModels.loadProviders();
   await initialize();
+  if (canSelectModel.value) {
+    void customModel.loadConfig();
+    void platformModels.loadProviders();
+  }
   if (initialUrl.caseId && canUseHistory.value && !sessionId.value) {
     isApplyingPopstate = true;
     try {
@@ -688,6 +706,10 @@ async function acceptPolicy(token: string | null) {
 
 function openPolicy(mode: 'read' | 'trial' | 'accept') {
   if (locked.value) return;
+  if (mode === 'trial' && !anonymousTrialEnabled.value) {
+    openAuth();
+    return;
+  }
   drawer.value = null;
   privacyError.value = '';
   policyMode.value = mode;
@@ -1317,8 +1339,8 @@ async function send(messageOverride?: string | Event) {
   pendingSentAt.value = new Date().toISOString();
   recoveryNeeded.value = false;
   historyChecked.value = false;
-  const snapshot = customModel.getSnapshot();
-  const providerId = snapshot ? null : platformModels.selectedProviderId.value;
+  const snapshot = canSelectModel.value ? customModel.getSnapshot() : null;
+  const providerId = canSelectModel.value && !snapshot ? platformModels.selectedProviderId.value : null;
   const ok = await perform(
     () => session.send(draft.value, { custom_provider: snapshot, provider_id: providerId }),
     '未收到完整答复。草稿已保留，请先查看历史记录，避免重复发送。'
@@ -1647,7 +1669,7 @@ function turnSourceText(index: number): string {
             <span>{{ identity === 'local' ? '本地测试环境' : account?.user.email || '未登录' }}</span>
             <span v-if="account?.user.status && account.user.status !== 'active'" class="live-badge">未验证</span>
           </p>
-          <div class="live-sidebar-model-wrap">
+          <div v-if="canSelectModel" class="live-sidebar-model-wrap">
             <div class="live-sidebar-model-info">
               <span class="live-sidebar-model-label">当前模型：</span>
               <span class="live-sidebar-model-name">{{ customModel.isCustomActive.value ? customModel.shortLabel.value : platformModels.shortLabel.value }}</span>
@@ -1833,6 +1855,7 @@ function turnSourceText(index: number): string {
               <div class="live-composer-toolbar">
                 <div class="live-composer-toolbar-left">
                   <ModelPicker
+                    v-if="canSelectModel"
                     :platform-manager="platformModels"
                     :custom-active="customModel.isCustomActive.value"
                     :custom-label="customModel.shortLabel.value"
@@ -1876,25 +1899,39 @@ function turnSourceText(index: number): string {
 
               <p id="live-compose-hint" class="live-composer-hint">
                 <span v-if="initialized && identity === 'guest'">
-                  发送前可
-                  <button
-                    type="button"
-                    class="live-inline-action-link"
-                    :disabled="locked || !initialized"
-                    @click="openAuth"
-                  >
-                    登录账户
-                  </button>
-                  或
-                  <button
-                    type="button"
-                    class="live-inline-action-link"
-                    :disabled="locked || !initialized"
-                    @click="openPolicy('trial')"
-                  >
-                    开启免费试用
-                  </button>
-                  · 请隐去身份证号、银行卡号等无关敏感信息。
+                  <template v-if="anonymousTrialEnabled">
+                    发送前可
+                    <button
+                      type="button"
+                      class="live-inline-action-link"
+                      :disabled="locked || !initialized"
+                      @click="openAuth"
+                    >
+                      登录账户
+                    </button>
+                    或
+                    <button
+                      type="button"
+                      class="live-inline-action-link"
+                      :disabled="locked || !initialized"
+                      @click="openPolicy('trial')"
+                    >
+                      开启免费试用
+                    </button>
+                    · 请隐去身份证号、银行卡号等无关敏感信息。
+                  </template>
+                  <template v-else>
+                    当前仅限受邀/已注册账户登录使用，发送前请
+                    <button
+                      type="button"
+                      class="live-inline-action-link"
+                      :disabled="locked || !initialized"
+                      @click="openAuth"
+                    >
+                      登录账户
+                    </button>
+                    · 请隐去身份证号、银行卡号等无关敏感信息。
+                  </template>
                 </span>
                 <template v-else>
                   {{ blockReason || 'Enter 发送；Shift + Enter 换行。请隐去身份证号、银行卡号等无关敏感信息。' }}
@@ -1903,18 +1940,33 @@ function turnSourceText(index: number): string {
             </form>
 
             <!-- Identity Strip: placed cleanly beneath the composer so Hero retains top focus -->
-            <div v-if="identity === 'guest'" class="live-identity-strip">
-              <p>未登录用户可免费试用，发送前需先确认隐私保护声明。</p>
-              <div class="live-identity-actions">
-                <button
-                  type="button"
-                  class="live-button live-button-sm"
-                  :disabled="locked || !initialized"
-                  @click="openPolicy('trial')"
-                >
-                  阅读政策并开始试用
-                </button>
-              </div>
+            <div v-if="initialized && identity === 'guest'" class="live-identity-strip">
+              <template v-if="anonymousTrialEnabled">
+                <p>未登录用户可免费试用，发送前需先确认隐私保护声明。</p>
+                <div class="live-identity-actions">
+                  <button
+                    type="button"
+                    class="live-button live-button-sm"
+                    :disabled="locked || !initialized"
+                    @click="openPolicy('trial')"
+                  >
+                    阅读政策并开始试用
+                  </button>
+                </div>
+              </template>
+              <template v-else>
+                <p>当前仅限受邀/已注册账户登录使用，暂未开放匿名试用。</p>
+                <div class="live-identity-actions">
+                  <button
+                    type="button"
+                    class="live-button live-button-sm live-primary"
+                    :disabled="locked || !initialized"
+                    @click="openAuth"
+                  >
+                    登录账户
+                  </button>
+                </div>
+              </template>
             </div>
             <div v-else-if="identity === 'trial'" class="live-identity-strip">
               <p>{{ quotaText }} · 试用咨询不保存历史记录</p>
@@ -2205,6 +2257,7 @@ function turnSourceText(index: number): string {
                 <div class="live-composer-toolbar">
                   <div class="live-composer-toolbar-left">
                     <ModelPicker
+                      v-if="canSelectModel"
                       :platform-manager="platformModels"
                       :custom-active="customModel.isCustomActive.value"
                       :custom-label="customModel.shortLabel.value"
@@ -2504,7 +2557,7 @@ function turnSourceText(index: number): string {
 
     <!-- Model Settings Modal -->
     <ModelDialog
-      v-if="modelDialogOpen"
+      v-if="modelDialogOpen && canSelectModel"
       :identity="identity"
       :busy="locked"
       :provider-type="customModel.providerType.value"

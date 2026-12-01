@@ -95,12 +95,15 @@ def test_zhipu_is_accepted_by_consultation_and_tool_request_contracts():
     from app.api.material_crosscheck import CrossCheckRequest
     from app.api.practical_skills import SkillAnalysisRequest
     from app.tools.ai_documents import DocumentGenerationRequest
-    from pydantic import TypeAdapter
-    for schema in (ConsultRequest, RegenerateRequest, TrialConsultRequest,
+    from pydantic import TypeAdapter, ValidationError
+    for schema in (ConsultRequest, RegenerateRequest,
                    MaterialAnalysisRequest, CrossCheckRequest, SkillAnalysisRequest,
                    DocumentGenerationRequest):
         adapter = TypeAdapter(schema.model_fields['provider_id'].annotation)
         assert adapter.validate_python('zhipu') == 'zhipu'
+    trial_adapter = TypeAdapter(TrialConsultRequest.model_fields['provider_id'].annotation)
+    with pytest.raises(ValidationError):
+        trial_adapter.validate_python('zhipu')
 
 
 def test_formal_label_with_only_generic_facts_stays_unverified():
@@ -408,9 +411,13 @@ def test_qwen_platform_models_have_independent_routes():
     from app.api.material_crosscheck import CrossCheckRequest
     from app.api.practical_skills import SkillAnalysisRequest
     from app.tools.ai_documents import DocumentGenerationRequest
-    for request in (ConsultRequest, RegenerateRequest, TrialConsultRequest, MaterialAnalysisRequest, CrossCheckRequest, SkillAnalysisRequest, DocumentGenerationRequest):
+    for request in (ConsultRequest, RegenerateRequest, MaterialAnalysisRequest, CrossCheckRequest, SkillAnalysisRequest, DocumentGenerationRequest):
         for provider_id in ("qwen_flash", "qwen_glm", "qwen_kimi"):
             assert provider_id in str(request.model_fields["provider_id"].annotation)
+    trial_annotation = str(TrialConsultRequest.model_fields["provider_id"].annotation)
+    assert "qwen_flash" in trial_annotation
+    assert "qwen_glm" not in trial_annotation
+    assert "qwen_kimi" not in trial_annotation
 
 
 def test_qwen_platform_default_uses_selected_model():

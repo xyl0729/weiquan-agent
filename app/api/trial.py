@@ -34,14 +34,51 @@ from app.trial.conversations import InMemoryTrialConversationStore
 from app.limits.reservations import QuotaCallController, QuotaService
 from app.health.system import require_new_work_capacity
 from app.observability.request_context import set_request_identity
+from app.providers.base import LLMProvider
 from app.trial.identity import TrialIdentityManager
-from app.trial.models import TrialIdentityRequiredError
+from app.trial.models import (
+    TrialIdentityRequiredError,
+    TrialModelSelectionForbiddenError,
+    TrialUnavailableError,
+)
+
+
+def require_anonymous_trial_enabled(
+    settings: Settings = Depends(get_active_settings),
+) -> None:
+    if not settings.is_anonymous_trial_enabled():
+        raise TrialUnavailableError()
+
+
+def _validate_trial_provider_selection(
+    payload: TrialConsultRequest,
+    settings: Settings,
+) -> str:
+    preset_provider_id = settings.trial_preset_provider_id()
+    if (
+        payload.provider_id is not None
+        and payload.provider_id != preset_provider_id
+    ):
+        raise TrialModelSelectionForbiddenError()
+    return preset_provider_id
+
+
+def _resolve_trial_provider(
+    payload: TrialConsultRequest,
+    settings: Settings,
+    pipeline: ConsultationPipeline,
+) -> tuple[str, LLMProvider]:
+    preset_provider_id = _validate_trial_provider_selection(payload, settings)
+    return preset_provider_id, pipeline.trial_provider(preset_provider_id)
 
 
 router = APIRouter(
     prefix="/api/trial",
     tags=["trial"],
-    dependencies=[Depends(require_same_origin)],
+    dependencies=[
+        Depends(require_anonymous_trial_enabled),
+        Depends(require_same_origin),
+    ],
 )
 
 
@@ -56,6 +93,7 @@ def start_trial(
     ),
     quota: QuotaService = Depends(get_quota_service),
 ) -> TrialStartResponse:
+    require_anonymous_trial_enabled(settings)
     started = manager.start(
         existing_token=request.cookies.get(
             settings.trial_cookie_name
@@ -102,7 +140,7 @@ async def trial_consult(
         get_trial_conversation_store
     ),
 ) -> ConsultResponse:
-    runner = await _prepare_trial_consult(
+    runner, _ = await _prepare_trial_consult(
         payload,
         request,
         settings=settings,
@@ -133,7 +171,7 @@ async def trial_consult_stream(
     ),
 ) -> StreamingResponse:
     # 前置检查在开始推送之前完成，失败时仍按普通 JSON 错误返回。
-    runner = await _prepare_trial_consult(
+    runner, preset_provider_id = await _prepare_trial_consult(
         payload,
         request,
         settings=settings,
@@ -146,7 +184,7 @@ async def trial_consult_stream(
         runner,
         provider_budget_seconds=settings.llm_total_timeout_seconds,
         metrics=request.app.state.operational_metrics,
-        provider_id=payload.provider_id or settings.llm_provider,
+        provider_id=preset_provider_id,
     )
 
 
@@ -159,7 +197,9 @@ async def _prepare_trial_consult(
     quota: QuotaService,
     pipeline: ConsultationPipeline,
     conversations: InMemoryTrialConversationStore,
-) -> ConsultRunner:
+) -> tuple[ConsultRunner, str]:
+    require_anonymous_trial_enabled(settings)
+    _validate_trial_provider_selection(payload, settings)
     await asyncio.to_thread(require_new_work_capacity, settings)
     identity = await asyncio.to_thread(
         manager.authenticate,
@@ -176,7 +216,11 @@ async def _prepare_trial_consult(
             f"{settings.trial_max_message_length}"
         )
 
-    platform_provider = pipeline.platform_provider(payload.provider_id) if payload.provider_id is not None else None
+    preset_provider_id, trial_provider = _resolve_trial_provider(
+        payload,
+        settings,
+        pipeline,
+    )
     await asyncio.to_thread(manager.activate_for_consult, identity)
     quota_call = QuotaCallController(
         quota,
@@ -199,7 +243,7 @@ async def _prepare_trial_consult(
             owner_id=identity.id,
             persist=False,
             transient_store=conversations,
-            provider_override=platform_provider,
+            provider_override=trial_provider,
             quota_call=quota_call,
             progress=progress,
         )
@@ -211,4 +255,4 @@ async def _prepare_trial_consult(
         public_payload["quota"] = trial_status.model_dump(mode="json")
         return ConsultResponse.model_validate(public_payload)
 
-    return run
+    return run, preset_provider_id

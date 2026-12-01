@@ -24,6 +24,7 @@ class RuntimeConfigResponse(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     identity_mode: Literal["local_full_test", "account"]
+    anonymous_trial_enabled: bool = False
     max_message_length: int | None = Field(default=None, ge=100, le=20000)
     trial_max_message_length: int | None = Field(default=None, ge=100, le=3000)
 
@@ -156,7 +157,7 @@ class TrialConsultRequest(BaseModel):
     session_id: UUID | None = None
     message: str = Field(min_length=1, max_length=3000)
     jurisdiction: str | None = Field(default=None, max_length=100)
-    provider_id: Literal["deepseek", "qwen", "qwen_flash", "qwen_glm", "qwen_kimi", "zhipu", "fake"] | None = None
+    provider_id: Literal["deepseek", "qwen_flash", "qwen", "fake"] | None = None
 
     @field_validator("message")
     @classmethod

@@ -685,7 +685,17 @@ function validateHealth(value) {
 
 function validateRuntimeConfig(value) {
   const payload = expectObject(value);
-  expectExactFields(payload, RUNTIME_CONFIG_FIELDS);
+  const allowed = new Set(RUNTIME_CONFIG_FIELDS);
+  if (Object.hasOwn(payload, "anonymous_trial_enabled")) {
+    allowed.add("anonymous_trial_enabled");
+  }
+  expectExactFields(payload, allowed);
+  if (
+    Object.hasOwn(payload, "anonymous_trial_enabled") &&
+    typeof payload.anonymous_trial_enabled !== "boolean"
+  ) {
+    throw invalidResponseError();
+  }
   if (!RUNTIME_IDENTITY_MODES.has(payload.identity_mode)) {
     throw invalidResponseError();
   }

@@ -1,5 +1,10 @@
 import type { RegisteredQuota, TrialQuota } from './types';
-export interface RuntimeConfig { identity_mode: 'local_full_test' | 'account'; max_message_length?: number; trial_max_message_length?: number }
+export interface RuntimeConfig {
+  identity_mode: 'local_full_test' | 'account';
+  anonymous_trial_enabled?: boolean;
+  max_message_length?: number;
+  trial_max_message_length?: number;
+}
 export interface CaptchaConfig { enabled: boolean; scene_id: string; prefix: string; region: 'cn' }
 export interface PrivacyPolicy { version: string; text: string }
 export interface Account {

@@ -13,6 +13,7 @@ export function requiresSubmissionRecovery(error: unknown): boolean {
   if (error instanceof ApiError && (
     (error.code === 'content_review_required' && error.status === 422) ||
     (error.code === 'content_review_unavailable' && error.status === 503) ||
+    (['trial_unavailable', 'trial_model_selection_forbidden'].includes(error.code) && error.status === 403) ||
     (['daily_token_quota_exceeded', 'platform_token_quota_exceeded'].includes(error.code) && error.status === 429)
   )) return false;
   return !isSafeValidationRejection(error);
@@ -22,9 +23,15 @@ export function safeMessage(error: unknown, fallback = '操作未完成，请稍
   if (error instanceof UiError) return error.message;
   return fallback;
 }
-export function quotaLabel(identity: string, quota: Quota | null): string {
+export function quotaLabel(
+  identity: string,
+  quota: Quota | null,
+  options?: { anonymousTrialEnabled?: boolean }
+): string {
   if (identity === 'local') return '本地完整测试';
-  if (identity === 'guest') return '登录或开始试用';
+  if (identity === 'guest') {
+    return options?.anonymousTrialEnabled === false ? '仅限受邀/已注册账户登录' : '登录或开始试用';
+  }
   if (!quota) return '额度暂不可用';
   if ('remaining_total' in quota) return `试用剩余 ${quota.remaining_total} 次`;
   return `今日剩余 ${quota.remaining_tokens.toLocaleString('zh-CN')} / ${quota.daily_token_limit.toLocaleString('zh-CN')} token · 已用 ${quota.used_tokens.toLocaleString('zh-CN')}${quota.reserved_tokens ? ` · 预留/待结算 ${quota.reserved_tokens.toLocaleString('zh-CN')}` : ''} · 北京时间零点重置`;
@@ -32,11 +39,15 @@ export function quotaLabel(identity: string, quota: Quota | null): string {
 export function sendBlockReason(input: {
   initialized: boolean; identity: string; locked: boolean; draft: string;
   attachments: Array<{ status: string }>; quota: Quota | null; privacyRequired: boolean;
-  isCustomProvider?: boolean;
+  isCustomProvider?: boolean; anonymousTrialEnabled?: boolean;
 }): string {
   if (!input.initialized) return '正在确认服务与身份，请稍候。';
   if (input.locked) return '正在处理，请等待完成。';
-  if (input.identity === 'guest') return '请先登录，或阅读隐私政策后开始试用。';
+  if (input.identity === 'guest') {
+    return input.anonymousTrialEnabled === false
+      ? '当前仅限受邀/已注册账户登录使用，请先登录。'
+      : '请先登录，或阅读隐私政策后开始试用。';
+  }
   if (input.privacyRequired) return '请先阅读并同意当前隐私政策。';
   if (input.isCustomProvider && input.identity !== 'account' && input.identity !== 'local') {
     return '自有API仅对登录用户开放。';

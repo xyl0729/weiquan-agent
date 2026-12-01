@@ -309,8 +309,6 @@ export async function trialConsult({
   message,
   sessionId = null,
   jurisdiction = null,
-  provider_id = null,
-  providerId = null,
 }) {
   const body = { message };
   if (sessionId !== null) {
@@ -319,10 +317,6 @@ export async function trialConsult({
   }
   if (jurisdiction !== null) {
     body.jurisdiction = jurisdiction;
-  }
-  const pId = provider_id || providerId;
-  if (pId !== null && pId !== undefined) {
-    body.provider_id = pId;
   }
   return requestConsultJson(
     "/api/trial/consult",
@@ -877,6 +871,8 @@ async function responseError(response) {
     email_invalid: "请输入有效的邮箱地址。",
     privacy_acceptance_required: "请先确认当前隐私政策。",
     auth_rate_limited: "操作过于频繁，请稍后重试。",
+    trial_unavailable: "当前仅限受邀/已注册账户登录使用，暂未开放匿名试用。",
+    trial_model_selection_forbidden: "匿名试用仅支持平台预设模型，不支持自定义或切换模型。",
     trial_identity_required: "请先确认隐私政策并领取试用次数。",
     trial_identity_limit_exceeded: "当前设备暂时无法领取新的试用次数。",
     trial_quota_exceeded: "试用次数已经用完，注册后可继续使用。",
@@ -1013,8 +1009,22 @@ function validateHealth(value) {
 
 function validateRuntimeConfig(value) {
   const payload = expectObject(value);
+  const allowed = new Set(RUNTIME_CONFIG_FIELDS);
   const hasLimits = Object.hasOwn(payload, 'max_message_length') || Object.hasOwn(payload, 'trial_max_message_length');
-  expectExactFields(payload, hasLimits ? new Set([...RUNTIME_CONFIG_FIELDS, 'max_message_length', 'trial_max_message_length']) : RUNTIME_CONFIG_FIELDS);
+  if (hasLimits) {
+    allowed.add('max_message_length');
+    allowed.add('trial_max_message_length');
+  }
+  if (Object.hasOwn(payload, 'anonymous_trial_enabled')) {
+    allowed.add('anonymous_trial_enabled');
+  }
+  expectExactFields(payload, allowed);
+  if (
+    Object.hasOwn(payload, 'anonymous_trial_enabled') &&
+    typeof payload.anonymous_trial_enabled !== 'boolean'
+  ) {
+    throw invalidResponseError();
+  }
   if (hasLimits && (!Number.isInteger(payload.max_message_length) || payload.max_message_length < 100 || payload.max_message_length > 20000 || !Number.isInteger(payload.trial_max_message_length) || payload.trial_max_message_length < 100 || payload.trial_max_message_length > 3000)) throw invalidResponseError();
   if (!RUNTIME_IDENTITY_MODES.has(payload.identity_mode)) {
     throw invalidResponseError();

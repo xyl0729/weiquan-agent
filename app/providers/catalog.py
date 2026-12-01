@@ -25,6 +25,11 @@ if TYPE_CHECKING:
     from app.limits.reservations import QuotaService
 
 
+TRIAL_DISCLOSED_LOW_COST_PROVIDERS: frozenset[str] = frozenset(
+    {"deepseek", "qwen_flash", "qwen"}
+)
+
+
 class ProviderCatalogEntry(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -160,6 +165,7 @@ class ProviderResolver:
         self._health_service = health_service
         self._circuit_half_open_seconds = int(circuit_half_open_seconds)
         self._failover_cache: dict[str, FailoverProvider] = {}
+        self._trial_failover_cache: dict[str, FailoverProvider] = {}
         missing = {
             entry.id
             for entry in catalog.entries
@@ -344,6 +350,26 @@ class ProviderResolver:
         )
 
     def resolve(self, provider_id: str | None = None) -> LLMProvider:
+        return self._resolve_with_fallbacks(
+            provider_id,
+            allowed_fallback_ids=None,
+            cache=self._failover_cache,
+        )
+
+    def resolve_trial(self, provider_id: str) -> LLMProvider:
+        return self._resolve_with_fallbacks(
+            provider_id,
+            allowed_fallback_ids=TRIAL_DISCLOSED_LOW_COST_PROVIDERS,
+            cache=self._trial_failover_cache,
+        )
+
+    def _resolve_with_fallbacks(
+        self,
+        provider_id: str | None,
+        *,
+        allowed_fallback_ids: frozenset[str] | None,
+        cache: dict[str, FailoverProvider],
+    ) -> LLMProvider:
         selected = (
             self.catalog.default_provider_id
             if provider_id is None
@@ -361,12 +387,17 @@ class ProviderResolver:
             raise ProviderUnavailableError()
         if entry.offline or not self._fallback_provider_ids:
             return provider
-        cached = self._failover_cache.get(selected)
+        cached = cache.get(selected)
         if cached is not None:
             return cached
         fallbacks: list[tuple[str, LLMProvider]] = []
         for fallback_id in self._fallback_provider_ids:
             if fallback_id == selected:
+                continue
+            if (
+                allowed_fallback_ids is not None
+                and fallback_id not in allowed_fallback_ids
+            ):
                 continue
             fallback_entry = self.catalog.get(fallback_id)
             if (
@@ -387,5 +418,5 @@ class ProviderResolver:
             health_service=self._health_service,
             circuit_half_open_seconds=self._circuit_half_open_seconds,
         )
-        self._failover_cache[selected] = wrapped
+        cache[selected] = wrapped
         return wrapped

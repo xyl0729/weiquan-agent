@@ -68,8 +68,6 @@ export function trialConsult(input: {
   message: string;
   sessionId?: string | null;
   jurisdiction?: string | null;
-  providerId?: string | null;
-  provider_id?: string | null;
 }): Promise<ConsultResponse>;
 export function safeFetch(path: string, options: RequestInit): Promise<Response>;
 export function responseError(response: Response): Promise<ApiError>;

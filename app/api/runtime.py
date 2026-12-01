@@ -22,6 +22,7 @@ def runtime_config(
     )
     return RuntimeConfigResponse(
         identity_mode=identity_mode,
+        anonymous_trial_enabled=settings.is_anonymous_trial_enabled(),
         max_message_length=settings.max_message_length if include_limits else None,
         trial_max_message_length=settings.trial_max_message_length if include_limits else None,
     )

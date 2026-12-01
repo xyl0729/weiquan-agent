@@ -30,6 +30,7 @@ function status(error: unknown): number {
 export function createConsultation(client: ConsultationClient = network) {
   const identity = ref<Identity>('guest');
   const initialized = ref(false);
+  const anonymousTrialEnabled = ref(false);
   const inputLimits = ref({ account: 4000, trial: 3000 });
   const maxMessageLength = computed(() => (identity.value === 'trial' ? inputLimits.value.trial : inputLimits.value.account));
   const account = ref<Account | null>(null);
@@ -55,6 +56,7 @@ export function createConsultation(client: ConsultationClient = network) {
   let activeSendController: AbortController | null = null;
 
   const canUseHistory = computed(() => identity.value === 'local' || identity.value === 'account');
+  const canSelectModel = computed(() => identity.value === 'local' || identity.value === 'account');
   const latestPlan = computed(() => [...turns.value].reverse().find(turn => turn.response.plan || turn.response.verdict)?.response ?? null);
   const latestResponse = computed(() => turns.value.at(-1)?.response ?? null);
 
@@ -175,6 +177,10 @@ export function createConsultation(client: ConsultationClient = network) {
     initialized.value = false;
     sessionExpired.value = false;
     const runtime = await client.getRuntimeConfig();
+    anonymousTrialEnabled.value =
+      runtime.anonymous_trial_enabled !== undefined
+        ? runtime.anonymous_trial_enabled
+        : true;
     inputLimits.value = {
       account: runtime.max_message_length ?? 4000,
       trial: runtime.trial_max_message_length ?? 3000,
@@ -221,6 +227,9 @@ export function createConsultation(client: ConsultationClient = network) {
   }
 
   async function beginTrial(accepted: boolean, captchaToken: string | null = null) {
+    if (!anonymousTrialEnabled.value) {
+      throw preflightFailure('当前仅限受邀/已注册账户登录使用，暂未开放匿名试用。');
+    }
     if (!accepted || !privacy.value) throw failure('请先阅读并同意隐私政策。');
     if (identity.value !== 'guest' && identity.value !== 'trial') throw failure('当前身份无需领取试用。');
     const result = await client.startTrial({
@@ -307,7 +316,11 @@ export function createConsultation(client: ConsultationClient = network) {
       throw preflightFailure('平台模型和自有API不能同时选择。');
     }
     if (!initialized.value || identity.value === 'guest') {
-      throw preflightFailure('请先登录，或同意隐私政策后开始试用。');
+      throw preflightFailure(
+        anonymousTrialEnabled.value
+          ? '请先登录，或同意隐私政策后开始试用。'
+          : '当前仅限受邀/已注册账户登录使用，请先登录账户。'
+      );
     }
     if (account.value?.privacy_acceptance_required) {
       throw preflightFailure('请先确认当前隐私政策。');
@@ -333,16 +346,17 @@ export function createConsultation(client: ConsultationClient = network) {
     const controller = new AbortController();
     activeSendController = controller;
     try {
+      const isTrial = identity.value === 'trial';
       const result = await client.consultStream(
         {
           message: text,
           ...(sessionId.value ? { session_id: sessionId.value } : {}),
-          ...(identity.value === 'trial' ? {} : { attachment_ids: sentAttachments.map(item => item.id) }),
-          ...(options.custom_provider ? { custom_provider: options.custom_provider } : {}),
-          ...(options.provider_id ? { provider_id: options.provider_id } : {}),
+          ...(isTrial ? {} : { attachment_ids: sentAttachments.map(item => item.id) }),
+          ...(!isTrial && options.custom_provider ? { custom_provider: options.custom_provider } : {}),
+          ...(!isTrial && options.provider_id ? { provider_id: options.provider_id } : {}),
         },
         {
-          trial: identity.value === 'trial',
+          trial: isTrial,
           signal: controller.signal,
           onStage: value => {
             if (!disposed && version === context && !controller.signal.aborted) stage.value = value;
@@ -474,6 +488,8 @@ export function createConsultation(client: ConsultationClient = network) {
   return {
     identity,
     initialized,
+    anonymousTrialEnabled,
+    canSelectModel,
     maxMessageLength,
     account,
     privacy,

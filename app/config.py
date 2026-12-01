@@ -45,6 +45,8 @@ class Settings(BaseSettings):
     rollout_stage: Literal["internal", "invited", "public"] = "internal"
     new_work_enabled: bool = True
     public_launch_approved: bool = False
+    anonymous_trial_enabled: bool | None = None
+    trial_llm_provider: Literal["deepseek", "qwen_flash", "qwen"] | None = None
     # Account limits include the administrator: 1000 trial users plus one admin.
     invited_user_limit: int = Field(default=10, ge=1, le=1001)
     database_url: SecretStr | None = None
@@ -281,6 +283,8 @@ class Settings(BaseSettings):
         "qwen_api_key",
         "zhipu_api_key",
         "content_review_provider",
+        "trial_llm_provider",
+        "anonymous_trial_enabled",
         "database_url",
         "session_secret",
         "ip_hmac_secret",
@@ -616,6 +620,11 @@ class Settings(BaseSettings):
                 self.content_review_provider
             ]
             required_secrets[review_key] = review_secret
+        if self.trial_llm_provider is not None:
+            trial_key, trial_secret = provider_key_map[
+                self.trial_llm_provider
+            ]
+            required_secrets[trial_key] = trial_secret
         for field_name, secret in required_secrets.items():
             if secret is None:
                 invalid.add(field_name)
@@ -682,6 +691,35 @@ class Settings(BaseSettings):
             fields = ", ".join(sorted(invalid))
             raise ValueError(f"生产配置无效: {fields}")
         return self
+
+    def is_anonymous_trial_enabled(self) -> bool:
+        if self.anonymous_trial_enabled is False:
+            return False
+        if self.deployment_mode == "production":
+            return (
+                self.rollout_stage == "public"
+                and self.public_launch_approved is True
+            )
+        if self.deployment_mode == "test":
+            return self.rollout_stage == "public"
+        return True
+
+    def trial_preset_provider_id(self) -> str:
+        if (
+            self.deployment_mode != "production"
+            and self.trial_llm_provider is None
+            and self.llm_provider == "fake"
+        ):
+            return "fake"
+        if self.trial_llm_provider is not None:
+            return self.trial_llm_provider
+        if self.deepseek_api_key is not None:
+            return "deepseek"
+        if self.qwen_api_key is not None:
+            return "qwen_flash"
+        if self.llm_provider in {"deepseek", "qwen_flash", "qwen"}:
+            return self.llm_provider
+        return "deepseek"
 
     @property
     def allowed_origins(self) -> list[str]:

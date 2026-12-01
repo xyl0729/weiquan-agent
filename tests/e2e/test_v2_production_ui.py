@@ -103,6 +103,8 @@ def test_guest_can_open_privacy_next_to_draft_without_implicit_consent(public_be
         page.goto(public.BASE_URL)
         field = page.locator('#live-message')
         expect(field).to_be_enabled()
+        expect(page.get_by_role('button', name='选择咨询模型', exact=True)).to_have_count(0)
+        expect(page.get_by_role('button', name='模型设置', exact=True)).to_have_count(0)
         field.fill('房东不退押金，我还没有同意政策。')
         form = page.locator('#live-composer')
         expect(form.locator('button[type=submit]')).to_be_disabled()
@@ -152,5 +154,30 @@ def test_escape_after_failed_delete_closes_only_confirmation_not_history(local_f
         expect(confirmation).to_have_count(0)
         expect(history).to_be_visible()
         expect(history.locator('.live-history-open')).to_have_count(1)
+    finally:
+        context.close()
+
+
+def test_guest_with_trial_disabled_hides_trial_and_model_picker_and_guides_login(
+    public_beta_server, browser,
+):
+    application, _ = public_beta_server
+    application.state.settings = application.state.settings.model_copy(
+        update={'rollout_stage': 'invited'}
+    )
+    context = browser.new_context(viewport={'width': 1280, 'height': 800})
+    page = context.new_page()
+    try:
+        page.goto(public.BASE_URL)
+        expect(page.locator('#live-message')).to_be_enabled()
+        expect(page.get_by_role('button', name='选择咨询模型', exact=True)).to_have_count(0)
+        expect(page.get_by_role('button', name='模型设置', exact=True)).to_have_count(0)
+        expect(page.locator('.live-sidebar-model-wrap')).to_have_count(0)
+        expect(page.get_by_role('button', name='阅读政策并开始试用', exact=True)).to_have_count(0)
+        expect(page.get_by_role('button', name='开启免费试用', exact=True)).to_have_count(0)
+        strip = page.locator('.live-identity-strip')
+        expect(strip).to_contain_text('当前仅限受邀/已注册账户登录使用')
+        strip.get_by_role('button', name='登录账户', exact=True).click()
+        expect(page.get_by_role('dialog')).to_be_visible()
     finally:
         context.close()

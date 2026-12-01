@@ -130,7 +130,10 @@ from app.playbooks.registry import PlaybookRegistry
 from app.playbooks.schema import Playbook
 from app.agent.fact_summary import summarize_case_facts
 from app.providers.base import LLMProvider
-from app.providers.catalog import ProviderResolver
+from app.providers.catalog import (
+    TRIAL_DISCLOSED_LOW_COST_PROVIDERS,
+    ProviderResolver,
+)
 from app.providers.failover import FailoverProvider
 from app.rendering.models import (
     ActionStep,
@@ -498,6 +501,26 @@ class ConsultationPipeline:
     def platform_provider(self, provider_id: str) -> LLMProvider:
         """Resolve an explicitly selected platform model without changing defaults."""
         return self._resolve_provider(provider_id)
+
+    def trial_provider(self, provider_id: str) -> LLMProvider:
+        """Resolve the single locked low-cost preset model for anonymous trials."""
+        normalized = provider_id.strip()
+        if self.settings.deployment_mode == "production":
+            if normalized not in TRIAL_DISCLOSED_LOW_COST_PROVIDERS:
+                raise InvalidProviderError()
+            if self.provider_resolver is not None:
+                return self.provider_resolver.resolve_trial(normalized)
+            if (
+                self.provider.name not in {"deepseek", "qwen"}
+                or normalized != self.provider.name
+            ):
+                raise InvalidProviderError()
+            return self.provider
+        if self.provider_resolver is not None:
+            return self.provider_resolver.resolve_trial(normalized)
+        if normalized != self.provider.name:
+            raise InvalidProviderError()
+        return self.provider
 
     def regeneration_usage_controls(self, provider: LLMProvider) -> ProviderUsageControls | None:
         return self._usage_controls_for(provider)

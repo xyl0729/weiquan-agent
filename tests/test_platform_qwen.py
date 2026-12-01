@@ -185,7 +185,7 @@ def test_synthetic_platform_qwen_has_no_upstream_token_charge(tmp_path):
     assert response.json()["quota"]["remaining_tokens"] == before
 
 
-def test_trial_platform_selection_is_explicit_and_keeps_trial_quota(tmp_path):
+def test_trial_rejects_arbitrary_platform_selection_and_locks_preset(tmp_path):
     from tests.test_trial_api import ORIGIN
     pipeline, store = platform_pipeline(tmp_path)
     settings = pipeline.settings.model_copy(update={"public_base_url":ORIGIN,"cors_origins":ORIGIN,"privacy_policy_version":"2026-08-10"})
@@ -193,9 +193,12 @@ def test_trial_platform_selection_is_explicit_and_keeps_trial_quota(tmp_path):
     with TestClient(create_app(settings, pipeline=pipeline)) as client:
         start = client.post("/api/trial/start", headers={"Origin":ORIGIN}, json={"privacy_version":"2026-08-10","privacy_accepted":True})
         assert start.status_code == 200
-        response = client.post("/api/trial/consult", headers={"Origin":ORIGIN}, json={"message":"房东不退押金怎么办？","provider_id":"qwen"})
+        rejected = client.post("/api/trial/consult", headers={"Origin":ORIGIN}, json={"message":"房东不退押金怎么办？","provider_id":"qwen"})
+        assert rejected.status_code == 403
+        assert rejected.json()["detail"]["code"] == "trial_model_selection_forbidden"
+        response = client.post("/api/trial/consult", headers={"Origin":ORIGIN}, json={"message":"房东不退押金怎么办？"})
         assert response.status_code == 200
-        assert response.json()["usage"]["provider"] == "qwen"
+        assert response.json()["usage"]["provider"] == "fake"
         assert response.json()["quota"]["remaining_total"] == 4
 
 
