@@ -7,6 +7,7 @@ export function createStore() {
   let state = {
     view: "new",
     historyOpen: false,
+    anonymousTrialEnabled: true,
     service: {
       status: "loading",
       label: "正在连接",

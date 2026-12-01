@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import os
 import re
+from collections.abc import Mapping
 from functools import lru_cache
 from pathlib import Path
+from types import MappingProxyType
 from typing import Literal
 from urllib.parse import urlparse
 
@@ -18,6 +20,31 @@ from app.security.network import (
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
+TRIAL_DISCLOSED_LOW_COST_PROVIDERS: frozenset[str] = frozenset(
+    {"deepseek", "qwen_flash", "qwen"}
+)
+TRIAL_LOCKED_DEEPSEEK_MODEL = "deepseek-flash"
+TRIAL_LOCKED_QWEN_MODEL = "qwen3.8-flash"
+TRIAL_LOCKED_DEEPSEEK_BASE_URL = "https://api.deepseek.com"
+TRIAL_LOCKED_QWEN_BASE_URL = "https://maas.qianwenaiapi.com/compatible-mode/v1"
+TRIAL_LOCKED_MODELS: Mapping[str, str] = MappingProxyType(
+    {
+        "deepseek": TRIAL_LOCKED_DEEPSEEK_MODEL,
+        "qwen_flash": TRIAL_LOCKED_QWEN_MODEL,
+        "qwen": TRIAL_LOCKED_QWEN_MODEL,
+    }
+)
+TRIAL_LOCKED_BASE_URLS: Mapping[str, str] = MappingProxyType(
+    {
+        "deepseek": TRIAL_LOCKED_DEEPSEEK_BASE_URL,
+        "qwen_flash": TRIAL_LOCKED_QWEN_BASE_URL,
+        "qwen": TRIAL_LOCKED_QWEN_BASE_URL,
+    }
+)
+TRIAL_DISCLOSED_HOSTS: frozenset[str] = frozenset(
+    {"api.deepseek.com", "maas.qianwenaiapi.com"}
+)
 
 
 def _is_test_staging_path(path: Path, project_root: Path) -> bool:
@@ -692,17 +719,80 @@ class Settings(BaseSettings):
             raise ValueError(f"生产配置无效: {fields}")
         return self
 
+    def _has_trial_provider_credential(self, provider_id: str) -> bool:
+        if provider_id == "deepseek":
+            return self.deepseek_api_key is not None
+        if provider_id in {"qwen_flash", "qwen"}:
+            return self.qwen_api_key is not None
+        return False
+
+    def trial_review_provider_id(
+        self,
+        primary_provider_id: str | None = None,
+    ) -> str | None:
+        primary = (
+            self.trial_preset_provider_id()
+            if primary_provider_id is None
+            else primary_provider_id.strip()
+        )
+        if primary == "fake":
+            return "fake" if self.deployment_mode != "production" else None
+        if primary not in TRIAL_DISCLOSED_LOW_COST_PROVIDERS:
+            return None
+        if not self._has_trial_provider_credential(primary):
+            return None
+        configured = self.content_review_provider
+        if (
+            configured in TRIAL_DISCLOSED_LOW_COST_PROVIDERS
+            and self._has_trial_provider_credential(configured)
+        ):
+            return "qwen_flash" if configured == "qwen" else configured
+        if configured is not None:
+            # Global reviewer is undisclosed or high-cost (e.g. zhipu / qwen_glm / qwen_kimi):
+            # prefer the other disclosed low-cost family when configured, else same-family low-cost review.
+            if (
+                primary == "deepseek"
+                and self._has_trial_provider_credential("qwen_flash")
+            ):
+                return "qwen_flash"
+            if (
+                primary in {"qwen_flash", "qwen"}
+                and self._has_trial_provider_credential("deepseek")
+            ):
+                return "deepseek"
+        return "qwen_flash" if primary == "qwen" else primary
+
+    def has_disclosed_trial_provider_credentials(self) -> bool:
+        preset = self.trial_preset_provider_id()
+        if preset == "fake":
+            return self.deployment_mode != "production"
+        if preset not in TRIAL_DISCLOSED_LOW_COST_PROVIDERS:
+            return False
+        if not self._has_trial_provider_credential(preset):
+            return False
+        reviewer = self.trial_review_provider_id(preset)
+        return (
+            reviewer in TRIAL_DISCLOSED_LOW_COST_PROVIDERS
+            and self._has_trial_provider_credential(reviewer)
+        )
+
     def is_anonymous_trial_enabled(self) -> bool:
         if self.anonymous_trial_enabled is False:
             return False
         if self.deployment_mode == "production":
-            return (
+            gate_open = (
                 self.rollout_stage == "public"
                 and self.public_launch_approved is True
             )
-        if self.deployment_mode == "test":
-            return self.rollout_stage == "public"
-        return True
+        elif self.deployment_mode == "test":
+            gate_open = self.rollout_stage == "public"
+        else:
+            gate_open = True
+        if not gate_open:
+            return False
+        if self.trial_preset_provider_id() == "fake":
+            return True
+        return self.has_disclosed_trial_provider_credentials()
 
     def trial_preset_provider_id(self) -> str:
         if (
@@ -717,7 +807,7 @@ class Settings(BaseSettings):
             return "deepseek"
         if self.qwen_api_key is not None:
             return "qwen_flash"
-        if self.llm_provider in {"deepseek", "qwen_flash", "qwen"}:
+        if self.llm_provider in TRIAL_DISCLOSED_LOW_COST_PROVIDERS:
             return self.llm_provider
         return "deepseek"
 

@@ -329,6 +329,10 @@ svg {
   visibility: hidden;
 }
 
+.app-shell[data-anonymous-trial="false"] .trial-again {
+  display: none !important;
+}
+
 .trial-strip {
   display: flex;
   align-items: center;

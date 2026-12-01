@@ -284,6 +284,13 @@ async function bootstrap() {
     return;
   }
 
+  const anonymousTrialEnabled =
+    runtimeConfig.anonymous_trial_enabled !== false;
+  store.setState((state) => ({
+    ...state,
+    anonymousTrialEnabled,
+  }));
+
   if (runtimeConfig.identity_mode === "local_full_test") {
     discardAuthFragment();
     await Promise.allSettled([
@@ -300,10 +307,13 @@ async function bootstrap() {
     loadCaptchaConfig(),
   ]);
   if (captchaResult.status === "fulfilled") {
-    await Promise.allSettled([
+    const captchaTasks = [
       registrationCaptcha.configure(captchaResult.value),
-      anonymousCaptcha.configure(captchaResult.value),
-    ]);
+    ];
+    if (anonymousTrialEnabled) {
+      captchaTasks.push(anonymousCaptcha.configure(captchaResult.value));
+    }
+    await Promise.allSettled(captchaTasks);
   }
   await restoreIdentity();
   await auth.handleFragment(authFragment);
@@ -436,14 +446,20 @@ async function activateWorkspace(identity) {
 }
 
 function setIdentityStatus(status, patch = {}) {
-  store.setState((state) => ({
-    ...state,
-    identity: {
-      ...state.identity,
-      status,
-      ...patch,
-    },
-  }));
+  store.setState((state) => {
+    const resolvedStatus =
+      status === "trial" && !state.anonymousTrialEnabled
+        ? "login_required"
+        : status;
+    return {
+      ...state,
+      identity: {
+        ...state.identity,
+        status: resolvedStatus,
+        ...patch,
+      },
+    };
+  });
 }
 
 async function resetAfterLogout() {
@@ -462,6 +478,20 @@ async function restoreAnonymousIdentity({
   status = "trial",
   pendingEmail = "",
 } = {}) {
+  const anonymousTrialEnabled =
+    store.getState().anonymousTrialEnabled !== false;
+  if (!anonymousTrialEnabled) {
+    resetWorkState({
+      status: status === "trial" ? "login_required" : status,
+      user: null,
+      pendingEmail,
+      trialIdentityId: null,
+      quota: null,
+      privacyVersion: privacy.getPolicy()?.version || "",
+      privacyAcceptanceRequired: false,
+    });
+    return;
+  }
   let trial = null;
   try {
     trial = await startTrial();
@@ -1851,8 +1881,16 @@ async function submitConsultation(source) {
     focusComposer(source);
     return;
   }
-  if (!consultationIdentityAllowed(state.identity)) {
-    setInputError(source, "当前账号状态暂时无法开始咨询。");
+  if (!consultationIdentityAllowed(state.identity, state.anonymousTrialEnabled)) {
+    setInputError(
+      source,
+      state.anonymousTrialEnabled
+        ? "当前账号状态暂时无法开始咨询。"
+        : "当前仅限受邀/已注册账户登录使用，请先登录。",
+    );
+    if (!state.anonymousTrialEnabled) {
+      auth.open("login");
+    }
     return;
   }
   if (consultationQuotaExhausted(state.identity)) {
@@ -2101,6 +2139,15 @@ async function prepareConsultationIdentity(source) {
       await requestRegisteredPrivacyAcceptance(trigger);
     }
     return;
+  }
+  if (!state.anonymousTrialEnabled) {
+    auth.open("login");
+    throw new ApiError({
+      code: "trial_unavailable",
+      status: 403,
+      message: "Anonymous trial is disabled",
+      userMessage: "当前仅限受邀/已注册账户登录使用，请先登录。",
+    });
   }
   if (state.identity.trialIdentityId) {
     return;
@@ -2652,13 +2699,20 @@ function safeErrorMessage(error) {
   return "操作没有完成，请稍后重试。";
 }
 
-function consultationIdentityAllowed(identity) {
+function consultationIdentityAllowed(
+  identity,
+  anonymousTrialEnabled = store.getState().anonymousTrialEnabled !== false,
+) {
+  if (["local", "authenticated"].includes(identity.status)) {
+    return true;
+  }
+  if (!anonymousTrialEnabled) {
+    return false;
+  }
   return [
-    "local",
     "trial",
     "pending_verification",
     "capacity_full",
-    "authenticated",
   ].includes(identity.status);
 }
 

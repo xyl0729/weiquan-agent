@@ -1,14 +1,29 @@
 from __future__ import annotations
 
+import asyncio
+import json
+import socket
+import threading
+import time
 from pathlib import Path
+from typing import Any
 from unittest.mock import Mock
 
+import httpx
 import pytest
+import uvicorn
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
 from app.agent.errors import ProviderError
-from app.config import Settings
+from app.config import (
+    PROJECT_ROOT,
+    TRIAL_DISCLOSED_HOSTS,
+    TRIAL_LOCKED_DEEPSEEK_MODEL,
+    TRIAL_LOCKED_QWEN_MODEL,
+    Settings,
+)
+from app.integrations.directmail import InMemoryMailSender
 from app.main import create_app
 from app.providers.catalog import ProviderCatalog, ProviderResolver
 from app.providers.fake import FakeProvider
@@ -133,6 +148,7 @@ def test_anonymous_trial_enabled_truth_table(
             "rollout_stage": rollout_stage,
             "public_launch_approved": public_launch_approved,
             "anonymous_trial_enabled": anonymous_trial_enabled,
+            "deepseek_api_key": SecretStr("deepseek-test-key"),
         }
     )
     assert settings.is_anonymous_trial_enabled() is expected
@@ -444,3 +460,581 @@ def test_trial_controlled_fallback_excludes_high_cost_and_undisclosed_models(
     assert providers["qwen_kimi"].extraction_calls == 0
     assert providers["qwen_glm"].extraction_calls == 0
     assert providers["zhipu"].extraction_calls == 0
+
+
+def _chat_completion_response(
+    content: str,
+    *,
+    request_id: str,
+    prompt_tokens: int = 80,
+    completion_tokens: int = 40,
+) -> httpx.Response:
+    return httpx.Response(
+        200,
+        json={
+            "id": request_id,
+            "choices": [{"message": {"content": content}}],
+            "usage": {
+                "prompt_tokens": prompt_tokens,
+                "completion_tokens": completion_tokens,
+                "total_tokens": prompt_tokens + completion_tokens,
+            },
+        },
+    )
+
+
+def _build_trial_mock_transport(
+    recorded: list[dict[str, Any]],
+    *,
+    fail_first_host: str | None = None,
+) -> httpx.MockTransport:
+    failed_once = False
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal failed_once
+        body = json.loads(request.content)
+        messages = body.get("messages", [])
+        system_text = messages[0].get("content", "") if messages else ""
+        user_text = messages[1].get("content", "") if len(messages) > 1 else ""
+        stage = "unknown"
+        parsed_user: dict[str, Any] | None = None
+        try:
+            candidate_json = json.loads(user_text)
+            if isinstance(candidate_json, dict):
+                parsed_user = candidate_json
+        except ValueError:
+            parsed_user = None
+
+        if "allowed_topic_ids" in system_text:
+            stage = "extraction"
+        elif parsed_user is not None and "units" in parsed_user and "sources" in parsed_user:
+            stage = "review"
+        elif parsed_user is not None and "current_message" in parsed_user:
+            stage = "composition"
+
+        recorded.append(
+            {
+                "stage": stage,
+                "url": str(request.url),
+                "host": request.url.host,
+                "auth": request.headers.get("authorization"),
+                "body": body,
+            }
+        )
+
+        if fail_first_host and not failed_once and request.url.host == fail_first_host:
+            failed_once = True
+            raise httpx.ReadTimeout("simulated primary timeout", request=request)
+
+        if stage == "extraction":
+            return _chat_completion_response(
+                json.dumps(
+                    {
+                        "candidate_topic_id": "unknown",
+                        "topic_label": "退租押金纠纷",
+                        "turn_intent": "question",
+                        "facts": {
+                            "counterparty": "房东",
+                            "amount": "2000元",
+                            "harm": "合同到期搬走后房东一直不退押金",
+                            "request": "要求房东退还2000元押金",
+                        },
+                        "unknown_slots": [],
+                        "risk_flags": [],
+                        "explicit_question": "我现在该怎么办？",
+                        "confidence": 0.9,
+                    },
+                    ensure_ascii=False,
+                ),
+                request_id=f"req-{len(recorded)}",
+            )
+
+        if stage == "composition" and parsed_user is not None:
+            allowed_actions = parsed_user.get("allowed_actions") or []
+            evidence_targets = parsed_user.get("evidence_targets") or []
+            letter_body = parsed_user.get("letter_draft")
+            if letter_body is None and parsed_user.get("communication_requested"):
+                letter_body = (
+                    "您好，合同到期搬走后2000元押金尚未退还，"
+                    "请书面告知预计退还时间和处理联系人。"
+                )
+            return _chat_completion_response(
+                json.dumps(
+                    {
+                        "direct_reply": (
+                            "可以先向房东书面询问合同到期搬走后未退还押金的原因和预计时间，"
+                            "并保留合同与沟通记录以便进一步核对。"
+                        ),
+                        "actions": allowed_actions[:1] or ["先向对方书面确认未退还押金的原因及时间"],
+                        "evidence": evidence_targets[:1] or ["保留合同及沟通记录"],
+                        "next_question": parsed_user.get("one_allowed_next_question"),
+                        "used_statute_ids": [],
+                        "letter_body": letter_body,
+                    },
+                    ensure_ascii=False,
+                ),
+                request_id=f"req-{len(recorded)}",
+            )
+
+        if stage == "review" and parsed_user is not None:
+            sources_by_id = {
+                src["source_id"]: src
+                for src in parsed_user.get("sources", [])
+                if isinstance(src, dict) and "source_id" in src
+            }
+            fallback_source = next(iter(sources_by_id.values()))
+            raw_sources = [
+                src
+                for src in sources_by_id.values()
+                if src.get("role")
+                in {
+                    "user_statement",
+                    "material_statement",
+                    "opponent_material",
+                    "historical_user_statement",
+                }
+            ]
+            units_payload = []
+            for unit in parsed_user.get("units", []):
+                groups = unit.get("required_source_groups") or []
+                allowed = unit.get("allowed_source_ids") or []
+                chosen_refs: list[dict[str, Any]] = []
+                seen_ref_keys: set[tuple[str, str | None, str]] = set()
+
+                def _add_ref(
+                    sid: str,
+                    *,
+                    excerpt_id: str | None = None,
+                ) -> None:
+                    src = sources_by_id.get(sid, fallback_source)
+                    excerpts = src.get("excerpts") or []
+                    chosen_excerpt_id = excerpt_id
+                    if chosen_excerpt_id is None and excerpts:
+                        chosen_excerpt_id = excerpts[0].get("excerpt_id")
+                    quote = (
+                        None
+                        if chosen_excerpt_id is not None
+                        else (src.get("text") or fallback_source.get("text") or "")[:20]
+                    )
+                    key = (src["source_id"], chosen_excerpt_id, quote or "")
+                    if key not in seen_ref_keys:
+                        seen_ref_keys.add(key)
+                        chosen_refs.append(
+                            {
+                                "source_id": src["source_id"],
+                                "quote": quote,
+                                "excerpt_id": chosen_excerpt_id,
+                            }
+                        )
+
+                for group in groups:
+                    if group:
+                        _add_ref(group[0])
+                coverage = unit.get("coverage_source")
+                if isinstance(coverage, list) and len(coverage) == 2:
+                    _add_ref(coverage[0], excerpt_id=coverage[1])
+                if not chosen_refs:
+                    _add_ref(allowed[0] if allowed else fallback_source["source_id"])
+                if any(
+                    sources_by_id.get(r["source_id"], {}).get("role") == "extracted_fact"
+                    for r in chosen_refs
+                ):
+                    raw_allowed = [
+                        src
+                        for src in raw_sources
+                        if not allowed or src["source_id"] in allowed
+                    ]
+                    if raw_allowed:
+                        _add_ref(raw_allowed[0]["source_id"])
+                units_payload.append(
+                    {
+                        "unit_id": unit["unit_id"],
+                        "status": "supported",
+                        "references": chosen_refs,
+                        "category": None,
+                        "explanation": "",
+                    }
+                )
+            return _chat_completion_response(
+                json.dumps(
+                    {
+                        "units": units_payload,
+                        "unresolved_needs": [],
+                        "comparisons": [],
+                    },
+                    ensure_ascii=False,
+                ),
+                request_id=f"req-{len(recorded)}",
+            )
+
+        raise AssertionError(f"Unexpected mock request stage={stage!r} url={request.url}")
+
+    return httpx.MockTransport(handler)
+
+
+def _run_production_trial_consult(
+    tmp_path: Path,
+    *,
+    settings: Settings,
+    recorded: list[dict[str, Any]],
+    fail_first_host: str | None = None,
+) -> tuple[Any, ProviderResolver]:
+    pipeline, _ = make_pipeline(tmp_path)
+
+    async def exercise():
+        async with httpx.AsyncClient(
+            transport=_build_trial_mock_transport(
+                recorded,
+                fail_first_host=fail_first_host,
+            )
+        ) as client:
+            resolver = ProviderResolver.from_settings(settings, client=client)
+            pipeline.settings = settings
+            pipeline.provider_resolver = resolver
+            pipeline.provider = resolver.resolve()
+            trial_provider = pipeline.trial_provider(settings.trial_preset_provider_id())
+            result = await pipeline.consult(
+                message="房东扣了我2000元押金，合同到期搬走后一直不退，我现在该怎么办？",
+                owner_id="00000000-0000-4000-8000-000000000001",
+                persist=False,
+                provider_override=trial_provider,
+            )
+            return result, resolver
+
+    return asyncio.run(asyncio.wait_for(exercise(), 10))
+
+
+@pytest.mark.parametrize("with_qwen_credential", [True, False])
+def test_p0_trial_isolates_undisclosed_zhipu_reviewer_over_real_http_transport(
+    tmp_path: Path,
+    with_qwen_credential: bool,
+) -> None:
+    values = production_values(tmp_path)
+    values.update(
+        rollout_stage="public",
+        public_launch_approved=True,
+        llm_provider="deepseek",
+        content_review_provider="zhipu",
+        deepseek_api_key="prod-deepseek-key",
+        qwen_api_key="prod-qwen-key" if with_qwen_credential else None,
+        zhipu_api_key="prod-zhipu-key",
+        statutes_db_path=PROJECT_ROOT / "data" / "statutes.db",
+    )
+    settings = Settings(**values)
+    assert settings.is_anonymous_trial_enabled() is True
+
+    recorded: list[dict[str, Any]] = []
+    result, resolver = _run_production_trial_consult(
+        tmp_path,
+        settings=settings,
+        recorded=recorded,
+    )
+
+    # Account-level provider still keeps its configured zhipu reviewer (no regression).
+    account_provider = resolver.resolve("deepseek")
+    assert account_provider.reviewer_provider is not None
+    assert account_provider.reviewer_provider.name == "zhipu"
+
+    # Trial outbound requests must never touch open.bigmodel.cn and must execute content review.
+    assert result.degraded is False
+    hosts = [item["host"] for item in recorded]
+    stages = [item["stage"] for item in recorded]
+    assert "open.bigmodel.cn" not in hosts
+    assert set(hosts).issubset(TRIAL_DISCLOSED_HOSTS)
+    assert "composition" in stages
+    assert "review" in stages
+    review_calls = [item for item in recorded if item["stage"] == "review"]
+    assert len(review_calls) >= 1
+    if with_qwen_credential:
+        assert review_calls[0]["host"] == "maas.qianwenaiapi.com"
+        assert review_calls[0]["body"]["model"] == TRIAL_LOCKED_QWEN_MODEL
+    else:
+        assert review_calls[0]["host"] == "api.deepseek.com"
+        assert review_calls[0]["body"]["model"] == TRIAL_LOCKED_DEEPSEEK_MODEL
+
+
+def test_p0_trial_failover_chain_also_isolates_undisclosed_zhipu_reviewer(
+    tmp_path: Path,
+) -> None:
+    values = production_values(tmp_path)
+    values.update(
+        rollout_stage="public",
+        public_launch_approved=True,
+        llm_provider="deepseek",
+        llm_fallback_providers="zhipu,qwen_kimi,qwen_glm,qwen_flash",
+        llm_max_retries=0,
+        content_review_provider="zhipu",
+        deepseek_api_key="prod-deepseek-key",
+        qwen_api_key="prod-qwen-key",
+        zhipu_api_key="prod-zhipu-key",
+        statutes_db_path=PROJECT_ROOT / "data" / "statutes.db",
+    )
+    settings = Settings(**values)
+    recorded: list[dict[str, Any]] = []
+    result, _ = _run_production_trial_consult(
+        tmp_path,
+        settings=settings,
+        recorded=recorded,
+        fail_first_host="api.deepseek.com",
+    )
+    assert result.degraded is False
+    hosts = [item["host"] for item in recorded]
+    assert "open.bigmodel.cn" not in hosts
+    assert set(hosts).issubset(TRIAL_DISCLOSED_HOSTS)
+    assert any(item["stage"] == "review" for item in recorded)
+    assert any(
+        item["host"] == "maas.qianwenaiapi.com"
+        and item["body"]["model"] == TRIAL_LOCKED_QWEN_MODEL
+        for item in recorded
+    )
+
+
+@pytest.mark.parametrize(
+    ("trial_provider_id", "expected_model", "expected_host"),
+    [
+        ("deepseek", TRIAL_LOCKED_DEEPSEEK_MODEL, "api.deepseek.com"),
+        ("qwen", TRIAL_LOCKED_QWEN_MODEL, "maas.qianwenaiapi.com"),
+        ("qwen_flash", TRIAL_LOCKED_QWEN_MODEL, "maas.qianwenaiapi.com"),
+    ],
+)
+def test_p1_trial_locks_low_cost_non_thinking_model_despite_account_overrides(
+    tmp_path: Path,
+    trial_provider_id: str,
+    expected_model: str,
+    expected_host: str,
+) -> None:
+    values = production_values(tmp_path)
+    values.update(
+        rollout_stage="public",
+        public_launch_approved=True,
+        llm_provider="deepseek",
+        trial_llm_provider=trial_provider_id,
+        deepseek_model="deepseek-v4-pro",
+        qwen_model="glm-5.3",
+        content_review_provider=None,
+        deepseek_api_key="prod-deepseek-key",
+        qwen_api_key="prod-qwen-key",
+        statutes_db_path=PROJECT_ROOT / "data" / "statutes.db",
+    )
+    settings = Settings(**values)
+    recorded: list[dict[str, Any]] = []
+    result, resolver = _run_production_trial_consult(
+        tmp_path,
+        settings=settings,
+        recorded=recorded,
+    )
+
+    # Account-level resolvers preserve operator free-form model overrides.
+    assert resolver.resolve("deepseek").model == "deepseek-v4-pro"
+    assert resolver.resolve("qwen").model == "glm-5.3"
+
+    # Every trial outbound call (extraction, composition, review) must use locked low-cost non-thinking model.
+    assert result.degraded is False
+    stages = {item["stage"] for item in recorded}
+    assert {"extraction", "composition", "review"}.issubset(stages)
+    for item in recorded:
+        body = item["body"]
+        assert item["host"] == expected_host
+        assert body["model"] == expected_model
+        assert body["model"] not in {"deepseek-v4-pro", "glm-5.3"}
+        assert body.get("enable_thinking") is not True
+        assert "reasoning_effort" not in body
+        if expected_host == "maas.qianwenaiapi.com":
+            assert body.get("enable_thinking") is False
+        else:
+            assert body.get("thinking") == {"type": "disabled"}
+
+
+def test_p2_trial_enabled_requires_disclosed_credentials_when_only_zhipu_configured(
+    tmp_path: Path,
+) -> None:
+    values = production_values(tmp_path)
+    values.update(
+        rollout_stage="public",
+        public_launch_approved=True,
+        llm_provider="zhipu",
+        deepseek_api_key=None,
+        qwen_api_key=None,
+        zhipu_api_key="prod-zhipu-only-key",
+        content_review_provider=None,
+    )
+    settings = Settings(**values)
+    assert settings.has_disclosed_trial_provider_credentials() is False
+    assert settings.is_anonymous_trial_enabled() is False
+
+    app = create_app(settings)
+    client = TestClient(app)
+
+    runtime = client.get("/api/runtime-config")
+    assert runtime.status_code == 200
+    assert runtime.json() == {
+        "identity_mode": "account",
+        "anonymous_trial_enabled": False,
+    }
+
+    started = client.post(
+        "/api/trial/start",
+        headers={"Origin": "https://weiquan.example.test"},
+        json={
+            "privacy_version": PRIVACY_VERSION,
+            "privacy_accepted": True,
+        },
+    )
+    assert started.status_code == 403
+    assert started.json()["detail"]["code"] == "trial_unavailable"
+    assert "set-cookie" not in started.headers
+
+
+def _pick_free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+def test_p2_legacy_web_skips_trial_start_on_boot_and_logout_when_trial_disabled(
+    tmp_path: Path,
+) -> None:
+    from playwright.sync_api import expect, sync_playwright
+
+    port = _pick_free_port()
+    base_url = f"http://127.0.0.1:{port}"
+    pipeline, _ = make_pipeline(tmp_path)
+    settings = Settings(
+        _env_file=None,
+        deployment_mode="test",
+        rollout_stage="public",
+        anonymous_trial_enabled=False,
+        public_base_url=base_url,
+        cors_origins=base_url,
+        llm_provider="fake",
+        db_path=tmp_path / "legacy-disabled-trial.db",
+        statutes_db_path=pipeline.settings.statutes_db_path,
+        attachment_temp_dir=tmp_path / "legacy-attachments",
+        privacy_policy_version=PRIVACY_VERSION,
+    )
+    pipeline.settings = settings
+    application = create_app(
+        settings,
+        pipeline=pipeline,
+        web_root=PROJECT_ROOT / "app" / "web",
+    )
+
+    server = uvicorn.Server(
+        uvicorn.Config(
+            application,
+            host="127.0.0.1",
+            port=port,
+            log_level="error",
+            access_log=False,
+        )
+    )
+    server.install_signal_handlers = lambda: None
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    try:
+        deadline = time.monotonic() + 10.0
+        while time.monotonic() < deadline:
+            try:
+                if (
+                    httpx.get(
+                        f"{base_url}/health",
+                        timeout=0.5,
+                        trust_env=False,
+                    ).status_code
+                    == 200
+                ):
+                    break
+            except httpx.HTTPError:
+                time.sleep(0.1)
+        else:
+            raise AssertionError("Legacy test server failed to start")
+
+        # Seed a verified account through the real HTTP API for login/logout verification.
+        email = "legacy-gate-user@example.com"
+        password = "legacy-password-12345"
+        with httpx.Client(
+            base_url=base_url,
+            headers={"Origin": base_url},
+            trust_env=False,
+        ) as http_client:
+            reg = http_client.post(
+                "/api/auth/register",
+                json={
+                    "email": email,
+                    "password": password,
+                    "privacy_version": PRIVACY_VERSION,
+                    "privacy_accepted": True,
+                },
+            )
+            assert reg.status_code == 202
+            mailer = application.state.auth_mailer
+            assert isinstance(mailer, InMemoryMailSender)
+            code = mailer.verification_messages[-1][1]
+            verified = http_client.post(
+                "/api/auth/verify",
+                json={"email": email, "code": code},
+            )
+            assert verified.status_code == 200
+
+        trial_start_requests: list[str] = []
+        with sync_playwright() as p:
+            browser = p.chromium.launch()
+            page = browser.new_page()
+            page.on(
+                "request",
+                lambda req: (
+                    trial_start_requests.append(req.url)
+                    if "/api/trial/start" in req.url
+                    else None
+                ),
+            )
+            try:
+                # 1. Boot with anonymous_trial_enabled === false: must never call /api/trial/start.
+                page.goto(base_url, wait_until="networkidle")
+                expect(page.locator("#app")).to_have_attribute(
+                    "data-identity",
+                    "login_required",
+                )
+                expect(page.locator("#app")).to_have_attribute(
+                    "data-anonymous-trial",
+                    "false",
+                )
+                expect(page.locator("#trial-strip-title")).to_have_text(
+                    "当前仅限受邀/已注册账户登录使用"
+                )
+                expect(page.locator("#quota-summary")).to_have_text(
+                    "仅限受邀/已注册账户登录"
+                )
+                expect(page.locator("#new-message")).to_be_disabled()
+                expect(page.locator("#new-send")).to_be_disabled()
+                expect(page.locator("#trial-again")).to_be_hidden()
+                assert trial_start_requests == []
+
+                # 2. Log in via the login guidance button, then log out: must still never call /api/trial/start.
+                page.locator("#trial-login").click()
+                page.locator("#auth-email").fill(email)
+                page.locator("#auth-password").fill(password)
+                page.locator("#auth-submit").click()
+                expect(page.locator("#app")).to_have_attribute(
+                    "data-identity",
+                    "authenticated",
+                )
+                expect(page.locator("#new-message")).to_be_enabled()
+
+                page.locator("#account-button").click()
+                page.locator("#auth-logout").click()
+                expect(page.locator("#app")).to_have_attribute(
+                    "data-identity",
+                    "login_required",
+                )
+                expect(page.locator("#trial-strip-title")).to_have_text(
+                    "当前仅限受邀/已注册账户登录使用"
+                )
+                expect(page.locator("#new-message")).to_be_disabled()
+                expect(page.locator("#new-send")).to_be_disabled()
+                assert trial_start_requests == []
+            finally:
+                browser.close()
+    finally:
+        server.should_exit = True
+        thread.join(timeout=5)

@@ -1876,12 +1876,13 @@ actions/evidence可在allowed_actions/evidence_targets批准范围内，结合�
             return
 
     def _prepare_request_payload(self, payload: Mapping[str, Any]) -> dict[str, Any]:
-        payload = {'max_tokens': 8192, **payload}
+        body = {'max_tokens': 8192, **payload}
+        body.pop("reasoning_effort", None)
         if urlsplit(self._endpoint).hostname == "maas.qianwenaiapi.com" and self.model.startswith("deepseek-v4"):
-            body = dict(payload)
             body.pop("thinking", None)
             return {**body, "enable_thinking": False}
-        return {**payload, "thinking": {"type": "disabled"}}
+        body.pop("enable_thinking", None)
+        return {**body, "thinking": {"type": "disabled"}}
 
     def _remaining_budget(self) -> float | None:
         deadline = _active_provider_deadline.get()

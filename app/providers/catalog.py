@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from types import MappingProxyType
 from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -11,7 +12,16 @@ from app.agent.errors import (
     InvalidProviderError,
     ProviderUnavailableError,
 )
-from app.config import Settings
+from app.config import (
+    TRIAL_DISCLOSED_HOSTS,
+    TRIAL_DISCLOSED_LOW_COST_PROVIDERS,
+    TRIAL_LOCKED_DEEPSEEK_BASE_URL,
+    TRIAL_LOCKED_DEEPSEEK_MODEL,
+    TRIAL_LOCKED_MODELS,
+    TRIAL_LOCKED_QWEN_BASE_URL,
+    TRIAL_LOCKED_QWEN_MODEL,
+    Settings,
+)
 from app.execution.bounded import BoundedExecutor
 from app.providers.base import LLMProvider
 from app.providers.deepseek import DeepSeekProvider
@@ -25,9 +35,26 @@ if TYPE_CHECKING:
     from app.limits.reservations import QuotaService
 
 
-TRIAL_DISCLOSED_LOW_COST_PROVIDERS: frozenset[str] = frozenset(
-    {"deepseek", "qwen_flash", "qwen"}
-)
+def is_compliant_trial_provider(provider: LLMProvider) -> bool:
+    """Verify real LLM providers used in anonymous trials stay on disclosed low-cost non-thinking models."""
+    if not isinstance(provider, DeepSeekProvider):
+        return True
+    if (
+        provider.name not in {"deepseek", "qwen"}
+        or provider.model not in TRIAL_LOCKED_MODELS.values()
+        or urlsplit(provider._endpoint).hostname not in TRIAL_DISCLOSED_HOSTS
+        or not provider.content_review_enabled
+    ):
+        return False
+    reviewer = provider.reviewer_provider
+    if reviewer is not None:
+        if (
+            reviewer.name not in {"deepseek", "qwen"}
+            or reviewer.model not in TRIAL_LOCKED_MODELS.values()
+            or urlsplit(reviewer._endpoint).hostname not in TRIAL_DISCLOSED_HOSTS
+        ):
+            return False
+    return True
 
 
 class ProviderCatalogEntry(BaseModel):
@@ -152,9 +179,33 @@ class ProviderResolver:
         fallback_provider_ids: Sequence[str] = (),
         health_service: ProviderHealthService | None = None,
         circuit_half_open_seconds: int = 60,
+        trial_providers: Mapping[str, LLMProvider] | None = None,
     ) -> None:
         self.catalog = catalog
         self._providers = MappingProxyType(dict(providers))
+        if trial_providers is not None:
+            filtered_trial: dict[str, LLMProvider] = {}
+            for provider_id, provider in trial_providers.items():
+                if (
+                    provider_id == "fake"
+                    or (
+                        provider_id in TRIAL_DISCLOSED_LOW_COST_PROVIDERS
+                        and is_compliant_trial_provider(provider)
+                    )
+                ):
+                    filtered_trial[provider_id] = provider
+            self._trial_providers = MappingProxyType(filtered_trial)
+        else:
+            fallback_trial: dict[str, LLMProvider] = {}
+            for provider_id, provider in self._providers.items():
+                if provider_id == "fake":
+                    fallback_trial[provider_id] = provider
+                elif (
+                    provider_id in TRIAL_DISCLOSED_LOW_COST_PROVIDERS
+                    and is_compliant_trial_provider(provider)
+                ):
+                    fallback_trial[provider_id] = provider
+            self._trial_providers = MappingProxyType(fallback_trial)
         self._fallback_provider_ids = tuple(
             dict.fromkeys(
                 item.strip()
@@ -276,6 +327,68 @@ class ProviderResolver:
             )
         return None
 
+    @staticmethod
+    def _build_trial_provider(
+        provider_id: str,
+        settings: Settings,
+        *,
+        client: httpx.AsyncClient | None,
+        executor: BoundedExecutor | None,
+        health_service: ProviderHealthService | None,
+        platform_quota: QuotaService | None,
+        content_review_enabled: bool,
+        reviewer_provider: DeepSeekProvider | None = None,
+    ) -> DeepSeekProvider | None:
+        """Build an isolated disclosed low-cost non-thinking provider for anonymous trials.
+
+        Never inherits account-level free-form model/endpoint overrides or undisclosed reviewers.
+        """
+        if provider_id == "deepseek":
+            if settings.deepseek_api_key is None:
+                return None
+            return DeepSeekProvider(
+                api_key=settings.deepseek_api_key,
+                model=TRIAL_LOCKED_DEEPSEEK_MODEL,
+                base_url=TRIAL_LOCKED_DEEPSEEK_BASE_URL,
+                timeout_seconds=settings.llm_timeout_seconds,
+                total_timeout_seconds=settings.llm_total_timeout_seconds,
+                first_content_timeout_seconds=settings.llm_stream_first_content_timeout_seconds,
+                content_idle_timeout_seconds=settings.llm_stream_content_idle_timeout_seconds,
+                review_budget_reserve_seconds=settings.llm_review_budget_reserve_seconds,
+                min_attempt_window_seconds=settings.llm_min_attempt_window_seconds,
+                max_retries=settings.llm_max_retries,
+                client=client,
+                executor=executor,
+                health_service=health_service,
+                platform_quota=platform_quota,
+                content_review_enabled=content_review_enabled,
+                health_provider_id="deepseek",
+                reviewer_provider=reviewer_provider,
+            )
+        if provider_id in {"qwen_flash", "qwen"}:
+            if settings.qwen_api_key is None:
+                return None
+            return QwenProvider(
+                api_key=settings.qwen_api_key,
+                model=TRIAL_LOCKED_QWEN_MODEL,
+                base_url=TRIAL_LOCKED_QWEN_BASE_URL,
+                timeout_seconds=settings.llm_timeout_seconds,
+                total_timeout_seconds=settings.llm_total_timeout_seconds,
+                first_content_timeout_seconds=settings.llm_stream_first_content_timeout_seconds,
+                content_idle_timeout_seconds=settings.llm_stream_content_idle_timeout_seconds,
+                review_budget_reserve_seconds=settings.llm_review_budget_reserve_seconds,
+                min_attempt_window_seconds=settings.llm_min_attempt_window_seconds,
+                max_retries=settings.llm_max_retries,
+                client=client,
+                executor=executor,
+                health_service=health_service,
+                platform_quota=platform_quota,
+                content_review_enabled=content_review_enabled,
+                health_provider_id="qwen_flash",
+                reviewer_provider=reviewer_provider,
+            )
+        return None
+
     @classmethod
     def from_settings(
         cls,
@@ -341,34 +454,97 @@ class ProviderResolver:
             if built is not None:
                 providers[provider_id] = built
 
+        trial_reviewers: dict[str, DeepSeekProvider] = {}
+        for reviewer_id in ("deepseek", "qwen_flash"):
+            built_reviewer = cls._build_trial_provider(
+                reviewer_id,
+                settings,
+                client=client,
+                executor=executor,
+                health_service=health_service,
+                platform_quota=platform_quota,
+                content_review_enabled=False,
+                reviewer_provider=None,
+            )
+            if built_reviewer is not None:
+                trial_reviewers[reviewer_id] = built_reviewer
+
+        trial_providers: dict[str, LLMProvider] = {}
+        if settings.deployment_mode != "production" and "fake" in providers:
+            trial_providers["fake"] = providers["fake"]
+        for trial_id in ("deepseek", "qwen_flash", "qwen"):
+            trial_review_id = settings.trial_review_provider_id(trial_id)
+            if trial_review_id is None or trial_review_id not in trial_reviewers:
+                continue
+            canonical_trial_id = "qwen_flash" if trial_id == "qwen" else trial_id
+            assigned_trial_reviewer = (
+                trial_reviewers[trial_review_id]
+                if trial_review_id != canonical_trial_id
+                else None
+            )
+            built_trial = cls._build_trial_provider(
+                trial_id,
+                settings,
+                client=client,
+                executor=executor,
+                health_service=health_service,
+                platform_quota=platform_quota,
+                content_review_enabled=True,
+                reviewer_provider=assigned_trial_reviewer,
+            )
+            if built_trial is not None:
+                trial_providers[trial_id] = built_trial
+
         return cls(
             catalog,
             providers,
             fallback_provider_ids=settings.fallback_provider_ids,
             health_service=health_service,
             circuit_half_open_seconds=settings.provider_circuit_half_open_seconds,
+            trial_providers=trial_providers,
         )
 
     def resolve(self, provider_id: str | None = None) -> LLMProvider:
         return self._resolve_with_fallbacks(
             provider_id,
+            provider_map=self._providers,
             allowed_fallback_ids=None,
             cache=self._failover_cache,
         )
 
     def resolve_trial(self, provider_id: str) -> LLMProvider:
+        selected = provider_id.strip()
+        is_offline_fake = (
+            selected == "fake"
+            and (entry := self.catalog.get("fake")) is not None
+            and entry.offline
+        )
+        if not is_offline_fake and selected not in TRIAL_DISCLOSED_LOW_COST_PROVIDERS:
+            raise InvalidProviderError()
+        if selected not in self._trial_providers:
+            entry = self.catalog.get(selected)
+            reason = (
+                entry.unavailable_reason
+                if entry is not None and not entry.available
+                else "所选匿名试用模型服务当前不可用"
+            )
+            raise ProviderUnavailableError(reason)
         return self._resolve_with_fallbacks(
-            provider_id,
+            selected,
+            provider_map=self._trial_providers,
             allowed_fallback_ids=TRIAL_DISCLOSED_LOW_COST_PROVIDERS,
             cache=self._trial_failover_cache,
+            dedupe_endpoints=True,
         )
 
     def _resolve_with_fallbacks(
         self,
         provider_id: str | None,
         *,
+        provider_map: Mapping[str, LLMProvider],
         allowed_fallback_ids: frozenset[str] | None,
         cache: dict[str, FailoverProvider],
+        dedupe_endpoints: bool = False,
     ) -> LLMProvider:
         selected = (
             self.catalog.default_provider_id
@@ -382,7 +558,7 @@ class ProviderResolver:
             raise ProviderUnavailableError(
                 entry.unavailable_reason or "所选模型服务当前不可用"
             )
-        provider = self._providers.get(selected)
+        provider = provider_map.get(selected)
         if provider is None:
             raise ProviderUnavailableError()
         if entry.offline or not self._fallback_provider_ids:
@@ -390,6 +566,15 @@ class ProviderResolver:
         cached = cache.get(selected)
         if cached is not None:
             return cached
+        seen_signatures: set[tuple[str, str, str | None]] = set()
+        if dedupe_endpoints:
+            seen_signatures.add(
+                (
+                    provider.name,
+                    provider.model,
+                    getattr(provider, "_endpoint", None),
+                )
+            )
         fallbacks: list[tuple[str, LLMProvider]] = []
         for fallback_id in self._fallback_provider_ids:
             if fallback_id == selected:
@@ -406,9 +591,19 @@ class ProviderResolver:
                 or fallback_entry.offline
             ):
                 continue
-            fallback_provider = self._providers.get(fallback_id)
-            if fallback_provider is not None:
-                fallbacks.append((fallback_id, fallback_provider))
+            fallback_provider = provider_map.get(fallback_id)
+            if fallback_provider is None:
+                continue
+            if dedupe_endpoints:
+                signature = (
+                    fallback_provider.name,
+                    fallback_provider.model,
+                    getattr(fallback_provider, "_endpoint", None),
+                )
+                if signature in seen_signatures:
+                    continue
+                seen_signatures.add(signature)
+            fallbacks.append((fallback_id, fallback_provider))
         if not fallbacks:
             return provider
         wrapped = FailoverProvider(

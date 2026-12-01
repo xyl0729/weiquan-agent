@@ -133,6 +133,7 @@ from app.providers.base import LLMProvider
 from app.providers.catalog import (
     TRIAL_DISCLOSED_LOW_COST_PROVIDERS,
     ProviderResolver,
+    is_compliant_trial_provider,
 )
 from app.providers.failover import FailoverProvider
 from app.rendering.models import (
@@ -515,11 +516,19 @@ class ConsultationPipeline:
                 or normalized != self.provider.name
             ):
                 raise InvalidProviderError()
+            if not is_compliant_trial_provider(self.provider):
+                from app.agent.errors import ProviderUnavailableError
+
+                raise ProviderUnavailableError("匿名试用模型未满足已披露低成本配置要求")
             return self.provider
         if self.provider_resolver is not None:
             return self.provider_resolver.resolve_trial(normalized)
         if normalized != self.provider.name:
             raise InvalidProviderError()
+        if normalized != "fake" and not is_compliant_trial_provider(self.provider):
+            from app.agent.errors import ProviderUnavailableError
+
+            raise ProviderUnavailableError("匿名试用模型未满足已披露低成本配置要求")
         return self.provider
 
     def regeneration_usage_controls(self, provider: LLMProvider) -> ProviderUsageControls | None:
