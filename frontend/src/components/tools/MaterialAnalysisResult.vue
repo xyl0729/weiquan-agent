@@ -654,11 +654,10 @@ const totalContractFindings = computed(() => {
 
 .summary-card {
   padding: 14px 16px;
-  background-color: var(--color-surface);
+  background-color: var(--color-surface-subtle);
   border: 1px solid var(--color-border-strong);
-  border-left: 4px solid var(--color-primary);
   border-radius: var(--radius-md, 8px);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+  box-shadow: var(--shadow-sm);
 }
 
 .summary-header {
@@ -845,9 +844,9 @@ const totalContractFindings = computed(() => {
 
 .quote-box {
   background-color: var(--color-surface-muted);
-  border-left: 3px solid var(--color-border-strong);
+  border: 1px solid var(--color-border);
   padding: 8px 10px;
-  border-radius: 0 var(--radius-sm, 4px) var(--radius-sm, 4px) 0;
+  border-radius: var(--radius-sm, 6px);
 }
 
 .quote-text {

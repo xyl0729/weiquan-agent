@@ -844,9 +844,8 @@ onBeforeUnmount(() => {
   gap: 8px;
   padding: 8px 12px;
   background-color: var(--color-warning-soft);
-  border: 1px solid var(--color-warning-soft);
-  border-left: 3px solid var(--color-warning);
-  border-radius: 4px;
+  border: 1px solid var(--color-warning-border);
+  border-radius: var(--radius-xs, 4px);
   font-size: var(--text-xs, 12px);
   color: var(--color-warning-text);
 }
@@ -1369,19 +1368,43 @@ onBeforeUnmount(() => {
   border-width: 0;
 }
 
+@media (max-width: 640px), (hover: none) and (pointer: coarse) {
+  .pager-nav-btn {
+    min-width: 40px;
+    min-height: 40px;
+    height: 40px;
+    padding: 0 8px;
+    flex-shrink: 0;
+  }
+  .top-page-text {
+    white-space: nowrap;
+  }
+}
+
+@media (max-width: 480px), (hover: none) and (pointer: coarse) {
+  .pager-btn {
+    min-width: 40px;
+    min-height: 40px;
+    height: 40px;
+    padding: 4px 10px;
+  }
+  .page-number-btn {
+    min-width: 40px;
+    min-height: 40px;
+    height: 40px;
+    padding: 0 6px;
+    font-size: 12px;
+  }
+}
+
 /* Mobile responsive compact styling (324px / 390px) */
 @media (max-width: 480px) {
   .btn-text-desktop {
     display: none;
   }
-  .pager-btn {
-    padding: 4px 6px;
-  }
-  .page-number-btn {
-    min-width: 26px;
-    height: 28px;
-    padding: 0 4px;
-    font-size: 11px;
+  .page-numbers-group {
+    flex-wrap: wrap;
+    justify-content: center;
   }
   .results-stats-bar {
     flex-direction: column;

@@ -357,7 +357,7 @@ const handleSelectCitationRef = (ref: string) => {
 /* Escalate alert banner */
 .escalate-alert-banner {
   background-color: var(--color-status-escalate-soft);
-  border-left: 3px solid var(--color-status-escalate);
+  border: 1px solid var(--color-status-escalate-border);
   border-radius: var(--radius-sm);
   padding: var(--space-3) var(--space-4);
   margin-bottom: var(--space-4);
@@ -446,8 +446,7 @@ const handleSelectCitationRef = (ref: string) => {
   margin: 4px 0 4px;
   padding: 9px 13px;
   background-color: var(--brand-50);
-  border: 1px solid var(--brand-border);
-  border-left: 3px solid var(--color-primary);
+  border: 1px solid var(--color-border-strong);
   border-radius: var(--radius-sm);
 }
 

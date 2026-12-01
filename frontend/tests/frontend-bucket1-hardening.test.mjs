@@ -694,11 +694,17 @@ test('Bucket 1.4: decorative icons carry aria-hidden, buttons have :active, and 
 // 5. theme-color synchronization & JS element.style.* convergence
 // =========================================================================
 
-test('Bucket 1.5a: theme.ts synchronizes <meta name="theme-color"> across init, light/dark/system switches, and safely skips missing meta', async () => {
-  const { initThemeEarly, createThemeController } = await server.ssrLoadModule('/src/live/theme.ts');
+test('Bucket 1.5a: theme.ts synchronizes <meta name="theme-color"> from tokens.css --color-bg across init, light/dark/system switches, and safely degrades when meta or computed styles are missing', async () => {
+  const { initThemeEarly, createThemeController, applyThemeToDocument } = await server.ssrLoadModule('/src/live/theme.ts');
+  const tokensCss = await readFile(new URL('../src/styles/tokens.css', import.meta.url), 'utf8');
+  const darkIdx = tokensCss.indexOf(':root[data-theme="dark"]');
+  assert.ok(darkIdx > 0, 'tokens.css must define :root[data-theme="dark"]');
+  const lightBg = tokensCss.slice(0, darkIdx).match(/--color-bg:\s*([^;]+);/)?.[1]?.trim();
+  const darkBg = tokensCss.slice(darkIdx).match(/--color-bg:\s*([^;]+);/)?.[1]?.trim();
+  assert.ok(lightBg && darkBg && lightBg !== darkBg, 'tokens.css must define distinct light & dark --color-bg tokens');
 
   const attrs = new Map();
-  let metaContent = '#ffffff';
+  let metaContent = lightBg;
   const metaEl = {
     setAttribute: (k, v) => {
       if (k === 'content') metaContent = v;
@@ -711,6 +717,14 @@ test('Bucket 1.5a: theme.ts synchronizes <meta name="theme-color"> across init, 
       getAttribute: (k) => attrs.get(k) ?? null,
     },
     querySelector: (selector) => (selector === 'meta[name="theme-color"]' ? metaEl : null),
+    defaultView: {
+      getComputedStyle: (el) => ({
+        getPropertyValue: (prop) => {
+          if (prop !== '--color-bg') return '';
+          return el.getAttribute('data-theme') === 'dark' ? darkBg : lightBg;
+        },
+      }),
+    },
   };
 
   const store = new Map([['weiquan.theme.v1', 'dark']]);
@@ -719,11 +733,11 @@ test('Bucket 1.5a: theme.ts synchronizes <meta name="theme-color"> across init, 
     setItem: (k, v) => { store.set(k, v); },
   };
 
-  // initThemeEarly syncs dark theme-color
+  // initThemeEarly syncs dark theme-color from computed --color-bg token
   const early = initThemeEarly({ storage, doc: mockDoc, matchMedia: null });
   assert.equal(early, 'dark');
   assert.equal(attrs.get('data-theme'), 'dark');
-  assert.equal(metaContent, 'rgb(18, 18, 18)');
+  assert.equal(metaContent, darkBg);
 
   // Controller reacts to setMode and system media query changes
   let mediaMatches = false;
@@ -737,20 +751,34 @@ test('Bucket 1.5a: theme.ts synchronizes <meta name="theme-color"> across init, 
       removeEventListener: (_t, fn) => listeners.delete(fn),
     }),
   });
-  assert.equal(metaContent, 'rgb(18, 18, 18)');
+  assert.equal(metaContent, darkBg);
 
   ctrl.setMode('light');
-  assert.equal(metaContent, 'rgb(255, 255, 255)');
+  assert.equal(metaContent, lightBg);
 
   ctrl.setMode('system');
-  assert.equal(metaContent, 'rgb(255, 255, 255)');
+  assert.equal(metaContent, lightBg);
 
   mediaMatches = true;
   for (const fn of listeners) fn({ matches: true });
   assert.equal(attrs.get('data-theme'), 'dark');
-  assert.equal(metaContent, 'rgb(18, 18, 18)');
+  assert.equal(metaContent, darkBg);
 
   ctrl.dispose();
+
+  // Safely degrades without hardcoded colors when getComputedStyle is unavailable
+  let untouchedMeta = 'initial-token';
+  const docWithoutComputed = {
+    documentElement: {
+      setAttribute: () => {},
+      getAttribute: () => 'dark',
+    },
+    querySelector: () => ({
+      setAttribute: (_k, v) => { untouchedMeta = v; },
+    }),
+  };
+  assert.doesNotThrow(() => applyThemeToDocument('dark', docWithoutComputed));
+  assert.equal(untouchedMeta, 'initial-token');
 
   // Safely skips when <meta name="theme-color"> does not exist
   const docWithoutMeta = {

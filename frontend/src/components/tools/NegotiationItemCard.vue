@@ -204,7 +204,7 @@ function handleCopyDraft() {
 
 <style scoped>
 .negotiation-card {
-  border-left: 3px solid var(--color-primary);
+  border-color: var(--color-border-strong);
 }
 
 .neg-title-wrap {
@@ -463,9 +463,9 @@ function handleCopyDraft() {
 
 .item-references-box {
   background: var(--color-surface-muted);
-  border-left: 3px solid var(--color-border-strong);
+  border: 1px solid var(--color-border);
   padding: 8px 12px;
-  border-radius: 0 4px 4px 0;
+  border-radius: var(--radius-xs, 4px);
 }
 
 .references-title {

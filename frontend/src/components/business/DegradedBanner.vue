@@ -42,8 +42,7 @@ const handleRetry = () => {
   gap: var(--space-3);
   padding: var(--space-3) var(--space-4);
   background-color: var(--color-surface-sunken);
-  border: 1px solid var(--color-border);
-  border-left: 3px solid var(--ink-500);
+  border: 1px solid var(--color-border-strong);
   border-radius: var(--radius-sm);
   margin-bottom: var(--space-4);
 }

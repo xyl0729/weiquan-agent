@@ -597,8 +597,8 @@ function handleClose() {
   color: var(--color-text-secondary);
   background-color: var(--color-surface-muted);
   padding: 4px 8px;
-  border-radius: 4px;
-  border-left: 3px solid var(--color-border-strong);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-xs, 4px);
   word-break: break-word;
 }
 

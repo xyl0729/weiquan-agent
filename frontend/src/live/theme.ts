@@ -19,12 +19,19 @@ interface MetaElementLike {
   getAttribute?(name: string): string | null;
 }
 
+interface ComputedStyleLike {
+  getPropertyValue(property: string): string;
+}
+
 interface DocumentLike {
   documentElement: {
     setAttribute(name: string, value: string): void;
     getAttribute(name: string): string | null;
   };
   querySelector?: (selector: string) => MetaElementLike | null;
+  defaultView?: {
+    getComputedStyle?(el: Element): ComputedStyleLike;
+  } | null;
 }
 
 export interface ThemeControllerOptions {
@@ -53,9 +60,15 @@ export function resolveTheme(mode: ThemeMode, prefersDark: boolean): ResolvedThe
   return prefersDark ? 'dark' : 'light';
 }
 
-function resolveThemeColor(resolved: ResolvedTheme, doc: DocumentLike): string {
+function resolveThemeColor(doc: DocumentLike): string | null {
   try {
-    if (
+    if (typeof doc.defaultView?.getComputedStyle === 'function') {
+      const computedBg = doc.defaultView
+        .getComputedStyle(doc.documentElement as unknown as Element)
+        .getPropertyValue('--color-bg')
+        .trim();
+      if (computedBg) return computedBg;
+    } else if (
       typeof window !== 'undefined' &&
       typeof window.getComputedStyle === 'function' &&
       typeof Element !== 'undefined' &&
@@ -68,9 +81,9 @@ function resolveThemeColor(resolved: ResolvedTheme, doc: DocumentLike): string {
       if (computedBg) return computedBg;
     }
   } catch {
-    // Fallback to neutral RGB matching tokens.css light/dark --color-bg
+    // Gracefully skip updating meta theme-color when computed CSS tokens are unavailable
   }
-  return resolved === 'dark' ? 'rgb(18, 18, 18)' : 'rgb(255, 255, 255)';
+  return null;
 }
 
 export function applyThemeToDocument(resolved: ResolvedTheme, doc?: DocumentLike | null): void {
@@ -80,7 +93,10 @@ export function applyThemeToDocument(resolved: ResolvedTheme, doc?: DocumentLike
   if (typeof target.querySelector === 'function') {
     const meta = target.querySelector('meta[name="theme-color"]');
     if (meta && typeof meta.setAttribute === 'function') {
-      meta.setAttribute('content', resolveThemeColor(resolved, target));
+      const tokenColor = resolveThemeColor(target);
+      if (tokenColor) {
+        meta.setAttribute('content', tokenColor);
+      }
     }
   }
 }

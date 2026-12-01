@@ -225,6 +225,8 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-left: env(safe-area-inset-left, 0px);
 }
 
 .drawer-panel.width-wide {
@@ -239,6 +241,13 @@ onUnmounted(() => {
   padding: 0 var(--space-4);
   border-bottom: 1px solid var(--color-border);
   flex-shrink: 0;
+}
+
+@media (max-width: 640px), (hover: none) and (pointer: coarse) {
+  .drawer-header :deep(button) {
+    min-width: 40px;
+    min-height: 40px;
+  }
 }
 
 .drawer-title {

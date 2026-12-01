@@ -509,9 +509,8 @@ function getHunkBadgeText(kind: ComparisonHunk['kind']): string {
   align-items: center;
   gap: 10px;
   padding: 14px 18px;
-  background: var(--color-surface-muted);
-  border: 1px solid var(--color-border);
-  border-left: 4px solid var(--color-success);
+  background: var(--color-success-soft);
+  border: 1px solid var(--color-success-border);
   border-radius: var(--radius-sm, 6px);
   color: var(--color-text);
 }

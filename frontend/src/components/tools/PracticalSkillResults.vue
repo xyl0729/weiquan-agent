@@ -762,10 +762,9 @@ defineExpose({
 }
 
 .summary-card {
-  background: var(--color-surface);
-  border: 1px solid var(--color-border);
-  border-left: 4px solid var(--color-primary);
-  border-radius: 8px;
+  background: var(--color-surface-subtle);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md, 8px);
   padding: 14px 16px;
   display: flex;
   flex-direction: column;
@@ -1114,8 +1113,8 @@ defineExpose({
   gap: 2px;
   background: var(--color-surface-sunken);
   padding: 6px 8px;
-  border-radius: 4px;
-  border-left: 3px solid var(--color-border-strong);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-xs, 4px);
 }
 
 .ref-source-tag {

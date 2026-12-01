@@ -60,25 +60,30 @@ withDefaults(defineProps<Props>(), {
   border-color: var(--color-border-strong);
 }
 
-/* Status Left Bar */
+/* Semantic Status Borders & Restrained Soft Surfaces */
 .border-status-ready {
-  border-left: 3px solid var(--color-status-ready);
+  border-color: var(--color-status-ready-border);
+  background-color: var(--color-status-ready-soft);
 }
 
 .border-status-need_more_facts {
-  border-left: 3px solid var(--color-status-need);
+  border-color: var(--color-status-need-border);
+  background-color: var(--color-status-need-soft);
 }
 
 .border-status-escalate {
-  border-left: 3px solid var(--color-status-escalate);
+  border-color: var(--color-status-escalate-border);
+  background-color: var(--color-status-escalate-soft);
 }
 
 .border-status-info {
-  border-left: 3px solid var(--color-info);
+  border-color: var(--color-info-border);
+  background-color: var(--color-info-soft);
 }
 
 .border-status-primary {
-  border-left: 3px solid var(--color-primary);
+  border-color: var(--color-primary-border);
+  background-color: var(--color-primary-subtle);
 }
 
 /* Padding variants */

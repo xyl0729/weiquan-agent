@@ -632,6 +632,26 @@ function statusLabel(status?: string): string {
   }
 }
 
+@media (max-width: 640px), (hover: none) and (pointer: coarse) {
+  .history-tab-btn {
+    min-height: 40px;
+  }
+
+  .history-title-row {
+    padding-right: 42px;
+  }
+
+  .history-more-btn {
+    top: 2px;
+    right: 2px;
+    width: 40px;
+    height: 40px;
+    min-width: 40px;
+    min-height: 40px;
+    opacity: 0.85;
+  }
+}
+
 .live-history-item:hover .history-more-btn,
 .live-history-item:focus-within .history-more-btn,
 .history-more-btn.active {

@@ -61,9 +61,8 @@ const scrollToLatest = () => {
 .question-prompt-block {
   margin: var(--space-4) 0;
   padding: var(--space-3) var(--space-4);
-  background-color: var(--color-surface);
+  background-color: var(--color-status-need-soft);
   border: 1px solid var(--color-status-need-border);
-  border-left: 3px solid var(--color-status-need);
   border-radius: var(--radius-sm);
   display: flex;
   flex-direction: column;
@@ -109,7 +108,6 @@ const scrollToLatest = () => {
   padding: var(--space-2) var(--space-3);
   background-color: var(--color-surface-sunken);
   border: 1px solid var(--color-border);
-  border-left: 3px solid var(--gray-400);
   gap: var(--space-1);
 }
 

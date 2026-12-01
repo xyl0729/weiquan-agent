@@ -438,6 +438,8 @@ const handleAccountClick = () => {
   background-color: var(--color-surface);
   border-bottom: 1px solid var(--color-border);
   padding: 0 var(--space-4);
+  padding-left: max(var(--space-4), env(safe-area-inset-left));
+  padding-right: max(var(--space-4), env(safe-area-inset-right));
   flex-shrink: 0;
   z-index: var(--z-sticky);
 }
@@ -512,6 +514,8 @@ const handleAccountClick = () => {
   overflow-y: auto;
   scroll-behavior: smooth;
   padding: var(--space-6) var(--space-4);
+  padding-left: max(var(--space-4), env(safe-area-inset-left));
+  padding-right: max(var(--space-4), env(safe-area-inset-right));
   display: flex;
   justify-content: center;
   background-color: var(--color-canvas);
@@ -531,6 +535,9 @@ const handleAccountClick = () => {
   background-color: var(--color-surface);
   border-top: 1px solid var(--color-border);
   padding: var(--space-3) var(--space-4);
+  padding-bottom: max(var(--space-3), env(safe-area-inset-bottom));
+  padding-left: max(var(--space-4), env(safe-area-inset-left));
+  padding-right: max(var(--space-4), env(safe-area-inset-right));
   display: flex;
   justify-content: center;
   flex-shrink: 0;
@@ -633,6 +640,13 @@ const handleAccountClick = () => {
 @media (max-width: 768px) {
   .case-header-bar {
     padding: 0 var(--space-3);
+    padding-left: max(var(--space-3), env(safe-area-inset-left));
+    padding-right: max(var(--space-3), env(safe-area-inset-right));
+  }
+
+  .mobile-summary-btn {
+    min-width: 40px;
+    min-height: 40px;
   }
 
   .desktop-only {
@@ -645,11 +659,15 @@ const handleAccountClick = () => {
 
   .case-thread {
     padding: var(--space-4) var(--space-3) var(--space-8) var(--space-3);
+    padding-left: max(var(--space-3), env(safe-area-inset-left));
+    padding-right: max(var(--space-3), env(safe-area-inset-right));
   }
 
   .case-composer-dock {
     padding: var(--space-2) var(--space-3);
     padding-bottom: max(var(--space-2), env(safe-area-inset-bottom));
+    padding-left: max(var(--space-3), env(safe-area-inset-left));
+    padding-right: max(var(--space-3), env(safe-area-inset-right));
   }
 }
 </style>

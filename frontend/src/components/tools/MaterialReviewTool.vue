@@ -2802,7 +2802,7 @@ defineExpose({
   margin: 0;
   padding: 6px 10px;
   background-color: var(--color-surface);
-  border-left: 3px solid var(--color-border-strong);
+  border-left: 2px solid var(--color-border-strong);
   color: var(--color-text);
   font-style: italic;
   line-height: var(--leading-normal, 1.45);

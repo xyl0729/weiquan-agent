@@ -231,6 +231,8 @@ onUnmounted(() => {
   flex-direction: column;
   overflow: hidden;
   padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
 }
 
 .sheet-handle-bar {
@@ -253,6 +255,13 @@ onUnmounted(() => {
   padding: 0 var(--space-4) var(--space-2) var(--space-4);
   border-bottom: 1px solid var(--color-border);
   flex-shrink: 0;
+}
+
+@media (max-width: 640px), (hover: none) and (pointer: coarse) {
+  .sheet-header :deep(button) {
+    min-width: 40px;
+    min-height: 40px;
+  }
 }
 
 .sheet-title {

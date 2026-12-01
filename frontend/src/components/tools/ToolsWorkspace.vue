@@ -708,6 +708,8 @@ defineExpose({
   align-items: center;
   justify-content: space-between;
   padding: 0 20px;
+  padding-left: max(20px, env(safe-area-inset-left));
+  padding-right: max(20px, env(safe-area-inset-right));
   gap: 16px;
   flex-shrink: 0;
   box-sizing: border-box;
@@ -810,6 +812,8 @@ defineExpose({
   overflow-y: auto;
   min-height: 0;
   padding: 24px 28px 40px 28px;
+  padding-left: max(28px, env(safe-area-inset-left));
+  padding-right: max(28px, env(safe-area-inset-right));
   box-sizing: border-box;
 }
 
@@ -882,6 +886,8 @@ defineExpose({
 @media (max-width: 900px) {
   .tools-navbar {
     padding: 8px 14px;
+    padding-left: max(14px, env(safe-area-inset-left));
+    padding-right: max(14px, env(safe-area-inset-right));
     height: auto;
     min-height: 48px;
     flex-wrap: wrap;
@@ -948,10 +954,25 @@ defineExpose({
   }
 }
 
+@media (max-width: 640px), (hover: none) and (pointer: coarse) {
+  .back-consult-btn {
+    min-width: 40px;
+    min-height: 40px;
+  }
+
+  .tools-mobile-group-tier .tool-group-tab-btn,
+  .tools-subtabs-tier .tool-subtab-btn,
+  .tool-tab-btn {
+    min-height: 40px;
+  }
+}
+
 @media (max-width: 640px) {
   .tools-navbar {
     padding: 5px 10px;
-    min-height: 40px;
+    padding-left: max(10px, env(safe-area-inset-left));
+    padding-right: max(10px, env(safe-area-inset-right));
+    min-height: 44px;
     gap: 4px;
   }
 
@@ -968,8 +989,8 @@ defineExpose({
   }
 
   .tool-tab-btn {
-    padding: 4px 9px;
-    font-size: 11px;
+    padding: 4px 10px;
+    font-size: 12px;
     gap: 4px;
   }
 
@@ -980,6 +1001,8 @@ defineExpose({
 
   .tools-content-area {
     padding: 10px 12px 20px 12px;
+    padding-left: max(12px, env(safe-area-inset-left));
+    padding-right: max(12px, env(safe-area-inset-right));
   }
 }
 </style>

@@ -2012,7 +2012,7 @@ function downloadHandoffDocx() {
   align-items: center;
   gap: 5px;
   padding: 4px 8px;
-  border-radius: 14px;
+  border-radius: var(--radius-full);
   font-size: 11px;
   background-color: var(--color-surface-sunken);
   border: 1px solid var(--color-border);

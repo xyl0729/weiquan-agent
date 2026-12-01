@@ -984,8 +984,7 @@ defineExpose({
 .ladder-item {
   padding: 12px 14px;
   background: var(--color-surface-subtle);
-  border: 1px solid var(--color-border);
-  border-left: 3px solid var(--color-primary);
+  border: 1px solid var(--color-border-strong);
   border-radius: var(--radius-sm);
   display: flex;
   flex-direction: column;

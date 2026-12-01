@@ -413,15 +413,22 @@ const emit = defineEmits<{
     font-size: var(--text-xs);
   }
 
-  .starter.item-secondary {
-    height: 36px;
-    padding: 0 var(--space-3);
-    font-size: var(--text-sm);
-  }
-
   /* When collapsed on mobile, hide secondary chip rows */
   .scenario-rows-container:not(.is-expanded) {
     display: none;
+  }
+}
+
+@media (max-width: 768px), (hover: none) and (pointer: coarse) {
+  .starter.item-secondary {
+    min-height: 40px;
+    height: auto;
+    padding: var(--space-2) var(--space-3);
+    font-size: var(--text-sm);
+  }
+
+  .scenario-toggle-btn {
+    min-height: 40px;
   }
 }
 </style>

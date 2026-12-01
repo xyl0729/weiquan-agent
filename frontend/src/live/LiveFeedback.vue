@@ -94,7 +94,7 @@ const emit = defineEmits<{
 .live-feedback-region {
   position: fixed;
   top: var(--space-4);
-  right: var(--space-4);
+  right: max(var(--space-4), env(safe-area-inset-right));
   z-index: var(--z-toast);
   display: flex;
   flex-direction: column;
@@ -191,11 +191,18 @@ const emit = defineEmits<{
   }
 }
 
+@media (max-width: 640px), (hover: none) and (pointer: coarse) {
+  .live-feedback-close {
+    min-width: 40px;
+    min-height: 40px;
+  }
+}
+
 @media (max-width: 480px) {
   .live-feedback-region {
     top: var(--space-3);
-    right: var(--space-3);
-    left: var(--space-3);
+    right: max(var(--space-3), env(safe-area-inset-right));
+    left: max(var(--space-3), env(safe-area-inset-left));
     width: auto;
     max-width: calc(100vw - var(--space-6));
   }

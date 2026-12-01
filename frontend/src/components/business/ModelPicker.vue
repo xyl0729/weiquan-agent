@@ -788,7 +788,23 @@ onBeforeUnmount(() => {
   transform: translateY(-4px);
 }
 
+@media (max-width: 640px), (hover: none) and (pointer: coarse) {
+  .model-picker-pill {
+    min-width: 40px;
+    min-height: 40px;
+  }
+  .model-picker-gear-btn {
+    width: 40px;
+    height: 40px;
+    min-width: 40px;
+    min-height: 40px;
+  }
+}
+
 @media (max-width: 640px) {
+  .model-picker-trigger-group {
+    gap: 2px;
+  }
   .model-picker-popover {
     width: 270px;
   }

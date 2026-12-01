@@ -1244,7 +1244,7 @@ defineExpose({
   background: var(--color-surface);
   color: var(--color-text);
   font-weight: 500;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+  box-shadow: var(--shadow-control);
 }
 
 .field-group {

@@ -195,6 +195,12 @@
   --shadow-sm: var(--shadow-1);
   --shadow-md: var(--shadow-2);
   --shadow-lg: var(--shadow-3);
+  --shadow-control: 0 1px 2px rgb(0 0 0 / 0.05);
+  --shadow-control-active: 0 1px 2px rgb(0 0 0 / 0.07), 0 0 0 1px rgb(0 0 0 / 0.04);
+  --shadow-composer: 0 1px 4px rgb(0 0 0 / 0.03);
+  --shadow-edge-left: -1px 0 6px rgb(0 0 0 / 0.05);
+  --shadow-modal: 0 18px 44px -10px rgb(0 0 0 / 0.14), 0 4px 14px -4px rgb(0 0 0 / 0.06);
+  --shadow-input-focus: 0 0 0 3px rgb(0 0 0 / 0.06);
 
   /* 焦点环与输入光晕 */
   --focus-ring: 0 0 0 2px var(--color-surface), 0 0 0 4px var(--brand-600);
@@ -370,6 +376,12 @@
   --shadow-1: 0 1px 2px rgb(0 0 0 / 0.28);
   --shadow-2: 0 4px 16px rgb(0 0 0 / 0.36), 0 1px 3px rgb(0 0 0 / 0.22);
   --shadow-3: 0 14px 32px rgb(0 0 0 / 0.5), 0 2px 8px rgb(0 0 0 / 0.3);
+  --shadow-control: 0 1px 3px rgb(0 0 0 / 0.32);
+  --shadow-control-active: 0 1px 3px rgb(0 0 0 / 0.36), 0 0 0 1px rgb(255 255 255 / 0.06);
+  --shadow-composer: 0 1px 4px rgb(0 0 0 / 0.24);
+  --shadow-edge-left: -1px 0 8px rgb(0 0 0 / 0.32);
+  --shadow-modal: 0 20px 48px -12px rgb(0 0 0 / 0.56), 0 4px 16px -4px rgb(0 0 0 / 0.36);
+  --shadow-input-focus: 0 0 0 3px rgb(255 255 255 / 0.1);
 
   --focus-ring: 0 0 0 2px var(--color-surface), 0 0 0 4px #d4d4d4;
   --focus-halo: 0 0 0 3px color-mix(in srgb, var(--color-primary) 20%, transparent);

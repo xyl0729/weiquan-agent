@@ -76,6 +76,8 @@ const emit = defineEmits<{
   align-items: center;
   justify-content: space-between;
   padding: 0 var(--space-4);
+  padding-left: max(var(--space-4), env(safe-area-inset-left));
+  padding-right: max(var(--space-4), env(safe-area-inset-right));
   position: sticky;
   top: 0;
   z-index: var(--z-header);
@@ -151,6 +153,8 @@ const emit = defineEmits<{
 @media (max-width: 768px) {
   .app-header {
     padding: 0 var(--space-3);
+    padding-left: max(var(--space-3), env(safe-area-inset-left));
+    padding-right: max(var(--space-3), env(safe-area-inset-right));
   }
 
   .desktop-only {
