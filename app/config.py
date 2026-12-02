@@ -21,6 +21,14 @@ from app.security.network import (
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
+PRODUCTION_DISCLOSED_PROVIDERS = frozenset({"deepseek", "qwen"})
+
+
+def platform_supplier(provider_id: str) -> str:
+    # These model IDs use the disclosed Qwen gateway with its platform key.
+    return "qwen" if provider_id in {"qwen_flash", "qwen_glm", "qwen_kimi"} else provider_id
+
+
 TRIAL_DISCLOSED_LOW_COST_PROVIDERS: frozenset[str] = frozenset(
     {"deepseek", "qwen_flash", "qwen"}
 )
@@ -348,6 +356,31 @@ class Settings(BaseSettings):
             item for item in self.llm_fallback_providers.split(",") if item
         )
 
+    def platform_provider_allowed(self, provider_id: str) -> bool:
+        return (
+            self.deployment_mode != "production"
+            or platform_supplier(provider_id) in PRODUCTION_DISCLOSED_PROVIDERS
+        )
+
+    def validate_platform_disclosure(self) -> None:
+        configured = [
+            ("LLM_PROVIDER", self.llm_provider),
+            *(("LLM_FALLBACK_PROVIDERS", provider) for provider in self.fallback_provider_ids),
+        ]
+        if self.content_review_provider is not None:
+            configured.append(("CONTENT_REVIEW_PROVIDER", self.content_review_provider))
+        for field, provider in configured:
+            if not self.platform_provider_allowed(provider):
+                raise ValueError(f"生产配置 {field} 选择的供应商 {provider} 未在隐私政策披露")
+        if self.deployment_mode == "production":
+            for field, url, official_url in (
+                ("DEEPSEEK_BASE_URL", self.deepseek_base_url, TRIAL_LOCKED_DEEPSEEK_BASE_URL),
+                ("QWEN_BASE_URL", self.qwen_base_url, TRIAL_LOCKED_QWEN_BASE_URL),
+            ):
+                parsed = urlparse(url)
+                if parsed.scheme != "https" or parsed.netloc != urlparse(official_url).netloc:
+                    raise ValueError(f"生产配置 {field} 必须使用隐私政策披露的官方 HTTPS 域名")
+
     @field_validator(
         "deepseek_price_input_per_million",
         "deepseek_price_output_per_million",
@@ -575,6 +608,7 @@ class Settings(BaseSettings):
     def validate_production_settings(self) -> "Settings":
         if self.deployment_mode != "production":
             return self
+        self.validate_platform_disclosure()
 
         invalid: set[str] = set()
         if (
@@ -605,14 +639,8 @@ class Settings(BaseSettings):
 
         if not self.cookie_secure:
             invalid.add("COOKIE_SECURE")
-        if self.llm_provider not in {"deepseek", "qwen", "qwen_flash", "qwen_glm", "qwen_kimi", "zhipu"}:
-            invalid.add("LLM_PROVIDER")
         if self.key_mode != "server":
             invalid.add("KEY_MODE")
-        if urlparse(self.deepseek_base_url).scheme != "https":
-            invalid.add("DEEPSEEK_BASE_URL")
-        if urlparse(self.qwen_base_url).scheme != "https":
-            invalid.add("QWEN_BASE_URL")
         parsed_oss = urlparse(self.oss_endpoint)
         if (
             parsed_oss.scheme != "https"

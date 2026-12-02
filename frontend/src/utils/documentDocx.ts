@@ -9,6 +9,7 @@
  *  - word/styles.xml
  *  - word/_rels/document.xml.rels
  */
+import { aiMetadata, labelAiText } from './aiLabeling';
 
 // CRC32 Lookup Table for standard IEEE 802.3 polynomial
 const CRC32_TABLE = new Uint32Array(256);
@@ -275,6 +276,51 @@ const ROOT_RELS_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
   <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
 </Relationships>`;
 
+function documentZip(documentXml: string, title: string, labeledText: string | null): Uint8Array {
+  let types = CONTENT_TYPES_XML;
+  let rels = ROOT_RELS_XML;
+  const parts = new Map([
+    ['word/document.xml', documentXml],
+    ['word/styles.xml', STYLES_XML],
+    ['word/_rels/document.xml.rels', DOCUMENT_RELS_XML],
+  ]);
+  if (labeledText !== null) {
+    const { id, label, producer, generated } = aiMetadata(labeledText);
+    const xml = (value: string) => escapeXml(sanitizeXmlText(value));
+    types = types.replace('</Types>', `
+  <Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>
+  <Override PartName="/docProps/custom.xml" ContentType="application/vnd.openxmlformats-officedocument.custom-properties+xml"/>
+</Types>`);
+    rels = rels.replace('</Relationships>', `
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/>
+  <Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/custom-properties" Target="docProps/custom.xml"/>
+</Relationships>`);
+    parts.set('docProps/core.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <dc:title>${xml(title)}</dc:title>
+  <dc:creator>${xml(producer)}</dc:creator>
+  <dc:description>${xml(label)}</dc:description>
+  <cp:keywords>${xml(`AIGC ${id}`)}</cp:keywords>
+  <dc:identifier>${xml(id)}</dc:identifier>
+  <dcterms:created xsi:type="dcterms:W3CDTF">${new Date().toISOString()}</dcterms:created>
+</cp:coreProperties>`);
+    const fmtid = '{D5CDD505-2E9C-101B-9397-08002B2CF9AE}';
+    parts.set('docProps/custom.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/custom-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes">
+  <property fmtid="${fmtid}" pid="2" name="AIGC_Label"><vt:lpwstr>${xml(label)}</vt:lpwstr></property>
+  <property fmtid="${fmtid}" pid="3" name="AIGC_ContentID"><vt:lpwstr>${xml(id)}</vt:lpwstr></property>
+  <property fmtid="${fmtid}" pid="4" name="AIGC_Producer"><vt:lpwstr>${xml(producer)}</vt:lpwstr></property>
+  <property fmtid="${fmtid}" pid="5" name="AIGC_Generated"><vt:bool>${generated}</vt:bool></property>
+</Properties>`);
+  }
+  const encoder = new TextEncoder();
+  return createStoredZip([
+    { name: '[Content_Types].xml', data: encoder.encode(types) },
+    { name: '_rels/.rels', data: encoder.encode(rels) },
+    ...Array.from(parts, ([name, data]) => ({ name, data: encoder.encode(data) })),
+  ]);
+}
+
 const DOCUMENT_RELS_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
   <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
@@ -315,7 +361,7 @@ const DRAFT_DISCLAIMER_TEXT =
  * Pure function: generates DOCX OOXML ZIP Uint8Array from title and body.
  * Throws friendly error if body is blank.
  */
-export function createDocumentDocx(title: string, body: string): Uint8Array {
+export function createDocumentDocx(title: string, body: string, ai: boolean | string = false): Uint8Array {
   if (typeof body !== 'string' || !body.trim()) {
     throw new Error('文书正文不可为空，请先填写或起草正文内容后再导出。');
   }
@@ -324,7 +370,8 @@ export function createDocumentDocx(title: string, body: string): Uint8Array {
   const sanitizedTitle = sanitizeXmlText(cleanTitle);
   const escapedTitle = escapeXml(sanitizedTitle);
 
-  const sanitizedBody = sanitizeXmlText(body);
+  const labeledText = ai ? labelAiText(body, typeof ai === 'string' ? ai : body) : null;
+  const sanitizedBody = sanitizeXmlText(labeledText ?? body);
   const lines = sanitizedBody.split(/\r\n|\r|\n/);
   const bodyParagraphsXml = lines.map((line) => buildBodyParagraphXml(line)).join('');
 
@@ -399,16 +446,7 @@ export function createDocumentDocx(title: string, body: string): Uint8Array {
   </w:body>
 </w:document>`;
 
-  const encoder = new TextEncoder();
-  const entries: ZipEntry[] = [
-    { name: '[Content_Types].xml', data: encoder.encode(CONTENT_TYPES_XML) },
-    { name: '_rels/.rels', data: encoder.encode(ROOT_RELS_XML) },
-    { name: 'word/document.xml', data: encoder.encode(documentXml) },
-    { name: 'word/styles.xml', data: encoder.encode(STYLES_XML) },
-    { name: 'word/_rels/document.xml.rels', data: encoder.encode(DOCUMENT_RELS_XML) },
-  ];
-
-  return createStoredZip(entries);
+  return documentZip(documentXml, cleanTitle, labeledText);
 }
 
 /**
@@ -427,8 +465,8 @@ export function generateSafeDocxFilename(prefix = 'legal-document'): string {
  */
 import { downloadBlob } from './download';
 
-export function downloadDocumentDocx(title: string, body: string, customFilename?: string): string {
-  const bytes = createDocumentDocx(title, body);
+export function downloadDocumentDocx(title: string, body: string, customFilename?: string, ai: boolean | string = false): string {
+  const bytes = createDocumentDocx(title, body, ai);
   const filename = customFilename || generateSafeDocxFilename('legal-document');
 
   if (typeof window === 'undefined' || typeof document === 'undefined') {
@@ -461,6 +499,7 @@ export interface StructuredDocxSection {
 }
 
 export interface StructuredTableDocxSpec {
+  aiGenerated?: boolean;
   title: string;
   subtitle?: string;
   notice?: string;
@@ -791,6 +830,14 @@ export function createStructuredTableDocx(spec: StructuredTableDocxSpec): Uint8A
     })
   );
 
+  const label = spec.aiGenerated ? labelAiText(JSON.stringify({
+    title: spec.title, sections: spec.sections,
+  })) : null;
+  if (label) {
+    const { id, label: disclosure } = aiMetadata(label);
+    bodyParts.push(buildBodyParagraphXml(disclosure), buildBodyParagraphXml(`内容标识 ID：${id}`));
+  }
+
   const documentXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
   <w:body>
@@ -804,16 +851,7 @@ export function createStructuredTableDocx(spec: StructuredTableDocxSpec): Uint8A
   </w:body>
 </w:document>`;
 
-  const encoder = new TextEncoder();
-  const entries: ZipEntry[] = [
-    { name: '[Content_Types].xml', data: encoder.encode(CONTENT_TYPES_XML) },
-    { name: '_rels/.rels', data: encoder.encode(ROOT_RELS_XML) },
-    { name: 'word/document.xml', data: encoder.encode(documentXml) },
-    { name: 'word/styles.xml', data: encoder.encode(STYLES_XML) },
-    { name: 'word/_rels/document.xml.rels', data: encoder.encode(DOCUMENT_RELS_XML) },
-  ];
-
-  return createStoredZip(entries);
+  return documentZip(documentXml, cleanTitle, label);
 }
 
 /**

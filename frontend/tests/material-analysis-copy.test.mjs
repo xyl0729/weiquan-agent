@@ -195,7 +195,7 @@ test('copy success: directly awaits copyTextToClipboard helper and displays copi
 
   await instance.handleCopy('建议保留房屋交接照片及微信聊天记录。', 'mat-sug-0');
 
-  assert.equal(writtenText, '建议保留房屋交接照片及微信聊天记录。');
+  assert.match(writtenText, /^建议保留房屋交接照片及微信聊天记录。\n\n本内容由 AI 辅助生成[^\n]+\n\n内容标识 ID：AIGC-[a-f0-9]{16}$/);
   assert.equal(instance.copiedKey.value, 'mat-sug-0');
   assert.equal(instance.copyFailedKey.value, null);
 
@@ -374,7 +374,7 @@ test('contract analysis copy: works identically with contract suggestion key', a
 
   await instance.handleCopy('建议补充协商将违约金调减至合理范围。', 'con-sug-src-c1-0');
 
-  assert.equal(copied, '建议补充协商将违约金调减至合理范围。');
+  assert.match(copied, /^建议补充协商将违约金调减至合理范围。\n\n本内容由 AI 辅助生成[^\n]+\n\n内容标识 ID：AIGC-[a-f0-9]{16}$/);
   assert.equal(instance.copiedKey.value, 'con-sug-src-c1-0');
   assert.equal(instance.copyFailedKey.value, null);
 

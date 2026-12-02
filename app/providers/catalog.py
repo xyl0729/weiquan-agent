@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.agent.errors import (
     InvalidProviderError,
+    ProviderConfigurationError,
     ProviderUnavailableError,
 )
 from app.config import (
@@ -21,6 +22,8 @@ from app.config import (
     TRIAL_LOCKED_QWEN_BASE_URL,
     TRIAL_LOCKED_QWEN_MODEL,
     Settings,
+    platform_supplier,
+    PRODUCTION_DISCLOSED_PROVIDERS,
 )
 from app.execution.bounded import BoundedExecutor
 from app.providers.base import LLMProvider
@@ -54,6 +57,28 @@ def is_compliant_trial_provider(provider: LLMProvider) -> bool:
             or urlsplit(reviewer._endpoint).hostname not in TRIAL_DISCLOSED_HOSTS
         ):
             return False
+    return True
+
+
+def is_disclosed_platform_provider(provider: LLMProvider) -> bool:
+    if isinstance(provider, FailoverProvider):
+        return all(
+            platform_supplier(provider_id) in PRODUCTION_DISCLOSED_PROVIDERS
+            and is_disclosed_platform_provider(candidate)
+            for provider_id, candidate in provider.provider_chain
+        )
+    if provider.name not in PRODUCTION_DISCLOSED_PROVIDERS:
+        return False
+    if isinstance(provider, DeepSeekProvider):
+        expected = {
+            "deepseek": TRIAL_LOCKED_DEEPSEEK_BASE_URL,
+            "qwen": TRIAL_LOCKED_QWEN_BASE_URL,
+        }[provider.name]
+        endpoint = urlsplit(provider._endpoint)
+        if endpoint.scheme != "https" or endpoint.netloc != urlsplit(expected).netloc:
+            return False
+        reviewer = provider.reviewer_provider
+        return reviewer is None or is_disclosed_platform_provider(reviewer)
     return True
 
 
@@ -99,6 +124,10 @@ class ProviderCatalog:
 
     @classmethod
     def from_settings(cls, settings: Settings) -> "ProviderCatalog":
+        try:
+            settings.validate_platform_disclosure()
+        except ValueError as exc:
+            raise ProviderConfigurationError(str(exc)) from None
         deepseek_available = settings.deepseek_api_key is not None
         deepseek = ProviderCatalogEntry(
             id="deepseek",
@@ -136,7 +165,8 @@ class ProviderCatalog:
                 unavailable_reason=None if settings.zhipu_api_key is not None else '服务端尚未配置智谱',
                 offline=False, is_default=settings.llm_provider == 'zhipu')]
         if settings.deployment_mode == "production":
-            return cls([deepseek, qwen, *platform_models, *zhipu])
+            return cls([entry for entry in [deepseek, qwen, *platform_models]
+                        if settings.platform_provider_allowed(entry.id)])
         return cls(
             [
                 ProviderCatalogEntry(
@@ -239,6 +269,8 @@ class ProviderResolver:
         content_review_enabled: bool,
         reviewer_provider: DeepSeekProvider | None = None,
     ) -> DeepSeekProvider | None:
+        if not settings.platform_provider_allowed(provider_id):
+            return None
         if provider_id == "deepseek":
             if settings.deepseek_api_key is None:
                 return None

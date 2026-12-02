@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isAiConsultation } from '@/utils/aiLabeling';
 import { computed, useId } from "vue";
 import type { ConsultResponse } from "@/api/types";
 import BrandMark from "@/components/common/BrandMark.vue";
@@ -178,6 +179,7 @@ const handleScrollToCitation = (ref: string) => {
             <LetterCard
               v-if="response.guidance?.communication_guide"
               :guide="response.guidance.communication_guide"
+              :ai-generated="isAiConsultation(response)"
               section-number="二"
             />
 
@@ -319,6 +321,7 @@ const handleScrollToCitation = (ref: string) => {
           :evidence="response.guidance?.evidence_now"
           :actions="response.guidance?.actions"
           :communication-guide="response.guidance?.communication_guide"
+          :ai-generated="isAiConsultation(response)"
           :citations="response.citations"
           :limitations="response.guidance?.limitations || response.limitations"
         />
@@ -340,6 +343,7 @@ const handleScrollToCitation = (ref: string) => {
           :evidence="response.plan?.evidence_now"
           :actions="response.plan?.actions"
           :communication-guide="response.plan?.communication_guide"
+          :ai-generated="isAiConsultation(response)"
           :citations="response.citations"
           :limitations="response.plan?.limitations || response.limitations"
         />

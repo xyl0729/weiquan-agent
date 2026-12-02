@@ -101,12 +101,13 @@ def deepseek_status(
 @router.get("/api/providers/{provider_id}/status")
 def provider_status(
     provider_id: str,
+    settings: Settings = Depends(get_active_settings),
     health_service: ProviderHealthService = Depends(
         get_provider_health_service
     ),
 ) -> dict[str, Any]:
     normalized = provider_id.strip()
-    if normalized not in _KNOWN_HEALTH_PROVIDERS:
+    if normalized not in _KNOWN_HEALTH_PROVIDERS or not settings.platform_provider_allowed(normalized):
         raise InvalidProviderError()
     return _provider_status_payload(health_service, normalized)
 
@@ -279,7 +280,8 @@ def _configured_health_providers(
 
     def add(name: str) -> None:
         normalized = name.strip()
-        if normalized and normalized != "fake" and normalized not in names:
+        if (normalized and normalized != "fake" and normalized not in names
+                and settings.platform_provider_allowed(normalized)):
             names.append(normalized)
 
     if settings.llm_provider != "fake":

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { labelAiText } from '@/utils/aiLabeling';
 import { ref, watch, onBeforeUnmount } from 'vue';
 import {
   formatSkillAsText,
@@ -112,7 +113,7 @@ function onUpdateDraft(idx: number, text: string) {
 function onDownloadReport() {
   const filename = generateSafeDownloadFilename(`skill-${props.skillId}`);
   const content = formatSkillAsText(props.result, editedDrafts.value);
-  downloadTextFile(filename, content);
+  downloadTextFile(filename, labelAiText(content));
 }
 
 async function onCopyReport() {
@@ -123,7 +124,7 @@ async function onCopyReport() {
 
   let ok = false;
   try {
-    ok = await copyTextToClipboard(`${content}\n\n${DOCUMENT_EXPORT_REVIEW_NOTICE}`);
+    ok = await copyTextToClipboard(labelAiText(`${content}\n\n${DOCUMENT_EXPORT_REVIEW_NOTICE}`, content));
   } catch {
     ok = false;
   }
@@ -153,7 +154,7 @@ async function onCopyItemText(text: string, key: string) {
 
   let ok = false;
   try {
-    ok = await copyTextToClipboard(text);
+    ok = await copyTextToClipboard(labelAiText(text));
   } catch {
     ok = false;
   }

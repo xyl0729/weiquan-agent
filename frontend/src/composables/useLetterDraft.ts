@@ -1,4 +1,5 @@
 import { computed, ref, watch } from 'vue';
+import { isAiConsultation, labelAiText } from '@/utils/aiLabeling';
 import { DOCUMENT_EXPORT_REVIEW_NOTICE } from '@/composables/useDocumentExportReview';
 import type { ConsultationState } from '@/composables/useConsultation';
 import * as network from '@/api/client';
@@ -108,6 +109,9 @@ export function createLetterDraft(
   const sourceText = computed(() => letterData.value?.source_text ?? null);
 
   const requiredBeforeSend = computed<string[]>(() => letterData.value?.required_before_send ?? []);
+  const aiGenerated = computed(() => isAiConsultation(
+    session.turns.value.find(turn => turn.response.turn_id === letterData.value?.plan_turn_id)?.response,
+  ));
 
   function getLatestTurnId(): string | null {
     return session.latestResponse?.value?.turn_id ?? session.turns.value?.at(-1)?.response?.turn_id ?? null;
@@ -361,7 +365,7 @@ export function createLetterDraft(
     parts.push(DOCUMENT_EXPORT_REVIEW_NOTICE);
     const textToCopy = parts.join('\n\n');
     const adapter = options.clipboardAdapter || defaultClipboardAdapter;
-    return await adapter(textToCopy);
+    return await adapter(aiGenerated.value ? labelAiText(textToCopy, localBody.value) : textToCopy);
   }
 
   function downloadTxt(): void {
@@ -391,7 +395,7 @@ export function createLetterDraft(
     lines.push(DOCUMENT_EXPORT_REVIEW_NOTICE);
     const fullContent = lines.join('\n');
     const safeFilename = generateSafeTxtFilename(options.uuidGenerator);
-    const blob = new Blob([fullContent], { type: 'text/plain;charset=utf-8' });
+    const blob = new Blob([aiGenerated.value ? labelAiText(fullContent, localBody.value) : fullContent], { type: 'text/plain;charset=utf-8' });
     const adapter = options.downloadAdapter || defaultDownloadAdapter;
     adapter(blob, safeFilename);
   }

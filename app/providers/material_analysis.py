@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from app.agent.errors import ProviderOutputError
 from app.providers.structured_output import load_json_object
 from app.agent.models import UsageInfo
-from app.providers.material_numbers import numeric_anchors
+from app.providers.material_numbers import material_locators, numeric_anchors
 from app.providers.citation_checks import inline_law
 from app.providers.prose_guards import unsafe_material_advice
 from app.tools.schemas import clean_text
@@ -134,7 +134,7 @@ def validate_material_analysis(content: str, packet: MaterialAnalysisPacket) -> 
     try:
         prose = _normalize_paragraph_labels(MaterialAnalysisProse.model_validate(load_json_object(content)), packet)
         paragraphs = {s.source_id: {p.index: p.text for p in s.paragraphs} for s in packet.sources}
-        locators = [(label, p.index) for s in packet.sources for p in s.paragraphs for label in (s.source_id, s.name)]
+        locators = material_locators(packet.sources)
         ids = [s.source_id for s in prose.sources]
         if len(ids) != len(set(ids)) or set(ids) != set(paragraphs):
             raise ValueError('source coverage')
@@ -149,7 +149,7 @@ def validate_material_analysis(content: str, packet: MaterialAnalysisPacket) -> 
             if any(inline_law(text, paragraphs[item.source_id][item.paragraph])
                    for text in (item.title, item.explanation, item.question, item.suggestion)):
                 raise ValueError('finding law outside cited paragraph')
-            cited_locators = [(label, item.paragraph) for s in packet.sources if s.source_id == item.source_id for label in (s.source_id, s.name)]
+            cited_locators = material_locators(packet.sources, {(item.source_id, item.paragraph)})
             if any(not numeric_anchors(text, locators=cited_locators) <= cited_anchors for text in (item.title, item.explanation, item.question, item.suggestion)):
                 raise ValueError('finding numbers outside cited paragraph')
             if any(unsafe_material_advice(text, paragraphs[item.source_id][item.paragraph])
@@ -165,7 +165,7 @@ def validate_material_analysis(content: str, packet: MaterialAnalysisPacket) -> 
         for item in prose.sources:
             own_text = '\n'.join(paragraphs[item.source_id][p] for p in item.paragraphs)
             own_anchors = numeric_anchors(own_text)
-            own_locators = [(label, p) for s in packet.sources if s.source_id == item.source_id for p in item.paragraphs for label in (s.source_id, s.name)]
+            own_locators = material_locators(packet.sources, {(item.source_id, p) for p in item.paragraphs})
             if not numeric_anchors(item.purpose, locators=own_locators) <= own_anchors:
                 raise ValueError('unsupported source purpose')
             if any(unsafe_material_advice(text, own_text) or inline_law(text, own_text)
@@ -215,7 +215,7 @@ def validate_material_analysis_with_omissions(content: str, packet: MaterialAnal
                 if any(_UNSAFE.search(t) or inline_law(t, source_text) for t in texts):
                     raise ValueError('unsupported prose')
                 cited = next(p.text for s in packet.sources if s.source_id == finding.source_id for p in s.paragraphs if p.index == finding.paragraph)
-                locators = [(label, finding.paragraph) for s in packet.sources if s.source_id == finding.source_id for label in (s.source_id, s.name)]
+                locators = material_locators(packet.sources, {(finding.source_id, finding.paragraph)})
                 if all(numeric_anchors(t, locators=locators) <= numeric_anchors(cited) for t in texts):
                     retained.append(finding)
             if not retained or len(retained) == len(prose.findings):

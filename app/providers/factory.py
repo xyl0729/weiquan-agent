@@ -20,6 +20,10 @@ def create_provider(
     executor: BoundedExecutor | None = None,
     health_service: ProviderHealthService | None = None,
 ) -> LLMProvider:
+    try:
+        settings.validate_platform_disclosure()
+    except ValueError as exc:
+        raise ProviderConfigurationError(str(exc)) from None
     budget_kwargs = {
         "timeout_seconds": settings.llm_timeout_seconds,
         "total_timeout_seconds": settings.llm_total_timeout_seconds,

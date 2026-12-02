@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { labelAiText } from '@/utils/aiLabeling';
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import {
   reviewMaterials,
@@ -1123,7 +1124,7 @@ function onDownloadOutline() {
   if (isAiReviewResult(reviewResult.value)) {
     const filename = generateSafeDownloadFilename('ai-material-analysis');
     const content = formatMaterialAnalysisAsText(reviewResult.value);
-    downloadTextFile(filename, content);
+    downloadTextFile(filename, labelAiText(content));
     notice.value = `AI审阅报告已下载为 ${filename}。`;
   } else if (reviewResult.value.evidence_outline) {
     const filename = generateSafeDownloadFilename('evidence-outline');
@@ -1141,7 +1142,7 @@ function onDownloadContractReview() {
   if (isAiContractResult(contractReviewResult.value)) {
     const filename = generateSafeDownloadFilename('ai-contract-analysis');
     const content = formatContractAnalysisAsText(contractReviewResult.value);
-    downloadTextFile(filename, content);
+    downloadTextFile(filename, labelAiText(content));
     notice.value = `AI合同审查意见已下载为 ${filename}。`;
   } else {
     const filename = generateSafeDownloadFilename('contract-review');

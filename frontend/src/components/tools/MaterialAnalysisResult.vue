@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { labelAiText } from '@/utils/aiLabeling';
 import { computed, ref, watch, onBeforeUnmount } from 'vue';
 import type {
   MaterialAnalysisResponse,
@@ -110,7 +111,7 @@ async function handleCopy(text: string, key: string) {
 
   let ok = false;
   try {
-    ok = await copyTextToClipboard(text);
+    ok = await copyTextToClipboard(labelAiText(text));
   } catch {
     ok = false;
   }

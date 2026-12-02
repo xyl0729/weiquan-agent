@@ -140,6 +140,7 @@ from app.providers.catalog import (
     TRIAL_DISCLOSED_LOW_COST_PROVIDERS,
     ProviderResolver,
     is_compliant_trial_provider,
+    is_disclosed_platform_provider,
 )
 from app.providers.failover import FailoverProvider
 from app.rendering.models import (
@@ -2638,13 +2639,17 @@ class ConsultationPipeline:
 
     def _resolve_provider(self, provider_id: str | None) -> LLMProvider:
         if self.settings.deployment_mode == "production":
-            if provider_id is not None and provider_id not in {"deepseek", "qwen", "qwen_flash", "qwen_glm", "qwen_kimi", "zhipu"}:
+            if not self.settings.platform_provider_allowed(provider_id or self.settings.llm_provider):
                 raise InvalidProviderError()
             if self.provider_resolver is not None:
-                return self.provider_resolver.resolve(provider_id)
-            if self.provider.name not in {"deepseek", "qwen", "zhipu"} or (provider_id is not None and provider_id != self.provider.name):
+                provider = self.provider_resolver.resolve(provider_id)
+            else:
+                provider = self.provider
+                if provider_id is not None and provider_id != provider.name:
+                    raise InvalidProviderError()
+            if not is_disclosed_platform_provider(provider):
                 raise InvalidProviderError()
-            return self.provider
+            return provider
         if self.provider_resolver is not None:
             return self.provider_resolver.resolve(provider_id)
         if provider_id is None:

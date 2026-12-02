@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isAiConsultation, isAiDraft, labelAiText } from '@/utils/aiLabeling';
 import { computed, ref, onMounted, onBeforeUnmount, watch } from 'vue';
 import type { ConsultationState } from '@/composables/useConsultation';
 import { createCaseWorkbench, type DiffLine } from '@/composables/useCaseWorkbench';
@@ -364,7 +365,7 @@ async function copyVersionText(version: DocumentVersionItem) {
   const fullText = version.metadata?.output_format === 'communication' ? text
     : text.endsWith(DOCUMENT_EXPORT_REVIEW_NOTICE) && !conditions ? text
     : [text, conditions, DOCUMENT_EXPORT_REVIEW_NOTICE].filter(Boolean).join('\n\n');
-  const ok = await copyTextToClipboard(fullText);
+  const ok = await copyTextToClipboard(isAiDraft(text, version.metadata?.notice) ? labelAiText(fullText, text) : fullText);
   if (ok) {
     copyVersionSuccess.value = true;
     if (copyVersionTimer !== null) clearTimeout(copyVersionTimer);
@@ -383,7 +384,8 @@ function downloadVersionText(v: DocumentVersionItem) {
   const conditions = formatVersionUsageConditions(v.metadata);
   const fullText = v.body.endsWith(DOCUMENT_EXPORT_REVIEW_NOTICE) && !conditions ? v.body
     : [v.body, conditions, DOCUMENT_EXPORT_REVIEW_NOTICE].filter(Boolean).join('\n\n');
-  const blob = new Blob([fullText], { type: 'text/plain;charset=utf-8' });
+  const exported = isAiDraft(v.body, v.metadata?.notice) ? labelAiText(fullText, v.body) : fullText;
+  const blob = new Blob([exported], { type: 'text/plain;charset=utf-8' });
   const filename = `${v.title.replace(/[\\/:*?"<>|]/g, '_').slice(0, 30) || 'version'}.txt`;
   downloadBlob(blob, filename);
 }
@@ -447,6 +449,8 @@ function downloadHandoffDocx() {
       })),
     });
 
+    const summarySource = latestPlan?.plan?.summary ? latestPlan : latestResp;
+    spec.aiGenerated = isAiConsultation(summarySource) || (rawFacts.length > 0 && isAiConsultation(latestResp));
     const blob = buildStructuredTableDocxBlob(spec);
     const filename = generateSafeDocxFilename('case-handoff');
     downloadBlob(blob, filename);

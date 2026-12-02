@@ -120,7 +120,7 @@ test('saved communication keeps message and usage conditions through workbench c
     assert.equal(copied.length, 0, 'communication with missing_fields must require confirmation before copy');
     state.exportReview.setCheck('missing', true);
     await state.onCopy();
-    assert.equal(copied.at(-1), body);
+    assert.match(copied.at(-1), /^请发完整报告。请告知发送时间。\n\n本内容由 AI 辅助生成[^\n]+\n\n内容标识 ID：AIGC-[a-f0-9]{16}$/);
     state.editedBody.value = '请发完整报告。请提供发送日期。';
     await state.onSaveVersionToCase();
     assert.equal(versions[1].body, '请发完整报告。请提供发送日期。');
@@ -139,7 +139,7 @@ test('saved communication keeps message and usage conditions through workbench c
     assert.equal(copied.length, beforeWorkbenchCopyCount, 'workbench communication with missing_fields must require confirmation before copy');
     workbench.savedMessageReview.setCheck('missing', true);
     await workbench.copyVersionText(versions[1]);
-    assert.equal(copied.at(-1), '请发完整报告。请提供发送日期。');
+    assert.match(copied.at(-1), /^请发完整报告。请提供发送日期。\n\n本内容由 AI 辅助生成[^\n]+\n\n内容标识 ID：AIGC-[a-f0-9]{16}$/);
     const component = (await server.ssrLoadModule('/src/live/CaseWorkbenchModal.vue')).default;
     const html = await renderToString(createSSRApp({ ...component, setup: () => workbench }, {
       session, canUseWorkbench: true, initialTab: 'versions', workbenchDisabled: false,
@@ -303,7 +303,7 @@ test('whole document and saved version copies retain body and usage notice exact
   }
 });
 
-test('whole reports include the same usage notice while individual messages stay unchanged', async () => {
+test('AI copies retain review notices and receive labels while deterministic comparisons stay unchanged', async () => {
   const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
   const copied = [];
   Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { clipboard: { writeText: async text => copied.push(text) } } });
@@ -315,15 +315,17 @@ test('whole reports include the same usage notice while individual messages stay
     }});
     await skill.onCopyReport();
     assert.ok(copied.at(-1).includes('交接时间待核实。'));
-    assert.ok(copied.at(-1).endsWith(notice));
+    assert.ok(copied.at(-1).includes(notice));
+    assert.match(copied.at(-1), /内容标识 ID：AIGC-[a-f0-9]{16}$/);
     await skill.onCopyItemText('请告知交接时间。', 'fixture');
-    assert.equal(copied.at(-1), '请告知交接时间。');
+    assert.match(copied.at(-1), /^请告知交接时间。\n\n本内容由 AI 辅助生成[^\n]+\n\n内容标识 ID：AIGC-[a-f0-9]{16}$/);
 
     const crosscheck = await setupComponent('/src/components/tools/MaterialCrosscheckTool.vue', { generation: 1, identity: 'account', sessionId: null });
     crosscheck.result.value = { source_count: 2, summary: '不同交接环节可能并存。', issues: [], next_steps: [] };
     await crosscheck.onCopyReport();
     assert.ok(copied.at(-1).includes('不同交接环节可能并存。'));
-    assert.ok(copied.at(-1).endsWith(notice));
+    assert.ok(copied.at(-1).includes(notice));
+    assert.match(copied.at(-1), /内容标识 ID：AIGC-[a-f0-9]{16}$/);
 
     const comparison = await setupComponent('/src/components/tools/DocumentComparisonResults.vue', { result: {
       before: { name: '原稿', origin: 'pasted_text', line_count: 1, char_count: 2 },
@@ -333,6 +335,7 @@ test('whole reports include the same usage notice while individual messages stay
     await comparison.onCopyReport();
     assert.ok(copied.at(-1).includes('两个版本的文字一致'));
     assert.ok(copied.at(-1).endsWith(notice));
+    assert.doesNotMatch(copied.at(-1), /内容标识 ID/);
   } finally {
     if (originalNavigator) Object.defineProperty(globalThis, 'navigator', originalNavigator);
     else delete globalThis.navigator;

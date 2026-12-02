@@ -9,7 +9,8 @@ from app.agent.models import UsageInfo
 from app.providers.citation_checks import inline_law
 from app.providers.material_analysis import AnalysisSource, ProseText, StrictModel, _UNSAFE
 from app.providers.material_crosscheck import SourceReference, _SAFE_GUARANTEE, _NEGATED_ASSURANCE
-from app.providers.material_numbers import numeric_anchors
+from app.privacy.outbound import material_prose_aliases, restore_quote
+from app.providers.material_numbers import material_locators, numeric_anchors
 from app.providers.prose_guards import asserts_full_relief, suggests_recreating_past, unsafe_material_advice
 from app.tools.materials import review_sources
 from app.tools.schemas import clean_text
@@ -260,7 +261,13 @@ def validate_skill(content, packet, *, allow_omissions=False):
             raise ValueError('wrong skill')
         paragraphs = {s.source_id: {p.index: p.text for p in s.paragraphs} for s in packet.sources}
         all_text = '\n'.join(p.text for s in packet.sources for p in s.paragraphs)
-        all_locators = [(label, p.index) for s in packet.sources for p in s.paragraphs for label in (s.source_id, s.name)]
+        all_locators = material_locators(packet.sources)
+        opponent_aliases = {}
+        if packet.skill_id == 'reply-analysis':
+            for index, source in enumerate(packet.sources, 1):
+                if source.source_id == packet.opponent_source_id:
+                    opponent_aliases = material_prose_aliases([s.name for s in packet.sources], index)
+                    break
 
         def verify(text, originals, *, check_numbers=True, locators=all_locators):
             clean_text(text)
@@ -300,13 +307,16 @@ def validate_skill(content, packet, *, allow_omissions=False):
                                and (m.start() == 0 or not originals[m.start()-1].isdigit())]
                     if partial:
                         item = item.model_copy(update={'date_text': date[1]})
+            if packet.skill_id == 'reply-analysis' and packet.opponent_source_id in {s for s, _ in refs}:
+                opponent_text = '\n'.join(paragraphs[s][p] for s, p in refs if s == packet.opponent_source_id)
+                item = item.model_copy(update={'statement': restore_quote(opponent_text, item.statement, opponent_aliases)})
             item_texts = list(_strings(item.model_dump(exclude={'references'})))
             # The statement field is an exact opponent quotation, verified below;
             # other fields remain the analyst's prose and retain attribution checks.
             advice_texts = list(_strings(item.model_dump(exclude={'references', 'statement'}))) if packet.skill_id == 'reply-analysis' else item_texts
             for text in advice_texts:
                 verify(text, originals, check_numbers=False)
-            locators = [(label, p) for s, p in refs for source in packet.sources if source.source_id == s for label in (source.source_id, source.name)]
+            locators = material_locators(packet.sources, set(refs))
             if any(not numeric_anchors(text, locators=locators) <= numeric_anchors(originals) for text in item_texts):
                 if not allow_omissions:
                     raise ValueError('item numbers outside cited paragraphs')

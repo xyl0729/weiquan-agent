@@ -10,7 +10,7 @@ from app.providers.structured_output import load_json_object
 from app.agent.models import UsageInfo
 from app.providers.citation_checks import inline_law
 from app.providers.material_analysis import AnalysisSource, ProseText, StrictModel, _UNSAFE
-from app.providers.material_numbers import numeric_anchors
+from app.providers.material_numbers import material_locators, numeric_anchors
 from app.providers.prose_guards import _SAFE_GUARANTEE, _NEGATED_ASSURANCE, unsafe_material_advice
 from app.tools.materials import review_sources
 from app.tools.schemas import clean_text
@@ -82,7 +82,7 @@ def validate_crosscheck(content, packet, *, allow_omissions=False):
         if len(paragraphs) != len(packet.sources):
             raise ValueError('duplicate source')
         all_text = '\n'.join(p.text for s in packet.sources for p in s.paragraphs)
-        all_locators = [(label, p.index) for s in packet.sources for p in s.paragraphs for label in (s.source_id, s.name)]
+        all_locators = material_locators(packet.sources)
 
         def safe(text, originals, locators=all_locators):
             clean_text(text)
@@ -106,7 +106,7 @@ def validate_crosscheck(content, packet, *, allow_omissions=False):
             if issue.kind in {'conflict', 'support'} and len({s for s, _ in refs}) < 2:
                 raise ValueError('comparison needs different sources')
             originals = '\n'.join(paragraphs[s][p] for s, p in refs)
-            locators = [(label, p) for s, p in refs for source in packet.sources if source.source_id == s for label in (source.source_id, source.name)]
+            locators = material_locators(packet.sources, set(refs))
             valid = [safe(text, originals, locators) for text in (issue.title, issue.explanation, issue.question, issue.suggestion)]
             if all(valid):
                 retained.append(issue)

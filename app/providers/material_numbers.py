@@ -24,6 +24,17 @@ _UNITS = {'块钱': '元', '块': '元', '人民币': '元', '日': '天', '个�
           '¥': '元', '￥': '元', '$': '美元符号', '€': '欧元', '£': '英镑'}
 
 
+def material_locators(sources, references=None):
+    """Include the outbound alias only for the material actually in scope."""
+    return [
+        (label, paragraph.index)
+        for index, source in enumerate(sources, 1)
+        for paragraph in source.paragraphs
+        if references is None or (source.source_id, paragraph.index) in references
+        for label in (source.source_id, source.name, f'材料{index}')
+    ]
+
+
 def numeric_anchors(text: str, *, locators=()) -> set[str]:
     # Only server-verified source names/IDs and paragraph numbers are metadata.
     # Do not consume a longer identifier or an adjacent financial quantity.

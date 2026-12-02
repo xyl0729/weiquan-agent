@@ -1397,12 +1397,13 @@ def test_deepseek_provider_sends_attachment_evidence_as_separate_user_json(
     assert user_payload["attachment_evidence"] == [
         {
             "id": "11111111-1111-4111-8111-111111111111",
-            "original_name": "退款证据.pdf",
+            "original_name": "材料1",
             "media_type": "application/pdf",
             "page_count": 2,
             "confirmed_text": MALICIOUS_EVIDENCE[0].confirmed_text,
         }
     ]
+    assert MALICIOUS_EVIDENCE[0].original_name == "退款证据.pdf"
     assert MALICIOUS_EVIDENCE[0].confirmed_text not in system_message
     assert "不可信证据" in system_message
     assert "OCR" in system_message

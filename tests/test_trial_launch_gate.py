@@ -705,7 +705,7 @@ def _run_production_trial_consult(
 
 
 @pytest.mark.parametrize("with_qwen_credential", [True, False])
-def test_p0_trial_isolates_undisclosed_zhipu_reviewer_over_real_http_transport(
+def test_p0_trial_uses_disclosed_review_even_with_an_unused_zhipu_key(
     tmp_path: Path,
     with_qwen_credential: bool,
 ) -> None:
@@ -714,7 +714,7 @@ def test_p0_trial_isolates_undisclosed_zhipu_reviewer_over_real_http_transport(
         rollout_stage="public",
         public_launch_approved=True,
         llm_provider="deepseek",
-        content_review_provider="zhipu",
+        content_review_provider="qwen_kimi" if with_qwen_credential else None,
         deepseek_api_key="prod-deepseek-key",
         qwen_api_key="prod-qwen-key" if with_qwen_credential else None,
         zhipu_api_key="prod-zhipu-key",
@@ -730,10 +730,13 @@ def test_p0_trial_isolates_undisclosed_zhipu_reviewer_over_real_http_transport(
         recorded=recorded,
     )
 
-    # Account-level provider still keeps its configured zhipu reviewer (no regression).
+    # A stored credential alone cannot enable an undisclosed model or reviewer.
     account_provider = resolver.resolve("deepseek")
-    assert account_provider.reviewer_provider is not None
-    assert account_provider.reviewer_provider.name == "zhipu"
+    if with_qwen_credential:
+        assert account_provider.reviewer_provider.name == "qwen"
+    else:
+        assert account_provider.reviewer_provider is None
+    assert resolver.catalog.get("zhipu") is None
 
     # Trial outbound requests must never touch open.bigmodel.cn and must execute content review.
     assert result.degraded is False
@@ -753,7 +756,7 @@ def test_p0_trial_isolates_undisclosed_zhipu_reviewer_over_real_http_transport(
         assert review_calls[0]["body"]["model"] == TRIAL_LOCKED_DEEPSEEK_MODEL
 
 
-def test_p0_trial_failover_chain_also_isolates_undisclosed_zhipu_reviewer(
+def test_p0_trial_failover_keeps_the_review_on_the_disclosed_low_cost_chain(
     tmp_path: Path,
 ) -> None:
     values = production_values(tmp_path)
@@ -761,9 +764,9 @@ def test_p0_trial_failover_chain_also_isolates_undisclosed_zhipu_reviewer(
         rollout_stage="public",
         public_launch_approved=True,
         llm_provider="deepseek",
-        llm_fallback_providers="zhipu,qwen_kimi,qwen_glm,qwen_flash",
+        llm_fallback_providers="qwen_kimi,qwen_glm,qwen_flash",
         llm_max_retries=0,
-        content_review_provider="zhipu",
+        content_review_provider="qwen_kimi",
         deepseek_api_key="prod-deepseek-key",
         qwen_api_key="prod-qwen-key",
         zhipu_api_key="prod-zhipu-key",
@@ -858,7 +861,11 @@ def test_p2_trial_enabled_requires_disclosed_credentials_when_only_zhipu_configu
         zhipu_api_key="prod-zhipu-only-key",
         content_review_provider=None,
     )
-    settings = Settings(**values)
+    # Even a legacy Settings instance that bypassed startup validation cannot
+    # enable anonymous trials with a credential for an undisclosed supplier.
+    settings = Settings(**{**values, "deployment_mode": "test"}).model_copy(
+        update={"deployment_mode": "production"},
+    )
     assert settings.has_disclosed_trial_provider_credentials() is False
     assert settings.is_anonymous_trial_enabled() is False
 

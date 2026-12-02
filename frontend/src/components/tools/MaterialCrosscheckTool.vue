@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { labelAiText } from '@/utils/aiLabeling';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
   crosscheckMaterials,
@@ -689,7 +690,7 @@ function onDownloadReport() {
   if (!result.value) return;
   const filename = generateSafeDownloadFilename('materials-crosscheck');
   const content = formatCrosscheckAsText(result.value);
-  downloadTextFile(filename, content);
+  downloadTextFile(filename, labelAiText(content));
   notice.value = `核对报告已下载为 ${filename}。`;
 }
 
@@ -706,7 +707,7 @@ async function onCopyReport() {
 
   let ok = false;
   try {
-    ok = await copyTextToClipboard(`${content}\n\n${DOCUMENT_EXPORT_REVIEW_NOTICE}`);
+    ok = await copyTextToClipboard(labelAiText(`${content}\n\n${DOCUMENT_EXPORT_REVIEW_NOTICE}`, content));
   } catch {
     ok = false;
   }
@@ -746,7 +747,7 @@ async function onCopySuggestion(text: string, key: string) {
 
   let ok = false;
   try {
-    ok = await copyTextToClipboard(text);
+    ok = await copyTextToClipboard(labelAiText(text));
   } catch {
     ok = false;
   }

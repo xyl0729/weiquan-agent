@@ -263,7 +263,9 @@ def test_ai_suggestion_copy_reports_actual_clipboard_outcome(analysis_qwen, loca
             assert report.get_by_role('button', name='已复制建议到剪贴板', exact=True).count() == 0
         else:
             expect(report.get_by_role('button', name='已复制建议到剪贴板', exact=True)).to_be_visible()
-            assert page.evaluate('window.__copiedSuggestion') == '请对方书面列明扣款事项及凭据，并保存交接和沟通原件。'
+            copied = page.evaluate('window.__copiedSuggestion')
+            assert copied.startswith('请对方书面列明扣款事项及凭据，并保存交接和沟通原件。\n\n本内容由 AI 辅助生成')
+            assert re.search(r'内容标识 ID：AIGC-[a-f0-9]{16}$', copied)
         assert page.evaluate('window.__copyCount') == 1
     finally:
         context.close()

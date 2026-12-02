@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isAiDraft, labelAiText } from '@/utils/aiLabeling';
 import { computed, reactive, ref, watch, onBeforeUnmount } from 'vue';
 import {
   previewDocument,
@@ -657,12 +658,17 @@ async function generateAiDraft() {
   }
 }
 
+function isAiOutput() {
+  return generationMode.value === 'ai'
+    || (generationMode.value === 'historical' && isAiDraft(editedBody.value, previewResult.value?.notice));
+}
+
 async function onCopy() {
   if (!exportReview.requireConfirmation()) { error.value = exportReview.message.value; return; }
   error.value = '';
   const fullText = exportMode.value === 'communication' ? editedBody.value
     : `${formatDocumentAsText(editedTitle.value, editedBody.value)}\n\n${exportUsageConditions.value}\n\n${DOCUMENT_EXPORT_REVIEW_NOTICE}`;
-  const ok = await copyTextToClipboard(fullText);
+  const ok = await copyTextToClipboard(isAiOutput() ? labelAiText(fullText, editedBody.value) : fullText);
   if (ok) {
     copySuccess.value = true;
     notice.value = exportMode.value === 'communication' ? '消息已复制，请核对后发送。' : '文书草稿已复制到剪贴板。';
@@ -681,7 +687,7 @@ function onDownload() {
   error.value = '';
   const filename = generateSafeDownloadFilename('legal-document');
   const fullText = `${formatDocumentAsText(editedTitle.value, editedBody.value)}\n\n${exportUsageConditions.value}\n\n${DOCUMENT_EXPORT_REVIEW_NOTICE}`;
-  downloadTextFile(filename, fullText);
+  downloadTextFile(filename, isAiOutput() ? labelAiText(fullText, editedBody.value) : fullText);
   notice.value = `文书草稿已成功下载为 ${filename}。`;
 }
 
@@ -694,6 +700,7 @@ async function onDownloadDocx() {
   const snapshotTitle = editedTitle.value;
   const snapshotBody = editedBody.value;
   const snapshotUsageConditions = exportUsageConditions.value;
+  const snapshotAi = isAiOutput();
   const snapshotGen = props.generation;
   const snapshotIdentity = props.identity;
   const snapshotUserId = props.userId;
@@ -721,6 +728,7 @@ async function onDownloadDocx() {
       editedTitle.value === snapshotTitle &&
       editedBody.value === snapshotBody &&
       exportUsageConditions.value === snapshotUsageConditions &&
+      isAiOutput() === snapshotAi &&
       exportReview.confirmed.value
     );
   };
@@ -732,7 +740,8 @@ async function onDownloadDocx() {
       return;
     }
 
-    const filename = downloadDocumentDocx(snapshotTitle, `${snapshotBody}\n\n${snapshotUsageConditions}\n\n${DOCUMENT_EXPORT_REVIEW_NOTICE}`);
+    const filename = downloadDocumentDocx(snapshotTitle, `${snapshotBody}\n\n${snapshotUsageConditions}\n\n${DOCUMENT_EXPORT_REVIEW_NOTICE}`,
+      undefined, snapshotAi ? snapshotBody : false);
     notice.value = `文书草稿已成功下载为 ${filename}。`;
   } catch (err: any) {
     if (isExportActive()) {

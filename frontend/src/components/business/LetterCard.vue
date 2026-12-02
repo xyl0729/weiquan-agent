@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { labelAiText } from '@/utils/aiLabeling';
 import { onBeforeUnmount, ref, watch } from "vue";
 import type { CommunicationGuide } from "@/api/types";
 import { copyTextToClipboard } from "@/api/tools";
@@ -11,6 +12,7 @@ interface Props {
   guide: CommunicationGuide;
   sectionNumber?: string;
   sourceText?: string;
+  aiGenerated?: boolean;
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -40,7 +42,7 @@ onBeforeUnmount(() => {
 const handleCopy = async () => {
   if (!exportReview.requireConfirmation()) return;
   copyError.value = "";
-  const ok = await copyTextToClipboard(props.guide.message);
+  const ok = await copyTextToClipboard(props.aiGenerated ? labelAiText(props.guide.message) : props.guide.message);
   if (ok) {
     copied.value = true;
     if (copyTimer !== null) clearTimeout(copyTimer);

@@ -56,6 +56,7 @@ from app.health.service import (
     ProviderHealthService,
     classify_provider_outcome,
 )
+from app.privacy.outbound import minimize_payload, restore_review_quotes
 from app.providers.base import scenario_definition
 from app.providers.structured_output import load_json_object as _load_json_object
 
@@ -1496,7 +1497,7 @@ actions/evidence可在allowed_actions/evidence_targets批准范围内，结合�
                 if measured_usage is not None:
                     measured_usage[:] = [usage]
                 try:
-                    parse_review(content, review)
+                    parse_review(restore_review_quotes(content, review.sources), review)
                     break
                 except ContentReviewProtocolError as exc:
                     if attempt or (task != 'consultation' and exc.repair_feedback['reason'] in {'candidate_reference_scope', 'candidate_relation_mismatch'}):
@@ -2075,7 +2076,7 @@ actions/evidence可在allowed_actions/evidence_targets批准范围内，结合�
         if self._api_key is None:
             raise ProviderConfigurationError("未配置 DEEPSEEK_API_KEY")
 
-        request_payload = self._prepare_request_payload(payload)
+        request_payload = minimize_payload(self._prepare_request_payload(payload))
         stream_requested = bool(request_payload.get("stream"))
         reserve_review = _reserve_review_budget.get()
         headers = {

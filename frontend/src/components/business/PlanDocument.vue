@@ -23,6 +23,7 @@ interface Props {
   actions?: string[];
   communicationGuide?: CommunicationGuide | null;
   sourceFacts?: string;
+  aiGenerated?: boolean;
   citations?: Citation[];
   limitations?: string[];
 }
@@ -275,6 +276,7 @@ const handleSelectCitationRef = (ref: string) => {
       <LetterCard
         :guide="communicationGuide"
         :source-text="sourceFacts"
+        :ai-generated="aiGenerated"
         :section-number="sectionNumbers.letter"
       />
     </section>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isAiConsultation, labelAiText } from '@/utils/aiLabeling';
 import { computed, ref } from 'vue';
 import type { ConsultResponse } from '@/api/types';
 import { deduplicatePlanSummary, parseSafeMarkdown } from '@/utils/format';
@@ -340,7 +341,7 @@ const summaryRevealSplit = computed(() =>
 const copyStatus = ref('');
 async function copyLetter() {
   if (!exportReview.requireConfirmation()) return;
-  const ok = await copyTextToClipboard(letter.value);
+  const ok = await copyTextToClipboard(isAiConsultation(props.response) ? labelAiText(letter.value) : letter.value);
   copyStatus.value = ok ? '已复制正文。发送前请再次核对。' : '无法复制，请手动选择下方文字。';
 }
 </script>

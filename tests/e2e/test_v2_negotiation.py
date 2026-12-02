@@ -1,5 +1,6 @@
 """Independent browser acceptance; isolated synthetic models, never desktop input."""
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -90,7 +91,9 @@ def test_edits_copy_download_quotes_and_geometry(negotiation_qwen, local_full_te
         report.get_by_role('textbox',name='可编辑沟通消息',exact=True).fill(edited)
         expect(report.locator('.draft-status-badge.modified')).to_be_visible()
         report.get_by_role('button',name='复制沟通消息',exact=True).click()
-        assert page.evaluate('window.__copies.at(-1)')==edited
+        copied = page.evaluate('window.__copies.at(-1)')
+        assert copied.startswith(edited + '\n\n本内容由 AI 辅助生成')
+        assert re.search(r'内容标识 ID：AIGC-[a-f0-9]{16}$', copied)
         report.get_by_role('button',name='复制分析报告',exact=True).click()
         copied=page.evaluate('window.__copies.at(-1)')
         assert edited in copied and '已人工修改' in copied
@@ -241,7 +244,7 @@ def test_offline_platform_does_not_pretend_to_generate(local_full_test_server,br
 
 
 @pytest.mark.parametrize('skill',SKILLS)
-def test_existing_skill_item_clipboard_remains_exact_text(practical_qwen,local_full_test_server,browser,skill):
+def test_skill_item_clipboard_preserves_text_with_ai_label(practical_qwen,local_full_test_server,browser,skill):
     from tests.e2e.test_v2_practical_skills import START, NAMES
     context=browser.new_context();page=context.new_page()
     try:
@@ -259,5 +262,7 @@ def test_existing_skill_item_clipboard_remains_exact_text(practical_qwen,local_f
             'evidence-gaps':lambda:f"诉求: {item['claim']}\n缺少材料: {'、'.join(item['needed_materials'])}\n证明目的: {item['purpose']}",
             'reply-analysis':lambda:f"对方陈述: {item['statement']}\n解读: {item['interpretation']}\n回应方向: {item['response_direction']}",
         }[skill]()
-        assert page.evaluate('window.__copies.at(-1)')==expected
+        copied = page.evaluate('window.__copies.at(-1)')
+        assert copied.startswith(expected + '\n\n本内容由 AI 辅助生成')
+        assert re.search(r'内容标识 ID：AIGC-[a-f0-9]{16}$', copied)
     finally:context.close()
