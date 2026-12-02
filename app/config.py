@@ -178,6 +178,16 @@ class Settings(BaseSettings):
         default=256 * 1024 * 1024,
         ge=16 * 1024 * 1024,
     )
+    shutdown_drain_timeout_seconds: float = Field(
+        default=25.0,
+        gt=0,
+        le=60.0,
+    )
+    shutdown_retry_after_seconds: int = Field(
+        default=15,
+        ge=1,
+        le=120,
+    )
 
     aliyun_access_key_id: SecretStr | None = None
     aliyun_access_key_secret: SecretStr | None = None

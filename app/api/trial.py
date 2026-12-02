@@ -32,6 +32,7 @@ from app.deps import (
 )
 from app.trial.conversations import InMemoryTrialConversationStore
 from app.limits.reservations import QuotaCallController, QuotaService
+from app.health.drain import require_accepting_new_work
 from app.health.system import require_new_work_capacity
 from app.observability.request_context import set_request_identity
 from app.providers.base import LLMProvider
@@ -199,6 +200,7 @@ async def _prepare_trial_consult(
     conversations: InMemoryTrialConversationStore,
 ) -> tuple[ConsultRunner, str]:
     require_anonymous_trial_enabled(settings)
+    require_accepting_new_work(request)
     _validate_trial_provider_selection(payload, settings)
     await asyncio.to_thread(require_new_work_capacity, settings)
     identity = await asyncio.to_thread(

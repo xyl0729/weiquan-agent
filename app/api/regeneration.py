@@ -15,6 +15,7 @@ from app.auth.principal import Principal, RegisteredPrincipal
 from app.auth.service import AuthService
 from app.config import Settings
 from app.deps import get_active_settings, get_consultation_pipeline, get_quota_service, request_client_ip
+from app.health.drain import require_accepting_new_work
 from app.health.system import require_new_work_capacity
 from app.limits.reservations import QuotaService, token_quota_scope
 
@@ -31,6 +32,7 @@ async def regenerate(
     auth: AuthService = Depends(get_auth_service),
     quota: QuotaService = Depends(get_quota_service),
 ) -> ConsultResponse:
+    require_accepting_new_work(request)
     await asyncio.to_thread(require_new_work_capacity, settings)
     if isinstance(principal, RegisteredPrincipal) and await asyncio.to_thread(
         auth.requires_privacy_acceptance,

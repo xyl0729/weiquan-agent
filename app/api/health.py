@@ -22,6 +22,7 @@ from app.deps import (
     get_provider_health_service,
     get_quota_service,
 )
+from app.health.drain import get_drain_controller, is_draining
 from app.health.service import ProviderHealthService
 from app.health.system import disk_capacity, temp_directory_ready
 from app.jurisdiction.rules import JurisdictionRegistry
@@ -56,6 +57,16 @@ def ready(
     request: Request,
     settings: Settings = Depends(get_active_settings),
 ) -> JSONResponse:
+    if is_draining(request):
+        controller = get_drain_controller(request.app)
+        return JSONResponse(
+            status_code=503,
+            content={
+                "status": "draining",
+                "checks": {"lifecycle": "draining"},
+            },
+            headers={"Retry-After": str(controller.retry_after_seconds)},
+        )
     checks = _readiness_checks(request, settings)
     is_ready = all(value == "ok" for value in checks.values())
     return JSONResponse(
@@ -176,6 +187,8 @@ def health(
         if getattr(request.app.state, "ocr_ready", False)
         else "unavailable"
     )
+    if is_draining(request):
+        checks["lifecycle"] = "draining"
     required = {
         key: value
         for key, value in checks.items()

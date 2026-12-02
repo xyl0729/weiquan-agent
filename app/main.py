@@ -4,9 +4,12 @@ import hashlib
 import hmac
 import importlib.util
 import logging
+import os
 import re
+import signal
+import threading
 from pathlib import Path
-from typing import AsyncIterator
+from typing import Any, AsyncIterator
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -15,7 +18,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 import httpx
 
-from app.agent.errors import SafeApplicationError
+from app.agent.errors import SafeApplicationError, ServiceDrainingError
 from app.attachments.errors import AttachmentServiceUnavailableError
 from app.api.admin import router as admin_router
 from app.api.attachments import router as attachments_router
@@ -45,6 +48,11 @@ from app.deps import (
     initialize_attachment_dependencies,
     initialize_llm_http_client,
     initialize_trial_dependencies,
+)
+from app.health.drain import (
+    begin_drain,
+    initialize_drain_controller,
+    reset_drain,
 )
 from app.observability.logging import configure_safe_json_logging
 from app.observability.metrics import OperationalMetrics
@@ -124,6 +132,30 @@ def probe_ocr_readiness() -> bool:
 @asynccontextmanager
 async def _lifespan(application: FastAPI) -> AsyncIterator[None]:
     settings: Settings = application.state.settings
+    drain = initialize_drain_controller(
+        application,
+        retry_after_seconds=settings.shutdown_retry_after_seconds,
+    )
+    reset_drain(application)
+    previous_sigterm: Any = None
+    installed_sigterm = False
+    if (
+        hasattr(signal, "SIGTERM")
+        and threading.current_thread() is threading.main_thread()
+    ):
+        previous_sigterm = signal.getsignal(signal.SIGTERM)
+
+        def _handle_sigterm(signum: int, frame: Any) -> None:
+            drain.mark_draining_signal_safe(reason="sigterm")
+            application.state.draining = True
+            if callable(previous_sigterm):
+                previous_sigterm(signum, frame)
+            elif previous_sigterm == signal.SIG_DFL:
+                signal.signal(signal.SIGTERM, signal.SIG_DFL)
+                os.kill(os.getpid(), signal.SIGTERM)
+
+        signal.signal(signal.SIGTERM, _handle_sigterm)
+        installed_sigterm = True
     if settings.deployment_mode in {"production", "local"}:
         configure_safe_json_logging(settings.logs_path)
     initialize_auth_dependencies(application)
@@ -143,14 +175,21 @@ async def _lifespan(application: FastAPI) -> AsyncIterator[None]:
         )
         yield
     finally:
-        await drain_background_consults(timeout=5.0)
-        for attr in ("llm_http_client", "custom_llm_http_client"):
-            http_client = getattr(application.state, attr, None)
-            if isinstance(http_client, httpx.AsyncClient) and not http_client.is_closed:
-                await http_client.aclose()
-        engine = getattr(application.state, "database_engine", None)
-        if engine is not None:
-            engine.dispose()
+        begin_drain(application, reason="shutdown")
+        try:
+            await drain_background_consults(
+                timeout=settings.shutdown_drain_timeout_seconds,
+            )
+        finally:
+            if installed_sigterm:
+                signal.signal(signal.SIGTERM, previous_sigterm)
+            for attr in ("llm_http_client", "custom_llm_http_client"):
+                http_client = getattr(application.state, attr, None)
+                if isinstance(http_client, httpx.AsyncClient) and not http_client.is_closed:
+                    await http_client.aclose()
+            engine = getattr(application.state, "database_engine", None)
+            if engine is not None:
+                engine.dispose()
 
 
 def create_app(
@@ -208,6 +247,10 @@ def create_app(
     application.state.settings = active_settings
     application.state.ocr_ready = False
     application.state.operational_metrics = OperationalMetrics()
+    initialize_drain_controller(
+        application,
+        retry_after_seconds=active_settings.shutdown_retry_after_seconds,
+    )
     if pipeline is not None:
         application.state.consultation_pipeline = pipeline
         pipeline_store = getattr(pipeline, "store", None)
@@ -273,11 +316,17 @@ async def _safe_error_handler(
     exc: SafeApplicationError,
 ) -> JSONResponse:
     del request
+    headers = (
+        {"Retry-After": str(exc.retry_after_seconds)}
+        if isinstance(exc, ServiceDrainingError)
+        else None
+    )
     return _error_response(
         safe_error_status(exc),
         exc.code,
         exc.safe_message,
         review_issues=getattr(exc, 'review_issues', None),
+        headers=headers,
     )
 
 
@@ -286,10 +335,12 @@ def _error_response(
     code: str,
     message: str,
     review_issues=None,
+    headers: dict[str, str] | None = None,
 ) -> JSONResponse:
     return JSONResponse(
         status_code=status_code,
         content=safe_error_detail(code, message, review_issues),
+        headers=headers,
     )
 
 

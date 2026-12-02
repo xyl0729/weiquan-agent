@@ -18,6 +18,7 @@ from app.auth.principal import Principal, RegisteredPrincipal
 from app.auth.service import AuthService
 from app.config import Settings
 from app.deps import request_client_ip
+from app.health.drain import require_accepting_new_work
 from app.health.system import require_new_work_capacity
 from app.limits.quota import RegisteredQuotaStatus
 from app.limits.rate_limit import DailyRateLimiter
@@ -59,6 +60,7 @@ async def prepare_ai_tool_provider(
     custom_provider_resolver: Callable[[Any, Request, Settings], Any] = resolve_custom_provider,
 ) -> ResolvedToolProvider:
     """Run capacity/privacy gates and resolve a capable AI provider off the event loop."""
+    require_accepting_new_work(request)
     await asyncio.to_thread(require_new_work_capacity, settings)
     if isinstance(principal, RegisteredPrincipal) and await asyncio.to_thread(
         auth.requires_privacy_acceptance,

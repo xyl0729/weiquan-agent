@@ -180,7 +180,7 @@ class SubprocessExtractionWorker:
 
         if return_code != 0:
             raise AttachmentServiceUnavailableError()
-        envelope = _read_worker_result(result_path)
+        envelope = await asyncio.to_thread(_read_worker_result, result_path)
         if isinstance(envelope, WorkerFailure):
             raise build_attachment_error(envelope.error_code)
         return envelope.result
@@ -311,7 +311,7 @@ class AttachmentService:
     ) -> AttachmentRecord:
         normalized_owner_id = _uuid(owner_id)
         boundary = _multipart_boundary(content_type)
-        self._ensure_temp_directory()
+        await asyncio.to_thread(self._ensure_temp_directory)
         source_path, job_path, result_path = self._new_paths()
         managed_paths = (source_path, job_path, result_path)
         self._active_paths.update(managed_paths)
@@ -329,7 +329,8 @@ class AttachmentService:
                 media_type,
                 upload.declared_media_type,
             )
-            record = self.store.create_processing(
+            record = await asyncio.to_thread(
+                self.store.create_processing,
                 owner_id=normalized_owner_id,
                 original_name=upload.original_name,
                 media_type=media_type,
@@ -350,68 +351,89 @@ class AttachmentService:
                     ),
                 )
             except asyncio.CancelledError:
-                self._save_failure_after_cancellation(
-                    record.id,
-                    owner_id=normalized_owner_id,
-                )
+                try:
+                    await asyncio.shield(
+                        asyncio.to_thread(
+                            self._save_failure_after_cancellation,
+                            record.id,
+                            owner_id=normalized_owner_id,
+                        )
+                    )
+                except asyncio.CancelledError:
+                    pass
                 raise
             except BoundedExecutionBusyError:
-                return self.store.save_failure(
+                return await asyncio.to_thread(
+                    self.store.save_failure,
                     record.id,
                     "attachment_service_busy",
                     owner_id=normalized_owner_id,
                 )
             except BoundedExecutionTimeoutError:
-                return self.store.save_failure(
+                return await asyncio.to_thread(
+                    self.store.save_failure,
                     record.id,
                     "attachment_extraction_timeout",
                     owner_id=normalized_owner_id,
                 )
             except AttachmentError as exc:
-                return self.store.save_failure(
+                return await asyncio.to_thread(
+                    self.store.save_failure,
                     record.id,
                     exc.code,
                     owner_id=normalized_owner_id,
                 )
             except Exception:
-                return self.store.save_failure(
+                return await asyncio.to_thread(
+                    self.store.save_failure,
                     record.id,
                     "attachment_service_unavailable",
                     owner_id=normalized_owner_id,
                 )
             if extraction.media_type != media_type:
-                return self.store.save_failure(
+                return await asyncio.to_thread(
+                    self.store.save_failure,
                     record.id,
                     "attachment_type_mismatch",
                     owner_id=normalized_owner_id,
                 )
             try:
-                self.drafts.save(
+                await asyncio.to_thread(
+                    self.drafts.save,
                     record.id,
                     extraction,
                     owner_id=normalized_owner_id,
                 )
             except (OSError, ValueError):
-                return self.store.save_failure(
+                return await asyncio.to_thread(
+                    self.store.save_failure,
                     record.id,
                     "attachment_service_unavailable",
                     owner_id=normalized_owner_id,
                 )
             try:
-                saved = self.store.save_extraction(
+                saved = await asyncio.to_thread(
+                    self.store.save_extraction,
                     record.id,
                     extraction,
                     owner_id=normalized_owner_id,
                 )
-                return self._hydrate_review(
+                return await asyncio.to_thread(
+                    self._hydrate_review,
                     saved,
                     owner_id=normalized_owner_id,
                 )
             except BaseException as exc:
-                self._delete_draft_after_failure(
-                    record.id,
-                    owner_id=normalized_owner_id,
-                )
+                try:
+                    await asyncio.shield(
+                        asyncio.to_thread(
+                            self._delete_draft_after_failure,
+                            record.id,
+                            owner_id=normalized_owner_id,
+                        )
+                    )
+                except asyncio.CancelledError:
+                    pass
                 if isinstance(exc, AttachmentError) or not isinstance(
                     exc,
                     Exception,

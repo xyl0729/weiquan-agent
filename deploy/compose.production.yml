@@ -11,6 +11,7 @@ services:
     read_only: true
     restart: unless-stopped
     init: true
+    stop_grace_period: 45s
     env_file:
       - /etc/weiquan/app.env
     environment:
@@ -34,6 +35,8 @@ services:
       - --proxy-headers
       - --forwarded-allow-ips
       - "127.0.0.1,::1"
+      - --timeout-graceful-shutdown
+      - "30"
     ports:
       - "127.0.0.1:8001:8001"
     volumes:

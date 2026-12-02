@@ -3,6 +3,11 @@ tests/fixtures/attachments/*.png -text -diff
 tests/fixtures/attachments/*.jpg -text -diff
 tests/fixtures/attachments/*.jpeg -text -diff
 *.sh text eol=lf
+deploy/** text eol=lf
+Dockerfile text eol=lf
+.env.example text eol=lf
+.env.production.example text eol=lf
+.github/** text eol=lf
 # Release manifests bind the exact bytes, including line endings.
 data/legal_library/*/*.json -text whitespace=cr-at-eol
 data/legal_library/*/*.jsonl -text whitespace=cr-at-eol

@@ -41,6 +41,7 @@ from app.deps import (
     request_client_ip,
 )
 from app.limits.reservations import QuotaService, token_quota_scope
+from app.health.drain import require_accepting_new_work
 from app.health.system import require_new_work_capacity
 
 
@@ -140,6 +141,7 @@ async def _prepare_consult(
     quota: QuotaService,
     request_key: UUID | None = None,
 ) -> ConsultRunner:
+    require_accepting_new_work(request)
     if request_key is None:
         await asyncio.to_thread(require_new_work_capacity, settings)
     if len(payload.message) > settings.max_message_length:

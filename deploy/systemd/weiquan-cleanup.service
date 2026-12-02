@@ -2,6 +2,7 @@
 Description=Bounded retention cleanup for Weiquan
 Requires=docker.service
 After=docker.service
+OnFailure=weiquan-alert@%n.service
 
 [Service]
 Type=oneshot

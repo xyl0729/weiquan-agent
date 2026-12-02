@@ -1,7 +1,7 @@
 [Unit]
 Description=Resource and service checks for Weiquan
 After=docker.service nginx.service
-OnFailure=weiquan-monitor-alert@%n.service
+OnFailure=weiquan-alert@%n.service
 
 [Service]
 Type=oneshot

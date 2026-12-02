@@ -96,6 +96,17 @@ class NewWorkPausedError(SafeApplicationError):
         )
 
 
+class ServiceDrainingError(SafeApplicationError):
+    def __init__(
+        self,
+        *,
+        retry_after_seconds: int = 15,
+        safe_message: str = "服务正在维护更新，请稍后重试",
+    ) -> None:
+        super().__init__("service_draining", safe_message)
+        self.retry_after_seconds = max(1, int(retry_after_seconds))
+
+
 class RateLimitError(SafeApplicationError):
     def __init__(self, safe_message: str = "今日调用次数已达上限") -> None:
         super().__init__("rate_limit_exceeded", safe_message)

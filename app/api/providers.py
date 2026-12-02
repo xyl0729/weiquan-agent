@@ -21,6 +21,7 @@ from app.auth.errors import PrivacyRequiredError
 from app.auth.principal import Principal, RegisteredPrincipal
 from app.auth.service import AuthService
 from app.agent.errors import RateLimitError, RequestInputError
+from app.health.drain import require_accepting_new_work
 from app.health.system import require_new_work_capacity
 from app.providers.custom import build_custom_provider, validate_custom_base_url
 
@@ -95,8 +96,13 @@ async def test_custom_connection(
     settings: Settings = Depends(get_active_settings),
     auth: AuthService = Depends(get_auth_service),
 ):
-    require_new_work_capacity(settings)
-    if isinstance(principal, RegisteredPrincipal) and auth.requires_privacy_acceptance(user_id=principal.user_id, context="consultation"):
+    require_accepting_new_work(request)
+    await asyncio.to_thread(require_new_work_capacity, settings)
+    if isinstance(principal, RegisteredPrincipal) and await asyncio.to_thread(
+        auth.requires_privacy_acceptance,
+        user_id=principal.user_id,
+        context="consultation",
+    ):
         raise PrivacyRequiredError()
     await _consume_custom_test_rate_limit(
         auth,

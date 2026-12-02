@@ -2,6 +2,7 @@
 Description=Encrypted PostgreSQL backup for Weiquan
 Requires=docker.service
 After=docker.service weiquan-monitor.service
+OnFailure=weiquan-alert@%n.service
 
 [Service]
 Type=oneshot

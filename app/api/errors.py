@@ -21,6 +21,7 @@ from app.agent.errors import (
     RateLimitError,
     RequestInputError,
     SafeApplicationError,
+    ServiceDrainingError,
     SessionNotFoundError,
     StorageUnavailableError,
 )
@@ -61,6 +62,7 @@ def safe_error_status(exc: SafeApplicationError) -> int:
             CircuitTrippedError,
             StorageUnavailableError,
             NewWorkPausedError,
+            ServiceDrainingError,
             DeletionUnavailableError,
         ),
     ):

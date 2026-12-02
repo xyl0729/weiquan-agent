@@ -94,8 +94,21 @@ _BACKGROUND_CONSULTS: set[asyncio.Task[None]] = set()
 _logger = logging.getLogger("weiquan.consult_stream")
 
 
+def active_background_consult_count() -> int:
+    """Return the number of in-flight detached consultations on the current loop."""
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return sum(1 for task in list(_BACKGROUND_CONSULTS) if not task.done())
+    return sum(
+        1
+        for task in list(_BACKGROUND_CONSULTS)
+        if task.get_loop() is loop and not task.done()
+    )
+
+
 async def drain_background_consults(timeout: float = 5.0) -> None:
-    """Wait briefly for in-flight detached consultations, then cancel and join."""
+    """Wait for in-flight detached consultations up to timeout, then cancel and join."""
     loop = asyncio.get_running_loop()
     pending = [
         task
@@ -104,9 +117,24 @@ async def drain_background_consults(timeout: float = 5.0) -> None:
     ]
     if not pending:
         return
+    _logger.info(
+        "consult_stream.drain_start",
+        extra={"category": "drain_start", "pending_count": len(pending)},
+    )
     _, still_pending = await asyncio.wait(pending, timeout=max(0.0, timeout))
     if not still_pending:
+        _logger.info(
+            "consult_stream.drain_complete",
+            extra={"category": "drain_complete", "drained_count": len(pending)},
+        )
         return
+    _logger.warning(
+        "consult_stream.drain_timeout",
+        extra={
+            "category": "drain_timeout",
+            "cancelled_count": len(still_pending),
+        },
+    )
     for task in still_pending:
         task.cancel()
     await asyncio.gather(*still_pending, return_exceptions=True)

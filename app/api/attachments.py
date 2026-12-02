@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request, Response, status
@@ -23,6 +24,7 @@ from app.deps import (
     get_active_settings,
     get_attachment_service,
 )
+from app.health.drain import require_accepting_new_work
 from app.health.system import require_new_work_capacity
 
 
@@ -37,8 +39,10 @@ async def upload_attachment(
     settings: Settings = Depends(get_active_settings),
     service: AttachmentService = Depends(get_attachment_service),
 ) -> AttachmentReviewPublic:
-    require_new_work_capacity(settings)
-    service.purge_expired(
+    require_accepting_new_work(request)
+    await asyncio.to_thread(require_new_work_capacity, settings)
+    await asyncio.to_thread(
+        service.purge_expired,
         owner_id=principal.user_id,
         limit=_PURGE_LIMIT,
     )
