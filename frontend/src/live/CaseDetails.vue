@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, useId } from 'vue';
 import type { ConsultResponse } from '@/api/types';
-import { Plus, FileText, ListTodo, Download, CheckSquare, Briefcase } from 'lucide-vue-next';
+import { Plus, FileText, ListTodo, Download, CheckSquare, Briefcase, ShieldCheck } from 'lucide-vue-next';
 import { resolveSemanticContext, type SemanticContext } from './semanticContext';
 import { resolveVerdictLabel, formatFactValue } from '@/utils/labels';
 
@@ -57,6 +57,7 @@ const emit = defineEmits<{
   'open-export': [];
   'open-letter': [];
   'open-workbench': [];
+  'open-battle-pack': [];
   collapse: [];
 }>();
 
@@ -234,6 +235,20 @@ const detailsId = useId();
       <div v-if="canUseLetter || canUseActions || canUseWorkbench" class="summary-section tools-section">
         <h4 class="section-title">维权工具</h4>
         <div class="case-tools-stack case-actions-bar">
+          <button
+            v-if="canUseWorkbench"
+            type="button"
+            class="live-button live-button-sm live-primary case-tool-btn case-action-link case-battle-pack-btn"
+            :disabled="workbenchDisabled"
+            title="一键打开本案维权作战包（证据体检、官方平台逐栏复制清单、Word 导出）"
+            @click="emit('open-battle-pack')"
+          >
+            <ShieldCheck :size="15" class="battle-pack-feature-icon" aria-hidden="true" />
+            <span class="workbench-feature-copy">
+              <strong class="battle-pack-feature-title">一键维权作战包</strong>
+              <small class="battle-pack-feature-sub">证据体检 · 官方逐栏填报 · Word 导出</small>
+            </span>
+          </button>
           <button
             v-if="canUseWorkbench"
             type="button"
@@ -520,6 +535,45 @@ const detailsId = useId();
   background-color: var(--color-surface-hover);
   border-color: var(--color-border-strong);
   color: var(--color-text-strong);
+}
+
+.case-battle-pack-btn {
+  width: 100%;
+  height: auto;
+  min-height: 46px;
+  padding: 8px 12px;
+  justify-content: flex-start;
+  gap: 10px;
+  background-color: var(--color-primary);
+  border-color: var(--color-primary);
+  color: var(--color-primary-text);
+  text-align: left;
+  white-space: normal;
+}
+
+.case-battle-pack-btn:hover:not(:disabled) {
+  background-color: var(--color-primary-hover);
+  border-color: var(--color-primary-hover);
+  color: var(--color-primary-text);
+}
+
+.battle-pack-feature-icon {
+  flex-shrink: 0;
+  color: var(--color-primary-text);
+}
+
+.battle-pack-feature-title {
+  font-size: 13px;
+  font-weight: var(--weight-semibold);
+  color: var(--color-primary-text);
+  line-height: 1.3;
+}
+
+.battle-pack-feature-sub {
+  font-size: 11px;
+  color: var(--color-primary-text);
+  opacity: 0.86;
+  line-height: 1.3;
 }
 
 .case-workbench-btn {

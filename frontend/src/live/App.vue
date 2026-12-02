@@ -44,7 +44,7 @@ import {
 import { resolveVerdictLabel } from '@/utils/labels';
 import { defineAsyncPanel } from '@/utils/asyncComponent';
 import type { RecoverableDocumentVersion, ToolsWorkspaceHandle } from '@/utils/toolHelpers';
-import { ArrowLeft, ArrowUp, FileText, ChevronLeft, ChevronRight, Plus, BookOpen, FileCheck, FileEdit, MessageSquare, Briefcase, LayoutGrid, Handshake, Monitor, Sun, Moon } from 'lucide-vue-next';
+import { ArrowLeft, ArrowUp, FileText, ChevronLeft, ChevronRight, Plus, BookOpen, FileCheck, FileEdit, MessageSquare, Briefcase, ShieldCheck, LayoutGrid, Handshake, Monitor, Sun, Moon } from 'lucide-vue-next';
 import { createThemeController, type ThemeMode } from './theme';
 import { isMaterialsGroup, isCommunicationGroup, isDocumentsGroup, isLawsGroup, isPracticalSkill, type ToolType } from '@/utils/workspace-groups';
 import { sharedMaterialStore } from '@/utils/shared-material';
@@ -180,7 +180,14 @@ const exportModalOpen = ref(false);
 const letterDraft = createLetterDraft(session);
 const letterModalOpen = ref(false);
 const workbenchModalOpen = ref(false);
+const workbenchRequestedTab = ref<'battle-pack' | 'evidence' | 'versions' | null>(null);
 const overviewModalOpen = ref(false);
+
+function openWorkbenchModal(tab: 'battle-pack' | 'evidence' | 'versions' | null = null): void {
+  if (locked.value) return;
+  workbenchRequestedTab.value = tab;
+  workbenchModalOpen.value = true;
+}
 
 const activeFollowupQuestions = computed(() =>
   resolveActivePendingQuestions({
@@ -964,6 +971,7 @@ function onCloseLetterModal() {
 function onOpenWorkbenchFromTools(): void {
   if (locked.value) return;
   if (canUseHistory.value && Boolean(sessionId.value)) {
+    workbenchRequestedTab.value = null;
     workbenchModalOpen.value = true;
   }
 }
@@ -2056,12 +2064,24 @@ function turnSourceText(index: number): string {
               </div>
               <div class="case-header-right">
                 <button
+                  v-if="canUseHistory && sessionId"
+                  type="button"
+                  class="live-button live-button-sm live-primary case-battle-pack-header-btn"
+                  :disabled="locked"
+                  aria-label="打开维权作战包"
+                  title="一键打开本案维权作战包（证据体检、官方平台逐栏复制清单、Word 导出）"
+                  @click="openWorkbenchModal('battle-pack')"
+                >
+                  <ShieldCheck :size="14" aria-hidden="true" />
+                  <span>作战包</span>
+                </button>
+                <button
                   type="button"
                   class="live-button live-button-sm case-workbench-header-btn"
                   :disabled="locked"
                   aria-label="打开办理工作台"
                   title="打开办理工作台（证据台账、办理提醒、文书版本、交接材料包）"
-                  @click="workbenchModalOpen = true"
+                  @click="openWorkbenchModal('evidence')"
                 >
                   <Briefcase :size="14" aria-hidden="true" />
                   <span>工作台</span>
@@ -2353,7 +2373,8 @@ function turnSourceText(index: number): string {
           :can-use-workbench="canUseHistory && Boolean(sessionId)"
           :workbench-disabled="locked"
           @jump="jumpToTurn"
-          @open-workbench="workbenchModalOpen = true"
+          @open-workbench="openWorkbenchModal('evidence')"
+          @open-battle-pack="openWorkbenchModal('battle-pack')"
           @upload-material="fileInput?.click()"
           @review-facts="openFactsReview"
           @open-actions="openActionsModal"
@@ -2467,7 +2488,8 @@ function turnSourceText(index: number): string {
         @open-actions="drawer = null; openActionsModal()"
         @open-export="drawer = null; openExportModal()"
         @open-letter="drawer = null; openLetterModal()"
-        @open-workbench="drawer = null; workbenchModalOpen = true"
+        @open-workbench="drawer = null; openWorkbenchModal('evidence')"
+        @open-battle-pack="drawer = null; openWorkbenchModal('battle-pack')"
       />
     </Modal>
 
@@ -2677,9 +2699,11 @@ function turnSourceText(index: number): string {
       :session="session"
       :can-use-workbench="canUseHistory && Boolean(sessionId)"
       :workbench-disabled="locked"
+      :generation="toolsGeneration"
       :initial-tab="currentView === 'tools' ? 'versions' : 'evidence'"
-      @close="workbenchModalOpen = false"
-      @login-request="workbenchModalOpen = false; openAuth()"
+      :requested-tab="workbenchRequestedTab"
+      @close="workbenchModalOpen = false; workbenchRequestedTab = null"
+      @login-request="workbenchModalOpen = false; workbenchRequestedTab = null; openAuth()"
       @recover-version="onRecoverVersionFromWorkbench"
     />
 

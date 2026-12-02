@@ -160,7 +160,7 @@ export function createCaseWorkbench(
   const isConflict = ref(false);
 
   // Active sub-tool tab
-  const activeTab = ref<'evidence' | 'timeline' | 'claims' | 'reminders' | 'versions' | 'handoff'>('evidence');
+  const activeTab = ref<'battle-pack' | 'evidence' | 'timeline' | 'claims' | 'reminders' | 'versions' | 'handoff'>('evidence');
 
   // Local editing buffers
   const localEvidence = ref<EvidenceItem[]>([]);

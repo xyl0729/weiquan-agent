@@ -21,8 +21,10 @@ import {
 import type { DocumentVersionItem, ClaimRelation } from '@/api/workbench-types';
 import type { TurnAttachment } from '@/api/types';
 import Modal from './Modal.vue';
+import CaseBattlePackPane from './CaseBattlePackPane.vue';
 import {
   Briefcase,
+  ShieldCheck,
   FileCheck,
   Calendar,
   History,
@@ -52,11 +54,15 @@ const props = withDefaults(
     session: ConsultationState;
     canUseWorkbench: boolean;
     workbenchDisabled?: boolean;
-    initialTab?: 'evidence' | 'versions';
+    generation?: number;
+    initialTab?: 'battle-pack' | 'evidence' | 'timeline' | 'claims' | 'reminders' | 'versions' | 'handoff';
+    requestedTab?: 'battle-pack' | 'evidence' | 'timeline' | 'claims' | 'reminders' | 'versions' | 'handoff' | null;
   }>(),
   {
     workbenchDisabled: false,
+    generation: 0,
     initialTab: 'evidence',
+    requestedTab: null,
   }
 );
 
@@ -66,7 +72,9 @@ const emit = defineEmits<{
   'recover-version': [version: DocumentVersionItem];
 }>();
 
-const workbench = createCaseWorkbench(props.session);
+const workbench = createCaseWorkbench(props.session, undefined, {
+  generation: () => props.generation,
+});
 const {
   workbenchData,
   loading,
@@ -126,7 +134,7 @@ const {
   resetAll,
 } = workbench;
 
-activeTab.value = props.initialTab;
+activeTab.value = props.requestedTab ?? props.initialTab;
 
 const tableExport = createWorkbenchTableExport(props.session, {
   workbenchData,
@@ -256,7 +264,7 @@ function confirmCloseWithoutSaving() {
   emit('close');
 }
 
-function handleTabChange(tab: 'evidence' | 'timeline' | 'claims' | 'reminders' | 'versions' | 'handoff') {
+function handleTabChange(tab: 'battle-pack' | 'evidence' | 'timeline' | 'claims' | 'reminders' | 'versions' | 'handoff') {
   activeTab.value = tab;
   if (tab === 'handoff' && !handoffData.value && isSessionReady.value) {
     void loadHandoff(handoffRedact.value);
@@ -509,6 +517,18 @@ function downloadHandoffDocx() {
             <button
               type="button"
               role="tab"
+              class="wb-tab-btn wb-tab-battle-pack"
+              :class="{ 'is-active': activeTab === 'battle-pack' }"
+              :aria-selected="activeTab === 'battle-pack'"
+              @click="handleTabChange('battle-pack')"
+            >
+              <ShieldCheck :size="14" aria-hidden="true" />
+              <span>维权作战包</span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
               class="wb-tab-btn"
               :class="{ 'is-active': activeTab === 'evidence' }"
               :aria-selected="activeTab === 'evidence'"
@@ -624,6 +644,15 @@ function downloadHandoffDocx() {
           <CheckCircle2 :size="14" aria-hidden="true" />
           <span>{{ saveNotice }}</span>
         </div>
+
+        <!-- Tab 0: Case Battle Pack -->
+        <CaseBattlePackPane
+          v-if="activeTab === 'battle-pack'"
+          :session="session"
+          :generation="props.generation"
+          :workbench-revision="workbenchData?.revision ?? null"
+          @switch-tab="handleTabChange"
+        />
 
         <!-- Tab 1: Evidence Ledger -->
         <section v-if="activeTab === 'evidence'" class="tab-pane evidence-pane" role="tabpanel" aria-label="证据台账">
@@ -1713,6 +1742,7 @@ function downloadHandoffDocx() {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  min-height: 40px;
   padding: 6px 14px;
   font-size: var(--text-xs, 12px);
   font-weight: 500;
@@ -1735,6 +1765,12 @@ function downloadHandoffDocx() {
   border-color: var(--ink-300);
   color: var(--ink-700);
   font-weight: 600;
+}
+
+.wb-tab-battle-pack.is-active {
+  background-color: var(--color-primary);
+  border-color: var(--color-primary);
+  color: var(--color-primary-text);
 }
 
 .tab-count-pill {

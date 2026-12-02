@@ -10,6 +10,7 @@
  *  - word/_rels/document.xml.rels
  */
 import { aiMetadata, labelAiText } from './aiLabeling';
+import type { BattlePackResponse } from '../api/battle-pack';
 
 // CRC32 Lookup Table for standard IEEE 802.3 polynomial
 const CRC32_TABLE = new Uint32Array(256);
@@ -1020,5 +1021,290 @@ export function buildWorkbenchHandoffDocxSpec(input: WorkbenchHandoffDocxInput):
     disclaimer:
       input.disclaimer ||
       '声明：本交接材料包由案件办理工作台整理导出，所列台账、时间线与提醒仅反映当事人当前自行整理进度，不构成律师正式法律意见或法院认定的客观事实。',
+  };
+}
+
+function formatBattlePackGeneratedAt(iso: string): string {
+  if (!iso) return '—';
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return iso;
+  return dt.toLocaleString('zh-CN');
+}
+
+function formatRedactionSummaryLine(pack: BattlePackResponse): string {
+  const s = pack.redaction_summary;
+  const total =
+    s.phone_matches + s.national_id_matches + s.email_matches + s.bank_card_matches;
+  if (!pack.redacted) {
+    return total > 0
+      ? `未启用自动脱敏（检测到潜在敏感信息：手机号 ${s.phone_matches} 处、身份证号 ${s.national_id_matches} 处、邮箱 ${s.email_matches} 处、银行卡号 ${s.bank_card_matches} 处，发送前请人工核对）`
+      : '未启用自动脱敏（未检测到常见手机号/身份证号/邮箱/银行卡号）';
+  }
+  if (total === 0) {
+    return '已启用自动脱敏（未检出需隐匿的手机号、身份证号、邮箱或银行卡号）';
+  }
+  return `已启用自动脱敏（手机号 ${s.phone_matches} 处、身份证号 ${s.national_id_matches} 处、邮箱 ${s.email_matches} 处、银行卡号 ${s.bank_card_matches} 处）`;
+}
+
+/**
+ * Converts a Case Battle Pack response into a structured OOXML Word (.docx) spec
+ * ready for createStructuredTableDocx / buildStructuredTableDocxBlob.
+ * Honors S0-3 compliance by setting aiGenerated strictly to Boolean(pack.has_ai_content).
+ */
+export function buildBattlePackDocxSpec(pack: BattlePackResponse): StructuredTableDocxSpec {
+  const caseTitle = (pack.case_title || '').trim() || '本案维权';
+  const title = `${caseTitle} — 维权作战包`;
+  const generatedText = formatBattlePackGeneratedAt(pack.generated_at);
+  const thresholdText =
+    typeof pack.small_claim_threshold_yuan === 'number' && Number.isFinite(pack.small_claim_threshold_yuan)
+      ? ` · 当地小额诉讼参考门槛约 ${pack.small_claim_threshold_yuan.toLocaleString('zh-CN')} 元`
+      : '';
+  const subtitle = `场景：${pack.effective_scenario_label} · 地区：${pack.jurisdiction_label || '全国通用参考'}${thresholdText} · 生成时间：${generatedText}`;
+
+  const noticeParts: string[] = [
+    formatRedactionSummaryLine(pack),
+    `快照指纹：${pack.snapshot_fingerprint}（工作台版本 r${pack.workbench_revision}）`,
+  ];
+  if (pack.has_ai_content && pack.ai_disclosure) {
+    noticeParts.push(pack.ai_disclosure);
+  }
+  const notice = noticeParts.join('；');
+
+  const sections: StructuredDocxSection[] = [];
+
+  // 1. Case Snapshot Overview
+  const overviewRows: string[][] = [
+    ['案件名称', caseTitle],
+    [
+      '维权场景',
+      pack.requested_scenario === 'auto'
+        ? `${pack.effective_scenario_label}（自动识别）`
+        : `${pack.effective_scenario_label}（手动切换；自动识别为：${pack.detected_scenario_label}）`,
+    ],
+    [
+      '属地与小额诉讼参考门槛',
+      typeof pack.small_claim_threshold_yuan === 'number' && Number.isFinite(pack.small_claim_threshold_yuan)
+        ? `${pack.jurisdiction_label}（约 ${pack.small_claim_threshold_yuan.toLocaleString('zh-CN')} 元）`
+        : pack.jurisdiction_label || '全国通用参考（未指定省市）',
+    ],
+    ['证据完整度参考评分', `${pack.evidence_audit.score} / 100（${pack.evidence_audit.grade_label}）`],
+    ['已归档材料概览', `已确认事实 ${pack.confirmed_facts.length} 项 · 编号证据 ${pack.chronology_index.evidence_catalog.length} 项 · 时间线 ${pack.chronology_index.timeline.length} 条 · 绑定附件 ${pack.bound_attachments.length} 份 · 文书版本 ${pack.document_versions_count} 份`],
+    ['隐私脱敏状态', formatRedactionSummaryLine(pack)],
+    ['快照指纹与生成时间', `${pack.snapshot_fingerprint}（${generatedText}）`],
+  ];
+
+  sections.push({
+    heading: '一、案情快照总览',
+    table: {
+      columns: ['项目', '本案快照内容'],
+      columnWidthsPct: [28, 72],
+      rows: overviewRows,
+    },
+  });
+
+  if (pack.confirmed_facts.length > 0) {
+    sections.push({
+      heading: '已确认核心案件事实',
+      table: {
+        columns: ['事实维度', '已确认内容'],
+        columnWidthsPct: [30, 70],
+        rows: pack.confirmed_facts.map((fact) => [fact.label || fact.key, fact.display_value || '—']),
+      },
+    });
+  }
+
+  // 2. Evidence Audit & Priority Gaps
+  const auditParagraphs: string[] = [
+    `综合评分：${pack.evidence_audit.score}/100 · 评级：${pack.evidence_audit.grade_label}（必备要件已备 ${pack.evidence_audit.required_present}/${pack.evidence_audit.required_total}，缺口 ${pack.evidence_audit.missing_required_count} 项）`,
+    pack.evidence_audit.summary,
+  ];
+  if (pack.evidence_audit.top_gaps.length > 0) {
+    auditParagraphs.push('优先补证缺口：');
+    pack.evidence_audit.top_gaps.forEach((gap, idx) => {
+      auditParagraphs.push(`${idx + 1}. ${gap}`);
+    });
+  }
+
+  const auditStatusLabel: Record<string, string> = {
+    present: '已备',
+    partial: '待完善',
+    missing: '缺失',
+  };
+
+  sections.push({
+    heading: '二、证据链完整度体检与缺口明细',
+    paragraphs: auditParagraphs,
+    table: {
+      columns: ['要件名称', '重要度', '状态', '已匹配本案证据', '证明目的与补证建议'],
+      columnWidthsPct: [22, 10, 10, 22, 36],
+      rows:
+        pack.evidence_audit.items.length > 0
+          ? pack.evidence_audit.items.map((item) => [
+              `${item.title}（权重 ${item.weight}%）`,
+              item.importance === 'required' ? '必备' : '建议',
+              auditStatusLabel[item.status] || item.status,
+              item.matched_evidence.length > 0 ? item.matched_evidence.join('\n') : '暂未匹配',
+              `证明目的：${item.proof_purpose}\n建议：${item.gap_advice}`,
+            ])
+          : [['暂无要件清单', '—', '—', '—', '—']],
+    },
+  });
+
+  // 3. Chronology Timeline
+  sections.push({
+    heading: '三、事件时间线',
+    table: {
+      columns: ['发生日期', '事件标题', '核对状态', '经过与关联证据'],
+      columnWidthsPct: [16, 26, 12, 46],
+      rows:
+        pack.chronology_index.timeline.length > 0
+          ? pack.chronology_index.timeline.map((item) => {
+              const detailParts: string[] = [];
+              if (item.notes) detailParts.push(item.notes);
+              if (item.linked_evidence_labels.length > 0) {
+                detailParts.push(`关联证据：${item.linked_evidence_labels.join('；')}`);
+              }
+              return [
+                item.date_label || item.happened_on || '日期待补',
+                item.title || '未命名事件',
+                item.confirmed ? '本人已核对' : '待核对',
+                detailParts.join('\n') || '—',
+              ];
+            })
+          : [['—', '暂无时间线记录', '—', '可在办理工作台「事件时间线」补充关键日期与经过。']],
+    },
+  });
+
+  // 4. Numbered Evidence Catalog
+  sections.push({
+    heading: '四、编号证据目录',
+    table: {
+      columns: ['编号', '证据名称', '状态', '证明目的', '关联主张与备注'],
+      columnWidthsPct: [10, 24, 12, 28, 26],
+      rows:
+        pack.chronology_index.evidence_catalog.length > 0
+          ? pack.chronology_index.evidence_catalog.map((item) => {
+              const extraParts: string[] = [];
+              if (item.linked_claims.length > 0) {
+                extraParts.push(
+                  '关联主张：' +
+                    item.linked_claims
+                      .map((c) =>
+                        c.locator
+                          ? `[${c.relation_label}] ${c.claim_title}（${c.locator}）`
+                          : `[${c.relation_label}] ${c.claim_title}`
+                      )
+                      .join('；')
+                );
+              }
+              if (item.notes) extraParts.push(item.notes);
+              return [
+                item.index_label,
+                item.name || '未命名证据',
+                item.status_label || item.status,
+                item.purpose || '待补充证明目的',
+                extraParts.join('\n') || '—',
+              ];
+            })
+          : [['—', '暂无登记证据或绑定附件', '—', '—', '可在办理工作台「证据台账」登记证据并关联附件。']],
+    },
+  });
+
+  // 5. Official Platform Filing Checklists
+  if (pack.filing_checklists.length > 0) {
+    pack.filing_checklists.forEach((platform, pIdx) => {
+      const platformHeading =
+        pIdx === 0
+          ? `五、官方平台逐栏填报清单 — ${platform.platform_name}${platform.recommended ? '（主推渠道）' : ''}`
+          : `官方平台逐栏填报清单（备选 ${pIdx + 1}）— ${platform.platform_name}${platform.recommended ? '（主推渠道）' : ''}`;
+      const platformParagraphs: string[] = [
+        `官方入口：${platform.official_entry}`,
+        `适用说明：${platform.applicable_note}`,
+      ];
+      if (platform.pre_submit_checks.length > 0) {
+        platformParagraphs.push(
+          '提交前核对清单：\n' + platform.pre_submit_checks.map((c, i) => `${i + 1}. ${c}`).join('\n')
+        );
+      }
+      if (platform.citations.length > 0) {
+        platformParagraphs.push(
+          '参考法条依据：\n' + platform.citations.map((c) => `- ${c.ref}：${c.summary}`).join('\n')
+        );
+      }
+      sections.push({
+        heading: platformHeading,
+        paragraphs: platformParagraphs,
+        table: {
+          columns: ['官方栏位', '属性/字数', '预填内容（可逐栏复制）', '防踩坑填写提示'],
+          columnWidthsPct: [18, 12, 46, 24],
+          rows: platform.fields.map((field) => [
+            field.label,
+            `${field.required ? '必填' : '选填'}\n${field.char_count}/${field.char_limit}字${field.over_limit ? '\n（超限需精简）' : ''}`,
+            field.value,
+            field.fill_tip || '—',
+          ]),
+        },
+      });
+    });
+  }
+
+  // 6. Communication Summary & Latest Document Snapshot
+  const comm = pack.documents_and_rebuttals.communication_summary;
+  const docParagraphs: string[] = [
+    comm.title,
+    ...comm.key_points.map((pt, idx) => `${idx + 1}. ${pt}`),
+    `书面催告参考段落：\n${comm.draft_snippet}`,
+  ];
+  const latestDoc = pack.documents_and_rebuttals.latest_version;
+  if (latestDoc) {
+    docParagraphs.push(
+      `最新已保存文书快照：${latestDoc.title}（保存时间：${formatBattlePackGeneratedAt(latestDoc.created_at)}）`
+    );
+    if (latestDoc.missing_fields.length > 0) {
+      docParagraphs.push(`待补核对项：${latestDoc.missing_fields.join('；')}`);
+    }
+    docParagraphs.push(latestDoc.body);
+  }
+  sections.push({
+    heading: '六、配套文书快照与书面协商要点',
+    paragraphs: docParagraphs,
+  });
+
+  // 7. Three-tier Rebuttal Scripts
+  sections.push({
+    heading: '七、三阶推诿话术反制包',
+    table: {
+      columns: ['常见推诿话术', '法律漏洞与避坑警示', '三阶应对参考话术'],
+      columnWidthsPct: [22, 28, 50],
+      rows:
+        pack.documents_and_rebuttals.rebuttals.length > 0
+          ? pack.documents_and_rebuttals.rebuttals.map((card) => {
+              const flawAndTrap = [
+                `法律漏洞：${card.legal_flaw}`,
+                `避坑警示：${card.trap_warning}`,
+                card.citations.length > 0 ? `参考法条：${card.citations.join('、')}` : '',
+              ]
+                .filter(Boolean)
+                .join('\n');
+              const tiered = [
+                `【温和提醒】${card.scripts.mild}`,
+                `【依法施压】${card.scripts.firm}`,
+                `【升级告知】${card.scripts.ultimatum}`,
+              ].join('\n');
+              return [`[${card.category_label}] ${card.objection_quote}`, flawAndTrap, tiered];
+            })
+          : [['暂无匹配话术', '—', '—']],
+    },
+  });
+
+  return {
+    aiGenerated: Boolean(pack.has_ai_content),
+    title,
+    subtitle,
+    notice,
+    sections,
+    disclaimer:
+      pack.disclaimer ||
+      '本维权作战包及官方平台逐栏填报清单仅用于整理本案已确认事实、证据目录与辅助填报，不构成律师代理意见。',
   };
 }

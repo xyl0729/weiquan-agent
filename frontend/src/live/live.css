@@ -3500,6 +3500,24 @@ summary:focus-visible {
    Case Workbench Styles (Farui White / Ink-Blue Compact Design)
    ========================================================================== */
 
+.case-battle-pack-header-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 29px;
+  padding: 0 10px;
+  font-size: 12px;
+  font-weight: 500;
+  border-radius: var(--radius-sm);
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  .case-battle-pack-header-btn {
+    display: none;
+  }
+}
+
 .case-workbench-header-btn {
   display: inline-flex;
   align-items: center;
@@ -3684,6 +3702,19 @@ summary:focus-visible {
     min-height: 40px;
     height: 40px;
     padding: 0 8px;
+  }
+}
+
+@media (pointer: coarse),
+  (hover: none) and (pointer: coarse),
+  (max-width: 900px) and (orientation: landscape),
+  (max-height: 500px) and (orientation: landscape) {
+  .case-battle-pack-header-btn,
+  .case-workbench-header-btn {
+    min-width: 40px;
+    min-height: 40px;
+    height: 40px;
+    padding: 0 10px;
   }
 }
 
