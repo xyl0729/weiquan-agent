@@ -18,6 +18,7 @@ from uuid import UUID, uuid4
 from app.agent.errors import (
     CaseNoProgressError,
     ConsultationConflictError,
+    ConsultationSessionDeletedError,
     SessionNotFoundError,
 )
 from app.agent.models import UsageInfo
@@ -30,6 +31,7 @@ from app.db.contracts import (
 from app.db.models import (
     AttachmentRecord,
     AuditRecord,
+    ConsultationIdempotencyClaim,
     RateLimitDailyRecord,
     SessionHistoryRecord,
     SessionHistoryTurnRecord,
@@ -41,7 +43,8 @@ from app.db.models import (
 )
 
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
+DEFAULT_ATTACHMENT_RESERVATION_LEASE_SECONDS = 300.0
 _UNSET = object()
 _PURGE_LIMIT = 100
 _SECRET_PATTERN = re.compile(
@@ -340,6 +343,46 @@ CREATE INDEX IF NOT EXISTS idx_audit_owner_session
 ON audit_records(owner_id, session_id, created_at);
 """
 
+S02_SCHEMA_SQL = """
+CREATE INDEX IF NOT EXISTS idx_attachments_reserved_until
+ON attachments(reserved_until)
+WHERE reservation_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS deleted_sessions (
+    session_id TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL,
+    deleted_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_deleted_sessions_owner_deleted
+ON deleted_sessions(owner_id, deleted_at);
+
+CREATE TABLE IF NOT EXISTS consultation_idempotency_claims (
+    owner_id TEXT NOT NULL,
+    idempotency_key TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    turn_id TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (
+        status IN ('in_flight', 'completed', 'deleted')
+    ),
+    claim_token TEXT NOT NULL,
+    lease_expires_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    CHECK (
+        (status = 'in_flight' AND lease_expires_at IS NOT NULL)
+        OR (status IN ('completed', 'deleted') AND lease_expires_at IS NULL)
+    ),
+    PRIMARY KEY (owner_id, idempotency_key)
+);
+
+CREATE INDEX IF NOT EXISTS idx_consultation_idempotency_claims_session
+ON consultation_idempotency_claims(session_id);
+
+CREATE INDEX IF NOT EXISTS idx_consultation_idempotency_claims_status_lease
+ON consultation_idempotency_claims(status, lease_expires_at);
+"""
+
 
 class SessionStore(SQLiteWorkbenchMixin,SQLiteLetterDraftMixin,SQLiteCaseProgressMixin):
     def __init__(
@@ -377,7 +420,7 @@ class SessionStore(SQLiteWorkbenchMixin,SQLiteLetterDraftMixin,SQLiteCaseProgres
                 return
             if version == 0 and self._has_user_tables(connection):
                 raise RuntimeError("未识别的数据库 schema 版本")
-            if version not in {0, 1, 2, 3, 4, 5, 6}:
+            if version not in {0, 1, 2, 3, 4, 5, 6, 7}:
                 raise RuntimeError("不支持的数据库 schema 版本")
 
             schema = BASE_SCHEMA_SQL if version == 0 else ""
@@ -385,6 +428,23 @@ class SessionStore(SQLiteWorkbenchMixin,SQLiteLetterDraftMixin,SQLiteCaseProgres
                 ATTACHMENT_SCHEMA_SQL if version < 2 else ""
             )
             owner_schema = OWNER_SCHEMA_SQL if version < 3 else ""
+            existing_attachment_columns = {
+                str(row[1])
+                for row in connection.execute(
+                    "PRAGMA table_info(attachments)"
+                ).fetchall()
+            }
+            s02_column_alters: list[str] = []
+            if version < 8:
+                if "reservation_owner" not in existing_attachment_columns:
+                    s02_column_alters.append(
+                        "ALTER TABLE attachments ADD COLUMN reservation_owner TEXT;"
+                    )
+                if "reserved_until" not in existing_attachment_columns:
+                    s02_column_alters.append(
+                        "ALTER TABLE attachments ADD COLUMN reserved_until TEXT;"
+                    )
+            s02_schema = "\n".join((*s02_column_alters, S02_SCHEMA_SQL)) if version < 8 else ""
             script = "\n".join(
                 (
                     "BEGIN IMMEDIATE;",
@@ -395,6 +455,7 @@ class SessionStore(SQLiteWorkbenchMixin,SQLiteLetterDraftMixin,SQLiteCaseProgres
                     SQLITE_ACTION_SCHEMA,
                     SQLITE_LETTER_SCHEMA,
                     SQLITE_WORKBENCH_SCHEMA,
+                    s02_schema,
                     f"PRAGMA user_version = {SCHEMA_VERSION};",
                 )
             )
@@ -424,6 +485,17 @@ class SessionStore(SQLiteWorkbenchMixin,SQLiteLetterDraftMixin,SQLiteCaseProgres
         facts_json = _json(safe_facts)
         expires_at = created_at + self.ttl
         with self.transaction(immediate=True) as connection:
+            if session_id is not None:
+                deleted = connection.execute(
+                    """
+                    SELECT 1 FROM deleted_sessions
+                    WHERE session_id = ?
+                    LIMIT 1
+                    """,
+                    (normalized_id,),
+                ).fetchone()
+                if deleted is not None:
+                    raise ConsultationSessionDeletedError()
             connection.execute(
                 """
                 INSERT INTO sessions (
@@ -668,6 +740,7 @@ class SessionStore(SQLiteWorkbenchMixin,SQLiteLetterDraftMixin,SQLiteCaseProgres
     ) -> bool:
         normalized_id = _uuid(session_id)
         normalized_owner_id = _uuid(owner_id)
+        current = self._utc(now)
         with self.transaction(immediate=True) as connection:
             cursor = connection.execute(
                 """
@@ -675,6 +748,331 @@ class SessionStore(SQLiteWorkbenchMixin,SQLiteLetterDraftMixin,SQLiteCaseProgres
                 WHERE id = ? AND owner_id = ?
                 """,
                 (normalized_id, normalized_owner_id),
+            )
+            if cursor.rowcount > 0:
+                connection.execute(
+                    """
+                    INSERT INTO deleted_sessions (session_id, owner_id, deleted_at)
+                    VALUES (?, ?, ?)
+                    ON CONFLICT(session_id) DO UPDATE SET
+                        deleted_at = excluded.deleted_at
+                    """,
+                    (normalized_id, normalized_owner_id, _iso(current)),
+                )
+                connection.execute(
+                    """
+                    UPDATE consultation_idempotency_claims
+                    SET status = 'deleted',
+                        lease_expires_at = NULL,
+                        updated_at = ?
+                    WHERE session_id = ?
+                    """,
+                    (_iso(current), normalized_id),
+                )
+        return cursor.rowcount > 0
+
+    def is_session_deleted(
+        self,
+        session_id: str,
+        *,
+        owner_id: str | None = None,
+    ) -> bool:
+        del owner_id
+        normalized_id = _uuid(session_id)
+        with self._connect() as connection:
+            row = connection.execute(
+                """
+                SELECT 1 FROM deleted_sessions
+                WHERE session_id = ?
+                LIMIT 1
+                """,
+                (normalized_id,),
+            ).fetchone()
+        return row is not None
+
+    def claim_consultation_idempotency(
+        self,
+        *,
+        owner_id: str,
+        idempotency_key: str,
+        session_id: str,
+        turn_id: str,
+        claim_token: str | None = None,
+        lease_seconds: float = 120.0,
+        now: datetime | None = None,
+    ) -> ConsultationIdempotencyClaim:
+        if lease_seconds <= 0:
+            raise ValueError("lease_seconds 必须大于 0")
+        normalized_owner = _uuid(owner_id)
+        normalized_key = _uuid(idempotency_key)
+        normalized_session = _uuid(session_id)
+        normalized_turn = _uuid(turn_id)
+        token = _required_text(claim_token or str(uuid4()), 64)
+        current = self._utc(now)
+        lease_until = current + timedelta(seconds=float(lease_seconds))
+
+        with self.transaction(immediate=True) as connection:
+            deleted = connection.execute(
+                """
+                SELECT 1 FROM deleted_sessions
+                WHERE session_id = ?
+                LIMIT 1
+                """,
+                (normalized_session,),
+            ).fetchone()
+            if deleted is not None:
+                connection.execute(
+                    """
+                    UPDATE consultation_idempotency_claims
+                    SET status = 'deleted', lease_expires_at = NULL, updated_at = ?
+                    WHERE owner_id = ? AND idempotency_key = ?
+                    """,
+                    (_iso(current), normalized_owner, normalized_key),
+                )
+                return ConsultationIdempotencyClaim(
+                    outcome="deleted",
+                    owner_id=normalized_owner,
+                    idempotency_key=normalized_key,
+                    session_id=normalized_session,
+                    turn_id=normalized_turn,
+                )
+
+            existing = connection.execute(
+                """
+                SELECT * FROM consultation_idempotency_claims
+                WHERE owner_id = ? AND idempotency_key = ?
+                """,
+                (normalized_owner, normalized_key),
+            ).fetchone()
+            if existing is not None:
+                existing_status = str(existing["status"])
+                existing_session = str(existing["session_id"])
+                existing_turn = str(existing["turn_id"])
+                if existing_status == "deleted":
+                    return ConsultationIdempotencyClaim(
+                        outcome="deleted",
+                        owner_id=normalized_owner,
+                        idempotency_key=normalized_key,
+                        session_id=existing_session,
+                        turn_id=existing_turn,
+                    )
+                existing_deleted = connection.execute(
+                    """
+                    SELECT 1 FROM deleted_sessions
+                    WHERE session_id = ?
+                    LIMIT 1
+                    """,
+                    (existing_session,),
+                ).fetchone()
+                if existing_deleted is not None:
+                    connection.execute(
+                        """
+                        UPDATE consultation_idempotency_claims
+                        SET status = 'deleted', lease_expires_at = NULL, updated_at = ?
+                        WHERE owner_id = ? AND idempotency_key = ?
+                        """,
+                        (_iso(current), normalized_owner, normalized_key),
+                    )
+                    return ConsultationIdempotencyClaim(
+                        outcome="deleted",
+                        owner_id=normalized_owner,
+                        idempotency_key=normalized_key,
+                        session_id=existing_session,
+                        turn_id=existing_turn,
+                    )
+                if existing_status == "completed":
+                    return ConsultationIdempotencyClaim(
+                        outcome="completed",
+                        owner_id=normalized_owner,
+                        idempotency_key=normalized_key,
+                        session_id=existing_session,
+                        turn_id=existing_turn,
+                    )
+
+            existing_turn_row = connection.execute(
+                """
+                SELECT 1 FROM turns
+                WHERE id = ? AND session_id = ? AND owner_id = ?
+                LIMIT 1
+                """,
+                (normalized_turn, normalized_session, normalized_owner),
+            ).fetchone()
+            if existing_turn_row is not None:
+                connection.execute(
+                    """
+                    INSERT INTO consultation_idempotency_claims (
+                        owner_id, idempotency_key, session_id, turn_id,
+                        status, claim_token, lease_expires_at, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, 'completed', ?, NULL, ?, ?)
+                    ON CONFLICT(owner_id, idempotency_key) DO UPDATE SET
+                        status = 'completed',
+                        lease_expires_at = NULL,
+                        updated_at = excluded.updated_at
+                    """,
+                    (
+                        normalized_owner,
+                        normalized_key,
+                        normalized_session,
+                        normalized_turn,
+                        token,
+                        _iso(current),
+                        _iso(current),
+                    ),
+                )
+                return ConsultationIdempotencyClaim(
+                    outcome="completed",
+                    owner_id=normalized_owner,
+                    idempotency_key=normalized_key,
+                    session_id=normalized_session,
+                    turn_id=normalized_turn,
+                )
+
+            if existing is not None:
+                raw_lease = existing["lease_expires_at"]
+                lease_dt = (
+                    datetime.fromisoformat(raw_lease).astimezone(UTC)
+                    if isinstance(raw_lease, str) and raw_lease
+                    else None
+                )
+                if lease_dt is not None and lease_dt > current:
+                    return ConsultationIdempotencyClaim(
+                        outcome="in_flight",
+                        owner_id=normalized_owner,
+                        idempotency_key=normalized_key,
+                        session_id=str(existing["session_id"]),
+                        turn_id=str(existing["turn_id"]),
+                        claim_token=str(existing["claim_token"]),
+                        lease_expires_at=lease_dt,
+                    )
+                cursor = connection.execute(
+                    """
+                    UPDATE consultation_idempotency_claims
+                    SET session_id = ?, turn_id = ?, status = 'in_flight',
+                        claim_token = ?, lease_expires_at = ?, updated_at = ?
+                    WHERE owner_id = ?
+                      AND idempotency_key = ?
+                      AND status = 'in_flight'
+                      AND (lease_expires_at IS NULL OR lease_expires_at <= ?)
+                    """,
+                    (
+                        normalized_session,
+                        normalized_turn,
+                        token,
+                        _iso(lease_until),
+                        _iso(current),
+                        normalized_owner,
+                        normalized_key,
+                        _iso(current),
+                    ),
+                )
+                if cursor.rowcount == 1:
+                    return ConsultationIdempotencyClaim(
+                        outcome="claimed",
+                        owner_id=normalized_owner,
+                        idempotency_key=normalized_key,
+                        session_id=normalized_session,
+                        turn_id=normalized_turn,
+                        claim_token=token,
+                        lease_expires_at=lease_until,
+                    )
+                return ConsultationIdempotencyClaim(
+                    outcome="in_flight",
+                    owner_id=normalized_owner,
+                    idempotency_key=normalized_key,
+                    session_id=normalized_session,
+                    turn_id=normalized_turn,
+                )
+
+            connection.execute(
+                """
+                INSERT INTO consultation_idempotency_claims (
+                    owner_id, idempotency_key, session_id, turn_id,
+                    status, claim_token, lease_expires_at, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, 'in_flight', ?, ?, ?, ?)
+                """,
+                (
+                    normalized_owner,
+                    normalized_key,
+                    normalized_session,
+                    normalized_turn,
+                    token,
+                    _iso(lease_until),
+                    _iso(current),
+                    _iso(current),
+                ),
+            )
+            return ConsultationIdempotencyClaim(
+                outcome="claimed",
+                owner_id=normalized_owner,
+                idempotency_key=normalized_key,
+                session_id=normalized_session,
+                turn_id=normalized_turn,
+                claim_token=token,
+                lease_expires_at=lease_until,
+            )
+
+    def complete_consultation_idempotency(
+        self,
+        *,
+        owner_id: str,
+        idempotency_key: str,
+        claim_token: str | None = None,
+        now: datetime | None = None,
+    ) -> bool:
+        normalized_owner = _uuid(owner_id)
+        normalized_key = _uuid(idempotency_key)
+        current = self._utc(now)
+        with self.transaction(immediate=True) as connection:
+            if claim_token is not None:
+                cursor = connection.execute(
+                    """
+                    UPDATE consultation_idempotency_claims
+                    SET status = 'completed', lease_expires_at = NULL, updated_at = ?
+                    WHERE owner_id = ?
+                      AND idempotency_key = ?
+                      AND claim_token = ?
+                      AND status = 'in_flight'
+                    """,
+                    (
+                        _iso(current),
+                        normalized_owner,
+                        normalized_key,
+                        _required_text(claim_token, 64),
+                    ),
+                )
+            else:
+                cursor = connection.execute(
+                    """
+                    UPDATE consultation_idempotency_claims
+                    SET status = 'completed', lease_expires_at = NULL, updated_at = ?
+                    WHERE owner_id = ?
+                      AND idempotency_key = ?
+                      AND status = 'in_flight'
+                    """,
+                    (_iso(current), normalized_owner, normalized_key),
+                )
+        return cursor.rowcount > 0
+
+    def release_consultation_idempotency(
+        self,
+        *,
+        owner_id: str,
+        idempotency_key: str,
+        claim_token: str,
+    ) -> bool:
+        normalized_owner = _uuid(owner_id)
+        normalized_key = _uuid(idempotency_key)
+        normalized_token = _required_text(claim_token, 64)
+        with self.transaction(immediate=True) as connection:
+            cursor = connection.execute(
+                """
+                DELETE FROM consultation_idempotency_claims
+                WHERE owner_id = ?
+                  AND idempotency_key = ?
+                  AND claim_token = ?
+                  AND status = 'in_flight'
+                """,
+                (normalized_owner, normalized_key, normalized_token),
             )
         return cursor.rowcount > 0
 
@@ -946,6 +1344,37 @@ class SessionStore(SQLiteWorkbenchMixin,SQLiteLetterDraftMixin,SQLiteCaseProgres
                     session_id=normalized_session_id,
                     turn_id=normalized_turn_id,
                     now=current,
+                )
+            if command.idempotency_key is not None:
+                normalized_key = _uuid(command.idempotency_key)
+                claim_token = (
+                    _required_text(command.idempotency_claim_token, 64)
+                    if command.idempotency_claim_token is not None
+                    else str(uuid4())
+                )
+                connection.execute(
+                    """
+                    INSERT INTO consultation_idempotency_claims (
+                        owner_id, idempotency_key, session_id, turn_id,
+                        status, claim_token, lease_expires_at, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, 'completed', ?, NULL, ?, ?)
+                    ON CONFLICT(owner_id, idempotency_key) DO UPDATE SET
+                        session_id = excluded.session_id,
+                        turn_id = excluded.turn_id,
+                        status = 'completed',
+                        lease_expires_at = NULL,
+                        updated_at = excluded.updated_at
+                    WHERE status <> 'deleted'
+                    """,
+                    (
+                        normalized_owner_id,
+                        normalized_key,
+                        normalized_session_id,
+                        normalized_turn_id,
+                        claim_token,
+                        _iso(current),
+                        _iso(current),
+                    ),
                 )
             row = connection.execute(
                 """
@@ -1390,6 +1819,9 @@ class SessionStore(SQLiteWorkbenchMixin,SQLiteLetterDraftMixin,SQLiteCaseProgres
             """,
             (current, limit),
         )
+        legacy_cutoff = _iso(
+            now - timedelta(seconds=DEFAULT_ATTACHMENT_RESERVATION_LEASE_SECONDS)
+        )
         connection.execute(
             """
             DELETE FROM attachments
@@ -1397,13 +1829,21 @@ class SessionStore(SQLiteWorkbenchMixin,SQLiteLetterDraftMixin,SQLiteCaseProgres
                 SELECT id
                 FROM attachments
                 WHERE session_id IS NULL
-                  AND reservation_id IS NULL
                   AND expires_at <= ?
+                  AND (
+                    reservation_id IS NULL
+                    OR (reserved_until IS NOT NULL AND reserved_until <= ?)
+                    OR (
+                        reserved_until IS NULL
+                        AND reserved_at IS NOT NULL
+                        AND reserved_at <= ?
+                    )
+                  )
                 ORDER BY expires_at, id
                 LIMIT ?
             )
             """,
-            (current, limit),
+            (current, current, legacy_cutoff, limit),
         )
         return max(cursor.rowcount, 0)
 
@@ -1486,6 +1926,14 @@ class SessionStore(SQLiteWorkbenchMixin,SQLiteLetterDraftMixin,SQLiteCaseProgres
                 "attachment_already_bound"
             )
 
+        expected_owner = (
+            _required_text(command.reservation_owner, 100)
+            if command.reservation_owner is not None
+            else None
+        )
+        legacy_cutoff = now - timedelta(
+            seconds=DEFAULT_ATTACHMENT_RESERVATION_LEASE_SECONDS
+        )
         for position, record in enumerate(records):
             if record.expires_at is not None and record.expires_at <= now:
                 raise AttachmentStateConflictError(
@@ -1498,27 +1946,66 @@ class SessionStore(SQLiteWorkbenchMixin,SQLiteLetterDraftMixin,SQLiteCaseProgres
                 raise AttachmentStateConflictError(
                     "attachment_not_confirmed"
                 )
+            if (
+                expected_owner is not None
+                and record.reservation_owner != expected_owner
+            ):
+                raise AttachmentStateConflictError(
+                    "attachment_already_bound"
+                )
+            if record.reserved_until is not None:
+                if record.reserved_until <= now:
+                    raise AttachmentStateConflictError(
+                        "attachment_already_bound"
+                    )
+            elif record.reserved_at is not None and record.reserved_at <= legacy_cutoff:
+                raise AttachmentStateConflictError(
+                    "attachment_already_bound"
+                )
+            owner_clause = (
+                "AND reservation_owner = ?"
+                if expected_owner is not None
+                else ""
+            )
+            params: list[object] = [
+                session_id,
+                turn_id,
+                _iso(now),
+                record.id,
+                owner_id,
+                reservation_id,
+                position,
+                _iso(now),
+                _iso(now),
+                _iso(legacy_cutoff),
+            ]
+            if expected_owner is not None:
+                params.append(expected_owner)
             cursor = connection.execute(
-                """
+                f"""
                 UPDATE attachments
                 SET status = 'bound', session_id = ?, turn_id = ?,
-                    reservation_id = NULL, reserved_at = NULL,
+                    reservation_id = NULL, reservation_owner = NULL,
+                    reserved_at = NULL, reserved_until = NULL,
                     expires_at = NULL, updated_at = ?
                 WHERE id = ?
                   AND owner_id = ?
                   AND status = 'confirmed'
                   AND reservation_id = ?
                   AND turn_position = ?
+                  AND expires_at IS NOT NULL
+                  AND expires_at > ?
+                  AND (
+                    (reserved_until IS NOT NULL AND reserved_until > ?)
+                    OR (
+                        reserved_until IS NULL
+                        AND reserved_at IS NOT NULL
+                        AND reserved_at > ?
+                    )
+                  )
+                  {owner_clause}
                 """,
-                (
-                    session_id,
-                    turn_id,
-                    _iso(now),
-                    record.id,
-                    owner_id,
-                    reservation_id,
-                    position,
-                ),
+                tuple(params),
             )
             if cursor.rowcount != 1:
                 raise AttachmentStateConflictError(

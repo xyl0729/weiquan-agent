@@ -80,7 +80,7 @@ class AttemptMeteringRecord:
     received_bytes: int = 0
     received_chars: int = 0
     reservation_id: str | None = None
-    quota_action: Literal["none", "settled", "refunded"] = "none"
+    quota_action: Literal["none", "settled", "refunded", "reconcile_pending"] = "none"
     usage: UsageInfo | None = None
     error_category: str | None = None
     status_code: int | None = None
@@ -2015,11 +2015,29 @@ actions/evidence可在allowed_actions/evidence_targets批准范围内，结合�
         else:
             logger.info("provider.attempt_metering", extra=extra)
 
+    async def _mark_attempt_sent(
+        self,
+        quota: QuotaService | None,
+        record: AttemptMeteringRecord,
+    ) -> None:
+        if quota is not None and record.reservation_id is not None:
+            mark = getattr(quota, "mark_request_sent", None)
+            if callable(mark):
+                await _await_shielded(
+                    asyncio.to_thread(mark, record.reservation_id)
+                )
+        record.request_sent = True
+
     async def _finalize_attempt_quota(
         self, quota: QuotaService, reservation_id: str, record: AttemptMeteringRecord,
     ) -> None:
         def record_terminal_status(reservation):
-            record.quota_action = "settled" if reservation.status == "succeeded" else "refunded"
+            if reservation.status == "succeeded":
+                record.quota_action = "settled"
+            elif reservation.status == "reconcile_pending":
+                record.quota_action = "reconcile_pending"
+            else:
+                record.quota_action = "refunded"
 
         try:
             if record.billing_state == "metered":
@@ -2028,11 +2046,21 @@ actions/evidence可在allowed_actions/evidence_targets批准范围内，结合�
                     quota.settle_tokens, reservation_id, record.usage.total_tokens,
                 )
                 record_terminal_status(reservation)
+            elif record.billing_state == "cost_unknown":
+                reservation = await asyncio.to_thread(
+                    quota.hold_unknown_cost, reservation_id,
+                )
+                record_terminal_status(reservation)
         finally:
             if record.quota_action == "none":
                 try:
-                    # A settlement may have committed before confirmation failed.
-                    reservation = await asyncio.to_thread(quota.refund, reservation_id)
+                    # A settlement or unknown-cost hold may have committed before confirmation failed.
+                    fallback = (
+                        quota.hold_unknown_cost
+                        if record.billing_state == "cost_unknown"
+                        else quota.refund
+                    )
+                    reservation = await asyncio.to_thread(fallback, reservation_id)
                     record_terminal_status(reservation)
                 except Exception:
                     logging.getLogger("weiquan.provider").warning(
@@ -2086,6 +2114,7 @@ actions/evidence可在allowed_actions/evidence_targets批准范围内，结合�
                         payload=request_payload,
                         record=record,
                         reserve_review=reserve_review,
+                        quota=quota,
                     )
                 except BaseException as exc:
                     failure = exc
@@ -2159,6 +2188,7 @@ actions/evidence可在allowed_actions/evidence_targets批准范围内，结合�
         payload: Mapping[str, Any],
         record: AttemptMeteringRecord,
         reserve_review: bool,
+        quota: QuotaService | None = None,
     ) -> tuple[str, UsageInfo, str | None]:
         async def send() -> tuple[str, UsageInfo, str | None]:
             return await self._send_attempt(
@@ -2166,6 +2196,7 @@ actions/evidence可在allowed_actions/evidence_targets批准范围内，结合�
                 payload=payload,
                 record=record,
                 reserve_review=reserve_review,
+                quota=quota,
             )
 
         if self._executor is None or not _request_slots.get():
@@ -2549,6 +2580,7 @@ actions/evidence可在allowed_actions/evidence_targets批准范围内，结合�
         payload: Mapping[str, Any],
         timeout: float,
         record: AttemptMeteringRecord,
+        quota: QuotaService | None = None,
     ) -> tuple[str, UsageInfo, str | None]:
         max_output_tokens = payload.get(
             "max_completion_tokens",
@@ -2556,7 +2588,7 @@ actions/evidence可在allowed_actions/evidence_targets批准范围内，结合�
         )
         stream_requested = bool(payload.get("stream"))
         if not hasattr(client, "stream"):
-            record.request_sent = True
+            await self._mark_attempt_sent(quota, record)
             response = await client.post(
                 self._endpoint,
                 headers=headers,
@@ -2600,7 +2632,7 @@ actions/evidence可在allowed_actions/evidence_targets批准范围内，结合�
             json=payload,
             timeout=httpx_timeout,
         )
-        record.request_sent = True
+        await self._mark_attempt_sent(quota, record)
         try:
             response = await asyncio.wait_for(
                 stream_cm.__aenter__(),
@@ -2707,9 +2739,10 @@ actions/evidence可在allowed_actions/evidence_targets批准范围内，结合�
         payload: Mapping[str, Any],
         record: AttemptMeteringRecord,
         reserve_review: bool,
+        quota: QuotaService | None = None,
     ) -> tuple[str, UsageInfo, str | None]:
         if "_post" in self.__dict__ or type(self)._post is not DeepSeekProvider._post:
-            record.request_sent = True
+            await self._mark_attempt_sent(quota, record)
             response = await self._post(headers=headers, payload=payload)
             record.status_code = response.status_code
             record.received_bytes = len(response.content)
@@ -2733,6 +2766,7 @@ actions/evidence可在allowed_actions/evidence_targets批准范围内，结合�
                     payload=payload,
                     timeout=timeout,
                     record=record,
+                    quota=quota,
                 )
             async with httpx.AsyncClient(
                 trust_env=False,
@@ -2744,6 +2778,7 @@ actions/evidence可在allowed_actions/evidence_targets批准范围内，结合�
                     payload=payload,
                     timeout=timeout,
                     record=record,
+                    quota=quota,
                 )
         except httpx.ConnectTimeout as exc:
             if record.status_code is None:

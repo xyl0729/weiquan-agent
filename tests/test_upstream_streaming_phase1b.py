@@ -727,12 +727,14 @@ def test_midstream_disconnect_marks_cost_unknown_refunds_quota_and_logs_byte_cha
     finally:
         logging.getLogger("weiquan.provider").removeHandler(log_handler)
 
-    # User and platform quota reservations are fully refunded (default policy).
+    # User quota is released (never billed conservative estimate); platform holds risk reservation.
     status = quota.registered_status("user-cost-unknown")
     assert status.used_tokens == 0
     assert status.reserved_tokens == 0
     assert status.remaining_tokens == 50_000
-    assert quota.platform_remaining_tokens() == 50_000
+    held = quota.platform_reconcile_pending_tokens()
+    assert held > 0
+    assert quota.platform_remaining_tokens() == 50_000 - held
 
     # Exception and structured audit log explicitly mark cost_unknown with byte/char stats.
     assert err.category == "provider_network"
@@ -744,7 +746,7 @@ def test_midstream_disconnect_marks_cost_unknown_refunds_quota_and_logs_byte_cha
     entry = metering_logs[0]
     assert entry["level"] == "WARNING"
     assert entry["billing_state"] == "cost_unknown"
-    assert entry["quota_status"] == "refunded"
+    assert entry["quota_status"] == "reconcile_pending"
     assert entry["stream_mode"] == "sse"
     assert entry["received_chars"] == len(partial_text)
     assert entry["received_bytes"] > len(partial_text.encode("utf-8"))
@@ -806,17 +808,21 @@ def test_per_attempt_metering_distinguishes_not_sent_cost_unknown_and_metered() 
     finally:
         logging.getLogger("weiquan.provider").removeHandler(log_handler)
 
-    # Attempt 1 (not_sent) refunded, Attempt 2 (cost_unknown) refunded, Attempt 3 (metered) settled 100 tokens.
+    # Attempt 1 (not_sent) refunded, Attempt 2 (cost_unknown) held for reconciliation on platform,
+    # Attempt 3 (metered) settled 100 tokens.
     user_status = quota.registered_status("user-multi-attempt")
     assert user_status.used_tokens == 100
     assert user_status.reserved_tokens == 0
+    held = quota.platform_reconcile_pending_tokens()
+    assert held > 0
+    assert quota.platform_remaining_tokens() == 50_000 - 100 - held
     # Returned accounting metadata marks incomplete because Attempt 2 had unknown cost.
     assert result.usage.total_tokens == 100
     assert result.usage.accounting_complete is False
 
     metering_logs = [entry for entry in logs if entry["event"] == "provider.attempt_metering"]
     assert [entry["billing_state"] for entry in metering_logs] == ["not_sent", "cost_unknown", "metered"]
-    assert [entry["quota_status"] for entry in metering_logs] == ["refunded", "refunded", "settled"]
+    assert [entry["quota_status"] for entry in metering_logs] == ["refunded", "reconcile_pending", "settled"]
     assert metering_logs[0]["received_bytes"] == 0
     assert metering_logs[1]["received_chars"] == len('{"partial":')
     assert metering_logs[2]["total_tokens"] == 100

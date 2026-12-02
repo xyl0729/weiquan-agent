@@ -134,7 +134,7 @@ async def _lifespan(application: FastAPI) -> AsyncIterator[None]:
         _, service = initialize_attachment_dependencies(application)
         recovery_ready = True
         try:
-            service.recover(limit=100)
+            service.recover(owner_id=None, limit=100)
             service.purge_expired(limit=100)
         except AttachmentServiceUnavailableError:
             recovery_ready = False

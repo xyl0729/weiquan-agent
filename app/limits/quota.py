@@ -9,7 +9,7 @@ from app.agent.errors import SafeApplicationError
 
 
 QuotaKind = Literal["trial", "registered"]
-ReservationStatus = Literal["reserved", "succeeded", "refunded"]
+ReservationStatus = Literal["reserved", "succeeded", "refunded", "reconcile_pending"]
 
 
 class QuotaExceededError(SafeApplicationError):
@@ -52,6 +52,7 @@ class QuotaReservation(BaseModel):
     status: ReservationStatus
     unit: Literal['calls', 'tokens'] = 'calls'
     amount: int = Field(default=1, ge=0)
+    request_sent: bool = False
     bucket_keys: tuple[tuple[str, str, str], ...]
     created_at: datetime
     updated_at: datetime

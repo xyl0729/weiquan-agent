@@ -12,6 +12,8 @@ from app.agent.errors import (
     CaseNoProgressError,
     CircuitTrippedError,
     ConsultationConflictError,
+    ConsultationInProgressError,
+    ConsultationSessionDeletedError,
     DataIntegrityError,
     InvalidProviderError,
     NewWorkPausedError,
@@ -44,7 +46,12 @@ def safe_error_status(exc: SafeApplicationError) -> int:
         return 429
     if isinstance(
         exc,
-        (CaseNoProgressError, ConsultationConflictError),
+        (
+            CaseNoProgressError,
+            ConsultationConflictError,
+            ConsultationInProgressError,
+            ConsultationSessionDeletedError,
+        ),
     ):
         return 409
     if isinstance(

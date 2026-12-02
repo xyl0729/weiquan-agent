@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from uuid import UUID
 
 from app.agent.errors import DataIntegrityError
@@ -35,6 +36,8 @@ class EvidenceContextBuilder:
         *,
         owner_id: str,
         reservation_id: str,
+        reservation_owner: str | None = None,
+        now: datetime | None = None,
     ) -> tuple[AttachmentEvidenceContext, ...]:
         normalized_ids = _attachment_ids(attachment_ids)
         if not normalized_ids:
@@ -50,6 +53,12 @@ class EvidenceContextBuilder:
             reservation_id,
             label="预留 ID",
         )
+        if now is not None and now.tzinfo is not None:
+            current = now.astimezone(UTC)
+        else:
+            store_clock = getattr(self.store, "_now", None)
+            raw_now = store_clock() if callable(store_clock) else datetime.now(UTC)
+            current = raw_now.astimezone(UTC) if raw_now.tzinfo is not None else datetime.now(UTC)
         evidence: list[AttachmentEvidenceContext] = []
         total_chars = 0
         for attachment_id in normalized_ids:
@@ -70,6 +79,20 @@ class EvidenceContextBuilder:
                     "attachment_not_confirmed"
                 )
             if record.reservation_id != normalized_reservation:
+                raise AttachmentStateConflictError(
+                    "attachment_already_bound"
+                )
+            if (
+                reservation_owner is not None
+                and record.reservation_owner != reservation_owner
+            ):
+                raise AttachmentStateConflictError(
+                    "attachment_already_bound"
+                )
+            if (
+                record.reserved_until is not None
+                and record.reserved_until <= current
+            ):
                 raise AttachmentStateConflictError(
                     "attachment_already_bound"
                 )

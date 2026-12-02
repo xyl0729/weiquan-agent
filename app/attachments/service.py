@@ -426,19 +426,36 @@ class AttachmentService:
     def recover(
         self,
         *,
-        owner_id: str = LOCAL_DEVELOPMENT_OWNER_ID,
+        owner_id: str | None = None,
+        now: Any | None = None,
         limit: int = _DEFAULT_CLEANUP_LIMIT,
     ) -> tuple[int, int]:
         if limit <= 0:
             raise ValueError("limit 必须大于 0")
-        normalized_owner_id = _uuid(owner_id)
+        normalized_owner_id = _uuid(owner_id) if owner_id is not None else None
         self._ensure_temp_directory()
         recovered = 0
         try:
-            recovered = self.store.fail_stale_processing(
-                owner_id=normalized_owner_id,
-                limit=limit,
+            fail_kwargs: dict[str, Any] = {
+                "owner_id": normalized_owner_id,
+                "limit": limit,
+            }
+            if now is not None:
+                fail_kwargs["now"] = now
+            recovered = self.store.fail_stale_processing(**fail_kwargs)
+            release_expired = getattr(
+                self.store,
+                "release_expired_reservations",
+                None,
             )
+            if callable(release_expired):
+                release_kwargs: dict[str, Any] = {
+                    "owner_id": normalized_owner_id,
+                    "limit": limit,
+                }
+                if now is not None:
+                    release_kwargs["now"] = now
+                recovered += int(release_expired(**release_kwargs))
         finally:
             removed = self.cleanup_orphans(limit=limit, min_age_seconds=0)
             removed += self.drafts.cleanup_all(limit=limit)
@@ -496,11 +513,15 @@ class AttachmentService:
         attachment_id: str,
         *,
         owner_id: str = LOCAL_DEVELOPMENT_OWNER_ID,
+        now: Any | None = None,
     ) -> None:
         normalized_owner_id = _uuid(owner_id)
+        delete_kwargs: dict[str, Any] = {"owner_id": normalized_owner_id}
+        if now is not None:
+            delete_kwargs["now"] = now
         self.store.delete(
             attachment_id,
-            owner_id=normalized_owner_id,
+            **delete_kwargs,
         )
         try:
             self.drafts.delete(

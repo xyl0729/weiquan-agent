@@ -6,7 +6,13 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
-from app.agent.errors import RequestInputError, SafeApplicationError
+from app.agent.errors import (
+    ConsultationInProgressError,
+    ConsultationSessionDeletedError,
+    RequestInputError,
+    SafeApplicationError,
+    SessionNotFoundError,
+)
 from app.agent.pipeline import ConsultationPipeline
 from app.api.schemas import ConsultRequest, ConsultResponse
 from app.api.providers import resolve_custom_provider
@@ -157,21 +163,68 @@ async def _prepare_consult(
             request_key=request_key, session_id=session_id,
         )
 
-    recovered = await recover()
-    if recovered is not None:
-        async def replay(progress: ProgressCallback | None) -> ConsultResponse:
-            return await _consult_response(recovered, principal, quota)
-        return replay
+    claim_token: str | None = None
+
+    async def release_claim() -> None:
+        nonlocal claim_token
+        if request_key is None or claim_token is None:
+            return
+        token_to_release = claim_token
+        claim_token = None
+        await asyncio.shield(
+            asyncio.to_thread(
+                pipeline.release_consultation_claim,
+                owner_id=principal.user_id,
+                request_key=request_key,
+                claim_token=token_to_release,
+            )
+        )
 
     if request_key is not None:
-        await asyncio.to_thread(require_new_work_capacity, settings)
-    custom_provider = resolve_custom_provider(payload.custom_provider, request, settings)
-    platform_provider = pipeline.platform_provider(payload.provider_id) if payload.provider_id is not None else None
-    client_identifier = request_client_ip(request)
+        claim = await asyncio.to_thread(
+            pipeline.claim_consultation,
+            owner_id=principal.user_id,
+            request_key=request_key,
+            session_id=session_id,
+        )
+        if claim.outcome == "deleted":
+            raise ConsultationSessionDeletedError()
+        if claim.outcome == "in_flight":
+            raise ConsultationInProgressError()
+        if claim.outcome == "completed":
+            recovered = await recover()
+            if recovered is not None:
+                async def replay(progress: ProgressCallback | None) -> ConsultResponse:
+                    return await _consult_response(recovered, principal, quota)
+                return replay
+            if await asyncio.to_thread(
+                pipeline.is_session_deleted,
+                claim.session_id,
+                owner_id=principal.user_id,
+            ):
+                raise ConsultationSessionDeletedError()
+            raise SessionNotFoundError()
+        claim_token = claim.claim_token
+
+    try:
+        if request_key is not None:
+            await asyncio.to_thread(require_new_work_capacity, settings)
+        custom_provider = resolve_custom_provider(payload.custom_provider, request, settings)
+        platform_provider = pipeline.platform_provider(payload.provider_id) if payload.provider_id is not None else None
+        client_identifier = request_client_ip(request)
+    except BaseException:
+        await release_claim()
+        raise
 
     async def run(progress: ProgressCallback | None) -> ConsultResponse:
+        completed = False
         try:
             with token_quota_scope(quota, principal.user_id if isinstance(principal, RegisteredPrincipal) and custom_provider is None else None):
+                extra_kwargs: dict = {}
+                if request_key is not None:
+                    extra_kwargs["request_key"] = request_key
+                if claim_token is not None:
+                    extra_kwargs["idempotency_claim_token"] = claim_token
                 result = await pipeline.consult(
                     message=payload.message,
                     session_id=session_id,
@@ -181,13 +234,18 @@ async def _prepare_consult(
                     owner_id=principal.user_id,
                     provider_override=custom_provider if custom_provider is not None else platform_provider,
                     progress=progress,
-                    **({"request_key": request_key} if request_key is not None else {}),
+                    **extra_kwargs,
                 )
+            completed = True
         except SafeApplicationError:
             terminal = await recover()
             if terminal is None:
                 raise
+            completed = True
             return await _consult_response(terminal, principal, quota)
+        finally:
+            if not completed:
+                await release_claim()
         return await _consult_response(result.public_payload(), principal, quota)
 
     return run

@@ -24,7 +24,10 @@ from app.db.contracts import (
     AttachmentBindingCommand,
 )
 from app.db.models import AttachmentRecord, attachment_record_from_row
-from app.db.session import SessionStore
+from app.db.session import (
+    DEFAULT_ATTACHMENT_RESERVATION_LEASE_SECONDS,
+    SessionStore,
+)
 
 
 _PROCESSING_FAILURE_CODES = frozenset(
@@ -52,12 +55,16 @@ class AttachmentStore:
         sessions: SessionStore,
         *,
         draft_ttl_seconds: int = 3600,
+        reservation_lease_seconds: float = DEFAULT_ATTACHMENT_RESERVATION_LEASE_SECONDS,
         now: Callable[[], datetime] | None = None,
     ) -> None:
         if draft_ttl_seconds <= 0:
             raise ValueError("draft_ttl_seconds 必须大于 0")
+        if reservation_lease_seconds <= 0:
+            raise ValueError("reservation_lease_seconds 必须大于 0")
         self.sessions = sessions
         self.draft_ttl = timedelta(seconds=draft_ttl_seconds)
+        self.reservation_lease_seconds = float(reservation_lease_seconds)
         self._now = now or (lambda: datetime.now(UTC))
 
     def create_processing(
@@ -276,7 +283,7 @@ class AttachmentStore:
                 normalized_owner_id,
             )
             self._require_unexpired(record, current)
-            if record.status == "bound" or record.reservation_id is not None:
+            if record.status == "bound" or self._reservation_is_active(record, current):
                 raise AttachmentStateConflictError(
                     "attachment_already_bound"
                 )
@@ -289,13 +296,20 @@ class AttachmentStore:
                 record,
                 status="confirmed",
                 confirmed_text=normalized_text,
+                reservation_id=None,
+                reservation_owner=None,
+                reserved_at=None,
+                reserved_until=None,
+                turn_position=None,
                 updated_at=current,
             )
             connection.execute(
                 """
                 UPDATE attachments
                 SET status = 'confirmed', confirmed_text = ?,
-                    updated_at = ?
+                    reservation_id = NULL, reservation_owner = NULL,
+                    reserved_at = NULL, reserved_until = NULL,
+                    turn_position = NULL, updated_at = ?
                 WHERE id = ? AND owner_id = ?
                 """,
                 (
@@ -375,12 +389,34 @@ class AttachmentStore:
         *,
         owner_id: str = LOCAL_DEVELOPMENT_OWNER_ID,
         reservation_id: str | None = None,
+        reservation_owner: str | None = None,
+        lease_seconds: float | None = None,
+        reserved_until: datetime | None = None,
         now: datetime | None = None,
     ) -> str:
         normalized_ids = _attachment_ids(attachment_ids)
         normalized_owner_id = _uuid(owner_id)
         normalized_reservation = _uuid(reservation_id)
         current = self._utc(now)
+        lease_owner = (
+            _required_text(reservation_owner, 100)
+            if reservation_owner is not None
+            else normalized_reservation
+        )
+        if reserved_until is not None:
+            lease_expires_at = self._utc(reserved_until)
+            if lease_expires_at <= current:
+                raise ValueError("reserved_until 必须晚于当前时间")
+        else:
+            effective_lease = (
+                self.reservation_lease_seconds
+                if lease_seconds is None
+                else float(lease_seconds)
+            )
+            if effective_lease <= 0:
+                raise ValueError("lease_seconds 必须大于 0")
+            lease_expires_at = current + timedelta(seconds=effective_lease)
+        legacy_cutoff = self._legacy_lease_cutoff(current)
 
         with self.sessions.transaction(immediate=True) as connection:
             existing_reservation = connection.execute(
@@ -406,7 +442,7 @@ class AttachmentStore:
                 self._require_unexpired(record, current)
                 if (
                     record.status == "bound"
-                    or record.reservation_id is not None
+                    or self._reservation_is_active(record, current)
                 ):
                     raise AttachmentStateConflictError(
                         "attachment_already_bound"
@@ -420,22 +456,35 @@ class AttachmentStore:
                 cursor = connection.execute(
                     """
                     UPDATE attachments
-                    SET reservation_id = ?, reserved_at = ?,
+                    SET reservation_id = ?, reservation_owner = ?,
+                        reserved_at = ?, reserved_until = ?,
                         turn_position = ?, updated_at = ?
                     WHERE id = ?
                       AND owner_id = ?
                       AND status = 'confirmed'
-                      AND reservation_id IS NULL
                       AND session_id IS NULL
                       AND turn_id IS NULL
+                      AND (
+                        reservation_id IS NULL
+                        OR (reserved_until IS NOT NULL AND reserved_until <= ?)
+                        OR (
+                            reserved_until IS NULL
+                            AND reserved_at IS NOT NULL
+                            AND reserved_at <= ?
+                        )
+                      )
                     """,
                     (
                         normalized_reservation,
+                        lease_owner,
                         _iso(current),
+                        _iso(lease_expires_at),
                         position,
                         _iso(current),
                         attachment_id,
                         normalized_owner_id,
+                        _iso(current),
+                        _iso(legacy_cutoff),
                     ),
                 )
                 if cursor.rowcount != 1:
@@ -449,28 +498,95 @@ class AttachmentStore:
         reservation_id: str,
         *,
         owner_id: str = LOCAL_DEVELOPMENT_OWNER_ID,
+        reservation_owner: str | None = None,
         now: datetime | None = None,
     ) -> int:
         normalized_reservation = _uuid(reservation_id)
         normalized_owner_id = _uuid(owner_id)
+        expected_owner = (
+            _required_text(reservation_owner, 100)
+            if reservation_owner is not None
+            else None
+        )
         current = self._utc(now)
+        owner_clause = (
+            "AND reservation_owner = ?"
+            if expected_owner is not None
+            else ""
+        )
+        params: list[object] = [
+            _iso(current),
+            normalized_reservation,
+            normalized_owner_id,
+        ]
+        if expected_owner is not None:
+            params.append(expected_owner)
         with self.sessions.transaction(immediate=True) as connection:
             cursor = connection.execute(
-                """
+                f"""
                 UPDATE attachments
-                SET reservation_id = NULL, reserved_at = NULL,
+                SET reservation_id = NULL, reservation_owner = NULL,
+                    reserved_at = NULL, reserved_until = NULL,
                     turn_position = NULL, updated_at = ?
                 WHERE reservation_id = ?
                   AND owner_id = ?
                   AND status = 'confirmed'
                   AND session_id IS NULL
                   AND turn_id IS NULL
+                  {owner_clause}
                 """,
-                (
-                    _iso(current),
-                    normalized_reservation,
-                    normalized_owner_id,
-                ),
+                tuple(params),
+            )
+        return max(cursor.rowcount, 0)
+
+    def release_expired_reservations(
+        self,
+        *,
+        owner_id: str | None = None,
+        now: datetime | None = None,
+        limit: int = 100,
+    ) -> int:
+        if limit <= 0:
+            raise ValueError("limit 必须大于 0")
+        current = self._utc(now)
+        legacy_cutoff = self._legacy_lease_cutoff(current)
+        owner_clause = ""
+        params: list[object] = [_iso(current)]
+        if owner_id is not None:
+            owner_clause = "AND owner_id = ?"
+            params.append(_uuid(owner_id))
+        params.extend([_iso(current), _iso(legacy_cutoff), int(limit)])
+        with self.sessions.transaction(immediate=True) as connection:
+            cursor = connection.execute(
+                f"""
+                UPDATE attachments
+                SET reservation_id = NULL,
+                    reservation_owner = NULL,
+                    reserved_at = NULL,
+                    reserved_until = NULL,
+                    turn_position = NULL,
+                    updated_at = ?
+                WHERE id IN (
+                    SELECT id
+                    FROM attachments
+                    WHERE status = 'confirmed'
+                      AND session_id IS NULL
+                      AND turn_id IS NULL
+                      AND reservation_id IS NOT NULL
+                      {owner_clause}
+                      AND (
+                        (reserved_until IS NOT NULL AND reserved_until <= ?)
+                        OR (
+                            reserved_until IS NULL
+                            AND reserved_at IS NOT NULL
+                            AND reserved_at <= ?
+                        )
+                      )
+                    ORDER BY COALESCE(reserved_until, reserved_at), id
+                    LIMIT ?
+                )
+                """,
+                tuple(params),
             )
         return max(cursor.rowcount, 0)
 
@@ -482,6 +598,7 @@ class AttachmentStore:
         session_id: str,
         turn_id: str,
         expected_ids: Sequence[str],
+        reservation_owner: str | None = None,
         now: datetime | None = None,
     ) -> list[AttachmentRecord]:
         normalized_ids = _attachment_ids(expected_ids)
@@ -489,6 +606,7 @@ class AttachmentStore:
             AttachmentBindingCommand(
                 reservation_id=_uuid(reservation_id),
                 attachment_ids=normalized_ids,
+                reservation_owner=reservation_owner,
             ),
             owner_id=owner_id,
             session_id=session_id,
@@ -533,26 +651,49 @@ class AttachmentStore:
         attachment_id: str,
         *,
         owner_id: str = LOCAL_DEVELOPMENT_OWNER_ID,
+        now: datetime | None = None,
     ) -> None:
         normalized_id = _uuid(attachment_id)
         normalized_owner_id = _uuid(owner_id)
+        current = self._utc(now)
+        legacy_cutoff = self._legacy_lease_cutoff(current)
         with self.sessions.transaction(immediate=True) as connection:
             record = self._require_record(
                 connection,
                 normalized_id,
                 normalized_owner_id,
             )
-            if record.status == "bound" or record.reservation_id is not None:
+            if record.status == "bound" or self._reservation_is_active(record, current):
                 raise AttachmentStateConflictError(
                     "attachment_already_bound"
                 )
-            connection.execute(
+            cursor = connection.execute(
                 """
                 DELETE FROM attachments
-                WHERE id = ? AND owner_id = ?
+                WHERE id = ?
+                  AND owner_id = ?
+                  AND status <> 'bound'
+                  AND (
+                    reservation_id IS NULL
+                    OR (reserved_until IS NOT NULL AND reserved_until <= ?)
+                    OR (
+                        reserved_until IS NULL
+                        AND reserved_at IS NOT NULL
+                        AND reserved_at <= ?
+                    )
+                  )
                 """,
-                (normalized_id, normalized_owner_id),
+                (
+                    normalized_id,
+                    normalized_owner_id,
+                    _iso(current),
+                    _iso(legacy_cutoff),
+                ),
             )
+            if cursor.rowcount != 1:
+                raise AttachmentStateConflictError(
+                    "attachment_already_bound"
+                )
 
     def purge_expired(
         self,
@@ -565,7 +706,47 @@ class AttachmentStore:
             raise ValueError("limit 必须大于 0")
         normalized_owner_id = _uuid(owner_id)
         current = self._utc(now)
+        legacy_cutoff = self._legacy_lease_cutoff(current)
         with self.sessions.transaction(immediate=True) as connection:
+            connection.execute(
+                """
+                UPDATE attachments
+                SET reservation_id = NULL,
+                    reservation_owner = NULL,
+                    reserved_at = NULL,
+                    reserved_until = NULL,
+                    turn_position = NULL,
+                    updated_at = ?
+                WHERE id IN (
+                    SELECT id
+                    FROM attachments
+                    WHERE owner_id = ?
+                      AND status = 'confirmed'
+                      AND session_id IS NULL
+                      AND turn_id IS NULL
+                      AND reservation_id IS NOT NULL
+                      AND expires_at > ?
+                      AND (
+                        (reserved_until IS NOT NULL AND reserved_until <= ?)
+                        OR (
+                            reserved_until IS NULL
+                            AND reserved_at IS NOT NULL
+                            AND reserved_at <= ?
+                        )
+                      )
+                    ORDER BY COALESCE(reserved_until, reserved_at), id
+                    LIMIT ?
+                )
+                """,
+                (
+                    _iso(current),
+                    normalized_owner_id,
+                    _iso(current),
+                    _iso(current),
+                    _iso(legacy_cutoff),
+                    int(limit),
+                ),
+            )
             cursor = connection.execute(
                 """
                 DELETE FROM attachments
@@ -574,8 +755,16 @@ class AttachmentStore:
                     FROM attachments
                     WHERE owner_id = ?
                       AND session_id IS NULL
-                      AND reservation_id IS NULL
                       AND expires_at <= ?
+                      AND (
+                        reservation_id IS NULL
+                        OR (reserved_until IS NOT NULL AND reserved_until <= ?)
+                        OR (
+                            reserved_until IS NULL
+                            AND reserved_at IS NOT NULL
+                            AND reserved_at <= ?
+                        )
+                      )
                     ORDER BY expires_at, id
                     LIMIT ?
                 )
@@ -583,6 +772,8 @@ class AttachmentStore:
                 (
                     normalized_owner_id,
                     _iso(current),
+                    _iso(current),
+                    _iso(legacy_cutoff),
                     int(limit),
                 ),
             )
@@ -591,17 +782,22 @@ class AttachmentStore:
     def fail_stale_processing(
         self,
         *,
-        owner_id: str = LOCAL_DEVELOPMENT_OWNER_ID,
+        owner_id: str | None = None,
         now: datetime | None = None,
         limit: int = 100,
     ) -> int:
         if limit <= 0:
             raise ValueError("limit 必须大于 0")
-        normalized_owner_id = _uuid(owner_id)
         current = self._utc(now)
+        owner_clause = ""
+        params: list[object] = [_iso(current)]
+        if owner_id is not None:
+            owner_clause = "AND owner_id = ?"
+            params.append(_uuid(owner_id))
+        params.append(int(limit))
         with self.sessions.transaction(immediate=True) as connection:
             cursor = connection.execute(
-                """
+                f"""
                 UPDATE attachments
                 SET status = 'failed',
                     page_count = NULL,
@@ -614,17 +810,13 @@ class AttachmentStore:
                 WHERE id IN (
                     SELECT id
                     FROM attachments
-                    WHERE owner_id = ?
-                      AND status IN ('processing', 'review_required')
+                    WHERE status IN ('processing', 'review_required')
+                      {owner_clause}
                     ORDER BY created_at, id
                     LIMIT ?
                 )
                 """,
-                (
-                    _iso(current),
-                    normalized_owner_id,
-                    int(limit),
-                ),
+                tuple(params),
             )
         return max(cursor.rowcount, 0)
 
@@ -680,11 +872,36 @@ class AttachmentStore:
         if record.expires_at is not None and record.expires_at <= now:
             raise AttachmentNotFoundError()
 
+    def _legacy_lease_cutoff(self, now: datetime) -> datetime:
+        return now - timedelta(seconds=self.reservation_lease_seconds)
+
+    def _reservation_is_active(
+        self,
+        record: AttachmentRecord,
+        now: datetime,
+    ) -> bool:
+        if record.reservation_id is None:
+            return False
+        if record.reserved_until is not None:
+            return record.reserved_until > now
+        if record.reserved_at is not None:
+            return record.reserved_at > self._legacy_lease_cutoff(now)
+        return False
+
     def _utc(self, value: datetime | None) -> datetime:
         current = value or self._now()
         if current.tzinfo is None:
             raise ValueError("时间必须包含时区")
         return current.astimezone(UTC)
+
+
+def _required_text(value: object, max_length: int) -> str:
+    normalized = str(value).strip()
+    if not normalized:
+        raise ValueError("文本不能为空")
+    if len(normalized) > max_length:
+        raise ValueError(f"文本长度不能超过 {max_length}")
+    return normalized
 
 
 def _transition(

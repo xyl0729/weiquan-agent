@@ -50,6 +50,13 @@ class QuotaStore(Protocol):
         unit: Literal['calls', 'tokens'] = 'calls',
     ) -> QuotaReservation: ...
 
+    def mark_request_sent(
+        self,
+        reservation_id: str,
+        *,
+        now: datetime,
+    ) -> QuotaReservation: ...
+
     def transition(
         self,
         reservation_id: str,
@@ -58,6 +65,20 @@ class QuotaStore(Protocol):
         now: datetime,
         amount: int | None = None,
     ) -> QuotaReservation: ...
+
+    def reconcile(
+        self,
+        reservation_id: str,
+        *,
+        actual_tokens: int,
+        now: datetime,
+    ) -> QuotaReservation: ...
+
+    def list_reconcile_pending(
+        self,
+        *,
+        limit: int = 100,
+    ) -> list[QuotaReservation]: ...
 
     def get_reservation(
         self,
@@ -68,6 +89,8 @@ class QuotaStore(Protocol):
 
     def bucket_usage(self, spec: QuotaBucketSpec) -> tuple[int, int]: ...
 
+    def bucket_reconcile_pending(self, spec: QuotaBucketSpec) -> int: ...
+
     def recover_stale(
         self,
         *,
@@ -75,6 +98,10 @@ class QuotaStore(Protocol):
         now: datetime,
         limit: int = 100,
     ) -> int: ...
+
+
+def _is_platform_bucket_key(key: tuple[str, str, str]) -> bool:
+    return key[0] == "registered_token_day" and key[1] == "platform"
 
 
 class InMemoryQuotaStore:
@@ -112,6 +139,7 @@ class InMemoryQuotaStore:
                 logical_call_id=logical_call_id,
                 status="reserved",
                 amount=amount, unit=unit,
+                request_sent=False,
                 bucket_keys=tuple(spec.key for spec in ordered),
                 created_at=current,
                 updated_at=current,
@@ -122,6 +150,23 @@ class InMemoryQuotaStore:
                 self._counts[spec.key] = self._counts.get(spec.key, 0) + amount
             return reservation
 
+    def mark_request_sent(
+        self,
+        reservation_id: str,
+        *,
+        now: datetime,
+    ) -> QuotaReservation:
+        current = _utc(now)
+        with self._lock:
+            existing = self._reservations[reservation_id]
+            if existing.status != "reserved" or existing.request_sent:
+                return existing
+            changed = existing.model_copy(
+                update={"request_sent": True, "updated_at": current}
+            )
+            self._reservations[reservation_id] = changed
+            return changed
+
     def transition(
         self,
         reservation_id: str,
@@ -130,7 +175,7 @@ class InMemoryQuotaStore:
         now: datetime,
         amount: int | None = None,
     ) -> QuotaReservation:
-        if target not in {"succeeded", "refunded"}:
+        if target not in {"succeeded", "refunded", "reconcile_pending"}:
             raise ValueError("配额预留目标状态无效")
         if amount is not None and (isinstance(amount, bool) or amount < 0):
             raise ValueError("配额结算数量不能为负数")
@@ -139,6 +184,19 @@ class InMemoryQuotaStore:
             existing = self._reservations[reservation_id]
             if existing.status != "reserved":
                 return existing
+            if target == "reconcile_pending":
+                for key in existing.bucket_keys:
+                    if not _is_platform_bucket_key(key):
+                        self._counts[key] -= existing.amount
+                changed = existing.model_copy(
+                    update={
+                        "status": "reconcile_pending",
+                        "request_sent": True,
+                        "updated_at": current,
+                    }
+                )
+                self._reservations[reservation_id] = changed
+                return changed
             settled = 0 if target == 'refunded' else existing.amount if amount is None else amount
             for key in existing.bucket_keys:
                 self._counts[key] += settled - existing.amount
@@ -147,6 +205,53 @@ class InMemoryQuotaStore:
             )
             self._reservations[reservation_id] = changed
             return changed
+
+    def reconcile(
+        self,
+        reservation_id: str,
+        *,
+        actual_tokens: int,
+        now: datetime,
+    ) -> QuotaReservation:
+        if isinstance(actual_tokens, bool) or actual_tokens < 0:
+            raise ValueError("核账 token 数不能为负数")
+        current = _utc(now)
+        with self._lock:
+            existing = self._reservations[reservation_id]
+            if existing.status != "reconcile_pending":
+                return existing
+            target_status = "succeeded" if actual_tokens > 0 else "refunded"
+            for key in existing.bucket_keys:
+                if _is_platform_bucket_key(key):
+                    self._counts[key] = max(
+                        0,
+                        self._counts.get(key, 0) + actual_tokens - existing.amount,
+                    )
+            changed = existing.model_copy(
+                update={
+                    "status": target_status,
+                    "amount": actual_tokens,
+                    "updated_at": current,
+                }
+            )
+            self._reservations[reservation_id] = changed
+            return changed
+
+    def list_reconcile_pending(
+        self,
+        *,
+        limit: int = 100,
+    ) -> list[QuotaReservation]:
+        if limit <= 0:
+            raise ValueError("limit 必须大于 0")
+        with self._lock:
+            pending = [
+                reservation
+                for reservation in self._reservations.values()
+                if reservation.status == "reconcile_pending"
+            ]
+            pending.sort(key=lambda item: (item.created_at, item.id))
+            return pending[:limit]
 
     def get_reservation(
         self,
@@ -165,6 +270,14 @@ class InMemoryQuotaStore:
                 if r.status == 'reserved' and spec.key in r.bucket_keys)
             return self._counts.get(spec.key, 0), reserved
 
+    def bucket_reconcile_pending(self, spec: QuotaBucketSpec) -> int:
+        with self._lock:
+            return sum(
+                r.amount
+                for r in self._reservations.values()
+                if r.status == "reconcile_pending" and spec.key in r.bucket_keys
+            )
+
     def recover_stale(
         self,
         *,
@@ -174,8 +287,8 @@ class InMemoryQuotaStore:
     ) -> int:
         stale_cutoff = _utc(cutoff)
         with self._lock:
-            stale_ids = [
-                reservation.id
+            stale = [
+                reservation
                 for reservation in self._reservations.values()
                 if (
                     reservation.status == "reserved"
@@ -183,13 +296,18 @@ class InMemoryQuotaStore:
                     and reservation.created_at < stale_cutoff
                 )
             ][:limit]
-            for reservation_id in stale_ids:
+            for reservation in stale:
+                target = (
+                    "reconcile_pending"
+                    if reservation.unit == "tokens" and reservation.request_sent
+                    else "refunded"
+                )
                 self.transition(
-                    reservation_id,
-                    target="refunded",
+                    reservation.id,
+                    target=target,
                     now=now,
                 )
-            return len(stale_ids)
+            return len(stale)
 
 
 class PostgresQuotaStore:
@@ -295,6 +413,7 @@ class PostgresQuotaStore:
                     logical_call_id=logical_call_id,
                     status="reserved",
                     amount=amount, unit=unit,
+                    request_sent=False,
                     created_at=current,
                     updated_at=current,
                 )
@@ -346,10 +465,41 @@ class PostgresQuotaStore:
                 logical_call_id=logical_call_id,
                 status="reserved",
                 amount=amount, unit=unit,
+                request_sent=False,
                 bucket_keys=tuple(spec.key for spec in ordered),
                 created_at=current,
                 updated_at=current,
             )
+
+    def mark_request_sent(
+        self,
+        reservation_id: str,
+        *,
+        now: datetime,
+    ) -> QuotaReservation:
+        from app.db.tables import quota_reservations
+
+        current = _utc(now)
+        with self._engine.begin() as connection:
+            row = connection.execute(
+                select(quota_reservations)
+                .where(quota_reservations.c.id == reservation_id)
+                .with_for_update()
+            ).mappings().one()
+            if row["status"] != "reserved" or bool(row.get("request_sent")):
+                return self._reservation_from_row(connection, row)
+            connection.execute(
+                update(quota_reservations)
+                .where(
+                    quota_reservations.c.id == reservation_id,
+                    quota_reservations.c.status == "reserved",
+                )
+                .values(request_sent=True, updated_at=current)
+            )
+            values = dict(row)
+            values["request_sent"] = True
+            values["updated_at"] = current
+            return self._reservation_from_row(connection, values)
 
     def transition(
         self,
@@ -359,7 +509,7 @@ class PostgresQuotaStore:
         now: datetime,
         amount: int | None = None,
     ) -> QuotaReservation:
-        if target not in {"succeeded", "refunded"}:
+        if target not in {"succeeded", "refunded", "reconcile_pending"}:
             raise ValueError("配额预留目标状态无效")
         if amount is not None and (isinstance(amount, bool) or amount < 0):
             raise ValueError("配额结算数量不能为负数")
@@ -396,6 +546,37 @@ class PostgresQuotaStore:
                 )
                 .with_for_update()
             ).mappings().all()
+            if target == "reconcile_pending":
+                for bucket in linked:
+                    key = (
+                        str(bucket["bucket_type"]),
+                        str(bucket["subject_key"]),
+                        str(bucket["period_key"]),
+                    )
+                    if not _is_platform_bucket_key(key):
+                        connection.execute(
+                            update(quota_buckets)
+                            .where(quota_buckets.c.id == bucket["id"])
+                            .values(
+                                used_count=quota_buckets.c.used_count
+                                - row["amount"],
+                                updated_at=current,
+                            )
+                        )
+                connection.execute(
+                    update(quota_reservations)
+                    .where(quota_reservations.c.id == reservation_id)
+                    .values(
+                        status="reconcile_pending",
+                        request_sent=True,
+                        updated_at=current,
+                    )
+                )
+                values = dict(row)
+                values["status"] = "reconcile_pending"
+                values["request_sent"] = True
+                values["updated_at"] = current
+                return self._reservation_from_values(values, linked)
             settled = 0 if target == 'refunded' else row['amount'] if amount is None else amount
             for bucket in linked:
                 connection.execute(update(quota_buckets).where(quota_buckets.c.id == bucket['id']).values(
@@ -410,6 +591,105 @@ class PostgresQuotaStore:
             values["updated_at"] = current
             values['amount'] = settled
             return self._reservation_from_values(values, linked)
+
+    def reconcile(
+        self,
+        reservation_id: str,
+        *,
+        actual_tokens: int,
+        now: datetime,
+    ) -> QuotaReservation:
+        if isinstance(actual_tokens, bool) or actual_tokens < 0:
+            raise ValueError("核账 token 数不能为负数")
+        from app.db.tables import (
+            quota_buckets,
+            quota_reservation_buckets,
+            quota_reservations,
+        )
+
+        current = _utc(now)
+        with self._engine.begin() as connection:
+            row = connection.execute(
+                select(quota_reservations)
+                .where(quota_reservations.c.id == reservation_id)
+                .with_for_update()
+            ).mappings().one()
+            if row["status"] != "reconcile_pending":
+                return self._reservation_from_row(connection, row)
+            linked = connection.execute(
+                select(quota_buckets)
+                .join(
+                    quota_reservation_buckets,
+                    quota_reservation_buckets.c.bucket_id
+                    == quota_buckets.c.id,
+                )
+                .where(
+                    quota_reservation_buckets.c.reservation_id
+                    == reservation_id
+                )
+                .order_by(
+                    quota_buckets.c.bucket_type,
+                    quota_buckets.c.subject_key,
+                    quota_buckets.c.period_key,
+                )
+                .with_for_update()
+            ).mappings().all()
+            target_status = "succeeded" if actual_tokens > 0 else "refunded"
+            for bucket in linked:
+                key = (
+                    str(bucket["bucket_type"]),
+                    str(bucket["subject_key"]),
+                    str(bucket["period_key"]),
+                )
+                if _is_platform_bucket_key(key):
+                    connection.execute(
+                        update(quota_buckets)
+                        .where(quota_buckets.c.id == bucket["id"])
+                        .values(
+                            used_count=quota_buckets.c.used_count
+                            + actual_tokens
+                            - row["amount"],
+                            updated_at=current,
+                        )
+                    )
+            connection.execute(
+                update(quota_reservations)
+                .where(quota_reservations.c.id == reservation_id)
+                .values(
+                    status=target_status,
+                    amount=actual_tokens,
+                    updated_at=current,
+                )
+            )
+            values = dict(row)
+            values["status"] = target_status
+            values["amount"] = actual_tokens
+            values["updated_at"] = current
+            return self._reservation_from_values(values, linked)
+
+    def list_reconcile_pending(
+        self,
+        *,
+        limit: int = 100,
+    ) -> list[QuotaReservation]:
+        if limit <= 0:
+            raise ValueError("limit 必须大于 0")
+        from app.db.tables import quota_reservations
+
+        with self._engine.connect() as connection:
+            rows = connection.execute(
+                select(quota_reservations)
+                .where(quota_reservations.c.status == "reconcile_pending")
+                .order_by(
+                    quota_reservations.c.created_at,
+                    quota_reservations.c.id,
+                )
+                .limit(int(limit))
+            ).mappings().all()
+            return [
+                self._reservation_from_row(connection, row)
+                for row in rows
+            ]
 
     def get_reservation(
         self,
@@ -454,6 +734,39 @@ class PostgresQuotaStore:
                 .group_by(quota_buckets.c.id)).first()
             return (int(row[0]), int(row[1] or 0)) if row else (0, 0)
 
+    def bucket_reconcile_pending(self, spec: QuotaBucketSpec) -> int:
+        from sqlalchemy import func
+        from app.db.tables import (
+            quota_buckets,
+            quota_reservation_buckets,
+            quota_reservations,
+        )
+
+        with self._engine.connect() as connection:
+            value = connection.execute(
+                select(
+                    func.coalesce(func.sum(quota_reservations.c.amount), 0)
+                )
+                .select_from(quota_buckets)
+                .join(
+                    quota_reservation_buckets,
+                    quota_buckets.c.id
+                    == quota_reservation_buckets.c.bucket_id,
+                )
+                .join(
+                    quota_reservations,
+                    quota_reservation_buckets.c.reservation_id
+                    == quota_reservations.c.id,
+                )
+                .where(
+                    quota_buckets.c.bucket_type == spec.bucket_type,
+                    quota_buckets.c.subject_key == spec.subject_key,
+                    quota_buckets.c.period_key == spec.period_key,
+                    quota_reservations.c.status == "reconcile_pending",
+                )
+            ).scalar_one()
+        return int(value or 0)
+
     def recover_stale(
         self,
         *,
@@ -464,8 +777,12 @@ class PostgresQuotaStore:
         from app.db.tables import quota_reservations
 
         with self._engine.connect() as connection:
-            ids = connection.execute(
-                select(quota_reservations.c.id)
+            rows = connection.execute(
+                select(
+                    quota_reservations.c.id,
+                    quota_reservations.c.unit,
+                    quota_reservations.c.request_sent,
+                )
                 .where(
                     quota_reservations.c.status == "reserved",
                     quota_reservations.c.unit.in_(("calls", "tokens")),
@@ -473,15 +790,20 @@ class PostgresQuotaStore:
                 )
                 .order_by(quota_reservations.c.created_at)
                 .limit(limit)
-            ).scalars().all()
+            ).mappings().all()
         recovered = 0
-        for reservation_id in ids:
+        for row in rows:
+            target = (
+                "reconcile_pending"
+                if row["unit"] == "tokens" and bool(row["request_sent"])
+                else "refunded"
+            )
             changed = self.transition(
-                str(reservation_id),
-                target="refunded",
+                str(row["id"]),
+                target=target,
                 now=now,
             )
-            if changed.status == "refunded":
+            if changed.status == target:
                 recovered += 1
         return recovered
 
@@ -530,6 +852,7 @@ class PostgresQuotaStore:
             logical_call_id=str(values["logical_call_id"]),
             status=str(values["status"]),
             amount=int(values['amount']), unit=values['unit'],
+            request_sent=bool(values.get("request_sent", False)),
             bucket_keys=tuple(
                 (
                     str(dict(row)["bucket_type"]),
@@ -622,6 +945,13 @@ class QuotaService:
         spec = self._platform_spec(_utc(self._now()))
         return max(0, limit - self.store.bucket_count(spec))
 
+    def platform_reconcile_pending_tokens(self) -> int:
+        limit = self.platform_daily_token_limit
+        if limit is None or limit == 0:
+            return 0
+        spec = self._platform_spec(_utc(self._now()))
+        return self.store.bucket_reconcile_pending(spec)
+
     def _platform_spec(self, now: datetime) -> QuotaBucketSpec:
         day_key, day_reset = _beijing_day(now)
         return QuotaBucketSpec(
@@ -634,10 +964,44 @@ class QuotaService:
             resets_at=day_reset,
         )
 
+    def mark_request_sent(self, reservation_id: str) -> QuotaReservation:
+        return self.store.mark_request_sent(
+            reservation_id,
+            now=_utc(self._now()),
+        )
+
     def settle_tokens(self, reservation_id: str, tokens: int) -> QuotaReservation:
         if isinstance(tokens, bool) or tokens < 0:
             raise ValueError("结算 token 数不能为负数")
         return self.store.transition(reservation_id, target='succeeded', amount=tokens, now=_utc(self._now()))
+
+    def hold_unknown_cost(self, reservation_id: str) -> QuotaReservation:
+        return self.store.transition(
+            reservation_id,
+            target="reconcile_pending",
+            now=_utc(self._now()),
+        )
+
+    def reconcile_unknown_cost(
+        self,
+        reservation_id: str,
+        *,
+        actual_tokens: int = 0,
+    ) -> QuotaReservation:
+        if isinstance(actual_tokens, bool) or actual_tokens < 0:
+            raise ValueError("核账 token 数不能为负数")
+        return self.store.reconcile(
+            reservation_id,
+            actual_tokens=actual_tokens,
+            now=_utc(self._now()),
+        )
+
+    def list_reconcile_pending(
+        self,
+        *,
+        limit: int = 100,
+    ) -> list[QuotaReservation]:
+        return self.store.list_reconcile_pending(limit=limit)
 
     def succeed(self, reservation_id: str) -> QuotaReservation:
         return self.store.transition(

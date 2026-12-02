@@ -97,33 +97,40 @@ def test_concurrent_keyed_requests_replay_one_terminal_result(tmp_path):
     from uuid import uuid4
 
     async def scenario():
-        both_generating = asyncio.Event()
+        first_generating = asyncio.Event()
+        compose_calls = 0
 
         class Provider(GatedProvider):
             async def compose_grounded_answer(self, *args, **kwargs):
-                if self.waiting:
-                    both_generating.set()
-                self.waiting = True
+                nonlocal compose_calls
+                compose_calls += 1
+                first_generating.set()
                 return await super().compose_grounded_answer(*args, **kwargs)
 
         provider = Provider(fail=False)
-        provider.waiting = False
         pipeline, store = make_pipeline(tmp_path, provider=provider)
         app = create_app(pipeline.settings, pipeline=pipeline)
         headers = {"Idempotency-Key": str(uuid4())}
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN) as client:
-            requests = [asyncio.create_task(client.post("/api/consult", json={"message": FIRST_MESSAGE},
-                                                        headers=headers)) for _ in range(2)]
+            first_task = asyncio.create_task(
+                client.post("/api/consult", json={"message": FIRST_MESSAGE}, headers=headers)
+            )
             try:
-                await asyncio.wait_for(both_generating.wait(), 2)
+                await asyncio.wait_for(first_generating.wait(), 2)
+                # Second concurrent request with the same Idempotency-Key must be rejected
+                # before invoking the upstream model (preventing double spend).
+                conflict = await client.post("/api/consult", json={"message": FIRST_MESSAGE}, headers=headers)
+                assert conflict.status_code == 409
+                assert conflict.json()["detail"]["code"] == "consultation_in_progress"
                 provider.gate.set()
-                first, second = await asyncio.gather(*requests)
+                first = await first_task
             finally:
-                for request in requests:
-                    request.cancel()
-                await asyncio.gather(*requests, return_exceptions=True)
-        assert first.status_code == second.status_code == 200
-        assert first.json() == second.json()
+                first_task.cancel()
+                await asyncio.gather(first_task, return_exceptions=True)
+            replay = await client.post("/api/consult", json={"message": FIRST_MESSAGE}, headers=headers)
+        assert compose_calls == 1
+        assert first.status_code == replay.status_code == 200
+        assert first.json() == replay.json()
         sessions = store.list_sessions()
         assert len(sessions) == 1
         assert len(store.list_turns(sessions[0].id)) == 1

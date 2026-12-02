@@ -8,7 +8,7 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Protocol
 
-from sqlalchemy import delete, or_, select, update
+from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.engine import Engine
 
 from app.attachments.drafts import OcrDraftStore
@@ -305,11 +305,67 @@ class PostgresCleanupStore:
         cutoff: datetime,
         limit: int,
     ) -> int:
+        from app.db.postgres import (
+            DEFAULT_ATTACHMENT_RESERVATION_LEASE_SECONDS,
+        )
+
+        current = _utc(cutoff)
+        legacy_cutoff = current - timedelta(
+            seconds=DEFAULT_ATTACHMENT_RESERVATION_LEASE_SECONDS
+        )
+        expired_reservation = or_(
+            and_(
+                consultation_attachments.c.reserved_until.is_not(None),
+                consultation_attachments.c.reserved_until <= current,
+            ),
+            and_(
+                consultation_attachments.c.reserved_until.is_(None),
+                consultation_attachments.c.reserved_at.is_not(None),
+                consultation_attachments.c.reserved_at <= legacy_cutoff,
+            ),
+        )
+        expired_lease_targets = (
+            select(consultation_attachments.c.id)
+            .where(
+                consultation_attachments.c.status == "confirmed",
+                consultation_attachments.c.session_id.is_(None),
+                consultation_attachments.c.turn_id.is_(None),
+                consultation_attachments.c.reservation_id.is_not(None),
+                consultation_attachments.c.expires_at > current,
+                expired_reservation,
+            )
+            .order_by(
+                func.coalesce(
+                    consultation_attachments.c.reserved_until,
+                    consultation_attachments.c.reserved_at,
+                ),
+                consultation_attachments.c.id,
+            )
+            .limit(_bounded_limit(limit))
+        )
+        with self.engine.begin() as connection:
+            connection.execute(
+                update(consultation_attachments)
+                .where(
+                    consultation_attachments.c.id.in_(expired_lease_targets)
+                )
+                .values(
+                    reservation_id=None,
+                    reservation_owner=None,
+                    reserved_at=None,
+                    reserved_until=None,
+                    turn_position=None,
+                    updated_at=current,
+                )
+            )
         targets = _targets(
             consultation_attachments.c.id,
             consultation_attachments.c.session_id.is_(None),
-            consultation_attachments.c.reservation_id.is_(None),
-            consultation_attachments.c.expires_at <= _utc(cutoff),
+            or_(
+                consultation_attachments.c.reservation_id.is_(None),
+                expired_reservation,
+            ),
+            consultation_attachments.c.expires_at <= current,
             ordered_at=consultation_attachments.c.expires_at,
             limit=limit,
         )

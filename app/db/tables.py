@@ -1,5 +1,6 @@
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     CheckConstraint,
     Column,
     DateTime,
@@ -363,6 +364,7 @@ quota_reservations = Table(
     Column("status", String(20), nullable=False),
     Column("unit", String(10), nullable=False, server_default=text("'calls'")),
     Column("amount", Integer, nullable=False, server_default=text("1")),
+    Column("request_sent", Boolean, nullable=False, server_default=text("false")),
     Column("created_at", DateTime(timezone=True), nullable=False),
     Column("updated_at", DateTime(timezone=True), nullable=False),
     CheckConstraint(
@@ -370,7 +372,7 @@ quota_reservations = Table(
         name="kind_allowed",
     ),
     CheckConstraint(
-        "status IN ('reserved', 'succeeded', 'refunded')",
+        "status IN ('reserved', 'succeeded', 'refunded', 'reconcile_pending')",
         name="status_allowed",
     ),
     UniqueConstraint(
@@ -623,6 +625,44 @@ Index(
 )
 
 
+consultation_idempotency_claims = Table(
+    "consultation_idempotency_claims",
+    metadata,
+    Column(
+        "owner_id",
+        _UUID,
+        ForeignKey("users.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    Column("idempotency_key", _UUID, primary_key=True),
+    Column("session_id", _UUID, nullable=False),
+    Column("turn_id", _UUID, nullable=False),
+    Column("status", String(20), nullable=False),
+    Column("claim_token", String(64), nullable=False),
+    Column("lease_expires_at", DateTime(timezone=True)),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+    CheckConstraint(
+        "status IN ('in_flight', 'completed', 'deleted')",
+        name="status_allowed",
+    ),
+    CheckConstraint(
+        "(status = 'in_flight' AND lease_expires_at IS NOT NULL) OR "
+        "(status IN ('completed', 'deleted') AND lease_expires_at IS NULL)",
+        name="lease_state",
+    ),
+)
+Index(
+    "ix_consultation_idempotency_claims_session",
+    consultation_idempotency_claims.c.session_id,
+)
+Index(
+    "ix_consultation_idempotency_claims_status_lease",
+    consultation_idempotency_claims.c.status,
+    consultation_idempotency_claims.c.lease_expires_at,
+)
+
+
 consultation_turns = Table(
     "consultation_turns",
     metadata,
@@ -732,7 +772,9 @@ consultation_attachments = Table(
     ),
     Column("error_code", String(100)),
     Column("reservation_id", _UUID),
+    Column("reservation_owner", String(100)),
     Column("reserved_at", DateTime(timezone=True)),
+    Column("reserved_until", DateTime(timezone=True)),
     Column("created_at", DateTime(timezone=True), nullable=False),
     Column("updated_at", DateTime(timezone=True), nullable=False),
     Column("expires_at", DateTime(timezone=True)),
@@ -774,7 +816,8 @@ consultation_attachments = Table(
     CheckConstraint(
         "(status = 'bound' AND session_id IS NOT NULL "
         "AND turn_id IS NOT NULL AND turn_position IS NOT NULL "
-        "AND reservation_id IS NULL AND reserved_at IS NULL "
+        "AND reservation_id IS NULL AND reservation_owner IS NULL "
+        "AND reserved_at IS NULL AND reserved_until IS NULL "
         "AND expires_at IS NULL) OR "
         "(status <> 'bound' AND session_id IS NULL AND turn_id IS NULL "
         "AND expires_at IS NOT NULL)",
@@ -804,6 +847,13 @@ Index(
     consultation_attachments.c.owner_id,
     consultation_attachments.c.turn_id,
     consultation_attachments.c.turn_position,
+)
+Index(
+    "ix_consultation_attachments_reserved_until",
+    consultation_attachments.c.reserved_until,
+    postgresql_where=(
+        consultation_attachments.c.reservation_id.is_not(None)
+    ),
 )
 Index(
     "uq_consultation_attachments_owner_reservation_position",

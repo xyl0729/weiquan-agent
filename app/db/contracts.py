@@ -49,6 +49,7 @@ class TurnWriteCommand:
 class AttachmentBindingCommand:
     reservation_id: str
     attachment_ids: tuple[str, ...]
+    reservation_owner: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,6 +64,8 @@ class ConsultationCommitCommand:
     comparison_units: tuple[str, ...] = ()
     # An explicit None snapshot means the session must still have no turns.
     check_latest_turn: bool = False
+    idempotency_key: str | None = None
+    idempotency_claim_token: str | None = None
 
 
 @runtime_checkable
@@ -213,6 +216,9 @@ class AttachmentRepository(Protocol):
         *,
         owner_id: str,
         reservation_id: str | None = None,
+        reservation_owner: str | None = None,
+        lease_seconds: float | None = None,
+        reserved_until: datetime | None = None,
         now: datetime | None = None,
     ) -> str: ...
 
@@ -221,6 +227,7 @@ class AttachmentRepository(Protocol):
         reservation_id: str,
         *,
         owner_id: str,
+        reservation_owner: str | None = None,
         now: datetime | None = None,
     ) -> int: ...
 
@@ -232,6 +239,7 @@ class AttachmentRepository(Protocol):
         session_id: str,
         turn_id: str,
         expected_ids: Sequence[str],
+        reservation_owner: str | None = None,
         now: datetime | None = None,
     ) -> list[AttachmentRecord]: ...
 
@@ -247,6 +255,7 @@ class AttachmentRepository(Protocol):
         attachment_id: str,
         *,
         owner_id: str,
+        now: datetime | None = None,
     ) -> None: ...
 
     def purge_expired(
@@ -260,7 +269,15 @@ class AttachmentRepository(Protocol):
     def fail_stale_processing(
         self,
         *,
-        owner_id: str,
+        owner_id: str | None = None,
+        now: datetime | None = None,
+        limit: int = 100,
+    ) -> int: ...
+
+    def release_expired_reservations(
+        self,
+        *,
+        owner_id: str | None = None,
         now: datetime | None = None,
         limit: int = 100,
     ) -> int: ...

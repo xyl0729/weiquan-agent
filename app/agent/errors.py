@@ -123,3 +123,19 @@ class ConsultationConflictError(SafeApplicationError):
         safe_message: str = "会话刚刚发生更新，请重新提交本次追问",
     ) -> None:
         super().__init__("consultation_conflict", safe_message)
+
+
+class ConsultationInProgressError(SafeApplicationError):
+    def __init__(
+        self,
+        safe_message: str = "相同的咨询请求正在处理中，请稍后重试",
+    ) -> None:
+        super().__init__("consultation_in_progress", safe_message)
+
+
+class ConsultationSessionDeletedError(SafeApplicationError):
+    def __init__(
+        self,
+        safe_message: str = "该请求标识对应的咨询记录已删除，请使用新的请求标识重新发起咨询",
+    ) -> None:
+        super().__init__("consultation_session_deleted", safe_message)

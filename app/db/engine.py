@@ -15,7 +15,7 @@ from app.config import Settings
 
 DEFAULT_CONNECT_TIMEOUT_SECONDS = 10
 DEFAULT_STATEMENT_TIMEOUT_MS = 30_000
-SUPPORTED_DATABASE_REVISIONS: frozenset[str] = frozenset({"20261113_0012"})
+SUPPORTED_DATABASE_REVISIONS: frozenset[str] = frozenset({"20261202_0013"})
 
 
 class MigrationVersionError(RuntimeError):

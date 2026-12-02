@@ -124,7 +124,17 @@ def test_deepseek_request_refunds_user_and_platform_quota_on_errors_and_retries(
     assert user_status.used_tokens == 0
     assert user_status.reserved_tokens == 0
     assert user_status.remaining_tokens == 50_000
-    assert quota.platform_remaining_tokens() == 50_000
+    if failure_mode == "network":
+        assert quota.platform_reconcile_pending_tokens() == 0
+        assert quota.platform_remaining_tokens() == 50_000
+    else:
+        held = quota.platform_reconcile_pending_tokens()
+        assert held > 0
+        assert quota.platform_remaining_tokens() == 50_000 - held
+        for pending in quota.list_reconcile_pending():
+            quota.reconcile_unknown_cost(pending.id, actual_tokens=0)
+        assert quota.platform_reconcile_pending_tokens() == 0
+        assert quota.platform_remaining_tokens() == 50_000
 
 
 def test_deepseek_request_refunds_user_and_platform_quota_on_cancelled_error() -> None:
@@ -166,6 +176,11 @@ def test_deepseek_request_refunds_user_and_platform_quota_on_cancelled_error() -
     assert status.used_tokens == 0
     assert status.reserved_tokens == 0
     assert status.remaining_tokens == 50_000
+    held = quota.platform_reconcile_pending_tokens()
+    assert held > 0
+    assert quota.platform_remaining_tokens() == 50_000 - held
+    for pending in quota.list_reconcile_pending():
+        quota.reconcile_unknown_cost(pending.id, actual_tokens=0)
     assert quota.platform_remaining_tokens() == 50_000
 
 

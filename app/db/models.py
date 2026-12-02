@@ -144,7 +144,13 @@ class AttachmentRecord(BaseModel):
         min_length=36,
         max_length=36,
     )
+    reservation_owner: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=100,
+    )
     reserved_at: datetime | None = None
+    reserved_until: datetime | None = None
     created_at: datetime
     updated_at: datetime
     expires_at: datetime | None = None
@@ -202,7 +208,9 @@ class AttachmentRecord(BaseModel):
                 or self.turn_position is None
                 or self.expires_at is not None
                 or self.reservation_id is not None
+                or self.reservation_owner is not None
                 or self.reserved_at is not None
+                or self.reserved_until is not None
             ):
                 raise ValueError("已绑定附件的关系字段无效")
             return self
@@ -223,9 +231,29 @@ class AttachmentRecord(BaseModel):
         )
         if has_partial_reservation and not has_reservation:
             raise ValueError("附件预留字段必须同时存在")
+        if not has_reservation and (
+            self.reservation_owner is not None
+            or self.reserved_until is not None
+        ):
+            raise ValueError("未预留附件不能包含预留持有者或租约有效期")
         if has_reservation and self.status != "confirmed":
             raise ValueError("只有已确认附件可以被预留")
         return self
+
+
+IdempotencyClaimOutcome = Literal["claimed", "in_flight", "completed", "deleted"]
+
+
+class ConsultationIdempotencyClaim(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    outcome: IdempotencyClaimOutcome
+    owner_id: str = Field(min_length=36, max_length=36)
+    idempotency_key: str = Field(min_length=36, max_length=36)
+    session_id: str = Field(min_length=36, max_length=36)
+    turn_id: str = Field(min_length=36, max_length=36)
+    claim_token: str | None = Field(default=None, min_length=1, max_length=64)
+    lease_expires_at: datetime | None = None
 
 
 class SessionHistoryTurnRecord(BaseModel):
@@ -249,6 +277,7 @@ class SessionHistoryRecord(BaseModel):
 def attachment_record_from_row(row: sqlite3.Row) -> AttachmentRecord:
     blocks_data = _load_json_array(row["extracted_blocks_json"])
     warnings_data = _load_json_array(row["warnings_json"])
+    columns = set(row.keys())
     return AttachmentRecord(
         id=row["id"],
         owner_id=row["owner_id"],
@@ -270,7 +299,13 @@ def attachment_record_from_row(row: sqlite3.Row) -> AttachmentRecord:
         warnings=tuple(warnings_data),
         error_code=row["error_code"],
         reservation_id=row["reservation_id"],
+        reservation_owner=(
+            row["reservation_owner"] if "reservation_owner" in columns else None
+        ),
         reserved_at=row["reserved_at"],
+        reserved_until=(
+            row["reserved_until"] if "reserved_until" in columns else None
+        ),
         created_at=row["created_at"],
         updated_at=row["updated_at"],
         expires_at=row["expires_at"],

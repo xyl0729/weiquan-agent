@@ -20,6 +20,7 @@ from sqlalchemy.engine import Engine, RowMapping
 from app.agent.errors import (
     CaseNoProgressError,
     ConsultationConflictError,
+    ConsultationSessionDeletedError,
     SessionNotFoundError,
 )
 from app.agent.models import UsageInfo
@@ -42,6 +43,7 @@ from app.db.contracts import (
 from app.db.models import (
     AttachmentRecord,
     AuditRecord,
+    ConsultationIdempotencyClaim,
     RateLimitDailyRecord,
     SessionHistoryRecord,
     SessionHistoryTurnRecord,
@@ -53,6 +55,7 @@ from app.db.models import (
 from app.db.tables import (
     consultation_attachments,
     consultation_deletion_outbox,
+    consultation_idempotency_claims,
     consultation_sessions,
     consultation_turns,
     content_audit_records,
@@ -105,6 +108,7 @@ _USAGE_OUTPUT_TOKENS_ACTION = "usage_daily:output_tokens"
 _USAGE_TOTAL_TOKENS_ACTION = "usage_daily:total_tokens"
 _USAGE_PRICED_REQUESTS_ACTION = "usage_daily:priced_requests"
 _USAGE_COST_ACTION_PREFIX = "usage_daily:cost:"
+DEFAULT_ATTACHMENT_RESERVATION_LEASE_SECONDS = 300.0
 
 
 class PostgresApplicationStore(PostgresWorkbenchMixin,PostgresLetterDraftMixin,PostgresCaseProgressMixin):
@@ -114,6 +118,7 @@ class PostgresApplicationStore(PostgresWorkbenchMixin,PostgresLetterDraftMixin,P
         *,
         retention_days: int = 30,
         attachment_draft_ttl_seconds: int = 3600,
+        attachment_reservation_lease_seconds: float = DEFAULT_ATTACHMENT_RESERVATION_LEASE_SECONDS,
         registration_capacity_limit: int | None = None,
         now: Callable[[], datetime] | None = None,
     ) -> None:
@@ -121,6 +126,8 @@ class PostgresApplicationStore(PostgresWorkbenchMixin,PostgresLetterDraftMixin,P
             raise ValueError("retention_days 必须大于 0")
         if attachment_draft_ttl_seconds <= 0:
             raise ValueError("attachment_draft_ttl_seconds 必须大于 0")
+        if attachment_reservation_lease_seconds <= 0:
+            raise ValueError("attachment_reservation_lease_seconds 必须大于 0")
         if (
             registration_capacity_limit is not None
             and registration_capacity_limit < 1
@@ -130,6 +137,9 @@ class PostgresApplicationStore(PostgresWorkbenchMixin,PostgresLetterDraftMixin,P
         self.retention = timedelta(days=retention_days)
         self.attachment_draft_ttl = timedelta(
             seconds=attachment_draft_ttl_seconds
+        )
+        self.attachment_reservation_lease_seconds = float(
+            attachment_reservation_lease_seconds
         )
         self.registration_capacity_limit = registration_capacity_limit
         self._now = now or (lambda: datetime.now(UTC))
@@ -197,6 +207,11 @@ class PostgresApplicationStore(PostgresWorkbenchMixin,PostgresLetterDraftMixin,P
             "expires_at": current + self.retention,
         }
         with self.engine.begin() as connection:
+            if session_id is not None and self._is_session_deleted_in_tx(
+                connection,
+                normalized_session_id,
+            ):
+                raise ConsultationSessionDeletedError()
             statement = postgresql_insert(consultation_sessions).values(**values)
             if reuse_existing:
                 statement = statement.on_conflict_do_nothing(index_elements=[consultation_sessions.c.id])
@@ -354,9 +369,11 @@ class PostgresApplicationStore(PostgresWorkbenchMixin,PostgresLetterDraftMixin,P
         session_id: str,
         *,
         owner_id: str,
+        now: datetime | None = None,
     ) -> bool:
         normalized_session_id = _uuid(session_id)
         normalized_owner_id = _uuid(owner_id)
+        current = self._utc(now)
         with self.engine.begin() as connection:
             result = connection.execute(
                 delete(consultation_sessions).where(
@@ -364,6 +381,367 @@ class PostgresApplicationStore(PostgresWorkbenchMixin,PostgresLetterDraftMixin,P
                     consultation_sessions.c.owner_id
                     == normalized_owner_id,
                     consultation_sessions.c.deleted_at.is_(None),
+                )
+            )
+            if result.rowcount:
+                connection.execute(
+                    update(consultation_idempotency_claims)
+                    .where(
+                        consultation_idempotency_claims.c.session_id
+                        == normalized_session_id,
+                    )
+                    .values(
+                        status="deleted",
+                        lease_expires_at=None,
+                        updated_at=current,
+                    )
+                )
+        return bool(result.rowcount)
+
+    def is_session_deleted(
+        self,
+        session_id: str,
+        *,
+        owner_id: str | None = None,
+    ) -> bool:
+        del owner_id
+        normalized_session_id = _uuid(session_id)
+        with self.engine.connect() as connection:
+            return self._is_session_deleted_in_tx(
+                connection,
+                normalized_session_id,
+            )
+
+    @staticmethod
+    def _is_session_deleted_in_tx(
+        connection: Any,
+        session_id: str,
+    ) -> bool:
+        outbox = connection.execute(
+            select(consultation_deletion_outbox.c.session_id)
+            .where(consultation_deletion_outbox.c.session_id == session_id)
+            .limit(1)
+        ).first()
+        if outbox is not None:
+            return True
+        soft_deleted = connection.execute(
+            select(consultation_sessions.c.id)
+            .where(
+                consultation_sessions.c.id == session_id,
+                consultation_sessions.c.deleted_at.is_not(None),
+            )
+            .limit(1)
+        ).first()
+        return soft_deleted is not None
+
+    def claim_consultation_idempotency(
+        self,
+        *,
+        owner_id: str,
+        idempotency_key: str,
+        session_id: str,
+        turn_id: str,
+        claim_token: str | None = None,
+        lease_seconds: float = 120.0,
+        now: datetime | None = None,
+    ) -> ConsultationIdempotencyClaim:
+        if lease_seconds <= 0:
+            raise ValueError("lease_seconds 必须大于 0")
+        normalized_owner = _uuid(owner_id)
+        normalized_key = _uuid(idempotency_key)
+        normalized_session = _uuid(session_id)
+        normalized_turn = _uuid(turn_id)
+        token = _required_text(claim_token or str(uuid4()), 64)
+        current = self._utc(now)
+        lease_until = current + timedelta(seconds=float(lease_seconds))
+
+        with self.engine.begin() as connection:
+            if self._is_session_deleted_in_tx(connection, normalized_session):
+                connection.execute(
+                    update(consultation_idempotency_claims)
+                    .where(
+                        consultation_idempotency_claims.c.owner_id
+                        == normalized_owner,
+                        consultation_idempotency_claims.c.idempotency_key
+                        == normalized_key,
+                    )
+                    .values(
+                        status="deleted",
+                        lease_expires_at=None,
+                        updated_at=current,
+                    )
+                )
+                return ConsultationIdempotencyClaim(
+                    outcome="deleted",
+                    owner_id=normalized_owner,
+                    idempotency_key=normalized_key,
+                    session_id=normalized_session,
+                    turn_id=normalized_turn,
+                )
+
+            existing = connection.execute(
+                select(consultation_idempotency_claims)
+                .where(
+                    consultation_idempotency_claims.c.owner_id
+                    == normalized_owner,
+                    consultation_idempotency_claims.c.idempotency_key
+                    == normalized_key,
+                )
+                .with_for_update()
+            ).mappings().one_or_none()
+            if existing is not None:
+                existing_status = str(existing["status"])
+                existing_session = str(existing["session_id"])
+                existing_turn = str(existing["turn_id"])
+                if existing_status == "deleted":
+                    return ConsultationIdempotencyClaim(
+                        outcome="deleted",
+                        owner_id=normalized_owner,
+                        idempotency_key=normalized_key,
+                        session_id=existing_session,
+                        turn_id=existing_turn,
+                    )
+                if self._is_session_deleted_in_tx(connection, existing_session):
+                    connection.execute(
+                        update(consultation_idempotency_claims)
+                        .where(
+                            consultation_idempotency_claims.c.owner_id
+                            == normalized_owner,
+                            consultation_idempotency_claims.c.idempotency_key
+                            == normalized_key,
+                        )
+                        .values(
+                            status="deleted",
+                            lease_expires_at=None,
+                            updated_at=current,
+                        )
+                    )
+                    return ConsultationIdempotencyClaim(
+                        outcome="deleted",
+                        owner_id=normalized_owner,
+                        idempotency_key=normalized_key,
+                        session_id=existing_session,
+                        turn_id=existing_turn,
+                    )
+                if existing_status == "completed":
+                    return ConsultationIdempotencyClaim(
+                        outcome="completed",
+                        owner_id=normalized_owner,
+                        idempotency_key=normalized_key,
+                        session_id=existing_session,
+                        turn_id=existing_turn,
+                    )
+
+            existing_turn_row = connection.execute(
+                select(consultation_turns.c.id)
+                .where(
+                    consultation_turns.c.id == normalized_turn,
+                    consultation_turns.c.session_id == normalized_session,
+                    consultation_turns.c.owner_id == normalized_owner,
+                )
+                .limit(1)
+            ).first()
+            if existing_turn_row is not None:
+                connection.execute(
+                    postgresql_insert(consultation_idempotency_claims)
+                    .values(
+                        owner_id=normalized_owner,
+                        idempotency_key=normalized_key,
+                        session_id=normalized_session,
+                        turn_id=normalized_turn,
+                        status="completed",
+                        claim_token=token,
+                        lease_expires_at=None,
+                        created_at=current,
+                        updated_at=current,
+                    )
+                    .on_conflict_do_update(
+                        index_elements=[
+                            consultation_idempotency_claims.c.owner_id,
+                            consultation_idempotency_claims.c.idempotency_key,
+                        ],
+                        set_={
+                            "status": "completed",
+                            "lease_expires_at": None,
+                            "updated_at": current,
+                        },
+                    )
+                )
+                return ConsultationIdempotencyClaim(
+                    outcome="completed",
+                    owner_id=normalized_owner,
+                    idempotency_key=normalized_key,
+                    session_id=normalized_session,
+                    turn_id=normalized_turn,
+                )
+
+            if existing is None:
+                inserted = connection.execute(
+                    postgresql_insert(consultation_idempotency_claims)
+                    .values(
+                        owner_id=normalized_owner,
+                        idempotency_key=normalized_key,
+                        session_id=normalized_session,
+                        turn_id=normalized_turn,
+                        status="in_flight",
+                        claim_token=token,
+                        lease_expires_at=lease_until,
+                        created_at=current,
+                        updated_at=current,
+                    )
+                    .on_conflict_do_nothing(
+                        index_elements=[
+                            consultation_idempotency_claims.c.owner_id,
+                            consultation_idempotency_claims.c.idempotency_key,
+                        ]
+                    )
+                    .returning(consultation_idempotency_claims.c.claim_token)
+                ).scalar_one_or_none()
+                if inserted is not None:
+                    return ConsultationIdempotencyClaim(
+                        outcome="claimed",
+                        owner_id=normalized_owner,
+                        idempotency_key=normalized_key,
+                        session_id=normalized_session,
+                        turn_id=normalized_turn,
+                        claim_token=token,
+                        lease_expires_at=lease_until,
+                    )
+                existing = connection.execute(
+                    select(consultation_idempotency_claims)
+                    .where(
+                        consultation_idempotency_claims.c.owner_id
+                        == normalized_owner,
+                        consultation_idempotency_claims.c.idempotency_key
+                        == normalized_key,
+                    )
+                    .with_for_update()
+                ).mappings().one()
+                if str(existing["status"]) == "deleted":
+                    return ConsultationIdempotencyClaim(
+                        outcome="deleted",
+                        owner_id=normalized_owner,
+                        idempotency_key=normalized_key,
+                        session_id=str(existing["session_id"]),
+                        turn_id=str(existing["turn_id"]),
+                    )
+                if str(existing["status"]) == "completed":
+                    return ConsultationIdempotencyClaim(
+                        outcome="completed",
+                        owner_id=normalized_owner,
+                        idempotency_key=normalized_key,
+                        session_id=str(existing["session_id"]),
+                        turn_id=str(existing["turn_id"]),
+                    )
+
+            lease_dt = existing["lease_expires_at"]
+            if lease_dt is not None and lease_dt > current:
+                return ConsultationIdempotencyClaim(
+                    outcome="in_flight",
+                    owner_id=normalized_owner,
+                    idempotency_key=normalized_key,
+                    session_id=str(existing["session_id"]),
+                    turn_id=str(existing["turn_id"]),
+                    claim_token=str(existing["claim_token"]),
+                    lease_expires_at=lease_dt,
+                )
+            reclaimed = connection.execute(
+                update(consultation_idempotency_claims)
+                .where(
+                    consultation_idempotency_claims.c.owner_id
+                    == normalized_owner,
+                    consultation_idempotency_claims.c.idempotency_key
+                    == normalized_key,
+                    consultation_idempotency_claims.c.status == "in_flight",
+                    or_(
+                        consultation_idempotency_claims.c.lease_expires_at.is_(
+                            None
+                        ),
+                        consultation_idempotency_claims.c.lease_expires_at
+                        <= current,
+                    ),
+                )
+                .values(
+                    session_id=normalized_session,
+                    turn_id=normalized_turn,
+                    status="in_flight",
+                    claim_token=token,
+                    lease_expires_at=lease_until,
+                    updated_at=current,
+                )
+            )
+            if reclaimed.rowcount == 1:
+                return ConsultationIdempotencyClaim(
+                    outcome="claimed",
+                    owner_id=normalized_owner,
+                    idempotency_key=normalized_key,
+                    session_id=normalized_session,
+                    turn_id=normalized_turn,
+                    claim_token=token,
+                    lease_expires_at=lease_until,
+                )
+            return ConsultationIdempotencyClaim(
+                outcome="in_flight",
+                owner_id=normalized_owner,
+                idempotency_key=normalized_key,
+                session_id=normalized_session,
+                turn_id=normalized_turn,
+            )
+
+    def complete_consultation_idempotency(
+        self,
+        *,
+        owner_id: str,
+        idempotency_key: str,
+        claim_token: str | None = None,
+        now: datetime | None = None,
+    ) -> bool:
+        normalized_owner = _uuid(owner_id)
+        normalized_key = _uuid(idempotency_key)
+        current = self._utc(now)
+        conditions = [
+            consultation_idempotency_claims.c.owner_id == normalized_owner,
+            consultation_idempotency_claims.c.idempotency_key
+            == normalized_key,
+            consultation_idempotency_claims.c.status == "in_flight",
+        ]
+        if claim_token is not None:
+            conditions.append(
+                consultation_idempotency_claims.c.claim_token
+                == _required_text(claim_token, 64)
+            )
+        with self.engine.begin() as connection:
+            result = connection.execute(
+                update(consultation_idempotency_claims)
+                .where(*conditions)
+                .values(
+                    status="completed",
+                    lease_expires_at=None,
+                    updated_at=current,
+                )
+            )
+        return bool(result.rowcount)
+
+    def release_consultation_idempotency(
+        self,
+        *,
+        owner_id: str,
+        idempotency_key: str,
+        claim_token: str,
+    ) -> bool:
+        normalized_owner = _uuid(owner_id)
+        normalized_key = _uuid(idempotency_key)
+        normalized_token = _required_text(claim_token, 64)
+        with self.engine.begin() as connection:
+            result = connection.execute(
+                delete(consultation_idempotency_claims).where(
+                    consultation_idempotency_claims.c.owner_id
+                    == normalized_owner,
+                    consultation_idempotency_claims.c.idempotency_key
+                    == normalized_key,
+                    consultation_idempotency_claims.c.claim_token
+                    == normalized_token,
+                    consultation_idempotency_claims.c.status == "in_flight",
                 )
             )
         return bool(result.rowcount)
@@ -417,6 +795,18 @@ class PostgresApplicationStore(PostgresWorkbenchMixin,PostgresLetterDraftMixin,P
                         completed_at=None,
                         last_attempted_at=current,
                         last_error_category=None,
+                    )
+                )
+                connection.execute(
+                    update(consultation_idempotency_claims)
+                    .where(
+                        consultation_idempotency_claims.c.session_id
+                        == normalized_session_id,
+                    )
+                    .values(
+                        status="deleted",
+                        lease_expires_at=None,
+                        updated_at=current,
                     )
                 )
             outbox_row = connection.execute(
@@ -792,6 +1182,44 @@ class PostgresApplicationStore(PostgresWorkbenchMixin,PostgresLetterDraftMixin,P
                     turn_id=turn_id,
                     now=current,
                 )
+            if command.idempotency_key is not None:
+                normalized_key = _uuid(command.idempotency_key)
+                claim_token = (
+                    _required_text(command.idempotency_claim_token, 64)
+                    if command.idempotency_claim_token is not None
+                    else str(uuid4())
+                )
+                connection.execute(
+                    postgresql_insert(consultation_idempotency_claims)
+                    .values(
+                        owner_id=owner_id,
+                        idempotency_key=normalized_key,
+                        session_id=session_id,
+                        turn_id=turn_id,
+                        status="completed",
+                        claim_token=claim_token,
+                        lease_expires_at=None,
+                        created_at=current,
+                        updated_at=current,
+                    )
+                    .on_conflict_do_update(
+                        index_elements=[
+                            consultation_idempotency_claims.c.owner_id,
+                            consultation_idempotency_claims.c.idempotency_key,
+                        ],
+                        set_={
+                            "session_id": session_id,
+                            "turn_id": turn_id,
+                            "status": "completed",
+                            "lease_expires_at": None,
+                            "updated_at": current,
+                        },
+                        where=(
+                            consultation_idempotency_claims.c.status
+                            != "deleted"
+                        ),
+                    )
+                )
             row = connection.execute(
                 select(consultation_turns).where(
                     consultation_turns.c.id == turn_id,
@@ -943,7 +1371,9 @@ class PostgresApplicationStore(PostgresWorkbenchMixin,PostgresLetterDraftMixin,P
                     warnings=[],
                     error_code=None,
                     reservation_id=None,
+                    reservation_owner=None,
                     reserved_at=None,
+                    reserved_until=None,
                     created_at=record.created_at,
                     updated_at=record.updated_at,
                     expires_at=record.expires_at,
@@ -1082,7 +1512,7 @@ class PostgresApplicationStore(PostgresWorkbenchMixin,PostgresLetterDraftMixin,P
                 for_update=True,
             )
             self._require_unexpired(record, current)
-            if record.status == "bound" or record.reservation_id is not None:
+            if record.status == "bound" or self._reservation_is_active(record, current):
                 raise AttachmentStateConflictError(
                     "attachment_already_bound"
                 )
@@ -1100,6 +1530,11 @@ class PostgresApplicationStore(PostgresWorkbenchMixin,PostgresLetterDraftMixin,P
                 .values(
                     status="confirmed",
                     confirmed_text=normalized_text,
+                    reservation_id=None,
+                    reservation_owner=None,
+                    reserved_at=None,
+                    reserved_until=None,
+                    turn_position=None,
                     updated_at=current,
                 )
             )
@@ -1160,12 +1595,34 @@ class PostgresApplicationStore(PostgresWorkbenchMixin,PostgresLetterDraftMixin,P
         *,
         owner_id: str,
         reservation_id: str | None = None,
+        reservation_owner: str | None = None,
+        lease_seconds: float | None = None,
+        reserved_until: datetime | None = None,
         now: datetime | None = None,
     ) -> str:
         normalized_ids = _attachment_ids(attachment_ids)
         normalized_owner_id = _uuid(owner_id)
         normalized_reservation_id = _uuid(reservation_id)
         current = self._utc(now)
+        lease_owner = (
+            _required_text(reservation_owner, 100)
+            if reservation_owner is not None
+            else normalized_reservation_id
+        )
+        if reserved_until is not None:
+            lease_expires_at = self._utc(reserved_until)
+            if lease_expires_at <= current:
+                raise ValueError("reserved_until 必须晚于当前时间")
+        else:
+            effective_lease = (
+                self.attachment_reservation_lease_seconds
+                if lease_seconds is None
+                else float(lease_seconds)
+            )
+            if effective_lease <= 0:
+                raise ValueError("lease_seconds 必须大于 0")
+            lease_expires_at = current + timedelta(seconds=effective_lease)
+        legacy_cutoff = self._legacy_lease_cutoff(current)
         with self.engine.begin() as connection:
             existing = connection.execute(
                 select(consultation_attachments.c.id)
@@ -1205,7 +1662,7 @@ class PostgresApplicationStore(PostgresWorkbenchMixin,PostgresLetterDraftMixin,P
                 self._require_unexpired(record, current)
                 if (
                     record.status == "bound"
-                    or record.reservation_id is not None
+                    or self._reservation_is_active(record, current)
                 ):
                     raise AttachmentStateConflictError(
                         "attachment_already_bound"
@@ -1222,13 +1679,15 @@ class PostgresApplicationStore(PostgresWorkbenchMixin,PostgresLetterDraftMixin,P
                         consultation_attachments.c.owner_id
                         == normalized_owner_id,
                         consultation_attachments.c.status == "confirmed",
-                        consultation_attachments.c.reservation_id.is_(None),
                         consultation_attachments.c.session_id.is_(None),
                         consultation_attachments.c.turn_id.is_(None),
+                        _reservation_reclaimable_expr(current, legacy_cutoff),
                     )
                     .values(
                         reservation_id=normalized_reservation_id,
+                        reservation_owner=lease_owner,
                         reserved_at=current,
+                        reserved_until=lease_expires_at,
                         turn_position=position,
                         updated_at=current,
                     )
@@ -1244,26 +1703,83 @@ class PostgresApplicationStore(PostgresWorkbenchMixin,PostgresLetterDraftMixin,P
         reservation_id: str,
         *,
         owner_id: str,
+        reservation_owner: str | None = None,
         now: datetime | None = None,
     ) -> int:
         normalized_reservation_id = _uuid(reservation_id)
         normalized_owner_id = _uuid(owner_id)
         current = self._utc(now)
+        conditions = [
+            consultation_attachments.c.reservation_id
+            == normalized_reservation_id,
+            consultation_attachments.c.owner_id == normalized_owner_id,
+            consultation_attachments.c.status == "confirmed",
+            consultation_attachments.c.session_id.is_(None),
+            consultation_attachments.c.turn_id.is_(None),
+        ]
+        if reservation_owner is not None:
+            conditions.append(
+                consultation_attachments.c.reservation_owner
+                == _required_text(reservation_owner, 100)
+            )
         with self.engine.begin() as connection:
             result = connection.execute(
                 update(consultation_attachments)
-                .where(
-                    consultation_attachments.c.reservation_id
-                    == normalized_reservation_id,
-                    consultation_attachments.c.owner_id
-                    == normalized_owner_id,
-                    consultation_attachments.c.status == "confirmed",
-                    consultation_attachments.c.session_id.is_(None),
-                    consultation_attachments.c.turn_id.is_(None),
-                )
+                .where(*conditions)
                 .values(
                     reservation_id=None,
+                    reservation_owner=None,
                     reserved_at=None,
+                    reserved_until=None,
+                    turn_position=None,
+                    updated_at=current,
+                )
+            )
+        return max(result.rowcount or 0, 0)
+
+    def release_expired_reservations(
+        self,
+        *,
+        owner_id: str | None = None,
+        now: datetime | None = None,
+        limit: int = 100,
+    ) -> int:
+        if limit <= 0:
+            raise ValueError("limit 必须大于 0")
+        current = self._utc(now)
+        legacy_cutoff = self._legacy_lease_cutoff(current)
+        conditions = [
+            consultation_attachments.c.status == "confirmed",
+            consultation_attachments.c.session_id.is_(None),
+            consultation_attachments.c.turn_id.is_(None),
+            consultation_attachments.c.reservation_id.is_not(None),
+            _reservation_expired_expr(current, legacy_cutoff),
+        ]
+        if owner_id is not None:
+            conditions.append(
+                consultation_attachments.c.owner_id == _uuid(owner_id)
+            )
+        targets = (
+            select(consultation_attachments.c.id)
+            .where(*conditions)
+            .order_by(
+                func.coalesce(
+                    consultation_attachments.c.reserved_until,
+                    consultation_attachments.c.reserved_at,
+                ),
+                consultation_attachments.c.id,
+            )
+            .limit(int(limit))
+        )
+        with self.engine.begin() as connection:
+            result = connection.execute(
+                update(consultation_attachments)
+                .where(consultation_attachments.c.id.in_(targets))
+                .values(
+                    reservation_id=None,
+                    reservation_owner=None,
+                    reserved_at=None,
+                    reserved_until=None,
                     turn_position=None,
                     updated_at=current,
                 )
@@ -1278,6 +1794,7 @@ class PostgresApplicationStore(PostgresWorkbenchMixin,PostgresLetterDraftMixin,P
         session_id: str,
         turn_id: str,
         expected_ids: Sequence[str],
+        reservation_owner: str | None = None,
         now: datetime | None = None,
     ) -> list[AttachmentRecord]:
         normalized_owner_id = _uuid(owner_id)
@@ -1291,6 +1808,7 @@ class PostgresApplicationStore(PostgresWorkbenchMixin,PostgresLetterDraftMixin,P
                 AttachmentBindingCommand(
                     reservation_id=_uuid(reservation_id),
                     attachment_ids=normalized_ids,
+                    reservation_owner=reservation_owner,
                 ),
                 owner_id=normalized_owner_id,
                 session_id=normalized_session_id,
@@ -1354,9 +1872,12 @@ class PostgresApplicationStore(PostgresWorkbenchMixin,PostgresLetterDraftMixin,P
         attachment_id: str,
         *,
         owner_id: str,
+        now: datetime | None = None,
     ) -> None:
         normalized_id = _uuid(attachment_id)
         normalized_owner_id = _uuid(owner_id)
+        current = self._utc(now)
+        legacy_cutoff = self._legacy_lease_cutoff(current)
         with self.engine.begin() as connection:
             record = self._require_attachment(
                 connection,
@@ -1364,17 +1885,23 @@ class PostgresApplicationStore(PostgresWorkbenchMixin,PostgresLetterDraftMixin,P
                 normalized_owner_id,
                 for_update=True,
             )
-            if record.status == "bound" or record.reservation_id is not None:
+            if record.status == "bound" or self._reservation_is_active(record, current):
                 raise AttachmentStateConflictError(
                     "attachment_already_bound"
                 )
-            connection.execute(
+            result = connection.execute(
                 delete(consultation_attachments).where(
                     consultation_attachments.c.id == normalized_id,
                     consultation_attachments.c.owner_id
                     == normalized_owner_id,
+                    consultation_attachments.c.status != "bound",
+                    _reservation_reclaimable_expr(current, legacy_cutoff),
                 )
             )
+            if result.rowcount != 1:
+                raise AttachmentStateConflictError(
+                    "attachment_already_bound"
+                )
 
     def purge_expired(
         self,
@@ -1387,13 +1914,35 @@ class PostgresApplicationStore(PostgresWorkbenchMixin,PostgresLetterDraftMixin,P
             raise ValueError("limit 必须大于 0")
         normalized_owner_id = _uuid(owner_id)
         current = self._utc(now)
+        legacy_cutoff = self._legacy_lease_cutoff(current)
+        expired_lease_targets = (
+            select(consultation_attachments.c.id)
+            .where(
+                consultation_attachments.c.owner_id
+                == normalized_owner_id,
+                consultation_attachments.c.status == "confirmed",
+                consultation_attachments.c.session_id.is_(None),
+                consultation_attachments.c.turn_id.is_(None),
+                consultation_attachments.c.reservation_id.is_not(None),
+                consultation_attachments.c.expires_at > current,
+                _reservation_expired_expr(current, legacy_cutoff),
+            )
+            .order_by(
+                func.coalesce(
+                    consultation_attachments.c.reserved_until,
+                    consultation_attachments.c.reserved_at,
+                ),
+                consultation_attachments.c.id,
+            )
+            .limit(int(limit))
+        )
         targets = (
             select(consultation_attachments.c.id)
             .where(
                 consultation_attachments.c.owner_id
                 == normalized_owner_id,
                 consultation_attachments.c.session_id.is_(None),
-                consultation_attachments.c.reservation_id.is_(None),
+                _reservation_reclaimable_expr(current, legacy_cutoff),
                 consultation_attachments.c.expires_at <= current,
             )
             .order_by(
@@ -1403,6 +1952,22 @@ class PostgresApplicationStore(PostgresWorkbenchMixin,PostgresLetterDraftMixin,P
             .limit(int(limit))
         )
         with self.engine.begin() as connection:
+            connection.execute(
+                update(consultation_attachments)
+                .where(
+                    consultation_attachments.c.owner_id
+                    == normalized_owner_id,
+                    consultation_attachments.c.id.in_(expired_lease_targets),
+                )
+                .values(
+                    reservation_id=None,
+                    reservation_owner=None,
+                    reserved_at=None,
+                    reserved_until=None,
+                    turn_position=None,
+                    updated_at=current,
+                )
+            )
             result = connection.execute(
                 delete(consultation_attachments).where(
                     consultation_attachments.c.owner_id
@@ -1415,37 +1980,41 @@ class PostgresApplicationStore(PostgresWorkbenchMixin,PostgresLetterDraftMixin,P
     def fail_stale_processing(
         self,
         *,
-        owner_id: str,
+        owner_id: str | None = None,
         now: datetime | None = None,
         limit: int = 100,
     ) -> int:
         if limit <= 0:
             raise ValueError("limit 必须大于 0")
-        normalized_owner_id = _uuid(owner_id)
         current = self._utc(now)
+        target_conditions: list[object] = [
+            consultation_attachments.c.status.in_(
+                ("processing", "review_required")
+            ),
+        ]
+        update_conditions: list[object] = []
+        if owner_id is not None:
+            normalized_owner_id = _uuid(owner_id)
+            target_conditions.append(
+                consultation_attachments.c.owner_id == normalized_owner_id
+            )
+            update_conditions.append(
+                consultation_attachments.c.owner_id == normalized_owner_id
+            )
         targets = (
             select(consultation_attachments.c.id)
-            .where(
-                consultation_attachments.c.owner_id
-                == normalized_owner_id,
-                consultation_attachments.c.status.in_(
-                    ("processing", "review_required")
-                ),
-            )
+            .where(*target_conditions)
             .order_by(
                 consultation_attachments.c.created_at,
                 consultation_attachments.c.id,
             )
             .limit(int(limit))
         )
+        update_conditions.append(consultation_attachments.c.id.in_(targets))
         with self.engine.begin() as connection:
             result = connection.execute(
                 update(consultation_attachments)
-                .where(
-                    consultation_attachments.c.owner_id
-                    == normalized_owner_id,
-                    consultation_attachments.c.id.in_(targets),
-                )
+                .where(*update_conditions)
                 .values(
                     status="failed",
                     page_count=None,
@@ -1601,8 +2170,16 @@ class PostgresApplicationStore(PostgresWorkbenchMixin,PostgresLetterDraftMixin,P
             raise AttachmentStateConflictError(
                 "attachment_already_bound"
             )
+        expected_owner = (
+            _required_text(command.reservation_owner, 100)
+            if command.reservation_owner is not None
+            else None
+        )
+        legacy_cutoff = self._legacy_lease_cutoff(now)
         for position, row in enumerate(rows):
             expires_at = row["expires_at"]
+            reserved_until = row.get("reserved_until")
+            reserved_at = row.get("reserved_at")
             if (
                 row["status"] != "confirmed"
                 or row["turn_position"] != position
@@ -1612,22 +2189,58 @@ class PostgresApplicationStore(PostgresWorkbenchMixin,PostgresLetterDraftMixin,P
                 raise AttachmentStateConflictError(
                     "attachment_not_confirmed"
                 )
+            if (
+                expected_owner is not None
+                and row.get("reservation_owner") != expected_owner
+            ):
+                raise AttachmentStateConflictError(
+                    "attachment_already_bound"
+                )
+            if reserved_until is not None:
+                if reserved_until <= now:
+                    raise AttachmentStateConflictError(
+                        "attachment_already_bound"
+                    )
+            elif reserved_at is not None and reserved_at <= legacy_cutoff:
+                raise AttachmentStateConflictError(
+                    "attachment_already_bound"
+                )
+            conditions = [
+                consultation_attachments.c.id == row["id"],
+                consultation_attachments.c.owner_id == owner_id,
+                consultation_attachments.c.status == "confirmed",
+                consultation_attachments.c.reservation_id == reservation_id,
+                consultation_attachments.c.turn_position == position,
+                consultation_attachments.c.expires_at.is_not(None),
+                consultation_attachments.c.expires_at > now,
+                or_(
+                    and_(
+                        consultation_attachments.c.reserved_until.is_not(None),
+                        consultation_attachments.c.reserved_until > now,
+                    ),
+                    and_(
+                        consultation_attachments.c.reserved_until.is_(None),
+                        consultation_attachments.c.reserved_at.is_not(None),
+                        consultation_attachments.c.reserved_at > legacy_cutoff,
+                    ),
+                ),
+            ]
+            if expected_owner is not None:
+                conditions.append(
+                    consultation_attachments.c.reservation_owner
+                    == expected_owner
+                )
             result = connection.execute(
                 update(consultation_attachments)
-                .where(
-                    consultation_attachments.c.id == row["id"],
-                    consultation_attachments.c.owner_id == owner_id,
-                    consultation_attachments.c.status == "confirmed",
-                    consultation_attachments.c.reservation_id
-                    == reservation_id,
-                    consultation_attachments.c.turn_position == position,
-                )
+                .where(*conditions)
                 .values(
                     status="bound",
                     session_id=session_id,
                     turn_id=turn_id,
                     reservation_id=None,
+                    reservation_owner=None,
                     reserved_at=None,
+                    reserved_until=None,
                     expires_at=None,
                     updated_at=now,
                 )
@@ -1974,6 +2587,24 @@ class PostgresApplicationStore(PostgresWorkbenchMixin,PostgresLetterDraftMixin,P
         )
         return int(connection.execute(statement).scalar_one())
 
+    def _legacy_lease_cutoff(self, now: datetime) -> datetime:
+        return now - timedelta(
+            seconds=self.attachment_reservation_lease_seconds
+        )
+
+    def _reservation_is_active(
+        self,
+        record: AttachmentRecord,
+        now: datetime,
+    ) -> bool:
+        if record.reservation_id is None:
+            return False
+        if record.reserved_until is not None:
+            return record.reserved_until > now
+        if record.reserved_at is not None:
+            return record.reserved_at > self._legacy_lease_cutoff(now)
+        return False
+
     def _utc(self, value: datetime | None) -> datetime:
         current = value or self._now()
         if current.tzinfo is None:
@@ -2081,10 +2712,39 @@ def _attachment_from_row(row: RowMapping) -> AttachmentRecord:
             if row["reservation_id"]
             else None
         ),
+        reservation_owner=row.get("reservation_owner"),
         reserved_at=row["reserved_at"],
+        reserved_until=row.get("reserved_until"),
         created_at=row["created_at"],
         updated_at=row["updated_at"],
         expires_at=row["expires_at"],
+    )
+
+
+def _reservation_expired_expr(
+    now: datetime,
+    legacy_cutoff: datetime,
+) -> object:
+    return or_(
+        and_(
+            consultation_attachments.c.reserved_until.is_not(None),
+            consultation_attachments.c.reserved_until <= now,
+        ),
+        and_(
+            consultation_attachments.c.reserved_until.is_(None),
+            consultation_attachments.c.reserved_at.is_not(None),
+            consultation_attachments.c.reserved_at <= legacy_cutoff,
+        ),
+    )
+
+
+def _reservation_reclaimable_expr(
+    now: datetime,
+    legacy_cutoff: datetime,
+) -> object:
+    return or_(
+        consultation_attachments.c.reservation_id.is_(None),
+        _reservation_expired_expr(now, legacy_cutoff),
     )
 
 

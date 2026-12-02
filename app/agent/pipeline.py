@@ -25,6 +25,8 @@ from app.agent.delivery_resolution import delivery_resolution, has_delivery_cont
 from app.agent.errors import (
     CaseNoProgressError,
     ConsultationConflictError,
+    ConsultationInProgressError,
+    ConsultationSessionDeletedError,
     DataIntegrityError,
     InvalidProviderError,
     ProviderError,
@@ -110,7 +112,11 @@ from app.db.contracts import (
     TurnWriteCommand,
     LOCAL_DEVELOPMENT_OWNER_ID,
 )
-from app.db.models import SessionRecord, TurnRecord
+from app.db.models import (
+    ConsultationIdempotencyClaim,
+    SessionRecord,
+    TurnRecord,
+)
 from app.db.contracts import (
     AttachmentRepository,
     ConsultationRepository,
@@ -384,6 +390,11 @@ class _RunState:
     playbook: Playbook | None = None
     attachment_ids: tuple[str, ...] = ()
     reservation_id: str | None = None
+    reservation_owner: str | None = None
+    idempotency_key: str | None = None
+    idempotency_claim_token: str | None = None
+    owns_idempotency_claim: bool = False
+    persisted: bool = False
     persist: bool = True
     transient_store: ConversationRepository | None = None
     quota_call: QuotaCallController | None = None
@@ -543,6 +554,106 @@ class ConsultationPipeline:
         turn_id = str(uuid5(NAMESPACE_URL, f"weiquan/turn/{owner_id}/{session_id}/{request_key}"))
         return session_id, turn_id
 
+    def _attachment_reservation_lease_seconds(self) -> float:
+        return max(60.0, float(self.settings.llm_total_timeout_seconds) + 60.0)
+
+    def _idempotency_claim_lease_seconds(self) -> float:
+        return max(60.0, float(self.settings.llm_total_timeout_seconds) + 60.0)
+
+    def is_session_deleted(
+        self,
+        session_id: str,
+        *,
+        owner_id: str | None = None,
+    ) -> bool:
+        checker = getattr(self.store, "is_session_deleted", None)
+        if not callable(checker):
+            return False
+        normalized_owner = (
+            self._owner_id(owner_id) if owner_id is not None else None
+        )
+        return bool(checker(session_id, owner_id=normalized_owner))
+
+    def claim_consultation(
+        self,
+        *,
+        owner_id: str,
+        request_key: UUID,
+        session_id: str | None,
+    ) -> ConsultationIdempotencyClaim:
+        normalized_owner = self._owner_id(owner_id)
+        derived_session_id, derived_turn_id = self._request_ids(
+            normalized_owner,
+            request_key,
+            session_id,
+        )
+        claimer = getattr(self.store, "claim_consultation_idempotency", None)
+        if callable(claimer):
+            return claimer(
+                owner_id=normalized_owner,
+                idempotency_key=str(request_key),
+                session_id=derived_session_id,
+                turn_id=derived_turn_id,
+                lease_seconds=self._idempotency_claim_lease_seconds(),
+            )
+        if session_id is None and self.is_session_deleted(
+            derived_session_id,
+            owner_id=normalized_owner,
+        ):
+            return ConsultationIdempotencyClaim(
+                outcome="deleted",
+                owner_id=normalized_owner,
+                idempotency_key=str(request_key),
+                session_id=derived_session_id,
+                turn_id=derived_turn_id,
+            )
+        if (
+            self.consultation_result(
+                owner_id=normalized_owner,
+                request_key=request_key,
+                session_id=session_id,
+            )
+            is not None
+        ):
+            return ConsultationIdempotencyClaim(
+                outcome="completed",
+                owner_id=normalized_owner,
+                idempotency_key=str(request_key),
+                session_id=derived_session_id,
+                turn_id=derived_turn_id,
+            )
+        return ConsultationIdempotencyClaim(
+            outcome="claimed",
+            owner_id=normalized_owner,
+            idempotency_key=str(request_key),
+            session_id=derived_session_id,
+            turn_id=derived_turn_id,
+            claim_token=str(uuid4()),
+        )
+
+    def release_consultation_claim(
+        self,
+        *,
+        owner_id: str,
+        request_key: UUID,
+        claim_token: str,
+    ) -> None:
+        releaser = getattr(
+            self.store,
+            "release_consultation_idempotency",
+            None,
+        )
+        if not callable(releaser):
+            return
+        try:
+            releaser(
+                owner_id=self._owner_id(owner_id),
+                idempotency_key=str(request_key),
+                claim_token=claim_token,
+            )
+        except Exception:
+            pass
+
     def consultation_result(
         self, *, owner_id: str, request_key: UUID, session_id: str | None,
     ) -> dict[str, Any] | None:
@@ -575,6 +686,7 @@ class ConsultationPipeline:
         progress: Callable[[str], None] | None = None,
         preview: Callable[[dict[str, Any]], None] | None = None,
         request_key: UUID | None = None,
+        idempotency_claim_token: str | None = None,
     ) -> PipelineResult:
         normalized_owner_id = self._owner_id(owner_id)
         effective_preview = (
@@ -597,6 +709,28 @@ class ConsultationPipeline:
         keyed_session_id = None
         if persist and request_key is not None:
             keyed_session_id, turn_id = self._request_ids(normalized_owner_id, request_key, session_id)
+            run.idempotency_key = str(request_key)
+            if idempotency_claim_token is not None:
+                run.idempotency_claim_token = idempotency_claim_token
+                if session_id is None and self.is_session_deleted(
+                    keyed_session_id,
+                    owner_id=normalized_owner_id,
+                ):
+                    raise ConsultationSessionDeletedError()
+            else:
+                claim = self.claim_consultation(
+                    owner_id=normalized_owner_id,
+                    request_key=request_key,
+                    session_id=session_id,
+                )
+                if claim.outcome == "deleted":
+                    raise ConsultationSessionDeletedError()
+                if claim.outcome == "in_flight":
+                    raise ConsultationInProgressError()
+                if claim.outcome == "completed":
+                    raise ConsultationConflictError()
+                run.idempotency_claim_token = claim.claim_token
+                run.owns_idempotency_claim = True
         extraction: ExtractionResult | None = None
         evidence: tuple[AttachmentEvidenceContext, ...] = ()
         turns: list[TurnRecord] = []
@@ -621,14 +755,18 @@ class ConsultationPipeline:
                 max_attachments=self.settings.max_attachments_per_turn,
             )
             if run.attachment_ids:
+                run.reservation_owner = str(uuid4())
                 run.reservation_id = self.attachments.reserve(
                     run.attachment_ids,
                     owner_id=normalized_owner_id,
+                    reservation_owner=run.reservation_owner,
+                    lease_seconds=self._attachment_reservation_lease_seconds(),
                 )
                 evidence = self.evidence_context.build(
                     run.attachment_ids,
                     owner_id=normalized_owner_id,
                     reservation_id=run.reservation_id,
+                    reservation_owner=run.reservation_owner,
                 )
                 run.current_evidence = evidence
             run.finish()
@@ -1308,6 +1446,18 @@ class ConsultationPipeline:
                 self.attachments.release(
                     run.reservation_id,
                     owner_id=normalized_owner_id,
+                    reservation_owner=run.reservation_owner,
+                )
+            if (
+                run.owns_idempotency_claim
+                and not run.persisted
+                and run.idempotency_claim_token is not None
+                and request_key is not None
+            ):
+                self.release_consultation_claim(
+                    owner_id=normalized_owner_id,
+                    request_key=request_key,
+                    claim_token=run.idempotency_claim_token,
                 )
 
     def _persist_provider_fallback(
@@ -4323,6 +4473,7 @@ class ConsultationPipeline:
             attachment_binding = AttachmentBindingCommand(
                 reservation_id=run.reservation_id,
                 attachment_ids=run.attachment_ids,
+                reservation_owner=run.reservation_owner,
             )
 
         run.begin("persistence")
@@ -4399,8 +4550,11 @@ class ConsultationPipeline:
                 ),
                 check_latest_turn=True,
                 comparison_units=(),
+                idempotency_key=run.idempotency_key,
+                idempotency_claim_token=run.idempotency_claim_token,
             )
         )
+        run.persisted = True
         if run.quota_call is not None:
             if consume_quota:
                 run.quota_call.succeed()

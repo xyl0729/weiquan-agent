@@ -239,7 +239,7 @@ def test_schema4_upgrade_retains_history_and_adds_progress_storage(case):
     store.initialize()
     assert store.list_turns(sid) == before
     with sqlite3.connect(store.path) as connection:
-        assert connection.execute('PRAGMA user_version').fetchone()[0] == SCHEMA_VERSION == 7
+        assert connection.execute('PRAGMA user_version').fetchone()[0] == SCHEMA_VERSION == 8
         assert connection.execute('SELECT count(*) FROM case_action_progress').fetchone()[0] == 0
 
 

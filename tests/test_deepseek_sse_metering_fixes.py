@@ -91,12 +91,17 @@ def assert_ledger(quota, caplog, amounts):
     logs = [record for record in caplog.records if record.msg == "provider.attempt_metering"]
     assert len(logs) == len(amounts)
     assert len({record.reservation_id for record in logs}) == len(amounts)
+    unknown_held = 0
     for record, amount in zip(logs, amounts, strict=True):
         reservation = quota.store.get_reservation(record.reservation_id)
-        if amount is None or amount == "not_sent":
-            state = "cost_unknown" if amount is None else "not_sent"
-            assert (record.billing_state, record.quota_status) == (state, "refunded")
+        if amount == "not_sent":
+            assert (record.billing_state, record.quota_status) == ("not_sent", "refunded")
             assert (reservation.status, reservation.amount) == ("refunded", 0)
+        elif amount is None:
+            assert (record.billing_state, record.quota_status) == ("cost_unknown", "reconcile_pending")
+            assert reservation.status == "reconcile_pending"
+            assert reservation.amount > 0
+            unknown_held += reservation.amount
         else:
             assert (record.billing_state, record.quota_status) == ("metered", "settled")
             assert record.total_tokens == amount
@@ -104,7 +109,8 @@ def assert_ledger(quota, caplog, amounts):
     total = sum(amount for amount in amounts if isinstance(amount, int))
     status = quota.registered_status("sse-test-user")
     assert (status.used_tokens, status.reserved_tokens) == (total, 0)
-    assert quota.platform_remaining_tokens() == LIMIT - total
+    assert quota.platform_reconcile_pending_tokens() == unknown_held
+    assert quota.platform_remaining_tokens() == LIMIT - total - unknown_held
     return logs
 
 
