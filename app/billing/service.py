@@ -24,6 +24,10 @@ class BillingConflictError(RuntimeError):
     """The operation conflicts with an existing order or ledger entry."""
 
 
+class CaseEntitlementAlreadyActiveError(BillingConflictError):
+    """This case already has an active pass."""
+
+
 def _identifier(value: str, limit: int) -> str:
     if not isinstance(value, str) or not value.strip() or len(value) > limit or "\x00" in value:
         raise ValueError("无效的订单或支付标识")
@@ -83,6 +87,7 @@ class CaseEntitlementService:
         currency: str = "CNY",
         provider_channel: str | None = None,
         material_snapshot_fingerprint: str | None = None,
+        checkout: bool = False,
     ) -> dict:
         _money(amount_fen, currency)
         if material_snapshot_fingerprint is not None and not re.fullmatch(r"[0-9a-f]{16,64}", material_snapshot_fingerprint):
@@ -106,6 +111,8 @@ class CaseEntitlementService:
                     AND deleted_at IS NULL AND expires_at > CAST(:now AS TIMESTAMPTZ) FOR UPDATE"""
             if execute(case_lookup, params).fetchone() is None:
                 raise SessionNotFoundError()
+            if checkout and self._has_active_entitlement(execute, params["session_id"], params["owner_id"]):
+                raise CaseEntitlementAlreadyActiveError()
             execute("""
                 INSERT INTO case_entitlement_orders (order_id, owner_id, session_id, sku_code, amount_fen, currency,
                     idempotency_key, provider_channel, material_snapshot_fingerprint, created_at, updated_at)
@@ -116,11 +123,32 @@ class CaseEntitlementService:
             order = _row(execute("""
                 SELECT * FROM case_entitlement_orders WHERE owner_id = :owner_id AND idempotency_key = :idempotency_key
             """, params))
-            if any(order[key] != params[key] for key in (
-                "session_id", "amount_fen", "currency", "sku_code", "material_snapshot_fingerprint",
-            )) or (provider_channel is not None and order["provider_channel"] != provider_channel):
+            # Checkout replays keep the original price even if the configured price has changed.
+            if (
+                any(order[key] != params[key] for key in ("session_id", "currency", "sku_code", "material_snapshot_fingerprint"))
+                or (not checkout and order["amount_fen"] != amount_fen)
+                or (provider_channel is not None and order["provider_channel"] != provider_channel)
+            ):
                 raise BillingConflictError("下单幂等键已用于不同的订单参数")
             return order
+
+    def find_order(self, order_id: str) -> dict | None:
+        """Find the order by merchant order ID for authenticated callbacks and admins."""
+        with self._transaction() as execute:
+            return _row(execute(
+                "SELECT * FROM case_entitlement_orders WHERE order_id = :order_id",
+                {"order_id": str(UUID(order_id))},
+            ))
+
+    def get_order(self, order_id: str, owner_id: str, session_id: str) -> dict | None:
+        session_id, owner_id = str(UUID(session_id)), str(UUID(owner_id))
+        self._store.require_session(session_id, owner_id=owner_id)
+        with self._transaction() as execute:
+            return _row(execute(f"""
+                SELECT o.*, EXISTS ({self._active_entitlement_query}) AS has_pro_pass
+                FROM case_entitlement_orders o
+                WHERE o.order_id = :order_id AND o.owner_id = :owner_id AND o.session_id = :session_id
+            """, dict(order_id=str(UUID(order_id)), owner_id=owner_id, session_id=session_id, sku=CASE_PRO_PASS)))
 
     def _lock_order(self, execute, *, order_id: str, owner_id: str) -> dict:
         order = _row(execute("""
@@ -232,13 +260,20 @@ class CaseEntitlementService:
             """, order)
             return self._entitlement(execute, order)
 
+    _active_entitlement_query = """
+        SELECT 1 FROM case_entitlement_orders o JOIN case_entitlements e ON e.order_id = o.order_id
+        WHERE o.owner_id = :owner_id AND o.session_id = :session_id AND o.sku_code = :sku
+            AND o.status = 'paid' AND e.status = 'active' LIMIT 1
+    """
+
+    def _has_active_entitlement(self, execute, session_id: str, owner_id: str) -> bool:
+        return execute(self._active_entitlement_query, dict(
+            owner_id=owner_id, session_id=session_id, sku=CASE_PRO_PASS,
+        )).fetchone() is not None
+
     def has_active_entitlement(self, session_id: str, owner_id: str) -> bool:
         with self._transaction() as execute:
-            return execute("""
-                SELECT 1 FROM case_entitlement_orders o JOIN case_entitlements e ON e.order_id = o.order_id
-                WHERE o.owner_id = :owner_id AND o.session_id = :session_id AND o.sku_code = :sku
-                    AND o.status = 'paid' AND e.status = 'active' LIMIT 1
-            """, dict(owner_id=str(UUID(owner_id)), session_id=str(UUID(session_id)), sku=CASE_PRO_PASS)).fetchone() is not None
+            return self._has_active_entitlement(execute, str(UUID(session_id)), str(UUID(owner_id)))
 
     def get_case_entitlement_status(self, session_id: str, owner_id: str) -> dict:
         session_id, owner_id = str(UUID(session_id)), str(UUID(owner_id))

@@ -252,6 +252,7 @@ def test_entitlement_status_requires_registered_read_principal(tmp_path):
     sid = store.create_session(owner_id=owner).id
     assert client.get(f'/api/sessions/{sid}/entitlement').json() == {
         'enforcement_enabled': False, 'has_pro_pass': False, 'entitlement': None, 'order': None,
+        'price_fen': 1990, 'currency': 'CNY', 'sku_code': 'case_pro_pass', 'enabled_payment_channels': [],
     }
     response = client.get(f'/api/sessions/{foreign}/entitlement')
     assert response.status_code == 404 and response.json()['detail']['code'] == 'session_not_found'
@@ -334,7 +335,7 @@ def test_postgres_migration_and_concurrent_billing_transactions():
     from sqlalchemy.engine import make_url
     from sqlalchemy.exc import DBAPIError
 
-    from app.billing.service import BillingConflictError, CaseEntitlementService
+    from app.billing.service import BillingConflictError, CaseEntitlementAlreadyActiveError, CaseEntitlementService
     from app.db.postgres import PostgresApplicationStore
     from app.db.tables import users
 
@@ -360,6 +361,10 @@ def test_postgres_migration_and_concurrent_billing_transactions():
         service = CaseEntitlementService(store)
         sid = store.create_session(owner_id=OWNER).id
         orders = [_order(service, sid, key) for key in ('first', 'second')]
+        assert service.find_order(orders[0]['order_id']) == orders[0]
+        assert service.get_order(orders[0]['order_id'], OWNER, sid)['has_pro_pass'] is False
+        other_sid = store.create_session(owner_id=OWNER).id
+        assert service.get_order(orders[0]['order_id'], OWNER, other_sid) is None
 
         def capture(order):
             try:
@@ -374,6 +379,10 @@ def test_postgres_migration_and_concurrent_billing_transactions():
         order = orders[0] if first else orders[1]
         assert _capture(service, order) == grant
         assert service.get_case_entitlement_status(sid, OWNER)['has_pro_pass'] is True
+        assert service.get_order(order['order_id'], OWNER, sid)['has_pro_pass'] is True
+        with pytest.raises(CaseEntitlementAlreadyActiveError):
+            service.create_order(owner_id=OWNER, session_id=sid, idempotency_key='new-checkout',
+                                 amount_fen=1990, provider_channel='wechat', checkout=True)
         failed_order = orders[1] if first else orders[0]
         _capture(service, failed_order, trade='second-trade')
         refund = dict(owner_id=OWNER, order_id=order['order_id'], idempotency_key='refund-key')

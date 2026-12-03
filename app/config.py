@@ -55,6 +55,21 @@ TRIAL_DISCLOSED_HOSTS: frozenset[str] = frozenset(
 )
 
 
+def _valid_payment_https_url(value: str, official_host: str | None = None) -> bool:
+    if not value.startswith("https://") or "\\" in value or any(ch.isspace() or ord(ch) < 32 for ch in value):
+        return False
+    try:
+        url = urlparse(value)
+        port = url.port
+    except ValueError:
+        return False
+    if not url.hostname or url.username is not None or url.password is not None or url.fragment:
+        return False
+    return official_host is None or (
+        url.hostname == official_host and port in (None, 443) and not url.query and not url.params
+    )
+
+
 def _is_test_staging_path(path: Path, project_root: Path) -> bool:
     if not os.environ.get("PYTEST_CURRENT_TEST"):
         return False
@@ -80,6 +95,22 @@ class Settings(BaseSettings):
     rollout_stage: Literal["internal", "invited", "public"] = "internal"
     new_work_enabled: bool = True
     require_case_entitlement_for_ai_tools: bool = False
+    case_pro_pass_price_fen: int = Field(default=1990, ge=1, le=10_000_000)
+    wechat_pay_mchid: str | None = None
+    wechat_pay_appid: str | None = None
+    wechat_pay_serial_no: str | None = None
+    wechat_pay_private_key_pem: SecretStr | None = None
+    wechat_pay_api_v3_key: SecretStr | None = None
+    wechat_pay_platform_public_key_pem: str | None = None
+    wechat_pay_platform_serial_no: str | None = None
+    wechat_pay_notify_url: str | None = None
+    wechat_pay_base_url: str = "https://api.mch.weixin.qq.com"
+    wechat_pay_webhook_max_skew_seconds: int = Field(default=300, ge=1)
+    alipay_app_id: str | None = None
+    alipay_private_key_pem: SecretStr | None = None
+    alipay_public_key_pem: str | None = None
+    alipay_notify_url: str | None = None
+    alipay_gateway_url: str = "https://openapi.alipay.com/gateway.do"
     public_launch_approved: bool = False
     anonymous_trial_enabled: bool | None = None
     trial_llm_provider: Literal["deepseek", "qwen_flash", "qwen"] | None = None
@@ -613,6 +644,37 @@ class Settings(BaseSettings):
             raise ValueError("附件临时目录不能指向数据库文件")
         if temp_path.exists() and not temp_path.is_dir():
             raise ValueError("附件临时目录不能指向普通文件")
+        return self
+
+    @property
+    def configured_payment_channels(self) -> list[str]:
+        required = {
+            "wechat": (
+                self.wechat_pay_mchid, self.wechat_pay_appid, self.wechat_pay_serial_no,
+                self.wechat_pay_private_key_pem, self.wechat_pay_api_v3_key,
+                self.wechat_pay_platform_public_key_pem, self.wechat_pay_notify_url,
+            ),
+            "alipay": (self.alipay_app_id, self.alipay_private_key_pem, self.alipay_public_key_pem, self.alipay_notify_url),
+        }
+        return [
+            channel for channel, fields in required.items()
+            if all((field.get_secret_value() if isinstance(field, SecretStr) else field or "").strip() for field in fields)
+        ]
+
+    @model_validator(mode="after")
+    def validate_payment_urls(self) -> "Settings":
+        if self.deployment_mode != "production":
+            return self
+        official = {
+            "wechat": (self.wechat_pay_base_url, "api.mch.weixin.qq.com", self.wechat_pay_notify_url),
+            "alipay": (self.alipay_gateway_url, "openapi.alipay.com", self.alipay_notify_url),
+        }
+        for channel in self.configured_payment_channels:
+            gateway_url, host, notify_url = official[channel]
+            if not _valid_payment_https_url(gateway_url, host):
+                raise ValueError(f"{channel} payment gateway must use its official HTTPS domain")
+            if not _valid_payment_https_url(notify_url):
+                raise ValueError(f"{channel} payment notification URL must use HTTPS")
         return self
 
     @model_validator(mode="after")

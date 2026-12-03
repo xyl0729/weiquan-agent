@@ -277,9 +277,13 @@ def create_app(
     from app.api.workbench import router as workbench_router
     application.include_router(workbench_router)
     from app.api.battle_pack import router as battle_pack_router
-    from app.billing.api import router as case_entitlement_router
+    from app.billing.api import admin_router as billing_admin_router, router as case_entitlement_router, webhook_router
+    from app.billing.gateway import PaymentGatewayRegistry
+    application.state.payment_gateways = PaymentGatewayRegistry(active_settings)
     application.include_router(battle_pack_router)
     application.include_router(case_entitlement_router)
+    application.include_router(webhook_router)
+    application.include_router(billing_admin_router)
     application.include_router(admin_router)
     application.include_router(tools_router)
     application.include_router(calculators_router)
