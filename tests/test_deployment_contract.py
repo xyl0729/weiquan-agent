@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
+import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 from pathlib import Path, PurePosixPath
 
@@ -564,3 +567,344 @@ def test_production_env_example_and_scripts_follow_secret_isolation_and_parity()
     assert "Settings(_env_file=None)" in create_admin
     assert "Settings(_env_file=None)" in invite_user
     assert "_env_file=None" in serve_demo
+
+
+def _bash_path(path: Path) -> str:
+    resolved = path.resolve()
+    if os.name != "nt":
+        return resolved.as_posix()
+    drive = resolved.drive.rstrip(":").lower()
+    return f"/{drive}{resolved.as_posix()[2:]}"
+
+
+def _run_deploy_harness(
+    tmp_path: Path,
+    *,
+    database_exists: str = "yes",
+    fail_backup: bool = False,
+    extra_env: dict[str, str] | None = None,
+) -> tuple[subprocess.CompletedProcess[str], list[str], Path]:
+    scripts = tmp_path / "release" / "deploy" / "scripts"
+    scripts.mkdir(parents=True)
+    shutil.copyfile(SCRIPT_DIR / "deploy.sh", scripts / "deploy.sh")
+    for name in ("preflight", "smoke", "rollback"):
+        (scripts / f"{name}.sh").write_text(
+            f'#!/usr/bin/env bash\nprintf "{name}\\n" >> "$CALL_LOG"\n',
+            encoding="utf-8",
+            newline="\n",
+        )
+
+    fakebin = tmp_path / "bin"
+    fakebin.mkdir()
+    docker = fakebin / "docker"
+    docker.write_text(
+        '''#!/usr/bin/env bash
+printf '%s\\n' "$*" >> "$CALL_LOG"
+if [[ "$*" == *'exec -T postgres'* ]]; then
+    printf '%s\\n' "$FAKE_DB_EXISTS"
+fi
+if [[ "$*" == *'backup-postgres.sh'* && "${FAKE_FAIL_BACKUP:-0}" == "1" ]]; then
+    exit 1
+fi
+''',
+        encoding="utf-8",
+        newline="\n",
+    )
+    docker.chmod(docker.stat().st_mode | stat.S_IEXEC)
+
+    state_dir = tmp_path / "state"
+    state_dir.mkdir()
+    (state_dir / "current-image").write_text("weiquan:old\n", encoding="utf-8", newline="\n")
+    call_log = tmp_path / "calls.log"
+    call_log.write_text("", encoding="utf-8", newline="\n")
+
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if key.upper() in {"PATH", "SYSTEMROOT", "TEMP", "TMP", "HOME"}
+    }
+    env.update(
+        IMAGE_REF="weiquan:2026.12.03-1",
+        RELEASE_STATE_DIR=_bash_path(state_dir),
+        CALL_LOG=_bash_path(call_log),
+        FAKE_DB_EXISTS=database_exists,
+        FAKE_FAIL_BACKUP="1" if fail_backup else "0",
+    )
+    if extra_env:
+        env.update(extra_env)
+
+    result = subprocess.run(
+        [
+            BASH_EXECUTABLE,
+            "-c",
+            'export PATH="$1:/usr/bin:/bin:$PATH"; exec /bin/bash "$2"',
+            "bash",
+            _bash_path(fakebin),
+            _bash_path(scripts / "deploy.sh"),
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=20,
+        check=False,
+    )
+    calls = call_log.read_text(encoding="utf-8").splitlines()
+    return result, calls, state_dir
+
+
+@pytest.mark.skipif(BASH_EXECUTABLE is None, reason="bash unavailable")
+def test_deploy_uses_isolated_backup_service_and_never_runs_backup_in_app(
+    tmp_path: Path,
+) -> None:
+    deploy_source = _source(SCRIPT_DIR / "deploy.sh")
+    assert "--profile backup run --rm --no-deps backup" in deploy_source
+    assert not re.search(
+        r"run\s+--rm\s+--no-deps\s+app\s+(?:\\\n\s*)?(?:/app/deploy/backup/)?backup-postgres\.sh",
+        deploy_source,
+    )
+
+    compose_doc = yaml.safe_load(_source(COMPOSE_PATH))
+    assert compose_doc["services"]["app"]["env_file"] == ["/etc/weiquan/app.env"]
+    assert compose_doc["services"]["backup"]["env_file"] == ["/etc/weiquan/backup.env"]
+
+    ok_result, ok_calls, ok_state = _run_deploy_harness(tmp_path / "ok")
+    assert ok_result.returncode == 0, ok_result.stderr
+    backup_calls = [call for call in ok_calls if "backup-postgres.sh" in call]
+    assert len(backup_calls) == 1
+    assert "--profile backup run --rm --no-deps backup /app/deploy/backup/backup-postgres.sh" in backup_calls[0]
+    assert "run --rm --no-deps app" not in backup_calls[0]
+    backup_idx = next(i for i, call in enumerate(ok_calls) if "backup-postgres.sh" in call)
+    alembic_idx = next(i for i, call in enumerate(ok_calls) if "alembic upgrade head" in call)
+    assert backup_idx < alembic_idx
+    assert (ok_state / "current-image").read_text(encoding="utf-8").strip() == "weiquan:2026.12.03-1"
+
+    fail_result, fail_calls, fail_state = _run_deploy_harness(
+        tmp_path / "backup_fail",
+        fail_backup=True,
+    )
+    assert fail_result.returncode == 1
+    assert "deploy_failed category=backup_failed" in fail_result.stderr
+    assert not any("alembic upgrade head" in call for call in fail_calls)
+    assert not any("--force-recreate app" in call for call in fail_calls)
+    assert (fail_state / "current-image").read_text(encoding="utf-8").strip() == "weiquan:old"
+
+
+@pytest.mark.skipif(BASH_EXECUTABLE is None, reason="bash unavailable")
+def test_deploy_skip_pre_deploy_backup_enforces_fresh_marker_and_fail_closed(
+    tmp_path: Path,
+) -> None:
+    bad_flag, bad_flag_calls, _ = _run_deploy_harness(
+        tmp_path / "bad_flag",
+        extra_env={"SKIP_PRE_DEPLOY_BACKUP": "yes"},
+    )
+    assert bad_flag.returncode == 1
+    assert "deploy_failed category=invalid_SKIP_PRE_DEPLOY_BACKUP" in bad_flag.stderr
+    assert bad_flag_calls == []
+
+    bad_age, bad_age_calls, _ = _run_deploy_harness(
+        tmp_path / "bad_age",
+        extra_env={"PRE_DEPLOY_BACKUP_MAX_AGE_SECONDS": "0"},
+    )
+    assert bad_age.returncode == 1
+    assert "deploy_failed category=invalid_PRE_DEPLOY_BACKUP_MAX_AGE_SECONDS" in bad_age.stderr
+    assert bad_age_calls == []
+
+    missing_marker = tmp_path / "missing" / "last-success.json"
+    res_missing, calls_missing, _ = _run_deploy_harness(
+        tmp_path / "missing_case",
+        extra_env={
+            "SKIP_PRE_DEPLOY_BACKUP": "1",
+            "BACKUP_SUCCESS_MARKER": _bash_path(missing_marker),
+        },
+    )
+    assert res_missing.returncode == 1
+    assert "deploy_failed category=recent_backup_marker_missing" in res_missing.stderr
+    assert not any("alembic upgrade head" in call for call in calls_missing)
+
+    invalid_marker = tmp_path / "invalid-last-success.json"
+    invalid_marker.write_text(
+        json.dumps(
+            {
+                "completed_at": "2026-02-30T12:00:00Z",
+                "object_key": "backups/daily/weiquan-20260230T120000Z.dump.age",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    res_invalid, calls_invalid, _ = _run_deploy_harness(
+        tmp_path / "invalid_case",
+        extra_env={
+            "SKIP_PRE_DEPLOY_BACKUP": "1",
+            "BACKUP_SUCCESS_MARKER": _bash_path(invalid_marker),
+        },
+    )
+    assert res_invalid.returncode == 1
+    assert "deploy_failed category=recent_backup_marker_invalid" in res_invalid.stderr
+    assert not any("alembic upgrade head" in call for call in calls_invalid)
+
+    stale_marker = tmp_path / "stale-last-success.json"
+    stale_marker.write_text(
+        json.dumps(
+            {
+                "completed_at": (datetime.now(UTC) - timedelta(hours=2)).strftime(
+                    "%Y-%m-%dT%H:%M:%SZ"
+                ),
+                "object_key": "backups/daily/weiquan-stale.dump.age",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    res_stale, calls_stale, _ = _run_deploy_harness(
+        tmp_path / "stale_case",
+        extra_env={
+            "SKIP_PRE_DEPLOY_BACKUP": "1",
+            "BACKUP_SUCCESS_MARKER": _bash_path(stale_marker),
+        },
+    )
+    assert res_stale.returncode == 1
+    assert "deploy_failed category=recent_backup_marker_stale" in res_stale.stderr
+    assert not any("alembic upgrade head" in call for call in calls_stale)
+
+    future_marker = tmp_path / "future-last-success.json"
+    future_marker.write_text(
+        json.dumps(
+            {
+                "completed_at": (datetime.now(UTC) + timedelta(hours=1)).strftime(
+                    "%Y-%m-%dT%H:%M:%SZ"
+                ),
+                "object_key": "backups/daily/weiquan-future.dump.age",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    res_future, _, _ = _run_deploy_harness(
+        tmp_path / "future_case",
+        extra_env={
+            "SKIP_PRE_DEPLOY_BACKUP": "1",
+            "BACKUP_SUCCESS_MARKER": _bash_path(future_marker),
+        },
+    )
+    assert res_future.returncode == 1
+    assert "deploy_failed category=recent_backup_marker_stale" in res_future.stderr
+
+    fresh_marker = tmp_path / "fresh-last-success.json"
+    fresh_marker.write_text(
+        json.dumps(
+            {
+                "completed_at": (datetime.now(UTC) - timedelta(minutes=5)).strftime(
+                    "%Y-%m-%dT%H:%M:%SZ"
+                ),
+                "object_key": "backups/daily/weiquan-fresh.dump.age",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    res_fresh, calls_fresh, state_fresh = _run_deploy_harness(
+        tmp_path / "fresh_case",
+        extra_env={
+            "SKIP_PRE_DEPLOY_BACKUP": "1",
+            "BACKUP_SUCCESS_MARKER": _bash_path(fresh_marker),
+        },
+    )
+    assert res_fresh.returncode == 0, res_fresh.stderr
+    assert "deploy_notice pre_deploy_backup=skipped" in res_fresh.stdout
+    assert not any("backup-postgres.sh" in call for call in calls_fresh)
+    assert any("alembic upgrade head" in call for call in calls_fresh)
+    assert any("up -d --no-deps --force-recreate app" in call for call in calls_fresh)
+    assert (state_fresh / "current-image").read_text(encoding="utf-8").strip() == "weiquan:2026.12.03-1"
+
+
+@pytest.mark.skipif(BASH_EXECUTABLE is None, reason="bash unavailable")
+def test_deploy_initial_empty_database_still_requires_allow_initial_deploy(
+    tmp_path: Path,
+) -> None:
+    rejected, rejected_calls, _ = _run_deploy_harness(
+        tmp_path / "initial_rejected",
+        database_exists="no",
+        extra_env={"SKIP_PRE_DEPLOY_BACKUP": "1"},
+    )
+    assert rejected.returncode == 1
+    assert "deploy_failed category=initial_deploy_not_confirmed" in rejected.stderr
+    assert not any("alembic upgrade head" in call for call in rejected_calls)
+
+    confirmed, confirmed_calls, confirmed_state = _run_deploy_harness(
+        tmp_path / "initial_confirmed",
+        database_exists="no",
+        extra_env={"ALLOW_INITIAL_DEPLOY": "1"},
+    )
+    assert confirmed.returncode == 0, confirmed.stderr
+    assert not any("backup-postgres.sh" in call for call in confirmed_calls)
+    assert any("alembic upgrade head" in call for call in confirmed_calls)
+    assert (confirmed_state / "current-image").read_text(encoding="utf-8").strip() == "weiquan:2026.12.03-1"
+
+
+def test_deploy_shell_scripts_have_consistent_executable_git_mode() -> None:
+    expected_scripts = {
+        "deploy/backup/backup-postgres.sh",
+        "deploy/backup/check-postgres-compatibility.sh",
+        "deploy/backup/prune-backups.sh",
+        "deploy/backup/replay-deletions.sh",
+        "deploy/backup/restore-postgres.sh",
+        "deploy/monitoring/check-services.sh",
+        "deploy/monitoring/send-alert.sh",
+        "deploy/scripts/deploy.sh",
+        "deploy/scripts/preflight.sh",
+        "deploy/scripts/rollback.sh",
+        "deploy/scripts/smoke.sh",
+    }
+    discovered = {
+        path.relative_to(ROOT).as_posix()
+        for path in (ROOT / "deploy").rglob("*.sh")
+    }
+    assert expected_scripts.issubset(discovered)
+
+    ls_files = subprocess.run(
+        ["git", "ls-files", "--stage", "--", "deploy"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    modes: dict[str, str] = {}
+    for line in ls_files.stdout.splitlines():
+        if not line.strip():
+            continue
+        meta, rel_path = line.split("\t", 1)
+        if rel_path.endswith(".sh"):
+            modes[rel_path] = meta.split()[0]
+
+    assert discovered == set(modes)
+    non_executable = sorted(
+        path for path, mode in modes.items() if mode != "100755"
+    )
+    assert non_executable == [], (
+        f"deploy/ shell scripts missing 100755 git mode: {non_executable}"
+    )
+    assert modes["deploy/backup/replay-deletions.sh"] == "100755"
+
+    crlf_scripts = [
+        rel_path
+        for rel_path in sorted(discovered)
+        if b"\r" in (ROOT / rel_path).read_bytes()
+    ]
+    assert crlf_scripts == [], (
+        f"deploy/ shell scripts contain CR (\\r) bytes: {crlf_scripts}"
+    )
+
+    if os.name != "nt":
+        missing_fs_exec = [
+            rel_path
+            for rel_path in sorted(discovered)
+            if not bool((ROOT / rel_path).stat().st_mode & stat.S_IXUSR)
+        ]
+        assert missing_fs_exec == [], (
+            f"deploy/ shell scripts missing POSIX execute bit: {missing_fs_exec}"
+        )

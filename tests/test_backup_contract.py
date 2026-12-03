@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+from datetime import UTC, datetime, timedelta
 import os
 import re
 import shutil
@@ -238,3 +239,215 @@ def test_backup_systemd_unit_runs_isolated_backup_profile_with_lf() -> None:
     assert "--profile backup" in source
     assert "run --rm --no-deps backup /app/deploy/backup/backup-postgres.sh" in source
     assert "exec -T app" not in source
+
+
+def _run_restore_harness(
+    tmp_path: Path,
+    object_key: str,
+    *,
+    allow_stale: str | None = None,
+) -> tuple[subprocess.CompletedProcess[str], Path, Path]:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    shm_dir = tmp_path / "shm"
+    shm_dir.mkdir(parents=True, exist_ok=True)
+    output_dir = tmp_path / "output"
+    identity_file = tmp_path / "age.key"
+    identity_file.write_text("AGE-SECRET-KEY-TEST-PLACEHOLDER\n", encoding="utf-8", newline="\n")
+    call_log = tmp_path / "restore-calls.log"
+
+    _write_fake_command(
+        bin_dir,
+        "mktemp",
+        '''
+dir_mode=0
+template=""
+for arg in "$@"; do
+    case "$arg" in
+        -d) dir_mode=1 ;;
+        *) template="$arg" ;;
+    esac
+done
+base="$(basename -- "${template:-tmp.XXXXXX}")"
+prefix="${base%%X*}"
+target="${FAKE_SHM_DIR}/${prefix}${RANDOM}-$$"
+if [[ "$dir_mode" == "1" ]]; then
+    mkdir -p -- "$target"
+else
+    : >"$target"
+fi
+printf '%s\\n' "$target"
+''',
+    )
+    _write_fake_command(
+        bin_dir,
+        "python",
+        '''
+printf 'python %s\\n' "$*" >> "$CALL_LOG"
+subcmd="${2:-}"
+dest=""
+while (($#)); do
+    if [[ "$1" == "--destination" ]]; then
+        dest="${2:-}"
+        shift 2
+        continue
+    fi
+    shift
+done
+case "$subcmd" in
+    get)
+        mkdir -p -- "$(dirname -- "$dest")"
+        printf 'synthetic-oss-object\\n' >"$dest"
+        ;;
+    fetch-prefix)
+        mkdir -p -- "$dest"
+        ;;
+esac
+''',
+    )
+    _write_fake_command(
+        bin_dir,
+        "sha256sum",
+        'printf "sha256sum %s\\n" "$*" >> "$CALL_LOG"\nexit 0\n',
+    )
+    _write_fake_command(
+        bin_dir,
+        "age",
+        '''
+printf 'age %s\\n' "$*" >> "$CALL_LOG"
+out=""
+while (($#)); do
+    if [[ "$1" == "--output" ]]; then
+        out="${2:-}"
+        shift 2
+        continue
+    fi
+    shift
+done
+printf 'PGDMP-synthetic\\n' >"$out"
+''',
+    )
+    _write_fake_command(
+        bin_dir,
+        "pg_restore",
+        'printf "pg_restore %s\\n" "$*" >> "$CALL_LOG"\nexit 0\n',
+    )
+    _write_fake_command(
+        bin_dir,
+        "psql",
+        '''
+printf 'psql %s\\n' "$*" >> "$CALL_LOG"
+if [[ "$*" == *"alembic_version"* ]]; then
+    printf '%s\\n' "${EXPECTED_MIGRATION:-20261113_0012}"
+else
+    printf '0\\n'
+fi
+''',
+    )
+
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if key.upper() in {"PATH", "SYSTEMROOT", "TEMP", "TMP", "HOME"}
+    }
+    env.update(
+        ALLOW_ISOLATED_RESTORE="1",
+        RESTORE_PGHOST="127.0.0.1",
+        RESTORE_PGPORT="5432",
+        RESTORE_PGUSER="restore_user",
+        RESTORE_PGPASSWORD="synthetic-password",
+        RESTORE_PGDATABASE="weiquan_restore_isolated",
+        RESTORE_CONFIRM_DATABASE="weiquan_restore_isolated",
+        AGE_IDENTITY_FILE=_bash_path(identity_file),
+        ALIYUN_ACCESS_KEY_ID="synthetic-ak",
+        ALIYUN_ACCESS_KEY_SECRET="synthetic-sk",
+        OSS_ENDPOINT="https://oss-cn-hangzhou.aliyuncs.com",
+        OSS_BUCKET="synthetic-bucket",
+        RESTORE_OUTPUT_DIR=_bash_path(output_dir),
+        FAKE_SHM_DIR=_bash_path(shm_dir),
+        CALL_LOG=_bash_path(call_log),
+    )
+    if allow_stale is not None:
+        env["RESTORE_ALLOW_STALE"] = allow_stale
+
+    result = subprocess.run(
+        [
+            BASH_EXECUTABLE,
+            "-c",
+            'export PATH="$1:/usr/bin:/bin:$PATH"; exec /bin/bash "$2" --object-key "$3"',
+            "bash",
+            _bash_path(bin_dir),
+            _bash_path(BACKUP_DIR / "restore-postgres.sh"),
+            object_key,
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=20,
+        check=False,
+    )
+    return result, output_dir, call_log
+
+
+@pytest.mark.skipif(BASH_EXECUTABLE is None, reason="bash unavailable")
+def test_restore_parses_compact_utc_timestamps_and_enforces_rpo(
+    tmp_path: Path,
+) -> None:
+    fresh_stamp = (datetime.now(UTC) - timedelta(hours=1)).strftime("%Y%m%dT%H%M%SZ")
+    fresh_key = f"backups/daily/weiquan-{fresh_stamp}.dump.age"
+    fresh_result, fresh_out, fresh_log = _run_restore_harness(
+        tmp_path / "fresh",
+        fresh_key,
+    )
+    assert fresh_result.returncode == 0, fresh_result.stderr
+    assert "restore_succeeded" in fresh_result.stdout
+    assert "deletion_replay_succeeded" in fresh_result.stdout
+    marker = fresh_out / "restore-ready"
+    assert marker.is_file()
+    assert f"backup_key={fresh_key}" in marker.read_text(encoding="utf-8")
+    assert "fetch-prefix" in fresh_log.read_text(encoding="utf-8")
+
+    stale_stamp = (datetime.now(UTC) - timedelta(hours=48)).strftime("%Y%m%dT%H%M%SZ")
+    stale_key = f"backups/weekly/weiquan-{stale_stamp}.dump.age"
+    stale_rejected, _, _ = _run_restore_harness(
+        tmp_path / "stale_rejected",
+        stale_key,
+    )
+    assert stale_rejected.returncode == 1
+    assert "restore_failed category=rpo_exceeded" in stale_rejected.stderr
+
+    leap_key = "backups/weekly/weiquan-20240229T235959Z.dump.age"
+    leap_allowed, leap_out, _ = _run_restore_harness(
+        tmp_path / "leap_allowed",
+        leap_key,
+        allow_stale="1",
+    )
+    assert leap_allowed.returncode == 0, leap_allowed.stderr
+    assert "restore_succeeded" in leap_allowed.stdout
+    assert (leap_out / "restore-ready").is_file()
+
+
+@pytest.mark.skipif(BASH_EXECUTABLE is None, reason="bash unavailable")
+@pytest.mark.parametrize(
+    "invalid_key",
+    (
+        "backups/daily/weiquan-20260230T120000Z.dump.age",
+        "backups/daily/weiquan-20250229T000000Z.dump.age",
+        "backups/daily/weiquan-20261301T000000Z.dump.age",
+        "backups/daily/weiquan-20261203T250000Z.dump.age",
+        "backups/daily/weiquan-20261203T126000Z.dump.age",
+        "backups/daily/weiquan-notatimestamp.dump.age",
+        "backups/daily/weiquan-../weiquan-20261203T120000Z.dump.age",
+    ),
+)
+def test_restore_rejects_invalid_compact_timestamps(
+    tmp_path: Path,
+    invalid_key: str,
+) -> None:
+    result, _, _ = _run_restore_harness(
+        tmp_path,
+        invalid_key,
+        allow_stale="1",
+    )
+    assert result.returncode == 1
+    assert "restore_failed category=backup_timestamp_invalid" in result.stderr
