@@ -28,13 +28,15 @@ def laws(q: str = Query(default='', max_length=120), law: str | None = Query(def
         raise HTTPException(503, detail={'code': 'law_library_unavailable', 'message': '本地法规库暂不可用，请稍后重试'}) from None
 
 
-def material_sources(payload, principal, service):
+def material_sources(payload, principal, service, *, validate_attachment=None):
     if payload.text:
         sources = [dict(source_id='pasted-text', attachment_id=None, name='粘贴的材料', origin='pasted_text', text=payload.text)]
     else:
         sources = []
         for attachment_id in payload.attachment_ids:
             record = service.get(str(attachment_id), owner_id=principal.user_id)
+            if validate_attachment is not None:
+                validate_attachment(record)
             if record.status not in ('confirmed', 'bound'):
                 raise HTTPException(409, detail={'code': 'material_confirmation_required', 'message': '请先核对并确认材料文字'})
             sources.append(dict(source_id=str(attachment_id), attachment_id=str(attachment_id),

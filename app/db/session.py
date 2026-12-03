@@ -23,6 +23,7 @@ from app.agent.errors import (
 )
 from app.agent.models import UsageInfo
 from app.attachments.errors import AttachmentStateConflictError
+from app.billing.schema import sqlite_schema as case_billing_sqlite_schema
 from app.db.contracts import (
     LOCAL_DEVELOPMENT_OWNER_ID,
     AttachmentBindingCommand,
@@ -43,7 +44,7 @@ from app.db.models import (
 )
 
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 DEFAULT_ATTACHMENT_RESERVATION_LEASE_SECONDS = 300.0
 _UNSET = object()
 _PURGE_LIMIT = 100
@@ -420,7 +421,7 @@ class SessionStore(SQLiteWorkbenchMixin,SQLiteLetterDraftMixin,SQLiteCaseProgres
                 return
             if version == 0 and self._has_user_tables(connection):
                 raise RuntimeError("未识别的数据库 schema 版本")
-            if version not in {0, 1, 2, 3, 4, 5, 6, 7}:
+            if version not in {0, 1, 2, 3, 4, 5, 6, 7, 8}:
                 raise RuntimeError("不支持的数据库 schema 版本")
 
             schema = BASE_SCHEMA_SQL if version == 0 else ""
@@ -456,6 +457,7 @@ class SessionStore(SQLiteWorkbenchMixin,SQLiteLetterDraftMixin,SQLiteCaseProgres
                     SQLITE_LETTER_SCHEMA,
                     SQLITE_WORKBENCH_SCHEMA,
                     s02_schema,
+                    case_billing_sqlite_schema(),
                     f"PRAGMA user_version = {SCHEMA_VERSION};",
                 )
             )

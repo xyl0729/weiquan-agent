@@ -1,13 +1,14 @@
 """Explicit AI material calls with existing privacy, budget and usage policy."""
 import asyncio
 from typing import Literal
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request
 from pydantic import Field, field_validator, model_validator
 
 from app.agent.errors import DataIntegrityError
 from app.agent.pipeline import ConsultationPipeline
-from app.api._ai_tool_runner import execute_ai_tool_call, prepare_ai_tool_provider
+from app.api._ai_tool_runner import case_snapshot_fields, execute_ai_tool_call, prepare_ai_tool_provider
 from app.api.providers import resolve_custom_provider
 from app.api.schemas import CustomProviderRequest
 from app.api.tools import material_sources
@@ -26,6 +27,7 @@ router = APIRouter(prefix='/api/tools', tags=['tools'])
 
 
 class MaterialAnalysisRequest(MaterialReviewRequest):
+    session_id: UUID | None = None
     focus: str = Field(default='', max_length=500, strict=True)
     provider_id: Literal['fake','deepseek','qwen','qwen_flash','qwen_glm','qwen_kimi','zhipu'] | None = None
     custom_provider: CustomProviderRequest | None = None
@@ -52,10 +54,13 @@ async def _analyze(task, payload, request, principal, settings, pipeline, auth, 
         provider_id=payload.provider_id,
         custom_provider=payload.custom_provider,
         provider_method='analyze_materials',
+        session_id=payload.session_id,
+        attachment_ids=payload.attachment_ids,
+        attachments=attachments,
         unavailable_message='当前模型不支持AI材料审阅，请选择在线模型或使用快速规则提取',
         custom_provider_resolver=resolve_custom_provider,
     )
-    sources = await asyncio.to_thread(material_sources, payload, principal, attachments)
+    sources = resolved.attachment_sources or await asyncio.to_thread(material_sources, payload, principal, attachments)
     # Validate the complete input before accounting an attempted model call.
     packet, local = prepare_material_analysis(sources, task=task, focus=payload.focus)
     query = payload.focus+'\n'+'\n'.join(s['text'] for s in sources)
@@ -90,6 +95,8 @@ async def _analyze(task, payload, request, principal, settings, pipeline, auth, 
     if law_unavailable:
         result['law_notice'] = '法规库暂不可用或未通过核验，本次未向AI提供法条，仅整理材料内容与待核对问题。'
     result.update(
+        **case_snapshot_fields(payload.session_id, attachment_ids=payload.attachment_ids,
+            source_texts=[payload.text] if payload.text else []),
         provider_id=run_result.provider_id,
         model=run_result.model,
         usage=run_result.usage.model_dump(),

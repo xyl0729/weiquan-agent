@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.agent.pipeline import ConsultationPipeline
-from app.api._ai_tool_runner import execute_ai_tool_call, prepare_ai_tool_provider
+from app.api._ai_tool_runner import case_snapshot_fields, execute_ai_tool_call, prepare_ai_tool_provider
 from app.api.providers import resolve_custom_provider
 from app.api.schemas import CustomProviderRequest
 from app.api.tools import material_sources
@@ -39,6 +39,7 @@ class NamedMaterial(BaseModel):
 
 class CrossCheckRequest(BaseModel):
     model_config = ConfigDict(extra='forbid')
+    session_id: UUID | None = None
     sources: list[NamedMaterial] = Field(default_factory=list, max_length=3)
     attachment_ids: list[UUID] = Field(default_factory=list, max_length=3)
     focus: str = Field(default='', max_length=500, strict=True)
@@ -75,6 +76,9 @@ async def crosscheck(payload: CrossCheckRequest, request: Request,
         provider_id=payload.provider_id,
         custom_provider=payload.custom_provider,
         provider_method='crosscheck_materials',
+        session_id=payload.session_id,
+        attachment_ids=payload.attachment_ids,
+        attachments=attachments,
         unavailable_message='当前模型不支持AI交叉核对，请选择在线模型',
         custom_provider_resolver=resolve_custom_provider,
     )
@@ -82,7 +86,7 @@ async def crosscheck(payload: CrossCheckRequest, request: Request,
         sources = [dict(source_id=f'text-{i}', name=s.name, text=s.text, attachment_id=None,
             origin='pasted_text') for i, s in enumerate(payload.sources, 1)]
     else:
-        sources = await asyncio.to_thread(
+        sources = resolved.attachment_sources or await asyncio.to_thread(
             material_sources,
             MaterialReviewRequest(attachment_ids=payload.attachment_ids),
             principal,
@@ -102,6 +106,8 @@ async def crosscheck(payload: CrossCheckRequest, request: Request,
     )
     result = run_result.output
     result.update(
+        **case_snapshot_fields(payload.session_id, attachment_ids=payload.attachment_ids,
+            source_texts=[source.text for source in payload.sources]),
         provider_id=run_result.provider_id,
         model=run_result.model,
         usage=run_result.usage.model_dump(),

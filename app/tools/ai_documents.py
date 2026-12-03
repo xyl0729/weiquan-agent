@@ -1,5 +1,6 @@
 """AI draft assembly without case/session access or draft persistence."""
 from typing import Literal
+from uuid import UUID
 import re
 
 from pydantic import Field, field_validator, model_validator
@@ -11,6 +12,8 @@ from app.tools.schemas import DocumentPreviewRequest, clean_text
 
 
 class DocumentGenerationRequest(DocumentPreviewRequest):
+    session_id: UUID | None = None
+    attachment_ids: list[UUID] = Field(default_factory=list, max_length=3)
     tone: Literal['plain', 'firm', 'polite'] = 'plain'
     provider_id: Literal['fake', 'deepseek', 'qwen', 'qwen_flash', 'qwen_glm', 'qwen_kimi', 'zhipu'] | None = None
     custom_provider: CustomProviderRequest | None = None
@@ -26,6 +29,14 @@ class DocumentGenerationRequest(DocumentPreviewRequest):
     def exclusive_model_source(self):
         if self.provider_id is not None and self.custom_provider is not None:
             raise ValueError('平台模型和自有API不能同时选择')
+        return self
+
+    @model_validator(mode='after')
+    def validate_snapshot_attachments(self):
+        if self.attachment_ids and self.session_id is None:
+            raise ValueError('关联文书材料时请选择案件')
+        if len(self.attachment_ids) != len(set(self.attachment_ids)):
+            raise ValueError('材料不能重复')
         return self
 
     def needs_user_request(self) -> bool:

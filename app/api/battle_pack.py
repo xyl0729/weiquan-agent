@@ -8,9 +8,10 @@ from functools import lru_cache
 from pathlib import Path
 from uuid import UUID
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Query
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 
 from app.agent.errors import SessionNotFoundError
+from app.api._ai_tool_runner import require_case_access
 from app.auth.dependencies import require_read_principal
 from app.auth.principal import Principal
 from app.cases.battle_pack import (
@@ -20,7 +21,7 @@ from app.cases.battle_pack import (
     BattlePackService,
 )
 from app.config import Settings
-from app.deps import get_active_settings, get_session_history_service
+from app.deps import get_active_settings, get_session_history_service, get_session_store
 from app.history.service import SessionHistoryService
 from app.jurisdiction.rules import JurisdictionRegistry
 
@@ -50,6 +51,17 @@ def _service(
     )
 
 
+def _battle_pack_principal(
+    sid: UUID,
+    request: Request,
+    principal: Principal = Depends(require_read_principal),
+    settings: Settings = Depends(get_active_settings),
+) -> Principal:
+    if settings.require_case_entitlement_for_ai_tools:
+        require_case_access(get_session_store(request), sid, principal.user_id, require_entitlement=True)
+    return principal
+
+
 def _assemble(
     service: BattlePackService,
     *,
@@ -77,7 +89,7 @@ def get_battle_pack(
     sid: UUID,
     scenario: BattlePackScenarioInput = Query(default="auto"),
     redact: bool = Query(default=True),
-    principal: Principal = Depends(require_read_principal),
+    principal: Principal = Depends(_battle_pack_principal),
     service: BattlePackService = Depends(_service),
 ) -> BattlePackResponse:
     return _assemble(
@@ -93,7 +105,7 @@ def get_battle_pack(
 def post_battle_pack(
     sid: UUID,
     payload: BattlePackRequest | None = Body(default=None),
-    principal: Principal = Depends(require_read_principal),
+    principal: Principal = Depends(_battle_pack_principal),
     service: BattlePackService = Depends(_service),
 ) -> BattlePackResponse:
     effective = payload or BattlePackRequest()

@@ -79,6 +79,7 @@ class Settings(BaseSettings):
     deployment_mode: Literal["local", "test", "production"] = "local"
     rollout_stage: Literal["internal", "invited", "public"] = "internal"
     new_work_enabled: bool = True
+    require_case_entitlement_for_ai_tools: bool = False
     public_launch_approved: bool = False
     anonymous_trial_enabled: bool | None = None
     trial_llm_provider: Literal["deepseek", "qwen_flash", "qwen"] | None = None

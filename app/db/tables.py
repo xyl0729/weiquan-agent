@@ -20,6 +20,8 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 
+from app.billing.schema import metadata as billing_metadata
+
 
 NAMING_CONVENTION = {
     "ix": "ix_%(column_0_label)s",
@@ -989,3 +991,6 @@ case_workbench = Table(
     CheckConstraint('char_length(data_json) <= 400000', name='data_length'),
     CheckConstraint('revision >= 1', name='revision_positive'),
 )
+
+for billing_table in billing_metadata.sorted_tables:
+    billing_table.to_metadata(metadata)

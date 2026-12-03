@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.agent.pipeline import ConsultationPipeline
-from app.api._ai_tool_runner import execute_ai_tool_call, prepare_ai_tool_provider
+from app.api._ai_tool_runner import case_snapshot_fields, execute_ai_tool_call, prepare_ai_tool_provider
 from app.api.material_crosscheck import NamedMaterial
 from app.api.providers import resolve_custom_provider
 from app.api.schemas import CustomProviderRequest
@@ -21,11 +21,12 @@ from app.limits.reservations import QuotaService
 from app.providers.practical_skills import SkillId, prepare_skill, assemble_skill
 from app.tools.schemas import MaterialReviewRequest, clean_text
 
-router = APIRouter(prefix='/api/skills', tags=['skills'])
+router = APIRouter(tags=['skills'])
 
 
 class SkillAnalysisRequest(BaseModel):
     model_config = ConfigDict(extra='forbid')
+    session_id: UUID | None = None
     skill_id: SkillId
     sources: list[NamedMaterial] = Field(default_factory=list, max_length=3)
     attachment_ids: list[UUID] = Field(default_factory=list, max_length=3)
@@ -55,7 +56,8 @@ class SkillAnalysisRequest(BaseModel):
         return self
 
 
-@router.post('/analyze')
+@router.post('/api/tools/skills/analyze')
+@router.post('/api/skills/analyze')
 async def analyze_skill(payload: SkillAnalysisRequest, request: Request,
     principal: Principal = Depends(require_write_principal), settings: Settings = Depends(get_active_settings),
     pipeline: ConsultationPipeline = Depends(get_consultation_pipeline), auth: AuthService = Depends(get_auth_service),
@@ -69,6 +71,9 @@ async def analyze_skill(payload: SkillAnalysisRequest, request: Request,
         provider_id=payload.provider_id,
         custom_provider=payload.custom_provider,
         provider_method='analyze_skill',
+        session_id=payload.session_id,
+        attachment_ids=payload.attachment_ids,
+        attachments=attachments,
         unavailable_message='当前模型不支持AI实务技能，请选择在线模型',
         custom_provider_resolver=resolve_custom_provider,
     )
@@ -77,7 +82,7 @@ async def analyze_skill(payload: SkillAnalysisRequest, request: Request,
             origin='pasted_text') for i, s in enumerate(payload.sources, 1)]
         opponent = f'text-{payload.opponent_source_index}' if payload.opponent_source_index is not None else None
     else:
-        sources = await asyncio.to_thread(
+        sources = resolved.attachment_sources or await asyncio.to_thread(
             material_sources,
             MaterialReviewRequest(attachment_ids=payload.attachment_ids),
             principal,
@@ -101,6 +106,8 @@ async def analyze_skill(payload: SkillAnalysisRequest, request: Request,
     )
     result = run_result.output
     result.update(
+        **case_snapshot_fields(payload.session_id, attachment_ids=payload.attachment_ids,
+            source_texts=[source.text for source in payload.sources]),
         provider_id=run_result.provider_id,
         model=run_result.model,
         usage=run_result.usage.model_dump(),

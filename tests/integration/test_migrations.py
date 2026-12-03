@@ -39,7 +39,7 @@ def test_upgrade_head_is_repeatable_on_postgres() -> None:
     finally:
         engine.dispose()
 
-    assert first == "20261113_0012"
+    assert first == "20261202_0014"
     assert second == first
 
 

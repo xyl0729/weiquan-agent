@@ -7,13 +7,14 @@ from pydantic import BaseModel, ConfigDict
 
 from app.agent.models import UsageInfo
 from app.agent.pipeline import ConsultationPipeline
-from app.api._ai_tool_runner import execute_ai_tool_call, prepare_ai_tool_provider
+from app.api._ai_tool_runner import case_snapshot_fields, execute_ai_tool_call, prepare_ai_tool_provider
 from app.api.providers import resolve_custom_provider
+from app.attachments.service import AttachmentService
 from app.auth.dependencies import get_auth_service, require_write_principal
 from app.auth.principal import Principal
 from app.auth.service import AuthService
 from app.config import Settings
-from app.deps import get_active_settings, get_consultation_pipeline, get_quota_service
+from app.deps import get_active_settings, get_attachment_service, get_consultation_pipeline, get_quota_service
 from app.limits.quota import RegisteredQuotaStatus
 from app.limits.reservations import QuotaService
 from app.tools.ai_documents import DocumentGenerationRequest, assemble_document
@@ -36,6 +37,8 @@ class DocumentGenerationResponse(BaseModel):
     model: str
     usage: UsageInfo
     quota: RegisteredQuotaStatus | None = None
+    session_id: str | None = None
+    material_snapshot_fingerprint: str | None = None
 
 
 @router.post('/generate', response_model=DocumentGenerationResponse)
@@ -47,6 +50,7 @@ async def generate_document(
     pipeline: ConsultationPipeline = Depends(get_consultation_pipeline),
     auth: AuthService = Depends(get_auth_service),
     quota: QuotaService = Depends(get_quota_service),
+    attachments: AttachmentService = Depends(get_attachment_service),
 ):
     def _validate_request() -> None:
         if payload.needs_user_request():
@@ -67,6 +71,10 @@ async def generate_document(
         provider_id=payload.provider_id,
         custom_provider=payload.custom_provider,
         provider_method='generate_document',
+        session_id=payload.session_id,
+        # Drafting takes explicit facts and requests. Attachment IDs describe their case provenance.
+        attachment_ids=payload.attachment_ids,
+        attachments=attachments,
         unavailable_message='当前模型不支持AI文书生成，请使用免费模板或选择在线模型',
         before_provider=_validate_request,
         custom_provider_resolver=resolve_custom_provider,
@@ -84,6 +92,8 @@ async def generate_document(
     )
     return DocumentGenerationResponse(
         **run_result.output,
+        **case_snapshot_fields(payload.session_id, attachment_ids=payload.attachment_ids,
+            source_texts=[payload.facts, payload.request]),
         provider_id=run_result.provider_id,
         model=run_result.model,
         usage=run_result.usage,
