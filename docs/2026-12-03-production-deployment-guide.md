@@ -1,6 +1,6 @@
 # 维权助手生产部署手册
 
-本手册以 `feat/v2-vue-frontend` 的 `bcf7c4f` 为依据。上线时固定实际批准的源码提交与镜像，目标数据库版本为 `20261202_0014`，镜像内含核心法库 121 条和 2026-10-25 快照扩展法库 5,563 条。示例站点为 `https://weiquan.072988.xyz`。首次部署和已有数据库升级分别执行第 4 节和第 5 节，随后统一验收。
+本手册以 `feat/v2-vue-frontend` 的 `ce283d8`（含 `90a65dd` 本地法库自动发现及 `ce283d8` 部署/恢复脚本与权限修复）为依据。上线时固定实际批准的源码提交与镜像，目标数据库版本为 `20261202_0014`，镜像内含核心法库 121 条和 2026-10-25 快照扩展法库 5,563 条。示例站点为 `https://weiquan.072988.xyz`。首次部署和已有数据库升级分别执行第 4 节和第 5 节，随后统一验收。
 
 ## 1. 发布前准备
 
@@ -53,10 +53,10 @@ cd "$RELEASE_DIR"
 test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
 ```
 
-仓库的 `deploy/scripts/*.sh`、`deploy/monitoring/*.sh` 和 `deploy/backup/*.sh` 均以 `100644` 检出。首次准备时按下列方式执行：
+仓库 `deploy/` 下的全部 11 个 `.sh` 脚本（`deploy/scripts/*.sh` 4 个、`deploy/monitoring/*.sh` 2 个、`deploy/backup/*.sh` 5 个，含 `replay-deletions.sh`）现已统一以 `100755` 可执行位跟踪，检出后即可直接执行：
 
-- 在宿主机用 `bash deploy/scripts/preflight.sh`、`bash deploy/scripts/deploy.sh`、`bash deploy/scripts/smoke.sh` 或 `bash deploy/scripts/rollback.sh`。这些脚本之间也通过 Bash 调用。监控和告警的 systemd unit 用 `/usr/bin/bash` 运行 `deploy/monitoring/check-services.sh` 和 `deploy/monitoring/send-alert.sh`。以上调用只需要相应文件可读。
-- 生产备份在容器中调用 `/app/deploy/backup/backup-postgres.sh`。Dockerfile 已将镜像内 `deploy/backup/*.sh` 设为 `0555`，因此它可直接调用 `check-postgres-compatibility.sh` 和 `prune-backups.sh`。若在独立环境用源码目录运行 `bash deploy/backup/backup-postgres.sh`，先在该目录执行 `chmod a+x deploy/backup/check-postgres-compatibility.sh deploy/backup/prune-backups.sh`。用源码执行隔离恢复时，按第 8 节单独准备 `replay-deletions.sh` 的执行权限。
+- 在宿主机可直接运行 `./deploy/scripts/preflight.sh`、`./deploy/scripts/deploy.sh`、`./deploy/scripts/smoke.sh`、`./deploy/scripts/rollback.sh`（或继续用 `bash deploy/scripts/...`）。监控和告警的 systemd unit 仍通过 `/usr/bin/bash` 调用 `deploy/monitoring/check-services.sh` 和 `deploy/monitoring/send-alert.sh`。
+- 生产备份在隔离的 `backup` profile 容器中调用 `/app/deploy/backup/backup-postgres.sh`，Dockerfile 也会将镜像内 `/app/deploy/backup/*.sh` 统一设为 `0555`。在独立 Linux 环境直接从 Git 检出目录运行 `deploy/backup/backup-postgres.sh` 或 `deploy/backup/restore-postgres.sh` 时，子脚本 `check-postgres-compatibility.sh`、`prune-backups.sh` 和 `replay-deletions.sh` 默认已具可执行权限，无需再手工 `chmod a+x`（若经非 POSIX 介质拷贝导致执行位丢失，再补设 `chmod 0755 deploy/backup/*.sh`）。
 
 首次上线先完成证书签发。使用 HTTP-01 时让现有 ACME 客户端通过 `/var/www/letsencrypt` 提供 challenge，待证书文件就位再加载仓库的完整 HTTPS 配置。已有站点若 Nginx 正在服务，先比对线上站点配置、域名和证书续期方式，再安排配置重载。以下以 Nginx 加载 `/etc/nginx/sites-enabled/` 的布局为例，其他布局安装到主配置实际加载的目录，同一虚拟主机只启用一份。
 
@@ -108,7 +108,7 @@ systemctl reload nginx
 | 推荐 | `REQUIRE_CASE_ENTITLEMENT_FOR_AI_TOOLS`、`CASE_PRO_PASS_PRICE_FEN` | 免费公测设 `false`，五项 AI 工具免通行证门槛。默认单案价格 `1990` 分（19.90 元）。收费模式经批准后才设 `true`。配置支付渠道会单独开放相应的下单能力。 |
 | 可选 | `CAPTCHA_ENABLED`、`CAPTCHA_SCENE_ID`、`CAPTCHA_PREFIX`、`CAPTCHA_ENDPOINT` | 默认 `false`。启用后场景 ID、前缀必填，endpoint 默认 `captcha.cn-shanghai.aliyuncs.com`。 |
 
-Compose 为 app 固定注入 `STATUTES_DB_PATH=/app/data/statutes.db` 和 `LAW_LIBRARY_DB_PATH=/app/data/law-library.db`，后者用于法规查询及咨询补充检索。Compose 同时设置 `ATTACHMENT_TEMP_DIR=/app/.runtime/attachments`、`BACKUP_STAGING_DIR=/srv/weiquan/backup-staging`、`LOG_DIR=/srv/weiquan/logs`。这些值来自 Compose 的 `environment`，优先于 `app.env`。发布时直接使用镜像内的只读法库。
+Compose 为 app 固定注入 `STATUTES_DB_PATH=/app/data/statutes.db` 和 `LAW_LIBRARY_DB_PATH=/app/data/law-library.db`，后者用于法规查询及咨询补充检索（2026-10-25 快照全量 5,563 条机器核验法条）。Compose 同时设置 `ATTACHMENT_TEMP_DIR=/app/.runtime/attachments`、`BACKUP_STAGING_DIR=/srv/weiquan/backup-staging`、`LOG_DIR=/srv/weiquan/logs`。这些值来自 Compose 的 `environment`，优先于 `app.env`。发布时直接使用镜像内由 Dockerfile 构建并设为 `0444` 的只读法库（注：本地开发模式 `DEPLOYMENT_MODE=local` 下，仅当使用默认 `data/statutes.db` 且未显式设置 `LAW_LIBRARY_DB_PATH` 时，应用才会按 `90a65dd` 自动发现项目根目录的 `data/law-library.db`；生产模式不走本地自动发现，始终以 Compose 显式注入路径为准）。
 
 #### 可选支付渠道
 
@@ -160,11 +160,21 @@ docker volume ls --filter 'name=^weiquan-postgres-data$'
 ALLOW_INITIAL_DEPLOY=1 bash deploy/scripts/deploy.sh
 ```
 
-`deploy.sh` 会再次预检、准备镜像、检查双供应商配置与核心法库，随后 `up -d --no-recreate postgres`。脚本用 `public.alembic_version` 是否存在决定备份分支，因此由部署人先确认首次库确为空。随后它运行 `python -m alembic upgrade head`，强制重建 app，执行 smoke 和双供应商检查。成功输出 `deploy_succeeded image=...`，并更新 `/srv/weiquan/release-state/current-image`。若首次部署在迁移建表后的步骤中断，切勿直接重跑 `deploy.sh`，改按第 8 节“首次部署迁移后半途失败的安全续跑”处理。继续第 6 节，按当前上线阶段初始化验收账号后再做登录态检查。
+`deploy.sh` 会再次预检、准备镜像、检查双供应商配置与核心法库，随后 `up -d --no-recreate postgres`。脚本用 `public.alembic_version` 是否存在决定备份分支，因此由部署人先确认首次库确为空。随后它运行 `python -m alembic upgrade head`，强制重建 app，执行 smoke 和双供应商检查。成功输出 `deploy_succeeded image=...`，并更新 `/srv/weiquan/release-state/current-image`。若首次部署在迁移建表后的步骤中断，修复根因后按第 8 节“首次部署迁移后半途失败的续跑”继续执行（此时 `deploy.sh` 会按已有库分支走隔离 `backup` profile 容器执行前置备份，或按 fail-closed 规则配合 `SKIP_PRE_DEPLOY_BACKUP=1` 复用刚完成的备份标记）。继续第 6 节，按当前上线阶段初始化验收账号后再做登录态检查。
 
 ## 5. 已有 PostgreSQL 的升级
 
-`deploy.sh` 在已有 `alembic_version` 时从 **app** 容器调用 `/app/deploy/backup/backup-postgres.sh`。标准三文件配置只在 **backup** 容器提供完整备份变量与轮换权限。已有库采用下面的分步发布，使用隔离的备份服务保留三份配置的权限边界。`ALLOW_INITIAL_DEPLOY=1` 也不会跳过已有库的备份分支。
+`deploy/scripts/deploy.sh` 在探测到 `public.alembic_version` 已存在时，现已默认通过隔离的 **`backup` profile 容器** 执行前置备份（`docker compose -f deploy/compose.production.yml --profile backup run --rm --no-deps backup /app/deploy/backup/backup-postgres.sh`），直接加载 `/etc/weiquan/backup.env` 并保留三份环境文件的权限边界，不再从 `app` 容器调用备份脚本。`ALLOW_INITIAL_DEPLOY=1` 仍不会跳过已有库的备份分支。
+
+`deploy.sh` 同时支持 **fail-closed** 的前置备份跳过开关（用于维护窗口内刚完成独立加锁备份后避免重复备份）：
+
+| 变量 | 默认值 | 校验与行为（fail-closed） |
+| --- | --- | --- |
+| `SKIP_PRE_DEPLOY_BACKUP` | `0` | 仅接受 `0` 或 `1`（其他值报 `deploy_failed category=invalid_SKIP_PRE_DEPLOY_BACKUP`）。为 `0` 时调用隔离 `backup` profile 容器执行前置备份；为 `1` 时仅在通过下方成功标记校验后输出 `deploy_notice pre_deploy_backup=skipped` 并继续迁移。 |
+| `BACKUP_SUCCESS_MARKER` | `/srv/weiquan/backup-staging/last-success.json` | 当 `SKIP_PRE_DEPLOY_BACKUP=1` 时，文件必须存在、可读且非空（否则 `recent_backup_marker_missing`），且包含通过 GNU `date -u` 往返校验的 UTC ISO-8601 字段 `"completed_at": "YYYY-MM-DDTHH:MM:SSZ"`（否则 `recent_backup_marker_invalid`）。 |
+| `PRE_DEPLOY_BACKUP_MAX_AGE_SECONDS` | `3600` | 仅接受正整数 `^[1-9][0-9]*$`（非法值报 `invalid_PRE_DEPLOY_BACKUP_MAX_AGE_SECONDS`）。要求 `0 <= (now_utc - completed_at) <= PRE_DEPLOY_BACKUP_MAX_AGE_SECONDS`，超时或未来时间戳均以 `recent_backup_marker_stale` 拒绝。 |
+
+> **使用限制**：`SKIP_PRE_DEPLOY_BACKUP=1` 仅校验本地成功标记文件及其时间戳，不二次校验 OSS 对象完整性，也无法检测标记生成后的数据库写入；**仅限**在停写维护窗口内刚完成独立隔离备份并已人工确认 `backup_succeeded` 与 OSS 对象后立即使用。此外，`deploy.sh` 自身不会获取 `/run/lock/weiquan-backup.lock`，也不会在备份前停止 `app`。若需严格停写并防止与 `weiquan-backup.timer` 并发冲突，请按下方维护窗口流程执行；仅在确认无并发计划备份且可接受不停写快照时，才直接执行默认 `bash deploy/scripts/deploy.sh`。
 
 先执行第 4 节的镜像固定与预检。安排维护窗口，记录支付回调中断期间的渠道重试与对账安排。以当前已有容器记录回滚引用，对照第 1 节的锚点。旧引用应为可单独解析的固定镜像。若旧镜像只认旧迁移版本，先准备可用的前向修复镜像或经批准的恢复方案。
 
@@ -200,9 +210,10 @@ docker compose -f deploy/compose.production.yml exec -T postgres sh -ceu \
     'psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atqc "SELECT version_num FROM alembic_version"'
 ```
 
-`alembic heads` 应显示唯一 `20261202_0014 (head)`。最后一条命令应返回原数据库的 revision，先登记这个版本。暂停外部写入并在窗口内停止 app，再执行一次独立备份。并发的计划备份与这次备份使用同一个锁，若锁被占用，等现有任务结束后重新执行备份，再继续迁移。
+`alembic heads` 应显示唯一 `20261202_0014 (head)`。最后一条命令应返回原数据库的 revision，先登记这个版本。暂停外部写入并在窗口内停止 app，再使用与计划备份相同的锁执行一次独立隔离备份。若锁被占用，等现有任务结束后重新执行备份，再继续迁移。
 
 ```bash
+mkdir -p -- "$STATE_DIR"
 printf '%s\n' "$old_image" > "$STATE_DIR/previous-image.tmp"
 mv -f "$STATE_DIR/previous-image.tmp" "$STATE_DIR/previous-image"
 docker compose -f deploy/compose.production.yml stop app
@@ -211,21 +222,15 @@ docker compose -f deploy/compose.production.yml stop app
 test -s /srv/weiquan/backup-staging/last-success.json
 ```
 
-本次备份必须输出 `backup_succeeded`。核对成功标记本次更新且 OSS 上存在该对象和对应 `.sha256` 后再继续。备份失败时保留旧 schema，使用旧镜像恢复服务并核对健康检查。
+本次备份必须输出 `backup_succeeded`。核对成功标记本次更新且 OSS 上存在该对象和对应 `.sha256` 后再继续。备份失败时保留旧 schema，使用旧镜像恢复服务并核对健康检查。随后在 `PRE_DEPLOY_BACKUP_MAX_AGE_SECONDS`（默认 3600 秒）窗口内复用该成功标记执行 `deploy.sh` 完成迁移、重建、验收与状态落盘：
 
 ```bash
-docker compose -f deploy/compose.production.yml run --rm --no-deps app python -m alembic upgrade head
-docker compose -f deploy/compose.production.yml run --rm --no-deps -T app python -m alembic current \
+SKIP_PRE_DEPLOY_BACKUP=1 bash deploy/scripts/deploy.sh
+docker compose -f deploy/compose.production.yml exec -T app python -m alembic current \
     | grep -Fx '20261202_0014 (head)'
-docker compose -f deploy/compose.production.yml up -d --no-deps --force-recreate app
-bash deploy/scripts/smoke.sh
-docker compose -f deploy/compose.production.yml exec -T app \
-    python scripts/check_platform_providers.py --require deepseek --require qwen
-printf '%s\n' "$IMAGE_REF" > "$STATE_DIR/current-image.tmp"
-mv -f "$STATE_DIR/current-image.tmp" "$STATE_DIR/current-image"
 ```
 
-在重建 app 前确认 `alembic current` 已返回 `20261202_0014 (head)`。`20261202_0013_s02_hardening.py` 接在 `20261113_0012` 后，`20261202_0014_case_entitlements.py` 接在 `0013` 后。任一步失败就停止发布并按第 8 节判断恢复方式。保留 PostgreSQL 容器和 `weiquan-postgres-data` 卷，避免 `docker compose down -v`。环境文件及 Nginx 配置若随发布调整，也要保留其受保护的可恢复版本。
+上述命令应依次输出 `deploy_notice pre_deploy_backup=skipped`、`smoke_succeeded` 和 `deploy_succeeded image=...`，随后 `alembic current` 返回 `20261202_0014 (head)`。若确认无并发 `weiquan-backup.service` 运行且无需单独加锁预备份，也可直接运行 `bash deploy/scripts/deploy.sh`（默认 `SKIP_PRE_DEPLOY_BACKUP=0`），由脚本自动调用隔离 `backup` profile 容器完成前置备份。`20261202_0013_s02_hardening.py` 接在 `20261113_0012` 后，`20261202_0014_case_entitlements.py` 接在 `0013` 后。注意：若迁移成功后 `smoke.sh` 失败且 `previous-image` 存在，`deploy.sh` 会自动尝试 `rollback.sh` 回滚镜像（不回滚 schema）；若旧镜像不兼容 `20261202_0014`，保持维护窗口并按第 8 节处理。保留 PostgreSQL 容器和 `weiquan-postgres-data` 卷，避免 `docker compose down -v`。环境文件及 Nginx 配置若随发布调整，也要保留其受保护的可恢复版本。
 
 ## 6. 部署后验收
 
@@ -324,7 +329,8 @@ journalctl -u weiquan-backup.service -u weiquan-monitor.service --since today
 | --- | --- |
 | `preflight_failed` | 旧标记文件、三份实际环境配置、运行目录权限，以及 `nginx -t`。 |
 | `platform_providers_unconfigured` | 两个供应商的配置、官方网关和部署模式。配置变更后重建 app。 |
-| `backup_failed` | PostgreSQL 16 客户端与服务端、独立备份角色、tmpfs 容量、`age` 接收者、OSS 权限及成功标记。 |
+| `backup_failed` | 隔离 `backup` profile 容器使用的 `/etc/weiquan/backup.env`、PostgreSQL 16 客户端与服务端、独立备份角色、tmpfs 容量、`age` 接收者、OSS 权限及成功标记。 |
+| `recent_backup_marker_missing` / `recent_backup_marker_invalid` / `recent_backup_marker_stale` | 仅在 `SKIP_PRE_DEPLOY_BACKUP=1` 时触发。核对 `BACKUP_SUCCESS_MARKER`（默认 `/srv/weiquan/backup-staging/last-success.json`）可读非空、`completed_at` 为合法 UTC ISO-8601、宿主机时钟同步且未超出 `PRE_DEPLOY_BACKUP_MAX_AGE_SECONDS`（默认 3600 秒）；否则先补跑隔离备份或取消跳过标志。 |
 | `/ready` 503 | 检查返回体 `checks`。`session_database` 失败时核对实际迁移 revision。`statute_database` 或 `law_library` 失败时核对镜像与只读库。 |
 | 公网 smoke 失败 | 查 TLS、CORS 同源配置、Nginx 到回环端口的代理、SSE 和 `/internal/` 拦截。 |
 
@@ -337,7 +343,7 @@ ls -l /srv/weiquan/logs
 
 在受控终端查看日志，仅对外提供脱敏类别、状态码和请求 ID。仓库 logrotate 规则每日轮转 app JSONL 和 Nginx 站点日志，保留 14 份。
 
-应用回滚前，从本次发布目录核对 `/srv/weiquan/release-state/previous-image` 和旧镜像是否仍可用。`rollback.sh` 使用上一个镜像、重新跑预检和 smoke，并更新状态文件。数据库 schema 保留在当前版本。`app/db/engine.py` 在本版仅接受 `20261202_0014`。如果旧镜像只支持迁移前版本，迁移成功后执行镜像回滚会导致旧应用的 `/ready` 失败。此时保持维护窗口，走兼容 `0014` 的前向修复或经批准的隔离恢复流程。首次部署没有旧镜像时，若在迁移建表前失败可修正后重试；一旦 `public.alembic_version` 已建立，严禁直接重跑 `deploy.sh`，须按下方“首次部署迁移后半途失败的安全续跑”执行。
+应用回滚前，从本次发布目录核对 `/srv/weiquan/release-state/previous-image` 和旧镜像是否仍可用。`rollback.sh` 使用上一个镜像、重新跑预检和 smoke，并更新状态文件。数据库 schema 保留在当前版本。`app/db/engine.py` 在本版仅接受 `20261202_0014`。如果旧镜像只支持迁移前版本，迁移成功后执行镜像回滚会导致旧应用的 `/ready` 失败。此时保持维护窗口，走兼容 `0014` 的前向修复或经批准的隔离恢复流程。首次部署没有旧镜像时，若在迁移建表前失败可修正后重跑 `ALLOW_INITIAL_DEPLOY=1 bash deploy/scripts/deploy.sh`；一旦 `public.alembic_version` 已建立，按下方“首次部署迁移后半途失败的续跑”执行。
 
 ```bash
 STATE_DIR=/srv/weiquan/release-state
@@ -354,21 +360,18 @@ PUBLIC_BASE_URL=https://weiquan.072988.xyz bash deploy/scripts/smoke.sh
 
 预期 `rollback_succeeded` 和 `smoke_succeeded`。若配置也随回滚恢复，按记录恢复已验证、与当前 schema 兼容的配置和 `/srv/weiquan/current` 指向，然后复验。发布过程中 app 已切换但 `current-image` 尚未更新时，以 `docker inspect` 确认实际运行引用。若备份失败且迁移尚未执行，可以运行 `IMAGE_REF="$old_image" docker compose -f deploy/compose.production.yml up -d --no-deps app` 并跑 smoke 恢复维护前服务。
 
-### 首次部署迁移后半途失败的安全续跑
+### 首次部署迁移后半途失败的续跑
 
-当首次部署已完成或开始执行 `alembic upgrade head`（`public.alembic_version` 表已创建），却在后续 `application_start_failed` 或 `smoke_failed` 等步骤中断时，**不可直接重试 `deploy/scripts/deploy.sh`**（即便继续传入 `ALLOW_INITIAL_DEPLOY=1` 也无效）：
+当首次部署已完成或开始执行 `alembic upgrade head`（`public.alembic_version` 表已创建），却在后续 `application_start_failed` 或 `smoke_failed` 等步骤中断时，`deploy/scripts/deploy.sh:103-135` 在下次运行会探测到 `database_exists=yes` 并进入已有库分支（即便仍传入 `ALLOW_INITIAL_DEPLOY=1` 也同样走已有库分支），通过隔离 `backup` profile 容器（`deploy/compose.production.yml:113-145`，挂载 `/etc/weiquan/backup.env`）执行前置备份。
 
-- `deploy/scripts/deploy.sh:73-88` 通过 `to_regclass('public.alembic_version')` 探测到表已存在，判定 `database_exists=yes`。
-- `deploy/scripts/deploy.sh:90-98` 随后进入已有库分支，执行 `compose run --rm --no-deps app /app/deploy/backup/backup-postgres.sh`。
-- 在 `deploy/compose.production.yml:15-16` 中，`app` 服务仅挂载 `/etc/weiquan/app.env`，不挂载 `/etc/weiquan/backup.env`（只有 `deploy/compose.production.yml:122-123` 的 `backup` profile 服务挂载 `backup.env`）；因此缺少 `deploy/backup/backup-postgres.sh:32-39` 必需的 `PGHOST`、`PGPORT`、`PGUSER`、`PGPASSWORD`、`PGDATABASE`、`AGE_BACKUP_RECIPIENT` 及备份专用 OSS 凭据，最终在 `deploy.sh:95` 以 `deploy_failed category=backup_failed` 中断。
+排障并修复根因（例如 `app.env`、Nginx 站点配置、TLS 证书或镜像问题）后，确认已导出 `RELEASE_DIR`、`IMAGE_REF`、`IMAGE_SOURCE` 和 `PUBLIC_BASE_URL`：
 
-半途失败后的安全续跑流程如下：先修正导致失败的根因（如 `app.env`、Nginx 站点配置、证书或镜像问题；若改动了环境文件、Nginx 或镜像，先按第 4、5 节补跑 `bash deploy/scripts/preflight.sh`、镜像准备以及 `check_platform_providers.py` / `verify_refs.py` / `check_recall.py`），确认已导出 `RELEASE_DIR`、`IMAGE_REF` 和 `PUBLIC_BASE_URL` 后，先使用隔离的 `backup` profile 独立备份，再手动补跑迁移、重建启动、验收与状态落盘：
+- 若 `/etc/weiquan/backup.env` 已就位且无并发 `weiquan-backup.service` 运行，可直接重跑 `bash deploy/scripts/deploy.sh` 完成前置备份、迁移校验、重建启动、验收与状态落盘。
+- 若希望先通过 `/run/lock/weiquan-backup.lock` 加锁执行一次独立隔离备份（或确认 `PRE_DEPLOY_BACKUP_MAX_AGE_SECONDS` 默认 3600 秒内已有刚生成的有效 `last-success.json` 且期间无写入），可按如下步骤续跑：
 
 ```bash
 test -n "$RELEASE_DIR" && test -n "$IMAGE_REF" && test -n "$PUBLIC_BASE_URL"
 cd "$RELEASE_DIR"
-STATE_DIR=/srv/weiquan/release-state
-mkdir -p -- "$STATE_DIR"
 
 # 1. 确认 PostgreSQL 运行且 public.alembic_version 已存在
 docker compose -f deploy/compose.production.yml up -d --no-recreate postgres
@@ -376,43 +379,45 @@ docker compose -f deploy/compose.production.yml exec -T postgres sh -ceu \
     'psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atqc \
     "SELECT CASE WHEN to_regclass('\''public.alembic_version'\'') IS NULL THEN '\''no'\'' ELSE '\''yes'\'' END"'
 
-# 2. 使用隔离 backup profile 先做一次独立备份并确认成功标记
+# 2. 使用隔离 backup profile 加锁完成一次独立备份并确认成功标记
 /usr/bin/flock -n /run/lock/weiquan-backup.lock docker compose -f deploy/compose.production.yml \
     --profile backup run --rm --no-deps backup /app/deploy/backup/backup-postgres.sh
 test -s /srv/weiquan/backup-staging/last-success.json
 
-# 3. 手动补跑后续发布步骤（替代直接重跑 deploy.sh）
-docker compose -f deploy/compose.production.yml run --rm --no-deps app python -m alembic upgrade head
-docker compose -f deploy/compose.production.yml run --rm --no-deps -T app python -m alembic current \
-    | grep -Fx '20261202_0014 (head)'
-docker compose -f deploy/compose.production.yml up -d --no-deps --force-recreate app
-PUBLIC_BASE_URL="$PUBLIC_BASE_URL" bash deploy/scripts/smoke.sh
-docker compose -f deploy/compose.production.yml exec -T app \
-    python scripts/check_platform_providers.py --require deepseek --require qwen
-printf '%s\n' "$IMAGE_REF" > "$STATE_DIR/current-image.tmp"
-mv -f "$STATE_DIR/current-image.tmp" "$STATE_DIR/current-image"
+# 3. 复用有效备份标记完成续跑（校验失败则 fail-closed 终止）
+SKIP_PRE_DEPLOY_BACKUP=1 bash deploy/scripts/deploy.sh
 ```
 
-### 隔离数据库恢复与已知脚本限制
+### 隔离数据库恢复
 
-数据库恢复按 [加密备份与恢复](runbooks/backup-and-restore.md) 在隔离库执行。恢复环境须准备 `RESTORE_PGHOST`、`RESTORE_PGPORT`、`RESTORE_PGUSER`、`RESTORE_PGPASSWORD`、`RESTORE_PGDATABASE`、同值的 `RESTORE_CONFIRM_DATABASE`、`RESTORE_OUTPUT_DIR`、可读备份及删除清单的 OSS 凭据（`ALIYUN_ACCESS_KEY_ID`、`ALIYUN_ACCESS_KEY_SECRET`、`OSS_ENDPOINT`、`OSS_BUCKET`），以及离线临时挂载且权限为 `0600` 的 `AGE_IDENTITY_FILE`。隔离环境须具备 PostgreSQL 16 的 `pg_restore` 与 `psql`、`age`、`sha256sum`、安装有 `oss2` 的 `python`（例如直接使用对应发布镜像容器）及充足的 `/dev/shm`。目标迁移版本 `EXPECTED_MIGRATION` 对本次升级后的备份填 `20261202_0014`，对升级前备份填第 5 节记录的原 revision（`restore-postgres.sh:7` 默认仍为 `20261113_0012`）。
+数据库恢复按 [加密备份与恢复](runbooks/backup-and-restore.md) 在隔离库执行。恢复环境须准备 `RESTORE_PGHOST`、`RESTORE_PGPORT`、`RESTORE_PGUSER`、`RESTORE_PGPASSWORD`、`RESTORE_PGDATABASE`、同值的 `RESTORE_CONFIRM_DATABASE`、`RESTORE_OUTPUT_DIR`、可读备份及删除清单的 OSS 凭据（`ALIYUN_ACCESS_KEY_ID`、`ALIYUN_ACCESS_KEY_SECRET`、`OSS_ENDPOINT`、`OSS_BUCKET`），以及离线临时挂载且权限为 `0600` 的 `AGE_IDENTITY_FILE`。隔离环境须具备 PostgreSQL 16 的 `pg_restore` 与 `psql`、`age`、`sha256sum`、安装有 `oss2` 的 `python`（例如直接使用对应发布镜像容器）及充足的 `/dev/shm`。目标迁移版本 `EXPECTED_MIGRATION` 对本次升级后的备份填 `20261202_0014`，对升级前备份填第 5 节记录的原 revision（`deploy/backup/restore-postgres.sh:7` 默认仍为 `20261113_0012`）。
 
-> **已知脚本缺陷（`restore-postgres.sh:53` 时间戳解析失败）**：`deploy/backup/backup-postgres.sh:58` 使用 `date -u +%Y%m%dT%H%M%SZ` 生成无分隔符的紧凑时间戳（例如 `20261203T031500Z`），而 `deploy/backup/restore-postgres.sh:52-53` 用正则提取该串后直接执行 GNU `date -u -d "${BASH_REMATCH[1]}" +%s`。在 GNU coreutils 上，`date -u -d` 无法解析 `YYYYMMDDTHHMMSSZ` 紧凑格式，会报 `invalid date` 并以退出码 `1` 终止（受 `set -Eeuo pipefail` 影响，脚本会在第 53 行直接退出，甚至不会输出 `restore_failed`）。在该缺陷修复前，**请使用下面的手工拉取、校验、解密、恢复与删除重放命令替代直接执行 `restore-postgres.sh`**；若未来脚本修复后仍从源码目录运行 `restore-postgres.sh`，记得先按 `chmod a+x deploy/backup/replay-deletions.sh` 准备子脚本执行权限。
-
-以下替代命令在子 shell 中严格复用 `deploy/backup/oss_objects.py` 与 `deploy/backup/replay-deletions.sh` 完成与 `restore-postgres.sh` 等价的全部校验和恢复动作（明文 dump 仅存于 `/dev/shm` 且退出自动清理；演练超过 24 小时的历史备份时，额外导出 `RESTORE_ALLOW_STALE=1`）：
+`deploy/backup/restore-postgres.sh:52-64` 现已原生支持 `backups/(daily|weekly)/weiquan-YYYYMMDDTHHMMSSZ.dump.age` 紧凑 UTC 时间戳：脚本会将其规范化为 `YYYY-MM-DDTHH:MM:SSZ` 并通过 GNU `date -u` 做往返校验，非法或不存在的日历时间会以 `restore_failed category=backup_timestamp_invalid` 拒绝；超出 24 小时 RPO 且未设置 `RESTORE_ALLOW_STALE=1` 时以 `restore_failed category=rpo_exceeded` 拒绝。仓库内 `deploy/backup/restore-postgres.sh` 与 `deploy/backup/replay-deletions.sh` 均已具 `100755` 可执行位（镜像内为 `0555`），可直接执行标准恢复脚本（演练超过 24 小时的历史备份时，额外导出 `RESTORE_ALLOW_STALE=1`）：
 
 ```bash
 read -r -p '待恢复的 OSS 对象键：' BACKUP_OBJECT_KEY
-export BACKUP_OBJECT_KEY
 export ALLOW_ISOLATED_RESTORE=1
 export EXPECTED_MIGRATION="${EXPECTED_MIGRATION:-20261202_0014}"
+# 演练超过 24 小时的历史备份时，取消下一行注释：
+# export RESTORE_ALLOW_STALE=1
+
+deploy/backup/restore-postgres.sh --object-key "$BACKUP_OBJECT_KEY"
+```
+
+标准脚本会在 `/dev/shm` 临时目录中下载密文备份与 `.sha256` 并校验摘要（退出自动清理），使用 `age` 解密后向指定隔离库执行带 `--clean --if-exists --no-owner --no-privileges` 的 `pg_restore`，核验 `alembic_version` 与关键表（`users`、`consultation_sessions`、`quota_reservations`），调用 `replay-deletions.sh` 重放删除清单并清理到期会话，在确认耗时未超过 `RESTORE_RTO_SECONDS`（默认 `14400` 秒）后写入 `$RESTORE_OUTPUT_DIR/restore-ready` 并输出 `restore_succeeded elapsed_seconds=...`。检查 `restore-ready`、数据范围和支付对账结果，获得切换批准后才恢复公网写入。恢复或演练结束后立即销毁临时挂载的离线私钥文件 `$AGE_IDENTITY_FILE`，并保留受影响的生产卷用于排查。
+
+#### 可选应急排障：分步手工核查
+
+常规演练与灾难恢复请直接执行上方标准 `deploy/backup/restore-postgres.sh`；仅当需要针对失败分类（如 `checksum_invalid`、`decryption_failed`、`plaintext_dump_empty`、`pg_restore_failed`）逐段定位对象下载、摘要校验、解密或 dump 归档可读性问题时，才使用下方只读核查命令在 `/dev/shm` 内分步排查（不会修改数据库、不会写入 `restore-ready`，也不替代完整恢复与删除重放）：
+
+```bash
+read -r -p '待核查的 OSS 对象键：' BACKUP_OBJECT_KEY
+export BACKUP_OBJECT_KEY
 
 (
     set -Eeuo pipefail
     umask 077
 
-    RESTORE_RTO_SECONDS="${RESTORE_RTO_SECONDS:-14400}"
-    STARTED_AT="$(date +%s)"
     WORK_DIR=""
     cleanup() {
         if [[ -n "$WORK_DIR" && -d "$WORK_DIR" ]]; then
@@ -421,36 +426,16 @@ export EXPECTED_MIGRATION="${EXPECTED_MIGRATION:-20261202_0014}"
     }
     trap cleanup EXIT
 
-    [[ "${ALLOW_ISOLATED_RESTORE:-}" == "1" ]]
-    for variable in \
-        RESTORE_PGHOST RESTORE_PGPORT RESTORE_PGUSER \
-        RESTORE_PGPASSWORD RESTORE_PGDATABASE \
-        RESTORE_CONFIRM_DATABASE AGE_IDENTITY_FILE \
-        ALIYUN_ACCESS_KEY_ID ALIYUN_ACCESS_KEY_SECRET \
-        OSS_ENDPOINT OSS_BUCKET RESTORE_OUTPUT_DIR BACKUP_OBJECT_KEY; do
-        [[ -n "${!variable:-}" ]]
-    done
-    [[ "$RESTORE_CONFIRM_DATABASE" == "$RESTORE_PGDATABASE" ]]
     [[ -f "$AGE_IDENTITY_FILE" ]]
     [[ "$BACKUP_OBJECT_KEY" == backups/daily/weiquan-*.dump.age || \
        "$BACKUP_OBJECT_KEY" == backups/weekly/weiquan-*.dump.age ]]
 
-    # 将紧凑时间戳 YYYYMMDDTHHMMSSZ 转为扩展 ISO-8601 再交给 GNU date 解析
-    [[ "$BACKUP_OBJECT_KEY" =~ weiquan-([0-9]{8}T[0-9]{6}Z)\.dump\.age$ ]]
-    COMPACT_TS="${BASH_REMATCH[1]}"
-    ISO_TS="${COMPACT_TS:0:4}-${COMPACT_TS:4:2}-${COMPACT_TS:6:2}T${COMPACT_TS:9:2}:${COMPACT_TS:11:2}:${COMPACT_TS:13:2}Z"
-    BACKUP_EPOCH="$(date -u -d "$ISO_TS" +%s)"
-    AGE_SECONDS="$((STARTED_AT - BACKUP_EPOCH))"
-    if ((AGE_SECONDS > 86400)) && [[ "${RESTORE_ALLOW_STALE:-}" != "1" ]]; then
-        printf 'restore_failed category=rpo_exceeded\n' >&2
-        exit 1
-    fi
-
-    # 1. 拉取加密备份与 SHA-256 校验文件到 /dev/shm，并校验摘要
-    WORK_DIR="$(mktemp -d /dev/shm/weiquan-restore.XXXXXX)"
+    WORK_DIR="$(mktemp -d /dev/shm/weiquan-restore-check.XXXXXX)"
     ENCRYPTED="${WORK_DIR}/$(basename -- "$BACKUP_OBJECT_KEY")"
     CHECKSUM="${ENCRYPTED}.sha256"
     PLAIN_DUMP="${WORK_DIR}/restore.dump"
+
+    # 1. 拉取加密备份与 SHA-256 校验文件并校验摘要
     python deploy/backup/oss_objects.py get --key "$BACKUP_OBJECT_KEY" --destination "$ENCRYPTED"
     python deploy/backup/oss_objects.py get --key "${BACKUP_OBJECT_KEY}.sha256" --destination "$CHECKSUM"
     (
@@ -458,51 +443,12 @@ export EXPECTED_MIGRATION="${EXPECTED_MIGRATION:-20261202_0014}"
         sha256sum --check "$(basename -- "$CHECKSUM")"
     )
 
-    # 2. 使用离线临时私钥在 /dev/shm 内解密
+    # 2. 在 /dev/shm 内验证离线私钥解密与 pg_restore 目录可读
     age --decrypt --identity "$AGE_IDENTITY_FILE" --output "$PLAIN_DUMP" "$ENCRYPTED"
     test -s "$PLAIN_DUMP"
-
-    # 3. 恢复到隔离数据库并校验迁移版本与关键表
-    export PGHOST="$RESTORE_PGHOST"
-    export PGPORT="$RESTORE_PGPORT"
-    export PGUSER="$RESTORE_PGUSER"
-    export PGPASSWORD="$RESTORE_PGPASSWORD"
-    export PGDATABASE="$RESTORE_PGDATABASE"
-
-    pg_restore \
-        --exit-on-error \
-        --clean \
-        --if-exists \
-        --no-owner \
-        --no-privileges \
-        --dbname="$PGDATABASE" \
-        "$PLAIN_DUMP"
-
-    VERSION="$(psql -X -v ON_ERROR_STOP=1 -Atqc 'SELECT version_num FROM alembic_version')"
-    [[ "$VERSION" == "$EXPECTED_MIGRATION" ]]
-    psql -X -v ON_ERROR_STOP=1 -Atqc \
-        'SELECT count(*) FROM users;
-         SELECT count(*) FROM consultation_sessions;
-         SELECT count(*) FROM quota_reservations;' >/dev/null
-
-    # 4. 重放删除清单、清理到期会话并写入 restore-ready 标记
-    bash deploy/backup/replay-deletions.sh
-    psql -X -v ON_ERROR_STOP=1 -Atqc \
-        "DELETE FROM consultation_sessions
-         WHERE deleted_at IS NULL
-           AND expires_at <= NOW();" >/dev/null
-
-    ELAPSED="$(( $(date +%s) - STARTED_AT ))"
-    ((ELAPSED <= RESTORE_RTO_SECONDS))
-    mkdir -p -- "$RESTORE_OUTPUT_DIR"
-    MARKER="${RESTORE_OUTPUT_DIR%/}/restore-ready"
-    printf 'backup_key=%s\nmigration=%s\nelapsed_seconds=%s\n' \
-        "$BACKUP_OBJECT_KEY" "$VERSION" "$ELAPSED" >"${MARKER}.tmp"
-    mv -f -- "${MARKER}.tmp" "$MARKER"
-    printf 'restore_succeeded elapsed_seconds=%s\n' "$ELAPSED"
+    pg_restore --list "$PLAIN_DUMP" >/dev/null
+    printf 'manual_artifact_check_succeeded key=%s\n' "$BACKUP_OBJECT_KEY"
 )
 ```
-
-上述步骤在指定隔离库运行会清理同名对象的 `pg_restore`，验证迁移和关键表，随后由 `replay-deletions.sh` 重放删除清单及清理到期会话。检查 `restore-ready`、数据范围和支付对账结果，获得切换批准后才恢复公网写入。恢复或演练结束后立即销毁临时挂载的离线私钥文件 `$AGE_IDENTITY_FILE`，并保留受影响的生产卷用于排查。
 
 发布记录包含源码 SHA、镜像引用与 ID、迁移前后 revision、备份对象与校验状态、smoke 结果、法规条数、上线门控、定时任务与告警验证结果，以及仍待完成的真实模型或支付验收项。
