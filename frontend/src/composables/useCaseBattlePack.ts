@@ -2,6 +2,8 @@ import { computed, getCurrentScope, onScopeDispose, ref, watch } from 'vue';
 import type { ConsultationState } from '@/composables/useConsultation';
 import {
   fetchCaseBattlePack,
+  fetchCaseEntitlement,
+  type CaseEntitlement,
   type BattlePackResponse,
   type BattlePackScenarioInput,
   type FetchBattlePackOptions,
@@ -95,6 +97,8 @@ export function createCaseBattlePack(
   const pack = ref<BattlePackResponse | null>(null);
   const loading = ref(false);
   const error = ref('');
+  const entitlement = ref<CaseEntitlement | null>(null);
+  const packRequiresPass = ref(false);
   const selectedScenario = ref<BattlePackScenarioInput>('auto');
   const redact = ref(true);
   const activePlatformId = ref<PlatformId | null>(null);
@@ -106,6 +110,7 @@ export function createCaseBattlePack(
 
   let requestSeq = 0;
   let activeController: AbortController | null = null;
+  let entitlementController: AbortController | null = null;
   let copyTimer: ReturnType<typeof setTimeout> | null = null;
 
   const activeChecklist = computed<PlatformFilingChecklist | null>(() => {
@@ -141,8 +146,29 @@ export function createCaseBattlePack(
     }
   }
 
+  async function loadEntitlement(): Promise<void> {
+    entitlementController?.abort();
+    const sid = session.sessionId.value;
+    if (!sid || (session.identity.value !== 'account' && session.identity.value !== 'local')) return;
+
+    const controller = new AbortController();
+    entitlementController = controller;
+    try {
+      const status = await fetchCaseEntitlement(sid, { signal: controller.signal });
+      if (!controller.signal.aborted) entitlement.value = status;
+    } catch {
+      if (!controller.signal.aborted) entitlement.value = null;
+    } finally {
+      if (entitlementController === controller) entitlementController = null;
+    }
+  }
+
   function resetAll(): void {
     abortInFlight();
+    entitlementController?.abort();
+    entitlementController = null;
+    entitlement.value = null;
+    packRequiresPass.value = false;
     clearCopyFeedback();
     clearExportFeedback();
     pack.value = null;
@@ -201,6 +227,7 @@ export function createCaseBattlePack(
 
     loading.value = true;
     error.value = '';
+    packRequiresPass.value = false;
 
     const isStale = (): boolean =>
       thisSeq !== requestSeq ||
@@ -255,11 +282,15 @@ export function createCaseBattlePack(
       );
       return response;
     } catch (err: unknown) {
-      const errObj = err as { name?: string; userMessage?: string; message?: string } | null;
+      const errObj = err as { name?: string; userMessage?: string; message?: string; status?: number; code?: string } | null;
       if (errObj?.name === 'AbortError' || controller.signal.aborted) {
         return null;
       }
-      if (!isStale()) {
+      if (!isStale() && errObj?.status === 402 && errObj.code === 'case_entitlement_required') {
+        packRequiresPass.value = true;
+        pack.value = null;
+        activePlatformId.value = null;
+      } else if (!isStale()) {
         error.value =
           errObj?.userMessage || errObj?.message || '生成维权作战包失败，请稍后重试。';
       }
@@ -401,6 +432,9 @@ export function createCaseBattlePack(
     pack,
     loading,
     error,
+    entitlement,
+    packRequiresPass,
+    loadEntitlement,
     selectedScenario,
     redact,
     activePlatformId,

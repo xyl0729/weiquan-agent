@@ -1,4 +1,5 @@
 import { safeFetch, responseError, ApiError } from './http.js';
+import { readAiToolCaseSnapshot, type AiToolCaseSnapshot } from './tool-case';
 import type {
   CustomProviderRequest,
   PlatformProviderId,
@@ -49,7 +50,7 @@ export interface MaterialAnalysisFinding {
   statutes: Statute[];
 }
 
-export interface MaterialAnalysisResponse extends MaterialReviewResponse {
+export interface MaterialAnalysisResponse extends MaterialReviewResponse, AiToolCaseSnapshot {
   analysis_mode: 'ai';
   summary: string;
   findings: MaterialAnalysisFinding[];
@@ -78,7 +79,7 @@ export interface ContractAnalysisSource {
   findings: ContractAnalysisFinding[];
 }
 
-export interface ContractAnalysisResponse extends ContractReviewResponse {
+export interface ContractAnalysisResponse extends ContractReviewResponse, AiToolCaseSnapshot {
   sources: ContractAnalysisSource[];
   analysis_mode: 'ai';
   summary: string;
@@ -91,6 +92,7 @@ export interface ContractAnalysisResponse extends ContractReviewResponse {
 }
 
 export interface MaterialAnalysisRequest {
+  session_id?: string;
   text?: string | null;
   attachment_ids?: string[];
   focus?: string | null;
@@ -99,6 +101,7 @@ export interface MaterialAnalysisRequest {
 }
 
 export interface ContractAnalysisRequest {
+  session_id?: string;
   text?: string | null;
   attachment_ids?: string[];
   focus?: string | null;
@@ -337,6 +340,7 @@ export function validateMaterialAnalysisResponse(value: unknown): MaterialAnalys
 
   return {
     ...base,
+    ...readAiToolCaseSnapshot(raw),
     analysis_mode: 'ai',
     summary: raw.summary,
     findings,
@@ -466,6 +470,7 @@ export function validateContractAnalysisResponse(value: unknown): ContractAnalys
   }
 
   return {
+    ...readAiToolCaseSnapshot(raw),
     notice: raw.notice,
     sources,
     analysis_mode: 'ai',
@@ -500,6 +505,7 @@ function validateAnalysisRequest(
   }
 
   const body: Record<string, unknown> = {};
+  if (payload.session_id) body.session_id = payload.session_id;
 
   if (hasText) {
     const text = payload.text!.trim();

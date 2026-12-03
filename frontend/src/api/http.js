@@ -859,6 +859,8 @@ async function responseError(response) {
   const safeMessages = {
     invalid_credentials: "邮箱或密码错误。",
     registration_required: "请先注册或登录后使用此功能。",
+    case_entitlement_required: "请先选择案件并开通本案单案专业通行证后再使用此 AI 工具。",
+    cross_case_attachment_forbidden: "所选材料已绑定到其他案件，请改选本案材料或改用粘贴文字。",
     csrf_invalid: "页面安全校验已过期，请刷新后重试。",
     same_origin_required: "请求来源校验失败，请刷新页面后重试。",
     registration_capacity_full: "当前公测名额已满。",

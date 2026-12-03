@@ -45,6 +45,9 @@ const {
   pack,
   loading,
   error,
+  entitlement,
+  packRequiresPass,
+  loadEntitlement,
   selectedScenario,
   redact,
   activePlatformId,
@@ -67,6 +70,10 @@ const isAuthedAndReady = computed(() => {
     props.session.identity.value === 'account' || props.session.identity.value === 'local';
   return authed && Boolean(props.session.sessionId.value);
 });
+
+const needsProPass = computed(() =>
+  packRequiresPass.value || (entitlement.value?.enforcement_enabled && !entitlement.value.has_pro_pass)
+);
 
 const scenarioChoices = computed<Array<{ id: BattlePackScenarioInput; label: string }>>(() => {
   const backendOptions = pack.value?.available_scenarios ?? [
@@ -138,8 +145,20 @@ function handleRedactChange(event: Event) {
 }
 
 function handleRefresh() {
+  void loadEntitlement();
   void loadBattlePack();
 }
+
+watch(
+  [
+    () => props.session.sessionId.value,
+    () => props.session.identity.value,
+    () => props.session.account.value?.user?.id,
+    () => props.generation,
+  ],
+  () => { void loadEntitlement(); },
+  { immediate: true },
+);
 
 onMounted(() => {
   if (isAuthedAndReady.value) {
@@ -193,6 +212,12 @@ onBeforeUnmount(() => {
             <span v-else-if="pack" class="bp-manual-tag">
               已手动切换（原识别：{{ pack.detected_scenario_label }}）
             </span>
+          </div>
+          <div v-if="needsProPass || entitlement?.has_pro_pass" class="bp-entitlement" role="status">
+            <span v-if="needsProPass">
+              请先开通本案单案专业通行证，再使用作战包和本案 AI 工具。
+            </span>
+            <span v-else class="bp-auto-tag">本案专业通行证已生效</span>
           </div>
           <p v-if="pack" class="bp-meta-subline">
             <span>属地：{{ pack.jurisdiction_label || '全国通用参考' }}</span>
@@ -898,6 +923,12 @@ onBeforeUnmount(() => {
   background-color: var(--color-surface-sunken);
   border: 1px solid var(--color-border);
   color: var(--color-text-secondary);
+}
+
+.bp-entitlement {
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
 }
 
 .bp-meta-subline {

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import PiiMaskActions from '@/components/PiiMaskActions.vue';
+import { activeToolSessionId } from '@/api/tool-case';
 import { isAiDraft, labelAiText } from '@/utils/aiLabeling';
 import { computed, reactive, ref, watch, onBeforeUnmount } from 'vue';
 import {
@@ -586,6 +588,7 @@ async function generateAiDraft() {
     const res = await generateDocument(
       {
         kind: 'factual_statement',
+        session_id: activeToolSessionId(props.identity, props.sessionId),
         document_use: selectedUse.value,
         counterparty: selectedUse.value === 'complaint' && form.counterparty.trim() ? form.counterparty.trim() : undefined,
         facts: form.facts.trim(),
@@ -1240,6 +1243,11 @@ defineExpose({
               placeholder="例如：租房合同已到期，已交押金3000元。房东迟迟未退，双方对房屋是否有损坏存在争议。只写已知情况，不确定的请注明。"
               :disabled="loading"
             ></textarea>
+            <PiiMaskActions
+              v-model="form.facts"
+              :scope="[props.generation, props.identity, props.userId, props.sessionId]"
+              :disabled="loading"
+            />
           </div>
 
           <!-- 2. Request Details (Visible: optional for all kinds, can write directly in facts) -->

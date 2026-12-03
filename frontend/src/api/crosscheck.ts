@@ -1,4 +1,5 @@
 import { safeFetch, ApiError, responseError } from './http.js';
+import { readAiToolCaseSnapshot, type AiToolCaseSnapshot } from './tool-case';
 import { validateQuota } from './tools';
 import type { CustomProviderRequest, PlatformProviderId, Quota } from './types';
 
@@ -38,7 +39,7 @@ export interface CrosscheckUsage {
   estimated_cost_usd: number | null;
 }
 
-export interface CrosscheckResponse {
+export interface CrosscheckResponse extends AiToolCaseSnapshot {
   analysis_mode: 'ai';
   source_count: number;
   summary: string;
@@ -54,6 +55,7 @@ export interface CrosscheckResponse {
 }
 
 export interface CrosscheckRequest {
+  session_id?: string;
   sources?: CrosscheckSourceInput[];
   attachment_ids?: string[];
   focus?: string | null;
@@ -106,6 +108,7 @@ export function validateCrosscheckRequest(payload: CrosscheckRequest): Record<st
   }
 
   const out: Record<string, unknown> = {};
+  if (payload.session_id) out.session_id = payload.session_id;
 
   if (hasSources) {
     const sources = payload.sources!;
@@ -550,6 +553,7 @@ export function validateCrosscheckResponse(data: unknown): CrosscheckResponse {
   const quota = raw.quota ? validateQuota(raw.quota) : null;
 
   return {
+    ...readAiToolCaseSnapshot(raw),
     analysis_mode: 'ai',
     source_count,
     summary,

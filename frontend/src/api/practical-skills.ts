@@ -1,4 +1,5 @@
 import { safeFetch, ApiError, responseError } from './http.js';
+import { readAiToolCaseSnapshot, type AiToolCaseSnapshot } from './tool-case';
 import { validateQuota } from './tools.js';
 
 export function countParagraphs(text: string): number {
@@ -94,7 +95,7 @@ export interface PracticalSkillUsage {
   estimated_cost_usd: number | null;
 }
 
-export interface PracticalSkillResponse<T = PracticalSkillItem> {
+export interface PracticalSkillResponse<T = PracticalSkillItem> extends AiToolCaseSnapshot {
   analysis_mode: 'ai';
   skill_id: PracticalSkillId;
   source_count: number;
@@ -114,6 +115,7 @@ export interface PracticalSkillSourceInput {
 }
 
 export interface PracticalSkillRequest {
+  session_id?: string;
   skill_id: PracticalSkillId;
   sources?: PracticalSkillSourceInput[];
   attachment_ids?: string[];
@@ -362,6 +364,7 @@ export function validatePracticalSkillRequest(
     out.provider_id = payload.provider_id;
   }
 
+  if (payload.session_id) out.session_id = payload.session_id;
   return out;
 }
 
@@ -1158,6 +1161,7 @@ export function validatePracticalSkillResponse<T = PracticalSkillItem>(
   const quota = raw.quota ? validateQuota(raw.quota) : null;
 
   return {
+    ...readAiToolCaseSnapshot(raw),
     analysis_mode: 'ai',
     skill_id,
     source_count,

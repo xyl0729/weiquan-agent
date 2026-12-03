@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PiiMaskActions from '@/components/PiiMaskActions.vue';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { createConsultation } from '@/composables/useConsultation';
 import { useConsultationViewRevealGuard } from '@/composables/useProgressiveReveal';
@@ -108,6 +109,9 @@ useConsultationViewRevealGuard(
 );
 const activeTool = ref<ToolType>('laws');
 const toolsGeneration = ref(0);
+const piiMaskScope = computed(() => [
+  identity.value, account.value?.user?.id, sessionId.value, currentView.value, toolsGeneration.value,
+]);
 const toolsWorkspaceRef = ref<ToolsWorkspaceHandle | null>(null);
 const pendingRecoverVersion = ref<RecoverableDocumentVersion | null>(null);
 const pendingDraftPrefill = ref<CalculatorDraftHandoff | null>(null);
@@ -1310,6 +1314,7 @@ async function confirmAction() {
     return;
   }
   if (action.kind === 'logout') {
+    toolsGeneration.value++;
     clearQuickAnswers();
     sharedMaterialStore.clear();
     poller.stop();
@@ -1860,6 +1865,7 @@ function turnSourceText(index: number): string {
                 @blur="resetComposition"
               />
 
+              <PiiMaskActions v-model="draft" :scope="piiMaskScope" :disabled="locked" />
               <div class="live-composer-toolbar">
                 <div class="live-composer-toolbar-left">
                   <ModelPicker
@@ -2274,6 +2280,7 @@ function turnSourceText(index: number): string {
                   @keydown="shortcut"
                 />
 
+                <PiiMaskActions v-model="draft" :scope="piiMaskScope" :disabled="locked" />
                 <div class="live-composer-toolbar">
                   <div class="live-composer-toolbar-left">
                     <ModelPicker

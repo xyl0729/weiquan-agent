@@ -221,6 +221,11 @@ export interface BattlePackResponse {
   disclaimer: string;
 }
 
+export interface CaseEntitlement {
+  enforcement_enabled: boolean;
+  has_pro_pass: boolean;
+}
+
 export interface FetchBattlePackOptions {
   scenario?: BattlePackScenarioInput;
   redact?: boolean;
@@ -675,6 +680,37 @@ export function validateBattlePackResponse(val: unknown): BattlePackResponse {
     documents_and_rebuttals: validateDocumentsAndRebuttals(val.documents_and_rebuttals),
     disclaimer: expectString(val.disclaimer),
   };
+}
+
+export async function fetchCaseEntitlement(
+  sessionId: string,
+  { signal }: { signal?: AbortSignal } = {}
+): Promise<CaseEntitlement> {
+  if (typeof sessionId !== 'string' || !UUID_PATTERN.test(sessionId)) {
+    throw invalidRequestError('无效的案件会话编号，无法查询通行证状态。');
+  }
+  signal?.throwIfAborted();
+  const response = await safeFetch(
+    `/api/sessions/${encodeURIComponent(sessionId)}/entitlement`,
+    { method: 'GET', signal }
+  );
+  if (!response.ok) throw await responseError(response);
+
+  const invalid = () => invalidResponseError('单案通行证状态返回数据无效。');
+  let payload: unknown;
+  try {
+    payload = await response.json();
+  } catch {
+    signal?.throwIfAborted();
+    throw invalid();
+  }
+  signal?.throwIfAborted();
+  // The pane only consumes these flags. Keep billing ledger details out of its state.
+  if (!isRecord(payload) || typeof payload.enforcement_enabled !== 'boolean' ||
+      typeof payload.has_pro_pass !== 'boolean') {
+    throw invalid();
+  }
+  return { enforcement_enabled: payload.enforcement_enabled, has_pro_pass: payload.has_pro_pass };
 }
 
 export async function fetchCaseBattlePack(

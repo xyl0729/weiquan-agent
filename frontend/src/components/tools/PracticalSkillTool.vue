@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import PiiMaskActions from '@/components/PiiMaskActions.vue';
+import { activeToolSessionId } from '@/api/tool-case';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
   analyzePracticalSkill,
@@ -718,6 +720,7 @@ async function startAnalysis() {
 
   const payload: PracticalSkillRequest = {
     skill_id: props.skillId,
+    session_id: activeToolSessionId(props.identity, props.sessionId),
   };
 
   let expectedOpponentSourceId: string | undefined;
@@ -1101,6 +1104,12 @@ defineExpose({
                 :aria-label="`材料 ${index + 1} 正文内容`"
                 placeholder="粘贴待分析材料正文内容（支持纯文本或口语陈述，多段落空行隔开）…"
                 @input="invalidateCurrentResult"
+              />
+              <PiiMaskActions
+                :model-value="card.text"
+                :scope="[props.generation, props.identity, props.userId, props.sessionId, props.skillId]"
+                :disabled="busy"
+                @update:model-value="card.text = $event; invalidateCurrentResult()"
               />
             </div>
 

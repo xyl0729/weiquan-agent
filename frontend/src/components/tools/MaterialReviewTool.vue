@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import PiiMaskActions from '@/components/PiiMaskActions.vue';
+import { activeToolSessionId } from '@/api/tool-case';
 import { labelAiText } from '@/utils/aiLabeling';
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import {
@@ -898,7 +900,9 @@ async function startReview() {
 
   try {
     if (reviewMethod.value === 'ai') {
-      const payload: MaterialAnalysisRequest = {};
+      const payload: MaterialAnalysisRequest = {
+        session_id: activeToolSessionId(props.identity, props.sessionId),
+      };
       if (mode.value === 'paste') {
         payload.text = pastedText.value.trim();
       } else {
@@ -1031,7 +1035,9 @@ async function startContractReview() {
 
   try {
     if (reviewMethod.value === 'ai') {
-      const payload: ContractAnalysisRequest = {};
+      const payload: ContractAnalysisRequest = {
+        session_id: activeToolSessionId(props.identity, props.sessionId),
+      };
       if (mode.value === 'paste') {
         payload.text = pastedText.value.trim();
       } else {
@@ -1451,6 +1457,11 @@ defineExpose({
             placeholder="在此粘贴合同条款、转账凭证附言、聊天记录或通知函件全文（最多 12,000 字）…"
             :disabled="reviewBusy || contractReviewBusy"
           ></textarea>
+          <PiiMaskActions
+            v-model="pastedText"
+            :scope="[props.generation, props.identity, props.userId, props.sessionId, reviewMethod]"
+            :disabled="reviewBusy || contractReviewBusy"
+          />
         </div>
       </section>
 

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import PiiMaskActions from '@/components/PiiMaskActions.vue';
+import { activeToolSessionId } from '@/api/tool-case';
 import { labelAiText } from '@/utils/aiLabeling';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
@@ -573,7 +575,9 @@ async function startCrosscheck() {
       }
     : null;
 
-  const payload: CrosscheckRequest = {};
+  const payload: CrosscheckRequest = {
+    session_id: activeToolSessionId(props.identity, props.sessionId),
+  };
 
   if (mode.value === 'cards') {
     payload.sources = cards.value.map((c) => ({
@@ -1010,6 +1014,12 @@ defineExpose({
             :disabled="busy"
             @input="invalidateCurrentResult"
           ></textarea>
+          <PiiMaskActions
+            :model-value="card.text"
+            :scope="[props.generation, props.identity, props.userId, props.sessionId]"
+            :disabled="busy"
+            @update:model-value="card.text = $event; invalidateCurrentResult()"
+          />
 
           <div class="card-item-footer">
             <span class="card-stats">

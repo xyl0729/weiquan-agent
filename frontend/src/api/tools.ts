@@ -1,4 +1,5 @@
 ﻿import { safeFetch, responseError, ApiError } from './http.js';
+import { readAiToolCaseSnapshot, type AiToolCaseSnapshot } from './tool-case';
 import { DOCUMENT_EXPORT_REVIEW_NOTICE } from '@/composables/useDocumentExportReview';
 import { downloadBlob } from '@/utils/download';
 import type {
@@ -127,6 +128,7 @@ export interface DocumentPreviewResponse {
 }
 
 export interface DocumentGenerateRequest extends DocumentPreviewRequest {
+  session_id?: string;
   tone?: DocumentTone;
   provider_id?: PlatformProviderId | string | null;
   custom_provider?: CustomProviderRequest | null;
@@ -134,7 +136,7 @@ export interface DocumentGenerateRequest extends DocumentPreviewRequest {
   counterparty?: string;
 }
 
-export interface DocumentGenerateResponse extends DocumentPreviewResponse {
+export interface DocumentGenerateResponse extends DocumentPreviewResponse, AiToolCaseSnapshot {
   generation_mode: 'ai';
   provider_id: string;
   model: string;
@@ -363,6 +365,7 @@ export function validateDocumentGenerateResponse(
   const validatedQuota = validateQuota(res.quota);
   return {
     ...base,
+    ...readAiToolCaseSnapshot(res),
     generation_mode: 'ai',
     provider_id: res.provider_id,
     model: res.model,
@@ -589,6 +592,7 @@ export async function generateDocument(
     ...baseBody,
     tone: payload.tone || 'plain',
   };
+  if (payload.session_id) body.session_id = payload.session_id;
 
   if (payload.document_use !== undefined && payload.document_use !== null) {
     if (!['negotiation', 'complaint', 'statement'].includes(payload.document_use)) {
