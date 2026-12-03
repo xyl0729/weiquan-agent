@@ -221,8 +221,46 @@ export interface BattlePackResponse {
   disclaimer: string;
 }
 
-export interface CaseEntitlement {
+interface CaseEntitlementFlags {
   enforcement_enabled: boolean;
+  has_pro_pass: boolean;
+}
+
+export type PaymentChannel = 'wechat' | 'alipay';
+
+export interface CasePassOffer extends CaseEntitlementFlags {
+  price_fen: number;
+  currency: string;
+  sku_code: string;
+  enabled_payment_channels: PaymentChannel[];
+  entitlement: Record<string, unknown> | null;
+  order: Record<string, unknown> | null;
+}
+
+// Older entitlement responses only expose the gate flags.
+export type CaseEntitlement = CaseEntitlementFlags | CasePassOffer;
+
+interface CasePassOrder {
+  order_id: string;
+  sku_code: string;
+  status: 'pending' | 'paid' | 'closed' | 'failed' | 'expired' | 'refunded';
+  amount_fen: number;
+  currency: string;
+  created_at: string;
+  updated_at: string;
+  paid_at: string | null;
+  refunded_at: string | null;
+  channel: PaymentChannel;
+}
+
+export interface CasePassOrderCheckout extends CasePassOrder {
+  code_url: string;
+  expires_in_seconds: number;
+}
+
+export interface CasePassOrderStatus extends Omit<CasePassOrder, 'channel'> {
+  // Orders from the original ledger may have no checkout channel.
+  channel: PaymentChannel | null;
   has_pro_pass: boolean;
 }
 
@@ -686,31 +724,181 @@ export async function fetchCaseEntitlement(
   sessionId: string,
   { signal }: { signal?: AbortSignal } = {}
 ): Promise<CaseEntitlement> {
-  if (typeof sessionId !== 'string' || !UUID_PATTERN.test(sessionId)) {
-    throw invalidRequestError('无效的案件会话编号，无法查询通行证状态。');
-  }
-  signal?.throwIfAborted();
-  const response = await safeFetch(
-    `/api/sessions/${encodeURIComponent(sessionId)}/entitlement`,
-    { method: 'GET', signal }
+  const payload = await requestBilling(
+    entitlementPath(sessionId), { method: 'GET', signal },
   );
-  if (!response.ok) throw await responseError(response);
+  if (typeof payload.enforcement_enabled !== 'boolean' || typeof payload.has_pro_pass !== 'boolean') {
+    throw invalidBillingResponse();
+  }
+  const { enforcement_enabled, has_pro_pass, price_fen, currency, sku_code, enabled_payment_channels,
+    entitlement, order } = payload;
+  if ((entitlement !== undefined && entitlement !== null && !isRecord(entitlement)) ||
+      (order !== undefined && order !== null && !isRecord(order))) {
+    throw invalidBillingResponse();
+  }
+  const flags = { enforcement_enabled, has_pro_pass };
+  if (!Object.keys(payload).some(key =>
+    !['enforcement_enabled', 'has_pro_pass', 'entitlement', 'order'].includes(key))) {
+    return flags;
+  }
+  if (!isPositiveInteger(price_fen) || !isNonBlank(currency) || !isNonBlank(sku_code) ||
+      !Array.isArray(enabled_payment_channels) || !enabled_payment_channels.every(isPaymentChannel) ||
+      entitlement === undefined || order === undefined) {
+    throw invalidBillingResponse();
+  }
+  return { ...flags, price_fen, currency, sku_code, enabled_payment_channels: [...new Set(enabled_payment_channels)],
+    entitlement, order };
+}
 
-  const invalid = () => invalidResponseError('单案通行证状态返回数据无效。');
+const BILLING_MESSAGES: Record<string, string> = {
+  session_not_found: '当前案件不存在或已过期，请刷新案件列表。',
+  billing_order_not_found: '未找到本案的支付订单，请核对后重试。',
+  case_entitlement_already_active: '本案专业通行证已生效。',
+  billing_order_conflict: '订单状态或下单参数冲突，请刷新订单状态。',
+  payment_channel_unavailable: '该支付渠道暂未启用，请切换渠道或稍后重试。',
+  payment_gateway_unavailable: '支付网关暂不可用，请稍后重试。',
+  service_draining: '支付服务暂缓接收新订单，请稍后重试。',
+  request_validation: '支付请求参数校验未通过，请刷新后重试。',
+  invalid_request: '支付请求参数校验未通过，请刷新后重试。',
+};
+const BILLING_STATUS_MESSAGES: Record<number, string> = {
+  401: '登录状态已失效，请重新登录后继续。',
+  403: '当前账户无法操作本案支付，请刷新页面后重试。',
+  404: '当前案件或订单不存在，请刷新后重试。',
+  409: '订单状态发生变化，请刷新后重试。',
+  422: '支付请求参数校验未通过，请刷新后重试。',
+  503: '支付服务暂不可用，请稍后重试。',
+};
+
+function invalidBillingResponse() {
+  return invalidResponseError('支付服务返回的数据无效，请稍后重试。');
+}
+
+function isNonBlank(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+function isPositiveInteger(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+}
+
+function isPaymentChannel(value: unknown): value is PaymentChannel {
+  return value === 'wechat' || value === 'alipay';
+}
+
+export function isMaterialSnapshotFingerprint(value: unknown): value is string {
+  return typeof value === 'string' && /^[0-9a-f]{16,64}$/.test(value);
+}
+
+function entitlementPath(sessionId: string): string {
+  if (typeof sessionId !== 'string' || !UUID_PATTERN.test(sessionId)) {
+    throw invalidRequestError('无效的案件会话编号，请重新选择案件。');
+  }
+  return `/api/sessions/${sessionId.toLowerCase()}/entitlement`;
+}
+
+async function requestBilling(path: string, options: RequestInit) {
+  options.signal?.throwIfAborted();
+  const response = await safeFetch(path, options);
+  if (!response.ok) {
+    const error = await responseError(response);
+    options.signal?.throwIfAborted();
+    const message = Object.hasOwn(BILLING_MESSAGES, error.code) ? BILLING_MESSAGES[error.code] : undefined;
+    if (message || !['csrf_invalid', 'same_origin_required', 'registration_required'].includes(error.code)) {
+      error.userMessage = message ?? BILLING_STATUS_MESSAGES[response.status] ?? error.userMessage;
+    }
+    throw error;
+  }
   let payload: unknown;
   try {
     payload = await response.json();
   } catch {
-    signal?.throwIfAborted();
-    throw invalid();
+    options.signal?.throwIfAborted();
+    throw invalidBillingResponse();
   }
-  signal?.throwIfAborted();
-  // The pane only consumes these flags. Keep billing ledger details out of its state.
-  if (!isRecord(payload) || typeof payload.enforcement_enabled !== 'boolean' ||
-      typeof payload.has_pro_pass !== 'boolean') {
-    throw invalid();
+  options.signal?.throwIfAborted();
+  if (!isRecord(payload)) throw invalidBillingResponse();
+  return payload;
+}
+
+export function formatFenToYuan(fen: number): string {
+  const fraction = fen % 100;
+  return `${(fen - fraction) / 100}.${String(fraction).padStart(2, '0')}`;
+}
+
+export function validatePaymentCodeUrl(channel: PaymentChannel, codeUrl: string): string {
+  // Version 10-L can hold 271 ASCII bytes in Byte mode.
+  if (typeof codeUrl !== 'string' || !codeUrl || codeUrl.length > 271 ||
+      /[\s\p{Cc}\p{Cf}\\]/u.test(codeUrl) ||
+      new TextEncoder().encode(codeUrl).length > (/[^\x00-\x7F]/.test(codeUrl) ? 270 : 271)) {
+    throw invalidBillingResponse();
   }
-  return { enforcement_enabled: payload.enforcement_enabled, has_pro_pass: payload.has_pro_pass };
+  if (channel === 'wechat' && /^weixin:\/\/wxpay\/.+/.test(codeUrl)) return codeUrl;
+  if (channel === 'alipay' && /^https:\/\/[^/]/i.test(codeUrl)) {
+    try {
+      const url = new URL(codeUrl);
+      if (url.protocol === 'https:' && url.hostname && !url.username && !url.password) return codeUrl;
+    } catch {
+      // An unparsable payment URL cannot be shown or copied.
+    }
+  }
+  throw invalidBillingResponse();
+}
+
+function parseCasePassOrder(payload: Record<string, unknown>): Omit<CasePassOrder, 'channel'> {
+  const { order_id, sku_code, status, amount_fen, currency, created_at, updated_at, paid_at, refunded_at } = payload;
+  if (typeof order_id !== 'string' || !UUID_PATTERN.test(order_id) ||
+      !isNonBlank(sku_code) || !isPositiveInteger(amount_fen) || !isNonBlank(currency) ||
+      !isNonBlank(created_at) || !isNonBlank(updated_at) ||
+      (paid_at !== null && !isNonBlank(paid_at)) || (refunded_at !== null && !isNonBlank(refunded_at)) ||
+      (status !== 'pending' && status !== 'paid' && status !== 'closed' &&
+        status !== 'failed' && status !== 'expired' && status !== 'refunded')) {
+    throw invalidBillingResponse();
+  }
+  return { order_id, sku_code, status, amount_fen, currency, created_at, updated_at, paid_at, refunded_at };
+}
+
+export async function createCasePassOrder(
+  sessionId: string,
+  { channel, idempotencyKey, materialSnapshotFingerprint, signal }: {
+    channel: PaymentChannel;
+    idempotencyKey: string;
+    materialSnapshotFingerprint?: string;
+    signal?: AbortSignal;
+  },
+): Promise<CasePassOrderCheckout> {
+  const path = entitlementPath(sessionId);
+  if (!isPaymentChannel(channel) || typeof idempotencyKey !== 'string' ||
+      !/^[!-~]{1,128}$/.test(idempotencyKey) ||
+      (materialSnapshotFingerprint !== undefined && !isMaterialSnapshotFingerprint(materialSnapshotFingerprint))) {
+    throw invalidRequestError('支付渠道或订单参数无效，请重新选择后重试。');
+  }
+  const payload = await requestBilling(`${path}/orders`, {
+    method: 'POST',
+    headers: { 'Idempotency-Key': idempotencyKey },
+    body: JSON.stringify({ channel, material_snapshot_fingerprint: materialSnapshotFingerprint }),
+    signal,
+  });
+  const order = parseCasePassOrder(payload);
+  if (payload.channel !== channel || typeof payload.code_url !== 'string' ||
+      !isPositiveInteger(payload.expires_in_seconds)) throw invalidBillingResponse();
+  return { ...order, channel, code_url: validatePaymentCodeUrl(channel, payload.code_url),
+    expires_in_seconds: payload.expires_in_seconds };
+}
+
+export async function fetchCasePassOrder(
+  sessionId: string, orderId: string, { signal }: { signal?: AbortSignal } = {},
+): Promise<CasePassOrderStatus> {
+  const path = entitlementPath(sessionId);
+  if (typeof orderId !== 'string' || !UUID_PATTERN.test(orderId)) {
+    throw invalidRequestError('订单编号无效，无法查询支付状态。');
+  }
+  const payload = await requestBilling(`${path}/orders/${orderId.toLowerCase()}`, { method: 'GET', signal });
+  const order = parseCasePassOrder(payload);
+  const { channel, has_pro_pass } = payload;
+  if (order.order_id !== orderId || typeof has_pro_pass !== 'boolean' ||
+      (channel !== null && !isPaymentChannel(channel))) throw invalidBillingResponse();
+  return { ...order, channel, has_pro_pass };
 }
 
 export async function fetchCaseBattlePack(

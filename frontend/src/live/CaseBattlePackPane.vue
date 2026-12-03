@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, onBeforeUnmount, watch } from 'vue';
+import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue';
 import type { ConsultationState } from '@/composables/useConsultation';
 import { createCaseBattlePack } from '@/composables/useCaseBattlePack';
-import type { BattlePackScenarioInput, EvidenceMatchStatus, PlatformId } from '@/api/battle-pack';
+import { formatFenToYuan, type BattlePackScenarioInput, type EvidenceMatchStatus, type PlatformId } from '@/api/battle-pack';
+import CasePassPurchaseModal from './CasePassPurchaseModal.vue';
 import {
   ShieldCheck,
   Download,
@@ -74,6 +75,26 @@ const isAuthedAndReady = computed(() => {
 const needsProPass = computed(() =>
   packRequiresPass.value || (entitlement.value?.enforcement_enabled && !entitlement.value.has_pro_pass)
 );
+const passOffer = computed(() => {
+  const current = entitlement.value;
+  return current && 'price_fen' in current ? current : null;
+});
+const purchaseModal = ref<InstanceType<typeof CasePassPurchaseModal> | null>(null);
+const entitlementStatus = ref<HTMLElement | null>(null);
+const paymentConfirmed = ref(false);
+
+function openPurchase(event: Event) {
+  (event.currentTarget as HTMLButtonElement).focus();
+  if (!passOffer.value) void loadEntitlement();
+  purchaseModal.value?.open();
+}
+
+async function handleUnlocked() {
+  paymentConfirmed.value = true;
+  handleRefresh();
+  await nextTick();
+  if (document.activeElement === document.body) entitlementStatus.value?.focus();
+}
 
 const scenarioChoices = computed<Array<{ id: BattlePackScenarioInput; label: string }>>(() => {
   const backendOptions = pack.value?.available_scenarios ?? [
@@ -156,7 +177,10 @@ watch(
     () => props.session.account.value?.user?.id,
     () => props.generation,
   ],
-  () => { void loadEntitlement(); },
+  () => {
+    paymentConfirmed.value = false;
+    void loadEntitlement();
+  },
   { immediate: true },
 );
 
@@ -213,11 +237,25 @@ onBeforeUnmount(() => {
               已手动切换（原识别：{{ pack.detected_scenario_label }}）
             </span>
           </div>
-          <div v-if="needsProPass || entitlement?.has_pro_pass" class="bp-entitlement" role="status">
-            <span v-if="needsProPass">
+          <div
+            v-if="needsProPass || entitlement?.has_pro_pass || paymentConfirmed"
+            ref="entitlementStatus"
+            class="bp-entitlement"
+            tabindex="-1"
+          >
+            <span v-if="entitlement?.has_pro_pass" class="bp-auto-tag" role="status">本案专业通行证已生效</span>
+            <span v-if="paymentConfirmed" role="status">
+              {{ pack ? '维权作战包已解锁。' : loading ? '正在刷新维权作战包…' : '请点击刷新体检重新加载作战包。' }}
+            </span>
+            <span v-else-if="needsProPass && !entitlement?.has_pro_pass" role="status">
               请先开通本案单案专业通行证，再使用作战包和本案 AI 工具。
             </span>
-            <span v-else class="bp-auto-tag">本案专业通行证已生效</span>
+            <button
+              v-if="needsProPass && !entitlement?.has_pro_pass && !(paymentConfirmed && loading)"
+              type="button"
+              class="live-button live-primary cp-open-purchase"
+              @click="openPurchase"
+            >开通单案专业通行证{{ passOffer ? `（¥${formatFenToYuan(passOffer.price_fen)}）` : '' }}</button>
           </div>
           <p v-if="pack" class="bp-meta-subline">
             <span>属地：{{ pack.jurisdiction_label || '全国通用参考' }}</span>
@@ -842,6 +880,14 @@ onBeforeUnmount(() => {
         </div>
       </footer>
     </div>
+    <CasePassPurchaseModal
+      ref="purchaseModal"
+      :session="props.session"
+      :generation="props.generation"
+      :offer="passOffer"
+      :fingerprint="pack?.snapshot_fingerprint"
+      @unlocked="handleUnlocked"
+    />
   </section>
 </template>
 
@@ -926,6 +972,10 @@ onBeforeUnmount(() => {
 }
 
 .bp-entitlement {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
   color: var(--color-text-secondary);
   font-size: var(--text-sm);
   line-height: var(--leading-normal);

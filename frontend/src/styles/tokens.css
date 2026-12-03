@@ -43,6 +43,8 @@
   --gray-100: #f5f5f5;
   --gray-50: #fafafa;
   --white: #ffffff;
+  --color-qr-background: var(--white);
+  --color-qr-modules: var(--gray-900);
 
   /* 语义主色 */
   --color-primary: var(--brand-700);

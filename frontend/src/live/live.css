@@ -2118,6 +2118,74 @@ summary:focus-visible {
   font: 14px/1.7 var(--font-sans);
   overscroll-behavior: contain;
 }
+.live-modal-layer:has(.cp-purchase) {
+  --cp-inset-top: max(var(--space-3), env(safe-area-inset-top));
+  --cp-inset-bottom: max(var(--space-3), env(safe-area-inset-bottom));
+  padding-top: var(--cp-inset-top);
+  padding-bottom: var(--cp-inset-bottom);
+}
+.live-modal:has(.cp-purchase) {
+  max-width: 460px;
+  max-height: calc(100dvh - var(--cp-inset-top) - var(--cp-inset-bottom));
+}
+.live-modal:has(.cp-purchase) .live-modal-close,
+.cp-purchase .live-button,
+.cp-open-purchase {
+  min-width: 44px;
+  min-height: 44px;
+}
+.cp-purchase {
+  display: grid;
+  gap: var(--space-3);
+}
+.cp-purchase p { margin: 0; }
+.cp-offer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  color: var(--color-text-secondary);
+}
+.cp-offer strong {
+  color: var(--color-text);
+  font-size: var(--text-xl);
+  font-variant-numeric: tabular-nums;
+}
+.cp-channels,
+.cp-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.cp-channels button[aria-pressed="true"] {
+  border-color: var(--color-primary);
+  background: var(--color-primary-soft);
+  font-weight: var(--weight-semibold);
+}
+.cp-payment-code {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-subtle);
+}
+.cp-payment-details {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-2);
+}
+.cp-qr {
+  width: min(100%, 208px);
+  aspect-ratio: 1;
+  background: var(--color-qr-background);
+}
+.cp-qr-modules { fill: var(--color-qr-modules); }
+
 .live-modal:has(.workbench-dialog-wrap),
 .live-modal:has(.workbench-modal-wrap),
 .live-modal:has(.overview-modal-wrap) {

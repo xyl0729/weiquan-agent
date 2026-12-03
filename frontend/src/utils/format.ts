@@ -129,7 +129,7 @@ export function parseInlineTokens(text: string): SafeInlineToken[] {
 
 /**
  * 安全解析模型回复文本为结构化区块（段落、列表、独立标题行）。
- * 禁止 v-html / innerHTML，所有文本节点均通过 Vue 纯文本插值渲染。
+ * 所有文本节点均通过 Vue 纯文本插值渲染。
  */
 export function parseSafeMarkdown(raw: string | null | undefined): SafeBlock[] {
   if (!raw) return [];
