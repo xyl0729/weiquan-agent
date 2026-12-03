@@ -13,16 +13,6 @@ from app.config import Settings  # noqa: E402
 from app.main import create_app  # noqa: E402
 
 
-def _resolve_law_library_db(root: Path = ROOT) -> Path | None:
-    for candidate in (
-        root / "data" / "law-library.db",
-        root / ".tmp" / "law-library-active-20261025.db",
-    ):
-        if candidate.is_file():
-            return candidate
-    return None
-
-
 def build_demo_settings(root: Path = ROOT) -> Settings:
     return Settings(
         _env_file=None,
@@ -30,9 +20,10 @@ def build_demo_settings(root: Path = ROOT) -> Settings:
         llm_provider="fake",
         db_path=root / ".tmp/v2-ui-demo/app.db",
         attachment_temp_dir=root / ".tmp/v2-ui-demo/attachments",
-        law_library_db_path=_resolve_law_library_db(root),
         public_base_url="http://127.0.0.1:8000",
         cors_origins="http://127.0.0.1:8000",
+    ).with_local_law_library(
+        root, fallback=root / ".tmp/law-library-active-20261025.db",
     )
 
 

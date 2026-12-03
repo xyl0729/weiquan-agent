@@ -6,21 +6,43 @@ import sqlite3
 import subprocess
 from contextlib import closing
 
+from fastapi.testclient import TestClient
+
+from app.config import Settings, get_settings
+from app.main import create_app
+from app.retrieval.database import rebuild_database
 from app.retrieval.machine_release import install_machine_bundle
+from app.retrieval.schema import load_seed_bundle
 from app.tools.laws import browse_laws
 
 ROOT = Path(__file__).resolve().parents[1]
 BUNDLE = ROOT / 'data/legal_library/2026-10-25'
 
 
-def test_tracked_bundle_installs_and_queries_new_domains_without_network(tmp_path):
+def test_tracked_bundle_installs_and_queries_new_domains_without_network(tmp_path, monkeypatch):
     assert BUNDLE.is_dir(), 'The deployable machine-verified artifact is missing'
-    target = tmp_path / 'expanded.db'
+    target = tmp_path / 'data/law-library.db'
     result = install_machine_bundle(BUNDLE, target, as_of=date(2026, 10, 25))
-    assert result['total_articles'] > 5000
-    all_laws = browse_laws(target, query='', law=None, offset=0, limit=1)
-    assert all_laws['total_statutes'] == result['total_articles']
+    assert result['total_articles'] == 5563
+    seed = tmp_path / 'data/statutes.db'
+    rebuild_database(load_seed_bundle(ROOT / 'data/seed_statutes.yaml'), seed)
+    monkeypatch.setattr('app.config.PROJECT_ROOT', tmp_path)
+    monkeypatch.setitem(Settings.model_config, 'env_file', None)
+    monkeypatch.delenv('LAW_LIBRARY_DB_PATH', raising=False)
+    monkeypatch.setenv('STATUTES_DB_PATH', './data/statutes.db')
+    monkeypatch.setenv('DEPLOYMENT_MODE', 'local')
+    settings = get_settings.__wrapped__()
+    assert settings.statute_database_path == seed
+    client = TestClient(create_app(settings))
+    response = client.get('/api/tools/laws', params={'limit': 1})
+    assert response.status_code == 200
+    all_laws = response.json()
+    assert all_laws['total_statutes'] == 5563
+    assert len(all_laws['laws']) == 62
     assert all_laws['verification_mode'] == 'machine_verified'
+    response = client.get('/api/tools/laws', params={'q': '旅游法', 'limit': 1})
+    assert response.status_code == 200
+    assert response.json()['items'][0]['law_name'] == '中华人民共和国旅游法'
     for law in ['中华人民共和国旅游法', '中华人民共和国保险法', '物业管理条例']:
         data = browse_laws(target, query='', law=law, offset=0, limit=2)
         assert data['total'] > 0, law

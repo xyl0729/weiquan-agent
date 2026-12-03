@@ -20,6 +20,7 @@ from app.security.network import (
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_STATUTES_DB_PATH = Path("data/statutes.db")
 
 PRODUCTION_DISCLOSED_PROVIDERS = frozenset({"deepseek", "qwen"})
 
@@ -302,7 +303,7 @@ class Settings(BaseSettings):
     daily_spend_limit_usd: float = Field(default=5.0, gt=0)
 
     db_path: Path = Path("./data/app.db")
-    statutes_db_path: Path = Path("./data/statutes.db")
+    statutes_db_path: Path = DEFAULT_STATUTES_DB_PATH
     law_library_db_path: Path | None = None
     playbook_dir: Path = Path("./app/playbooks")
     template_dir: Path = Path("./app/rendering/templates")
@@ -963,6 +964,18 @@ class Settings(BaseSettings):
         return (self.absolute_path(self.law_library_db_path)
                 if self.law_library_db_path is not None else self.statute_database_path)
 
+    def with_local_law_library(self, root: Path, *, fallback: Path | None = None) -> Settings:
+        if (
+            self.deployment_mode != "local"
+            or self.law_library_db_path is not None
+            or self.statute_database_path != self.absolute_path(DEFAULT_STATUTES_DB_PATH)
+        ):
+            return self
+        for candidate in (root / "data/law-library.db", fallback):
+            if candidate is not None and candidate.is_file():
+                return self.model_copy(update={"law_library_db_path": candidate.resolve()})
+        return self
+
     @property
     def playbooks_path(self) -> Path:
         return self.absolute_path(self.playbook_dir)
@@ -990,4 +1003,4 @@ class Settings(BaseSettings):
 
 @lru_cache
 def get_settings() -> Settings:
-    return Settings()
+    return Settings().with_local_law_library(PROJECT_ROOT)

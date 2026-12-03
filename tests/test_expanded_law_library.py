@@ -1,9 +1,10 @@
 from contextlib import closing
 import sqlite3
 
+import pytest
 from fastapi.testclient import TestClient
 
-from app.config import Settings
+from app.config import Settings, get_settings
 from app.main import create_app
 from app.retrieval.database import rebuild_database
 from app.retrieval.schema import SeedBundle, StatuteSeed
@@ -29,6 +30,30 @@ def test_library_defaults_to_consultation_corpus_and_can_be_separate(tmp_path):
     settings = Settings(_env_file=None, statutes_db_path=core, law_library_db_path=library)
     assert settings.statute_database_path == core
     assert settings.law_library_database_path == library
+
+
+@pytest.mark.parametrize(('mode', 'seed_path', 'override', 'installed', 'expected'), [
+    ('local', 'data/statutes.db', 'custom-library.db', True, 'custom-library.db'),
+    ('local', 'custom-seed.db', None, True, 'custom-seed.db'),
+    ('test', 'data/statutes.db', None, True, 'data/statutes.db'),
+    ('local', 'data/statutes.db', None, False, 'data/statutes.db'),
+])
+def test_default_settings_respect_library_override_and_seed_isolation(
+    tmp_path, monkeypatch, mode, seed_path, override, installed, expected,
+):
+    monkeypatch.setattr('app.config.PROJECT_ROOT', tmp_path)
+    monkeypatch.setitem(Settings.model_config, 'env_file', None)
+    monkeypatch.setenv('DEPLOYMENT_MODE', mode)
+    monkeypatch.setenv('STATUTES_DB_PATH', seed_path)
+    monkeypatch.delenv('LAW_LIBRARY_DB_PATH', raising=False)
+    if override is not None:
+        monkeypatch.setenv('LAW_LIBRARY_DB_PATH', override)
+    if installed:
+        library = tmp_path / 'data/law-library.db'
+        library.parent.mkdir()
+        expanded_database(library)
+
+    assert get_settings.__wrapped__().law_library_database_path == tmp_path / expected
 
 
 def test_law_query_uses_expanded_library_without_changing_consultation_path(tmp_path):

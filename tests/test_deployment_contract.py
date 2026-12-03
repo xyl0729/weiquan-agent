@@ -563,5 +563,4 @@ def test_production_env_example_and_scripts_follow_secret_isolation_and_parity()
     serve_demo = _source(ROOT / "scripts" / "serve_v2_demo.py")
     assert "Settings(_env_file=None)" in create_admin
     assert "Settings(_env_file=None)" in invite_user
-    assert "law_library_db_path=" in serve_demo
-    assert "law-library.db" in serve_demo
+    assert "_env_file=None" in serve_demo
