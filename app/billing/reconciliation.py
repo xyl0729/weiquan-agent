@@ -8,8 +8,7 @@ import anyio
 
 from app.agent.errors import StorageUnavailableError
 from app.billing.gateway import (
-    PaymentGateway, PaymentGatewayError, PaymentGatewayRegistry, PaymentReviewRequiredError, VerifiedClosedTrade,
-    VerifiedPaymentNotice,
+    PaymentGatewayError, PaymentGatewayRegistry, PaymentReviewRequiredError, VerifiedClosedTrade, VerifiedPaymentNotice,
 )
 from app.billing.service import BillingConflictError, CaseEntitlementService, PaymentRequiresCurrentStateError
 
@@ -30,8 +29,9 @@ async def checkout_gateway_lock(service: CaseEntitlementService, session_id: str
 
 
 async def record_notice(
-    service: CaseEntitlementService, order: dict, notice: VerifiedPaymentNotice, *, current_state_verified: bool = False,
-) -> dict:
+    service: CaseEntitlementService, order: dict, notice: VerifiedPaymentNotice, *,
+    current_state_verified: bool = False, requires_prior_payment: bool = False,
+) -> dict | None:
     if (notice.order_id, notice.channel) != (order["order_id"], order["provider_channel"]) or (
         notice.paid_status != "paid" and not (current_state_verified and notice.paid_status == "refunded")
     ):
@@ -42,6 +42,7 @@ async def record_notice(
             order_id=notice.order_id, owner_id=order["owner_id"], amount_fen=notice.amount_fen,
             currency=notice.currency, provider_channel=notice.channel, provider_trade_no=notice.provider_trade_no,
             current_state_verified=current_state_verified, fully_refunded=notice.paid_status == "refunded",
+            requires_prior_payment=requires_prior_payment,
         ))
     except PaymentRequiresCurrentStateError as exc:
         if not current_state_verified:
@@ -56,22 +57,29 @@ async def record_notice(
 
 async def _retire_for_review(
     service: CaseEntitlementService, order: dict, state: VerifiedClosedTrade | VerifiedPaymentNotice,
-) -> bool:
+) -> None:
     if (state.order_id, state.channel) != (order["order_id"], order["provider_channel"]):
         raise PaymentGatewayError()
-    return await anyio.to_thread.run_sync(partial(
+    await anyio.to_thread.run_sync(partial(
         service.close_order_for_payment, order["order_id"], review=True,
-        paid_identity=(state.provider_trade_no, state.amount_fen, state.currency),
+        observed_identity=(state.provider_trade_no, state.amount_fen, state.currency),
     ))
 
 
-async def query_checkout_payment(service: CaseEntitlementService, gateway: PaymentGateway, order: dict):
-    state = await gateway.query_payment(order_id=order["order_id"])
+async def apply_gateway_payment(
+    service: CaseEntitlementService, order: dict, state: VerifiedClosedTrade | VerifiedPaymentNotice,
+) -> dict | None:
     if isinstance(state, VerifiedClosedTrade) or (
         isinstance(state, VerifiedPaymentNotice) and state.paid_status == "refunded"
     ):
         await _retire_for_review(service, order, state)
-    return state
+    if isinstance(state, VerifiedClosedTrade):
+        if state.provider_trade_no is None or state.amount_fen is None or state.currency is None:
+            return None
+        return await record_notice(service, order, VerifiedPaymentNotice(
+            state.channel, state.order_id, state.provider_trade_no, state.amount_fen, state.currency, "refunded",
+        ), current_state_verified=True, requires_prior_payment=True)
+    return await record_notice(service, order, state, current_state_verified=True)
 
 
 async def close_checkout_order(service: CaseEntitlementService, gateways: PaymentGatewayRegistry, order: dict) -> bool:
@@ -80,7 +88,7 @@ async def close_checkout_order(service: CaseEntitlementService, gateways: Paymen
         return True
     try:
         gateway = gateways.get(order["provider_channel"])
-        if order["payment_reconciliation"] == "review":
+        if order["payment_reconciliation"] == "review" and not order["close_required"]:
             state = await gateway.query_payment(order_id=order["order_id"])
             if state == "pending":
                 raise PaymentReviewRequiredError()
@@ -93,18 +101,15 @@ async def close_checkout_order(service: CaseEntitlementService, gateways: Paymen
         if current["status"] not in {"paid", "refunded"} or current["payment_reconciliation"] == "review":
             raise
         return True
-    if isinstance(result, VerifiedClosedTrade):
-        return await _retire_for_review(service, order, result)
     if result is None:
         return await anyio.to_thread.run_sync(service.close_order_for_payment, order["order_id"])
     try:
-        await record_notice(service, order, result, current_state_verified=True)
+        return await apply_gateway_payment(service, order, result) is not None
     except BillingConflictError:
-        if result.paid_status != "refunded":
+        if isinstance(result, VerifiedPaymentNotice) and result.paid_status != "refunded":
             raise
         # The closed trade is authoritative, but its money evidence conflicts with local records.
         return False
-    return True
 
 
 async def try_close_paid_scope_orders(

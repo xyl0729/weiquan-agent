@@ -24,7 +24,7 @@ from app.agent.errors import (
 from app.agent.models import UsageInfo
 from app.attachments.errors import AttachmentStateConflictError
 from app.billing.schema import sqlite_schema as case_billing_sqlite_schema
-from app.billing.schema import upgrade_sqlite_checkout, upgrade_sqlite_reconciliation
+from app.billing.schema import upgrade_sqlite_checkout, upgrade_sqlite_checkout_evidence, upgrade_sqlite_reconciliation
 from app.db.contracts import (
     LOCAL_DEVELOPMENT_OWNER_ID,
     AttachmentBindingCommand,
@@ -45,7 +45,7 @@ from app.db.models import (
 )
 
 
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
 DEFAULT_ATTACHMENT_RESERVATION_LEASE_SECONDS = 300.0
 _UNSET = object()
 _PURGE_LIMIT = 100
@@ -420,13 +420,15 @@ class SessionStore(SQLiteWorkbenchMixin,SQLiteLetterDraftMixin,SQLiteCaseProgres
                 connection.execute("PRAGMA journal_mode = WAL")
             if version == SCHEMA_VERSION:
                 return
-            if version in {9, 10}:
+            if version in {9, 10, 11}:
                 connection.execute("BEGIN IMMEDIATE")
                 version = connection.execute("PRAGMA user_version").fetchone()[0]
                 if version == 9:
                     upgrade_sqlite_checkout(connection)
                 if version in {9, 10}:
                     upgrade_sqlite_reconciliation(connection)
+                if version in {9, 10, 11}:
+                    upgrade_sqlite_checkout_evidence(connection)
                     connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
                 connection.commit()
                 return

@@ -42,9 +42,13 @@ def _amount_fen(value: str) -> int:
     return int(Decimal(value) * 100)
 
 
-def _is_cny(data: Mapping) -> bool:
+def _trade_currency(data: Mapping) -> str | None:
     # The domestic product uses CNY when no currency field is supplied.
-    return all(data.get(key, "CNY") == "CNY" for key in ("currency", "trans_currency"))
+    supplied = [data[key] for key in ("currency", "trans_currency") if key in data]
+    currency = supplied[0] if supplied else "CNY"
+    if isinstance(currency, str) and re.fullmatch(r"[A-Z]{3}", currency) and all(value == currency for value in supplied):
+        return currency
+    return None
 
 
 def _raw_response_member(body: str, member: str) -> bytes:
@@ -128,20 +132,25 @@ class AlipayGateway:
             try:
                 trade = payment_identifier(data.get("trade_no"))
                 amount = _amount_fen(data.get("total_amount"))
-                if 0 < amount <= 10_000_000 and _is_cny(data):
-                    return VerifiedPaymentNotice("alipay", order_id, trade, amount, "CNY", "paid")
+                currency = _trade_currency(data)
+                if 0 < amount <= 10_000_000 and currency is not None:
+                    return VerifiedPaymentNotice("alipay", order_id, trade, amount, currency, "paid")
             except ValueError:
                 pass
         raise PaymentGatewayError()
 
     async def _closed_payment(self, order_id: str, data: dict) -> VerifiedPaymentNotice | VerifiedClosedTrade:
-        closed = VerifiedClosedTrade("alipay", order_id)
         try:
             trade = payment_identifier(data.get("trade_no"))
-            amount = _amount_fen(data.get("total_amount"))
-            if not 0 < amount <= 10_000_000 or not _is_cny(data):
-                return closed
         except ValueError:
+            trade = None
+        try:
+            amount = _amount_fen(data.get("total_amount"))
+        except ValueError:
+            amount = None
+        currency = _trade_currency(data)
+        closed = VerifiedClosedTrade("alipay", order_id, trade, amount, currency)
+        if trade is None or amount is None or not 0 < amount <= 10_000_000 or currency != "CNY":
             return closed
 
         # A signed payout timestamp establishes that this CLOSED transaction
@@ -156,13 +165,13 @@ class AlipayGateway:
                     any(refund.get(key) != value for key, value in identity.items())
                     or refund.get("out_trade_no", order_id) != order_id
                     or refund.get("refund_status") != "REFUND_SUCCESS"
-                    or not _is_cny(refund)
+                    or _trade_currency(refund) != "CNY"
                     or _amount_fen(refund.get("total_amount", data["total_amount"])) != amount
                     or _amount_fen(refund.get("refund_amount")) != amount
                 ):
                     raise ValueError()
             except (PaymentGatewayError, ValueError):
-                return VerifiedClosedTrade("alipay", order_id, trade, amount, "CNY")
+                return closed
         return VerifiedPaymentNotice("alipay", order_id, trade, amount, "CNY", "refunded")
 
     async def close_payment(self, *, order_id: str) -> VerifiedPaymentNotice | VerifiedClosedTrade | None:
@@ -198,7 +207,7 @@ class AlipayGateway:
         if (
             params["out_trade_no"] != order_id or params.get("app_id") != self._app_id
             or params.get("trade_status") not in ("TRADE_SUCCESS", "TRADE_FINISHED")
-            or not _is_cny(params)
+            or _trade_currency(params) != "CNY"
             or not 0 < amount <= 10_000_000
         ):
             raise ValueError("Invalid Alipay payment notice")

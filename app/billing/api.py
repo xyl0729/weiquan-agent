@@ -1,6 +1,5 @@
 """Case checkout, provider callbacks and administrator billing operations."""
 import asyncio
-from dataclasses import replace
 from datetime import date
 from functools import partial
 from typing import Literal
@@ -21,12 +20,11 @@ from app.billing.gateway import (
     VerifiedClosedTrade, VerifiedPaymentNotice,
 )
 from app.billing.reconciliation import (
-    checkout_gateway_lock, close_checkout_order, query_checkout_payment, reconcile_legacy_orders,
+    apply_gateway_payment, checkout_gateway_lock, close_checkout_order, reconcile_legacy_orders,
     record_notice, try_close_paid_scope_orders,
 )
 from app.billing.service import (
     CASE_PRO_PASS, BillingConflictError, CaseEntitlementAlreadyActiveError, CaseEntitlementService,
-    PaymentRequiresCurrentStateError,
 )
 from app.config import Settings
 from app.db.contracts import SessionRepository
@@ -75,8 +73,10 @@ def _case_not_found(exc: SessionNotFoundError) -> HTTPException:
 def _public_order(order: dict) -> dict:
     return {key: order[key] for key in (
         "order_id", "sku_code", "status", "amount_fen", "currency", "created_at", "updated_at", "paid_at", "refunded_at",
-        "payment_reconciliation",
-    )} | {"channel": order["provider_channel"]}
+    )} | {
+        "channel": order["provider_channel"],
+        "payment_reconciliation": order["payment_reconciliation"] or ("closing" if order["close_required"] else None),
+    }
 
 
 async def _checkout(
@@ -90,7 +90,8 @@ async def _checkout(
         raise CaseEntitlementAlreadyActiveError()
     if replay is not None and replay["status"] != "pending":
         raise BillingConflictError()
-    reusable = [order for order in pending if order["provider_channel"] == channel and order["payment_reconciliation"] is None]
+    reusable = [order for order in pending if order["provider_channel"] == channel and not order["close_required"]
+                and order["payment_reconciliation"] is None]
     keep = next((order for order in reusable if replay is None or order["order_id"] == replay["order_id"]), None)
     for order in pending:
         if keep is None or order["order_id"] != keep["order_id"]:
@@ -119,11 +120,11 @@ async def _checkout(
     except PaymentGatewayError:
         current = await anyio.to_thread.run_sync(service.find_order, order["order_id"])
         if current["status"] != "paid":
-            state = await query_checkout_payment(service, gateway, order)
+            state = await gateway.query_payment(order_id=order["order_id"])
             if state == "closed":
                 await anyio.to_thread.run_sync(service.close_order_for_payment, order["order_id"])
-            elif isinstance(state, VerifiedPaymentNotice):
-                await record_notice(service, order, state, current_state_verified=True)
+            elif isinstance(state, (VerifiedClosedTrade, VerifiedPaymentNotice)):
+                await apply_gateway_payment(service, order, state)
             elif state == "pending" and keep is not None:
                 # A retry could not recover the QR for the existing merchant
                 # order. Let the original channel settle or close it.
@@ -250,22 +251,14 @@ async def receive_payment_webhook(
     if notice.paid_status != "paid" or notice.channel != channel or order["provider_channel"] != channel:
         raise _error(409, "billing_payment_conflict", "订单渠道或交易状态不符")
     try:
-        try:
-            entitlement = await record_notice(service, order, notice)
-        except PaymentRequiresCurrentStateError:
-            order = await anyio.to_thread.run_sync(partial(
-                service.mark_order_reconciliation, order["order_id"], review=True, preserve_closing=True,
-            ))
-            state = await query_checkout_payment(service, gateway, order)
-            if not isinstance(state, (VerifiedClosedTrade, VerifiedPaymentNotice)) or (
-                state.order_id, state.channel, state.provider_trade_no, state.amount_fen, state.currency
-            ) != (notice.order_id, notice.channel, notice.provider_trade_no, notice.amount_fen, notice.currency):
+        entitlement = await record_notice(service, order, notice)
+        if entitlement is None:
+            state = await gateway.query_payment(order_id=order["order_id"])
+            if not isinstance(state, (VerifiedClosedTrade, VerifiedPaymentNotice)):
                 raise PaymentGatewayError()
-            if isinstance(state, VerifiedClosedTrade):
-                # A success notice proves this same trade paid. Its current signed
-                # CLOSED state then identifies the fully refunded branch.
-                state = replace(notice, paid_status="refunded")
-            entitlement = await record_notice(service, order, state, current_state_verified=True)
+            entitlement = await apply_gateway_payment(service, order, state)
+        if entitlement is None:
+            raise PaymentGatewayError()
     except BillingConflictError:
         raise _error(409, "billing_payment_conflict", "订单金额、状态或交易号冲突") from None
     except PaymentGatewayError as exc:

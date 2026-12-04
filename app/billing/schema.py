@@ -1,7 +1,7 @@
 """Billing tables shared by SQLite bootstrap and PostgreSQL migrations."""
 from sqlalchemy import (
-    BigInteger, CheckConstraint, Column, ForeignKeyConstraint, Index, MetaData,
-    String, Table, Text, UniqueConstraint,
+    BigInteger, Boolean, CheckConstraint, Column, ForeignKeyConstraint, Index, MetaData,
+    String, Table, Text, UniqueConstraint, false,
 )
 from sqlalchemy.dialects.sqlite import dialect as sqlite_dialect
 from sqlalchemy.schema import CreateIndex, CreateTable
@@ -122,6 +122,8 @@ orders = metadata.tables["case_entitlement_orders"]
 orders.append_column(Column("checkout_code_url", Text))
 orders.append_column(Column("checkout_code_expires_at", String(32)))
 orders.append_column(Column("payment_reconciliation", String(8)))
+orders.append_column(Column("close_required", Boolean, nullable=False, server_default=false()))
+orders.append_column(Column("payment_evidence", Text))
 
 checkout_keys = Table(
     "case_checkout_keys", metadata,
@@ -192,3 +194,36 @@ BACKFILL_CLOSING_ORDERS = """
 def upgrade_sqlite_reconciliation(connection) -> None:
     connection.execute("ALTER TABLE case_entitlement_orders ADD COLUMN payment_reconciliation VARCHAR(8)")
     connection.execute(BACKFILL_CLOSING_ORDERS)
+
+
+SPLIT_CHECKOUT_RECONCILIATION = """
+    UPDATE case_entitlement_orders AS old
+    SET close_required = TRUE, checkout_code_url = NULL, checkout_code_expires_at = NULL
+    WHERE old.status = 'pending' AND (
+        old.payment_reconciliation = 'closing' OR (
+            old.payment_reconciliation = 'review' AND EXISTS (
+                SELECT 1 FROM case_entitlement_orders paid
+                JOIN case_entitlements e ON e.order_id = paid.order_id
+                WHERE paid.owner_id = old.owner_id AND paid.session_id = old.session_id
+                    AND paid.sku_code = old.sku_code AND old.created_at <= paid.paid_at
+                    AND paid.status IN ('paid', 'refunded')
+                    AND (e.revoked_at IS NULL OR e.revoked_at <> e.granted_at)
+            )
+        )
+    )
+"""
+
+PRESERVE_PRIOR_REVIEW = """
+    UPDATE case_entitlement_orders SET
+        payment_evidence = CASE WHEN payment_reconciliation = 'review' AND provider_channel = 'alipay'
+                                THEN '{"prior_review": true}' ELSE NULL END,
+        payment_reconciliation = CASE WHEN payment_reconciliation = 'closing' THEN NULL ELSE payment_reconciliation END
+    WHERE payment_reconciliation IS NOT NULL
+"""
+
+
+def upgrade_sqlite_checkout_evidence(connection) -> None:
+    connection.execute("ALTER TABLE case_entitlement_orders ADD COLUMN close_required BOOLEAN NOT NULL DEFAULT FALSE")
+    connection.execute("ALTER TABLE case_entitlement_orders ADD COLUMN payment_evidence TEXT")
+    connection.execute(SPLIT_CHECKOUT_RECONCILIATION)
+    connection.execute(PRESERVE_PRIOR_REVIEW)

@@ -10,7 +10,7 @@ from uuid import uuid4
 import pytest
 
 from app.billing.gateway import PaymentGatewayError, PaymentInitResult, VerifiedClosedTrade, VerifiedPaymentNotice
-from app.billing.reconciliation import reconcile_legacy_orders
+from app.billing.reconciliation import apply_gateway_payment, reconcile_legacy_orders, record_notice
 from app.billing.service import CaseEntitlementService
 from app.db.session import SessionStore
 from app.jobs import cleanup
@@ -410,6 +410,39 @@ def _sqlite_worker(path, scope, key, ready, result):
         result.put((order["order_id"], not code))
 
 
+def _sqlite_payment_recovery_worker(path, order_id, result):
+    service = CaseEntitlementService(SessionStore(Path(path)))
+    state = VerifiedPaymentNotice("alipay", order_id, "conflicting-trade", 1990, "CNY", "refunded")
+    outcome = asyncio.run(apply_gateway_payment(service, service.find_order(order_id), state))
+    result.put(outcome is None)
+
+
+def test_alipay_conflict_is_visible_to_another_process(checkout):
+    client, store, _, _ = checkout
+    case = store.create_session()
+    order = place(client, case.id, "alipay").json()
+    service = CaseEntitlementService(store)
+    assert asyncio.run(record_notice(service, service.find_order(order["order_id"]), VerifiedPaymentNotice(
+        "alipay", order["order_id"], "original-trade", 1990, "CNY", "paid",
+    ))) is None
+    context = get_context("spawn")
+    result = context.Queue()
+    worker = context.Process(target=_sqlite_payment_recovery_worker, args=(str(store.path), order["order_id"], result))
+    worker.start()
+    try:
+        assert result.get(timeout=20)
+    finally:
+        worker.join(timeout=5)
+        if worker.is_alive():
+            worker.terminate()
+            worker.join(timeout=5)
+    assert worker.exitcode == 0
+    assert service.find_order(order["order_id"])["payment_reconciliation"] == "review"
+    assert not service.has_active_entitlement(case.id, case.owner_id)
+    with store.transaction() as db:
+        assert db.execute("SELECT COUNT(*) FROM case_billing_ledger").fetchone()[0] == 0
+
+
 def test_sqlite_checkout_serializes_separate_worker_processes(checkout):
     _, store, _, _ = checkout
     case = store.create_session()
@@ -445,6 +478,8 @@ def test_sqlite_v9_upgrade_preserves_existing_orders_and_key_bindings(checkout):
         db.execute("ALTER TABLE case_entitlement_orders DROP COLUMN checkout_code_url")
         db.execute("ALTER TABLE case_entitlement_orders DROP COLUMN checkout_code_expires_at")
         db.execute("ALTER TABLE case_entitlement_orders DROP COLUMN payment_reconciliation")
+        db.execute("ALTER TABLE case_entitlement_orders DROP COLUMN close_required")
+        db.execute("ALTER TABLE case_entitlement_orders DROP COLUMN payment_evidence")
         db.execute("PRAGMA user_version = 9")
     store.initialize()
     store.initialize()
@@ -471,6 +506,39 @@ def test_sqlite_v10_reconstructs_legacy_obligation_after_original_refund(checkou
     )
     with store.transaction(immediate=True) as db:
         db.execute("ALTER TABLE case_entitlement_orders DROP COLUMN payment_reconciliation")
+        db.execute("ALTER TABLE case_entitlement_orders DROP COLUMN close_required")
+        db.execute("ALTER TABLE case_entitlement_orders DROP COLUMN payment_evidence")
         db.execute("PRAGMA user_version = 10")
     store.initialize()
-    assert service.find_order(legacy["order_id"])["payment_reconciliation"] == "closing"
+    assert service.find_order(legacy["order_id"])["close_required"]
+
+
+def test_sqlite_v11_keeps_preexisting_review_and_recovers_close_obligation(checkout):
+    _, store, _, _ = checkout
+    case = store.create_session()
+    service = CaseEntitlementService(store)
+    scope = dict(owner_id=case.owner_id, session_id=case.id, amount_fen=1990)
+    paid = service.create_order(**scope, provider_channel="wechat", idempotency_key="v11-paid")
+    old = service.create_order(**scope, provider_channel="alipay", idempotency_key="v11-old")
+    service.capture_payment_and_grant(
+        order_id=paid["order_id"], owner_id=case.owner_id, provider_channel="wechat",
+        provider_trade_no="v11-paid-trade", amount_fen=1990,
+    )
+    service.record_refund_and_revoke(
+        order_id=paid["order_id"], owner_id=case.owner_id, idempotency_key="v11-paid-refund",
+    )
+    service.mark_order_reconciliation(old["order_id"], review=True)
+    with store.transaction(immediate=True) as db:
+        db.execute("ALTER TABLE case_entitlement_orders DROP COLUMN close_required")
+        db.execute("ALTER TABLE case_entitlement_orders DROP COLUMN payment_evidence")
+        db.execute("PRAGMA user_version = 11")
+
+    reopened_store = SessionStore(store.path)
+    reopened_store.initialize()
+    reopened = CaseEntitlementService(reopened_store)
+    order = reopened.find_order(old["order_id"])
+    assert order["close_required"] and order["payment_reconciliation"] == "review"
+    assert asyncio.run(apply_gateway_payment(reopened, order, VerifiedPaymentNotice(
+        "alipay", old["order_id"], "previously-unrecorded", 1990, "CNY", "paid",
+    ))) is None
+    assert not reopened.has_active_entitlement(case.id, case.owner_id)

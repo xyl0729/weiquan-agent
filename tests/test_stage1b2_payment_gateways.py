@@ -21,6 +21,7 @@ from pydantic import SecretStr, ValidationError
 from app.billing.reconciliation import reconcile_legacy_orders
 from app.billing.service import CaseEntitlementService
 from app.config import Settings
+from app.db.session import SessionStore
 from app.health.drain import begin_drain, reset_drain
 from app.main import create_app
 from tests.test_admin_api import ORIGIN, _add_user, _application, _login
@@ -460,9 +461,9 @@ def test_temporary_alipay_query_does_not_lose_existing_close_obligation(checkout
     assert notice(client, keys, "wechat", first).status_code == 200
     assert notice(client, keys, "alipay", legacy).status_code == 503
     worker = CaseEntitlementService(store, now=lambda: datetime.now(UTC) + timedelta(hours=1))
-    assert worker.find_order(legacy["order_id"])["payment_reconciliation"] == "closing"
+    assert worker.find_order(legacy["order_id"])["close_required"]
     mode.clear()
-    assert asyncio.run(reconcile_legacy_orders(worker, client.app.state.payment_gateways)) == 1
+    assert asyncio.run(reconcile_legacy_orders(worker, client.app.state.payment_gateways)) == 0
     assert worker.find_order(legacy["order_id"])["status"] == "closed"
 
 
@@ -500,7 +501,7 @@ def test_alipay_review_releases_checkout_only_after_verified_closure(checkout, k
     assert place(client, case.id, channel).status_code == 503
     assert client.get(order_path).json()["status"] == "pending"
     assert len([call for call in calls if call[0] in {"alipay.trade.precreate", "/v3/pay/transactions/native"}]) == 1
-    mode.pop("query_fields")
+    mode["query_fields"] = {"trade_no": None}
     if periodic:
         worker = CaseEntitlementService(store, now=lambda: datetime.now(UTC) + timedelta(hours=1))
         assert asyncio.run(reconcile_legacy_orders(worker, client.app.state.payment_gateways)) == 0
@@ -541,6 +542,86 @@ def test_alipay_closed_callback_evidence_is_bound_to_original_order(checkout, ke
     assert (old["status"], old["payment_reconciliation"]) == (
         ("closed", "review") if conflicting_query else ("refunded", None)
     )
+
+
+@pytest.mark.parametrize("query_state", ["TRADE_SUCCESS", "TRADE_CLOSED"])
+def test_alipay_conflicting_query_cannot_settle_after_restart(checkout, keys, query_state):
+    client, store, _, mode = checkout
+    case = store.create_session()
+    order = place(client, case.id, "alipay").json()
+    mode.update(query_state=query_state, query_trade_no="conflicting-trade")
+    if query_state == "TRADE_CLOSED":
+        mode["query_fields"] = {"send_pay_date": "2026-12-04 12:30:00"}
+    assert notice(client, keys, "alipay", order).status_code == 503
+
+    for hours in (1, 2):
+        worker = CaseEntitlementService(SessionStore(store.path), now=lambda: datetime.now(UTC) + timedelta(hours=hours))
+        assert asyncio.run(reconcile_legacy_orders(worker, client.app.state.payment_gateways)) == 0
+        assert not worker.has_active_entitlement(case.id, case.owner_id)
+        row = worker.find_order(order["order_id"])
+        assert row["payment_reconciliation"] == "review"
+        evidence = json.loads(row["payment_evidence"])
+        assert evidence["notice"] == ["alipay-trade", 1990, "CNY"]
+        assert evidence["query_conflict"]["identity"] == ["conflicting-trade", 1990, "CNY"]
+    with store.transaction() as db:
+        assert db.execute("SELECT count(*) FROM case_billing_ledger").fetchone()[0] == 0
+
+    mode["query_trade_no"] = "alipay-trade"
+    worker = CaseEntitlementService(SessionStore(store.path), now=lambda: datetime.now(UTC) + timedelta(hours=3))
+    assert asyncio.run(reconcile_legacy_orders(worker, client.app.state.payment_gateways)) == 1
+    assert notice(client, keys, "alipay", order).status_code == 200
+    with store.transaction() as db:
+        entries = db.execute("SELECT entry_type, amount_fen FROM case_billing_ledger ORDER BY entry_type").fetchall()
+        assert [tuple(row) for row in entries] == (
+            [("payment_captured", 1990), ("refund_issued", -1990)]
+            if query_state == "TRADE_CLOSED" else [("payment_captured", 1990)]
+        )
+
+
+@pytest.mark.parametrize("review_first", [True, False])
+def test_alipay_review_does_not_hide_legacy_close_obligation(checkout, keys, review_first):
+    client, store, calls, mode = checkout
+    case = store.create_session()
+    winner = place(client, case.id, "wechat").json()
+    service = CaseEntitlementService(store)
+    old = service.create_order(
+        owner_id=case.owner_id, session_id=case.id, idempotency_key="legacy-review",
+        amount_fen=1990, provider_channel="alipay",
+    )
+    mode.update(reject_close=True, query_state="TRADE_SUCCESS", query_trade_no="conflicting-trade")
+    if review_first:
+        assert notice(client, keys, "alipay", old).status_code == 503
+    else:
+        mode["query_state"] = "WAIT_BUYER_PAY"
+    assert notice(client, keys, "wechat", winner).status_code == 200
+    if not review_first:
+        mode["query_state"] = "TRADE_SUCCESS"
+        assert notice(client, keys, "alipay", old).status_code == 503
+    service.record_refund_and_revoke(
+        order_id=winner["order_id"], owner_id=case.owner_id, idempotency_key="winner-refund",
+    )
+    mode.update(reject_close=True, query_state="WAIT_BUYER_PAY")
+    calls.clear()
+
+    current = datetime.now(UTC) + timedelta(hours=1)
+    worker = CaseEntitlementService(SessionStore(store.path), now=lambda: current)
+    assert asyncio.run(reconcile_legacy_orders(worker, client.app.state.payment_gateways)) == 0
+    pending = worker.find_order(old["order_id"])
+    assert (pending["status"], pending["payment_reconciliation"]) == ("pending", "review")
+    assert pending["close_required"]
+    calls.clear()
+    current += timedelta(hours=1)
+    mode["reject_close"] = False
+    assert asyncio.run(reconcile_legacy_orders(worker, client.app.state.payment_gateways)) == 0
+    assert ("alipay.trade.close", {"out_trade_no": old["order_id"]}) in calls
+    state = worker.find_order(old["order_id"])
+    assert (state["status"], state["payment_reconciliation"]) == ("closed", "review")
+    assert not state["close_required"]
+    assert state["payment_evidence"] == pending["payment_evidence"]
+    assert place(client, case.id, "alipay").status_code == 200
+    with store.transaction() as db:
+        entries = db.execute("SELECT order_id, amount_fen FROM case_billing_ledger ORDER BY entry_type").fetchall()
+        assert [tuple(row) for row in entries] == [(winner["order_id"], 1990), (winner["order_id"], -1990)]
 
 
 def test_checkout_requires_registered_owner_and_csrf(checkout):

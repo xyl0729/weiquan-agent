@@ -303,7 +303,7 @@ def test_existing_sqlite_v8_case_survives_billing_schema_upgrade(tmp_path):
 
 
 def test_readiness_uses_current_alembic_revision(tmp_path):
-    assert set(ScriptDirectory.from_config(Config('alembic.ini')).get_heads()) == SUPPORTED_DATABASE_REVISIONS == {'20261204_0016'}
+    assert set(ScriptDirectory.from_config(Config('alembic.ini')).get_heads()) == SUPPORTED_DATABASE_REVISIONS == {'20261204_0017'}
     pipeline, _ = make_pipeline(tmp_path)
     app = create_app(pipeline.settings, pipeline=pipeline)
     engine = create_engine('sqlite:///' + (tmp_path / 'probe.db').as_posix())
@@ -312,8 +312,8 @@ def test_readiness_uses_current_alembic_revision(tmp_path):
     try:
         with engine.begin() as conn:
             conn.execute(text('CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL)'))
-            conn.execute(text("INSERT INTO alembic_version VALUES ('20261204_0016')"))
-        assert probe_database(engine, supported_revisions=set(SUPPORTED_DATABASE_REVISIONS)) == '20261204_0016'
+            conn.execute(text("INSERT INTO alembic_version VALUES ('20261204_0017')"))
+        assert probe_database(engine, supported_revisions=set(SUPPORTED_DATABASE_REVISIONS)) == '20261204_0017'
         client = TestClient(app)
         assert client.get('/ready').json()['checks']['session_database'] == 'ok'
         with engine.begin() as conn:
@@ -370,7 +370,7 @@ def test_postgres_migration_and_concurrent_billing_transactions():
         with pytest.raises(MigrationVersionError):
             probe_database(engine, supported_revisions=set(SUPPORTED_DATABASE_REVISIONS))
         migrate(command.upgrade, 'head')
-        assert probe_database(engine, supported_revisions=set(SUPPORTED_DATABASE_REVISIONS)) == '20261204_0016'
+        assert probe_database(engine, supported_revisions=set(SUPPORTED_DATABASE_REVISIONS)) == '20261204_0017'
         service = CaseEntitlementService(store)
         assert service.create_order(
             owner_id=OWNER, session_id=legacy_case, idempotency_key='legacy-key',
@@ -429,9 +429,8 @@ def test_postgres_migration_and_concurrent_billing_transactions():
         with cleanup.checkout_lock(sid, wait=False):
             assert cleanup.begin_legacy_close_attempt(legacy_pending["order_id"], None)
             assert not cleanup.begin_legacy_close_attempt(legacy_pending["order_id"], None)
-            assert cleanup.mark_order_reconciliation(
-                legacy_pending["order_id"], review=True, preserve_closing=True,
-            )["payment_reconciliation"] == "closing"
+            reviewed = cleanup.mark_order_reconciliation(legacy_pending["order_id"], review=True)
+            assert reviewed["close_required"] and reviewed["payment_reconciliation"] == "review"
         assert service.find_order(legacy_pending["order_id"])["status"] == "pending"
         assert service.get_case_entitlement_status(sid, OWNER)['has_pro_pass'] is True
         assert service.get_order(order['order_id'], OWNER, sid)['has_pro_pass'] is True
@@ -457,6 +456,9 @@ def test_postgres_migration_and_concurrent_billing_transactions():
         review_case = store.create_session(owner_id=OWNER).id
         checkout_args = dict(owner_id=OWNER, session_id=review_case, amount_fen=1990, provider_channel='alipay', checkout=True)
         old = service.create_order(**checkout_args, idempotency_key='review-old')
+        assert asyncio.run(record_notice(service, old, VerifiedPaymentNotice(
+            'alipay', old['order_id'], 'pg-old-refund', 1990, 'CNY', 'paid',
+        ))) is None
         assert not service.close_order_for_payment(old['order_id'], review=True)
         with service.checkout_lock(review_case):
             fresh = service.create_order(**checkout_args, idempotency_key='review-fresh')
@@ -464,6 +466,15 @@ def test_postgres_migration_and_concurrent_billing_transactions():
         asyncio.run(record_notice(service, fresh, VerifiedPaymentNotice(
             'alipay', fresh['order_id'], 'pg-new-payment', 1990, 'CNY', 'paid',
         ), current_state_verified=True))
+        recovery = CaseEntitlementService(PostgresApplicationStore(engine))
+        for _ in range(2):
+            assert asyncio.run(record_notice(recovery, old, VerifiedPaymentNotice(
+                'alipay', old['order_id'], 'conflicting-trade', 1990, 'CNY', 'refunded',
+            ), current_state_verified=True)) is None
+        assert recovery.find_order(old["order_id"])["status"] == "closed"
+        with engine.connect() as conn:
+            assert conn.execute(text("SELECT count(*) FROM case_billing_ledger WHERE order_id = :id"),
+                                {"id": old["order_id"]}).scalar_one() == 0
         for _ in range(2):
             entitlement = asyncio.run(record_notice(service, old, VerifiedPaymentNotice(
                 'alipay', old['order_id'], 'pg-old-refund', 1990, 'CNY', 'refunded',
@@ -476,17 +487,21 @@ def test_postgres_migration_and_concurrent_billing_transactions():
             """), {'order_id': old['order_id']}).all()
         assert entries == [('payment_captured', 1990), ('refund_issued', -1990)]
 
+        migrate(command.downgrade, '20261204_0016')
+        migrate(command.upgrade, 'head')
+        legacy_review = service.find_order(legacy_pending["order_id"])
+        assert legacy_review["close_required"] and legacy_review["payment_reconciliation"] == "review"
         migrate(command.downgrade, '20261204_0015')
         with pytest.raises(MigrationVersionError):
             probe_database(engine, supported_revisions=set(SUPPORTED_DATABASE_REVISIONS))
         migrate(command.upgrade, 'head')
-        assert service.find_order(legacy_pending["order_id"])["payment_reconciliation"] == "closing"
+        assert service.find_order(legacy_pending["order_id"])["close_required"]
         migrate(command.downgrade, '20261202_0013')
         with engine.connect() as conn:
             assert conn.execute(text("SELECT to_regclass('case_billing_ledger')")).scalar_one() is None
             assert conn.execute(text('SELECT version_num FROM alembic_version')).scalar_one() == '20261202_0013'
         migrate(command.upgrade, 'head')
-        assert probe_database(engine, supported_revisions=set(SUPPORTED_DATABASE_REVISIONS)) == '20261204_0016'
+        assert probe_database(engine, supported_revisions=set(SUPPORTED_DATABASE_REVISIONS)) == '20261204_0017'
     finally:
         engine.dispose()
         with admin.begin() as conn:
