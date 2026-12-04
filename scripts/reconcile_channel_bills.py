@@ -12,11 +12,15 @@
   并取在渠道账期结束之后。PostgreSQL 使用 --export-sql 打印 SELECT，
   在隔离恢复库执行后导出 UTF-8 CSV（含表头，NULL 为空），再传给 --site-csv。
   SQLite 使用本地一致性副本，建议用 SQLite 在线备份功能生成。
+  若微信申请交易账单返回 NO_STATEMENT_EXIST，将原始 JSON 传给 --bill。
+  核对该响应的商户号、ALL 类型及 --day 后，显式传入 --wechat-all-empty-merchant 商户号。
+  原始响应只提供错误码和消息，作用范围由操作人确认。每份确认限单日。
 
 核对口径
   微信收款取订单金额，退款取申请退款金额。交易时间对退款表示发起成功时间，
   退款状态使用账单生成时的快照，待处理、失败和异常均要复核。
-  支付宝以完成时间定账期，按业务类型将订单金额转为正收款或负退款。
+  微信付款码撤销按退款核对，关联到本站订单时报告 unexpected_wechat_reversal。
+  支付宝暂以完成时间定账期，仍待实账确认。金额按业务类型转为正收款或负退款。
   双方按单号允许跨日匹配。反查本站缺失渠道行时以账本时间换算为北京时间，
   跨期入账需结合相邻渠道账单复核。本站每单最多一条全额退款分录，
   渠道的多笔部分退款逐笔检查，退款批次不合并。
@@ -27,6 +31,7 @@
 
 渠道口径依据
   https://pay.wechatpay.cn/doc/v3/merchant/4013071246
+  https://pay.wechatpay.cn/doc/v3/merchant/4054257699
   https://s.apifox.cn/apidoc/docs-site/3618910/doc-3270792
   https://aipay.alipay.com/article/3269
 """
@@ -87,6 +92,7 @@ class BillRow:
     currency: str
     occurred_at: datetime
     status: str
+    revoked: bool
 
 
 def _id(value: str) -> str:
@@ -115,10 +121,12 @@ def _fen(value: str, *, refund: bool) -> int:
 
 
 def _bill_row(row: dict[str, str], line: int, *, wechat: bool) -> BillRow:
+    revoked = False
     if wechat:
         state = row["交易状态"]
-        refund = state == "REFUND"
-        if state not in {"SUCCESS", "REFUND"}:
+        revoked = state == "REVOKED"
+        refund = state == "REFUND" or revoked
+        if not (state == "SUCCESS" or refund):
             raise ValueError("交易状态超出微信 ALL 收款与退款格式")
         trade_no = _id(row["微信订单号"])
         refund_no = _id(row["商户退款单号"]) if refund else ""
@@ -127,7 +135,8 @@ def _bill_row(row: dict[str, str], line: int, *, wechat: bool) -> BillRow:
         currency = row["货币种类"]
         timestamp = row["交易时间"]
         status = row["退款状态"] if refund else "SUCCESS"
-        if refund and (amount.startswith("-") or status not in {"SUCCESS", "PROCESSING", "FAIL", "CHANGE"}):
+        valid_status = status in {"SUCCESS", "PROCESSING", "FAIL", "CHANGE"} or (revoked and not status)
+        if refund and (amount.startswith("-") or not valid_status):
             raise ValueError("微信退款金额或退款状态无效")
     else:
         state = row["业务类型"]
@@ -146,7 +155,28 @@ def _bill_row(row: dict[str, str], line: int, *, wechat: bool) -> BillRow:
     except ValueError:
         raise ValueError("业务时间格式须为 YYYY-MM-DD HH:MM:SS") from None
     return BillRow(line, REFUND if refund else PAYMENT, merchant_order, trade_no, refund_no, provider_refund_no,
-                   _fen(amount, refund=refund), currency, occurred_at, status)
+                   _fen(amount, refund=refund), currency, occurred_at, status, revoked)
+
+
+def _unique_json_object(pairs: list[tuple[str, object]]) -> dict:
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("微信账单响应含重复 JSON 字段")
+    return result
+
+
+def _check_wechat_no_statement(path: Path) -> None:
+    try:
+        response = json.loads(path.read_text(encoding="utf-8-sig"), object_pairs_hook=_unique_json_object)
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise ValueError("微信账单响应须为完整的 UTF-8 JSON") from None
+    if not isinstance(response, dict) or set(response) != {"code", "message"}:
+        raise ValueError("微信账单响应须包含 code 和 message")
+    if response["code"] == "STATEMENT_CREATING":
+        raise ValueError("微信账单仍在生成（STATEMENT_CREATING）")
+    if (response["code"] != "NO_STATEMENT_EXIST" or not isinstance(response["message"], str)
+            or not response["message"].strip()):
+        raise ValueError("微信账单响应须为有效的 NO_STATEMENT_EXIST")
 
 
 def _read_bill(path: Path, channel: str, start: date, end: date) -> list[BillRow]:
@@ -255,6 +285,8 @@ def _reconcile(channel: str, bill: list[BillRow], snapshot: list[dict], start: d
                     merchant_refund_no=row.refund_no, provider_refund_no=row.provider_refund_no,
                     kind=row.kind, bill_line=row.line, bill_at=row.occurred_at.isoformat(),
                     bill_amount_fen=row.amount_fen, bill_currency=row.currency)
+        if row.revoked:
+            info.update(bill_trade_status="REVOKED", bill_status=row.status)
         if entry:
             info.update(entry_id=entry["entry_id"], ledger_at=entry["ledger_at"],
                         ledger_amount_fen=int(entry["ledger_amount_fen"]))
@@ -283,6 +315,9 @@ def _reconcile(channel: str, bill: list[BillRow], snapshot: list[dict], start: d
         if order["order_channel"] not in {None, "", channel}:
             differences.append(dict(info, code="channel_mismatch", order_channel=order["order_channel"]))
             continue
+
+        if row.revoked:
+            differences.append(dict(info, code="unexpected_wechat_reversal"))
 
         if entry is None:
             if row.kind == PAYMENT:
@@ -321,6 +356,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--bill", type=Path, help="extracted local transaction detail file")
     parser.add_argument("--day", type=date.fromisoformat, help="first bill day in UTC+08:00")
     parser.add_argument("--through", type=date.fromisoformat, help="last bill day, inclusive (defaults to --day)")
+    parser.add_argument("--wechat-all-empty-merchant", metavar="MCHID",
+                        help="confirm --bill is the saved NO_STATEMENT_EXIST response for this merchant, ALL, and --day")
     sources = parser.add_mutually_exclusive_group(required=True)
     sources.add_argument("--sqlite", type=Path, help="local SQLite snapshot")
     sources.add_argument("--site-csv", type=Path, help="local PostgreSQL projection as UTF-8 CSV with header")
@@ -334,17 +371,27 @@ def main(argv: list[str] | None = None) -> int:
     last = args.through or args.day
     if last < args.day or last == date.max:
         parser.error("invalid bill period")
+    empty_merchant = args.wechat_all_empty_merchant
+    if empty_merchant is not None and (
+        args.channel != "wechat" or last != args.day or not re.fullmatch(r"[0-9]{8,10}", empty_merchant)
+    ):
+        parser.error("--wechat-all-empty-merchant 仅适用于微信单日对账，商户号须为 8 至 10 位数字")
     end = last + timedelta(days=1)
+    report = dict(channel=args.channel, day=args.day.isoformat(), through=last.isoformat())
     try:
-        bill = _read_bill(args.bill, args.channel, args.day, end)
+        if empty_merchant is not None:
+            _check_wechat_no_statement(args.bill)
+            bill = []
+            report["wechat_empty_bill"] = dict(merchant_no=empty_merchant, bill_type="ALL")
+        else:
+            bill = _read_bill(args.bill, args.channel, args.day, end)
         snapshot = _snapshot(args.sqlite, args.site_csv)
         differences = _reconcile(args.channel, bill, snapshot, args.day, end)
     except (OSError, ValueError, csv.Error, sqlite3.Error) as exc:
         print(f"对账输入错误：{exc}", file=sys.stderr)
         return 2
-    print(json.dumps(dict(channel=args.channel, day=args.day.isoformat(), through=last.isoformat(),
-                          bill_records=len(bill), difference_count=len(differences), differences=differences),
-                     indent=2))
+    report.update(bill_records=len(bill), difference_count=len(differences), differences=differences)
+    print(json.dumps(report, indent=2))
     return int(bool(differences))
 
 

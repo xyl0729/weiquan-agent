@@ -19,6 +19,7 @@ from app.db.session import SessionStore
 ROOT = Path(__file__).resolve().parents[1]
 DAY = "2026-12-04"
 TIME = f"{DAY} 00:00:00"
+WECHAT_EMPTY = '{"code":"NO_STATEMENT_EXIST","message":"请求的账单文件不存在"}'
 WX_HEADER = (
     "交易时间,微信订单号,商户订单号,交易状态,货币种类,应结订单金额,微信退款单号,"
     "商户退款单号,退款金额,退款状态,订单金额,申请退款金额"
@@ -203,6 +204,85 @@ class OfflineChannelBillTests(unittest.TestCase):
         run = self.cli("wechat", path)
         self.assertEqual(run.returncode, 2)
         self.assertIn("微信 ALL", run.stderr)
+
+    def test_wechat_confirmed_no_statement_still_checks_site_ledger(self):
+        path = self.root / "response.json"
+        path.write_text(WECHAT_EMPTY, encoding="utf-8")
+        options = ("--sqlite", str(self.db), "--wechat-all-empty-merchant", "1900000001")
+
+        run = self.cli("wechat", path, *options)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(json.loads(run.stdout)["difference_count"], 0)
+
+        order = self.order("absent-from-no-statement")
+        run = self.cli("wechat", path, *options)
+        self.assertEqual(run.returncode, 1, run.stderr)
+        report = json.loads(run.stdout)
+        self.assertEqual(report["bill_records"], 0)
+        self.assertEqual(report["wechat_empty_bill"], {"merchant_no": "1900000001", "bill_type": "ALL"})
+        self.assertEqual([(d["code"], d["order_id"]) for d in report["differences"]],
+                         [("missing_channel_payment", order)])
+
+    def test_wechat_no_statement_rejects_unconfirmed_scope_and_bad_response(self):
+        path = self.root / "response.json"
+        source = ("--sqlite", str(self.db))
+        confirmed = (*source, "--wechat-all-empty-merchant", "1900000001")
+        path.write_text(WECHAT_EMPTY, encoding="utf-8")
+        for channel, options in (
+            ("wechat", source),
+            ("alipay", confirmed),
+            ("wechat", (*confirmed, "--through", "2026-12-05")),
+            ("wechat", (*source, "--wechat-all-empty-merchant", "unknown")),
+        ):
+            with self.subTest(channel=channel, options=options):
+                run = self.cli(channel, path, *options)
+                self.assertEqual(run.returncode, 2, run.stderr)
+                self.assertEqual(run.stdout, "")
+
+        for response in (
+            '{"code":"STATEMENT_CREATING","message":"账单生成中"}',
+            '{"code":"SIGN_ERROR","message":"签名验证失败"}',
+            '{"code":"NO_STATEMENT_EXIST","message":',
+            '{"code":"NO_STATEMENT_EXIST"}',
+            '{"code":"STATEMENT_CREATING",' + WECHAT_EMPTY[1:],
+        ):
+            with self.subTest(response=response):
+                path.write_text(response, encoding="utf-8")
+                run = self.cli("wechat", path, *confirmed)
+                self.assertEqual(run.returncode, 2, run.stderr)
+                self.assertEqual(run.stdout, "")
+                self.assertIn("微信", run.stderr)
+
+    def test_wechat_reversals_do_not_interrupt_other_payments_and_refunds(self):
+        captured = self.order("captured")
+        refunded = self.order("refunded", refunded=True)
+        revoked = self.order("revoked", refunded=True)
+        unknown = "12345678-1234-4234-8234-123456789012"
+        unrelated_reversal = self.wx_row("unrelated", unknown, refund="0", amount="9.90", status="")
+        unrelated_reversal[3], unrelated_reversal[6] = "REVOKED", "0"
+        matched_reversal = self.wx_row("revoked", revoked, refund=UUID(revoked).hex, amount="18.90")
+        matched_reversal[3] = "REVOKED"
+
+        findings = self.report("wechat", [
+            unrelated_reversal,
+            self.wx_row("captured", captured, amount="19.91"),
+            self.wx_row("refunded", refunded),
+            self.wx_row("refunded", refunded, refund=UUID(refunded).hex, amount="19.92"),
+            self.wx_row("revoked", revoked),
+            matched_reversal,
+        ], 1)["differences"]
+        self.assertEqual({(d["code"], d["order_id"]) for d in findings}, {
+            ("refund_status_unconfirmed", unknown), ("missing_site_order", unknown),
+            ("amount_mismatch", captured), ("amount_mismatch", refunded),
+            ("unexpected_wechat_reversal", revoked), ("amount_mismatch", revoked),
+        })
+        for finding in (d for d in findings if d["order_id"] in (unknown, revoked)):
+            self.assertEqual(finding["bill_trade_status"], "REVOKED")
+            self.assertEqual(finding["kind"], "refund_issued")
+            self.assertEqual(finding["bill_amount_fen"], -990 if finding["order_id"] == unknown else -1890)
+        reversal = next(d for d in findings if d["code"] == "unexpected_wechat_reversal")
+        self.assertEqual(reversal["merchant_refund_no"], UUID(revoked).hex)
+        self.assertEqual(reversal["provider_refund_no"], f"wx-{UUID(revoked).hex}")
 
     def test_site_csv_uses_same_projection_as_sqlite(self):
         from scripts.reconcile_channel_bills import SNAPSHOT_SQL
