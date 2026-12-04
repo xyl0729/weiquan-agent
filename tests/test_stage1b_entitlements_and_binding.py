@@ -291,6 +291,7 @@ def test_existing_sqlite_v8_case_survives_billing_schema_upgrade(tmp_path):
     _, store = make_pipeline(tmp_path)
     sid = store.create_session().id
     with store.transaction(immediate=True) as conn:
+        conn.execute('DROP TABLE case_checkout_keys')
         conn.execute('DROP TABLE case_billing_ledger')
         conn.execute('DROP TABLE case_entitlements')
         conn.execute('DROP TABLE case_entitlement_orders')
@@ -302,7 +303,7 @@ def test_existing_sqlite_v8_case_survives_billing_schema_upgrade(tmp_path):
 
 
 def test_readiness_uses_current_alembic_revision(tmp_path):
-    assert set(ScriptDirectory.from_config(Config('alembic.ini')).get_heads()) == SUPPORTED_DATABASE_REVISIONS == {'20261202_0014'}
+    assert set(ScriptDirectory.from_config(Config('alembic.ini')).get_heads()) == SUPPORTED_DATABASE_REVISIONS == {'20261204_0015'}
     pipeline, _ = make_pipeline(tmp_path)
     app = create_app(pipeline.settings, pipeline=pipeline)
     engine = create_engine('sqlite:///' + (tmp_path / 'probe.db').as_posix())
@@ -311,8 +312,8 @@ def test_readiness_uses_current_alembic_revision(tmp_path):
     try:
         with engine.begin() as conn:
             conn.execute(text('CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL)'))
-            conn.execute(text("INSERT INTO alembic_version VALUES ('20261202_0014')"))
-        assert probe_database(engine, supported_revisions=set(SUPPORTED_DATABASE_REVISIONS)) == '20261202_0014'
+            conn.execute(text("INSERT INTO alembic_version VALUES ('20261204_0015')"))
+        assert probe_database(engine, supported_revisions=set(SUPPORTED_DATABASE_REVISIONS)) == '20261204_0015'
         client = TestClient(app)
         assert client.get('/ready').json()['checks']['session_database'] == 'ok'
         with engine.begin() as conn:
@@ -352,13 +353,47 @@ def test_postgres_migration_and_concurrent_billing_transactions():
             operation(config, revision)
 
     try:
-        migrate(command.upgrade, '20261202_0013')
-        migrate(command.upgrade, 'head')
-        assert probe_database(engine, supported_revisions=set(SUPPORTED_DATABASE_REVISIONS)) == '20261202_0014'
+        migrate(command.upgrade, '20261202_0014')
         with engine.begin() as conn:
             conn.execute(users.insert().values(id=OWNER))
         store = PostgresApplicationStore(engine)
+        legacy_case = store.create_session(owner_id=OWNER).id
+        legacy_id = str(uuid4())
+        with engine.begin() as conn:
+            conn.execute(text("""
+                INSERT INTO case_entitlement_orders
+                    (order_id, owner_id, session_id, amount_fen, idempotency_key, provider_channel, created_at, updated_at)
+                VALUES (:order_id, :owner_id, :session_id, 1990, 'legacy-key', 'wechat', :now, :now)
+            """), dict(order_id=legacy_id, owner_id=OWNER, session_id=legacy_case, now=datetime.now(UTC).isoformat()))
+        with pytest.raises(MigrationVersionError):
+            probe_database(engine, supported_revisions=set(SUPPORTED_DATABASE_REVISIONS))
+        migrate(command.upgrade, 'head')
+        assert probe_database(engine, supported_revisions=set(SUPPORTED_DATABASE_REVISIONS)) == '20261204_0015'
         service = CaseEntitlementService(store)
+        assert service.create_order(
+            owner_id=OWNER, session_id=legacy_case, idempotency_key='legacy-key',
+            amount_fen=1990, provider_channel='wechat', checkout=True,
+        )["order_id"] == legacy_id
+
+        checkout_case = store.create_session(owner_id=OWNER).id
+
+        def reserve_and_initialize(key):
+            checkout = CaseEntitlementService(PostgresApplicationStore(engine))
+            with checkout.checkout_lock(checkout_case):
+                order = checkout.create_order(
+                    owner_id=OWNER, session_id=checkout_case, idempotency_key=key,
+                    amount_fen=1990, provider_channel='wechat', checkout=True,
+                )
+                code, _ = checkout.cached_payment(order)
+                if not code:
+                    checkout.save_payment_code(order["order_id"], 'weixin://wxpay/bizpayurl?postgres', 900)
+                return order["order_id"], not code
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            reservations = list(executor.map(reserve_and_initialize, ['checkout-1', 'checkout-2']))
+        assert len({order_id for order_id, _ in reservations}) == 1
+        assert sum(created for _, created in reservations) == 1
+
         sid = store.create_session(owner_id=OWNER).id
         orders = [_order(service, sid, key) for key in ('first', 'second')]
         assert service.find_order(orders[0]['order_id']) == orders[0]
@@ -404,7 +439,7 @@ def test_postgres_migration_and_concurrent_billing_transactions():
             assert conn.execute(text("SELECT to_regclass('case_billing_ledger')")).scalar_one() is None
             assert conn.execute(text('SELECT version_num FROM alembic_version')).scalar_one() == '20261202_0013'
         migrate(command.upgrade, 'head')
-        assert probe_database(engine, supported_revisions=set(SUPPORTED_DATABASE_REVISIONS)) == '20261202_0014'
+        assert probe_database(engine, supported_revisions=set(SUPPORTED_DATABASE_REVISIONS)) == '20261204_0015'
     finally:
         engine.dispose()
         with admin.begin() as conn:

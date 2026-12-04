@@ -64,7 +64,7 @@ class WechatPayV3Gateway:
             raise PaymentSignatureError()
         rsa_verify(self._platform_key, signature, f"{stamp}\n{nonce}\n".encode() + body + b"\n")
 
-    async def _request(self, method: str, path: str, payload: dict | None = None) -> dict:
+    async def _request(self, method: str, path: str, payload: dict | None = None, *, no_content: bool = False) -> dict:
         body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode() if payload is not None else b""
         stamp, nonce = int(time.time()), secrets.token_hex(16)
         signature = rsa_sign(self._private_key, f"{method}\n{path}\n{stamp}\n{nonce}\n".encode() + body + b"\n")
@@ -77,6 +77,10 @@ class WechatPayV3Gateway:
             headers["Wechatpay-Serial"] = self._platform_serial
         response = await provider_request(self._client, method, self._base_url + path, content=body, headers=headers)
         self._verify_signature(response.headers, response.content)
+        if no_content:
+            if response.status_code != 204 or response.content:
+                raise PaymentGatewayError()
+            return {}
         try:
             data = response.json()
             if isinstance(data, dict):
@@ -97,6 +101,39 @@ class WechatPayV3Gateway:
         if not isinstance(code_url, str) or not code_url.startswith("weixin://wxpay/"):
             raise PaymentGatewayError()
         return PaymentInitResult("wechat", code_url, 7200)
+
+    async def query_payment(self, *, order_id: str):
+        merchant_order = UUID(order_id).hex
+        path = f"/v3/pay/transactions/out-trade-no/{merchant_order}?mchid={self._mchid}"
+        data = await self._request("GET", path)
+        if (data.get("out_trade_no"), data.get("mchid"), data.get("appid")) != (merchant_order, self._mchid, self._appid):
+            raise PaymentGatewayError()
+        status = data.get("trade_state")
+        if status == "CLOSED":
+            return "closed"
+        if status in ("NOTPAY", "USERPAYING"):
+            return "pending"
+        if status == "SUCCESS":
+            try:
+                amount, currency = data["amount"]["total"], data["amount"]["currency"]
+                trade = payment_identifier(data.get("transaction_id"))
+                if type(amount) is int and 0 < amount <= 10_000_000 and currency == "CNY":
+                    return VerifiedPaymentNotice("wechat", order_id, trade, amount, currency, "paid")
+            except (KeyError, TypeError, ValueError):
+                pass
+        raise PaymentGatewayError()
+
+    async def close_payment(self, *, order_id: str) -> VerifiedPaymentNotice | None:
+        path = f"/v3/pay/transactions/out-trade-no/{UUID(order_id).hex}/close"
+        try:
+            await self._request("POST", path, {"mchid": self._mchid}, no_content=True)
+        except PaymentGatewayError:
+            state = await self.query_payment(order_id=order_id)
+            if isinstance(state, VerifiedPaymentNotice):
+                return state
+            if state != "closed":
+                raise PaymentGatewayError() from None
+        return None
 
     def verify_webhook(self, *, headers: Mapping[str, str], raw_body: bytes) -> VerifiedPaymentNotice:
         self._verify_signature(headers, raw_body)

@@ -24,6 +24,7 @@ from app.agent.errors import (
 from app.agent.models import UsageInfo
 from app.attachments.errors import AttachmentStateConflictError
 from app.billing.schema import sqlite_schema as case_billing_sqlite_schema
+from app.billing.schema import upgrade_sqlite_checkout
 from app.db.contracts import (
     LOCAL_DEVELOPMENT_OWNER_ID,
     AttachmentBindingCommand,
@@ -44,7 +45,7 @@ from app.db.models import (
 )
 
 
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 DEFAULT_ATTACHMENT_RESERVATION_LEASE_SECONDS = 300.0
 _UNSET = object()
 _PURGE_LIMIT = 100
@@ -418,6 +419,13 @@ class SessionStore(SQLiteWorkbenchMixin,SQLiteLetterDraftMixin,SQLiteCaseProgres
             if not self._is_memory:
                 connection.execute("PRAGMA journal_mode = WAL")
             if version == SCHEMA_VERSION:
+                return
+            if version == 9:
+                connection.execute("BEGIN IMMEDIATE")
+                if connection.execute("PRAGMA user_version").fetchone()[0] == 9:
+                    upgrade_sqlite_checkout(connection)
+                    connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+                connection.commit()
                 return
             if version == 0 and self._has_user_tables(connection):
                 raise RuntimeError("未识别的数据库 schema 版本")

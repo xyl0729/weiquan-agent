@@ -82,6 +82,18 @@ def checkout(tmp_path, keys):
                 if mode.get("fail_order"):
                     return httpx.Response(500, json={"message": "upstream private error"})
                 data = {"code_url": "weixin://wxpay/bizpayurl?pr=fixture"}
+            elif request.url.path.startswith("/v3/pay/transactions/out-trade-no/"):
+                order_id = request.url.path.split("/")[5]
+                if request.method == "POST":
+                    assert request.url.path.endswith("/close") and payload == {"mchid": "merchant"}
+                    if mode.get("reject_close"):
+                        return httpx.Response(500)
+                    response_headers = {} if mode.get("unsigned_close") else wechat_headers(platform, b"")
+                    return httpx.Response(204, headers=response_headers)
+                assert request.url.params["mchid"] == "merchant"
+                data = {"out_trade_no": order_id, "mchid": "merchant", "appid": "wx-app",
+                        "trade_state": mode.get("query_state", "NOTPAY"), "transaction_id": "wechat-query-trade",
+                        "amount": {"total": 1990, "currency": "CNY"}}
             else:
                 data = {"refund_id": "wechat-refund", "status": mode.get("refund_status", "SUCCESS"),
                         "out_refund_no": payload.get("out_refund_no", request.url.path.rsplit("/", 1)[-1]),
@@ -97,6 +109,13 @@ def checkout(tmp_path, keys):
         calls.append((method, payload))
         if method == "alipay.trade.precreate":
             data = {"out_trade_no": payload["out_trade_no"], "qr_code": "https://qr.alipay.com/fixture"}
+        elif method == "alipay.trade.close":
+            if mode.get("reject_close"):
+                return httpx.Response(500)
+            data = {"out_trade_no": payload["out_trade_no"]}
+        elif method == "alipay.trade.query":
+            data = {"out_trade_no": payload["out_trade_no"], "trade_status": mode.get("query_state", "WAIT_BUYER_PAY"),
+                    "trade_no": "alipay-query-trade", "total_amount": "19.90"}
         elif method == "alipay.trade.refund":
             data = {"trade_no": payload["trade_no"], "refund_fee": "19.90",
                     "fund_change": mode.get("fund_change", "Y")}
@@ -259,8 +278,9 @@ def test_verified_payment_only_grants_once(checkout, keys, channel):
     assert order["amount_fen"] == 1990 and order["currency"] == "CNY"
     assert order["channel"] == channel and order["code_url"] and order["expires_in_seconds"] > 0
     assert client.get(order_url(sid) + "/" + order["order_id"]).json()["status"] == "pending"
-    assert place(client, sid, channel, key=key).json()["order_id"] == order["order_id"]
-    assert calls[0] == calls[1]
+    retry = place(client, sid, channel, key=key).json()
+    assert (retry["order_id"], retry["code_url"]) == (order["order_id"], order["code_url"])
+    assert len(calls) == 1
     method, payload = calls[0]
     if channel == "wechat":
         assert method == "/v3/pay/transactions/native" and payload["amount"] == {"total": 1990, "currency": "CNY"}
@@ -337,13 +357,40 @@ def test_order_creation_retry_and_case_scope(checkout):
     retried = place(client, sid, "wechat", key=key)
     assert retried.status_code == 200, retried.text
     order = retried.json()
-    assert calls[0] == calls[1]
+    first_create, retry_create = [call for call in calls if call[0] == "/v3/pay/transactions/native"]
+    assert first_create == retry_create
     assert order["amount_fen"] == calls[0][1]["amount"]["total"] == 2345
     for foreign_sid in (same_owner, other):
         assert client.get(order_url(foreign_sid) + "/" + order["order_id"]).status_code == 404
     assert place(client, sid, "alipay", key=key).status_code == 409
     mode["bad_response_signature"] = True
     assert place(client, same_owner, "alipay").status_code == 503
+
+
+@pytest.mark.parametrize("channel", ["wechat", "alipay"])
+def test_checkout_switch_requires_authentic_close(checkout, channel):
+    client, store, calls, mode = checkout
+    sid = store.create_session().id
+    other_channel = "alipay" if channel == "wechat" else "wechat"
+    original = place(client, sid, channel).json()
+    mode["unsigned_close" if channel == "wechat" else "unsigned_response"] = True
+    assert place(client, sid, other_channel).status_code == 503
+    assert client.get(order_url(sid) + "/" + original["order_id"]).json()["status"] == "pending"
+    assert len([method for method, _ in calls if method in {"/v3/pay/transactions/native", "alipay.trade.precreate"}]) == 1
+    mode.clear()
+    assert place(client, sid, other_channel).status_code == 200
+    assert client.get(order_url(sid) + "/" + original["order_id"]).json()["status"] == "closed"
+
+
+@pytest.mark.parametrize(("channel", "closed_state"), [("wechat", "CLOSED"), ("alipay", "TRADE_CLOSED")])
+def test_checkout_switch_accepts_signed_terminal_query_after_close_error(checkout, channel, closed_state):
+    client, store, _, mode = checkout
+    sid = store.create_session().id
+    other_channel = "alipay" if channel == "wechat" else "wechat"
+    original = place(client, sid, channel).json()
+    mode.update(reject_close=True, query_state=closed_state)
+    assert place(client, sid, other_channel).status_code == 200
+    assert client.get(order_url(sid) + "/" + original["order_id"]).json()["status"] == "closed"
 
 
 def test_checkout_requires_registered_owner_and_csrf(checkout):

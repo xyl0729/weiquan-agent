@@ -3,13 +3,16 @@ from __future__ import annotations
 
 import re
 import sqlite3
+import time
 from collections.abc import Callable
 from contextlib import contextmanager
 from datetime import UTC, date, datetime, timedelta
+from math import ceil
+from threading import BoundedSemaphore
 from uuid import UUID, uuid4
 
 from sqlalchemy import text
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from app.agent.errors import SessionNotFoundError, StorageUnavailableError
 from app.db.engine import database_transaction
@@ -18,6 +21,9 @@ from app.db.session import SessionStore
 
 
 CASE_PRO_PASS = "case_pro_pass"
+# The application pool has five regular connections plus overflow. Leave
+# connections available for callbacks while checkout waits on payment providers.
+_POSTGRES_CHECKOUT_SLOTS = BoundedSemaphore(4)
 
 
 class BillingConflictError(RuntimeError):
@@ -56,6 +62,55 @@ class CaseEntitlementService:
         self._store = store
         self._sqlite = isinstance(store, SessionStore)
         self._now = now or (lambda: datetime.now(UTC))
+        self._checkout_connection = None
+
+    @contextmanager
+    def checkout_lock(self, session_id: str):
+        """Serialize gateway operations across workers without blocking payment callbacks."""
+        if self._sqlite:
+            # The sidecar holds only SQLite's checkout mutex. The application
+            # database must stay writable while a gateway call is in flight.
+            try:
+                connection = sqlite3.connect(f"{self._store.path}.checkout-lock", timeout=5, check_same_thread=False)
+                try:
+                    connection.execute("BEGIN IMMEDIATE")
+                    yield
+                finally:
+                    connection.close()
+            except sqlite3.Error as exc:
+                raise StorageUnavailableError() from exc
+            return
+
+        arguments = {"session_id": session_id}
+        lock_key = "hashtext('case_checkout'), hashtext(:session_id)"
+        deadline = time.monotonic() + 5
+        if not _POSTGRES_CHECKOUT_SLOTS.acquire(blocking=False):
+            raise StorageUnavailableError()
+        try:
+            while True:
+                with self._store.engine.connect() as connection:
+                    acquired = connection.execute(text(f"SELECT pg_try_advisory_lock({lock_key})"), arguments).scalar_one()
+                    if acquired:
+                        try:
+                            connection.commit()
+                            self._checkout_connection = connection
+                            yield
+                        finally:
+                            self._checkout_connection = None
+                            try:
+                                connection.rollback()
+                                connection.execute(text(f"SELECT pg_advisory_unlock({lock_key})"), arguments)
+                                connection.commit()
+                            except SQLAlchemyError:
+                                connection.invalidate()
+                        return
+                if time.monotonic() >= deadline:
+                    raise StorageUnavailableError()
+                time.sleep(0.05)
+        except SQLAlchemyError as exc:
+            raise StorageUnavailableError() from exc
+        finally:
+            _POSTGRES_CHECKOUT_SLOTS.release()
 
     @contextmanager
     def _transaction(self, *, write: bool = False):
@@ -66,15 +121,96 @@ class CaseEntitlementService:
             except sqlite3.Error as exc:
                 raise StorageUnavailableError() from exc
         else:
-            with database_transaction(self._store.engine) as connection:
-                def execute(statement, params):
-                    result = connection.execute(text(statement), params)
-                    return result.mappings() if result.returns_rows else result
+            locked_connection = self._checkout_connection
+            if locked_connection is not None and locked_connection.invalidated:
+                raise StorageUnavailableError()
+            try:
+                transaction = (locked_connection.begin() if locked_connection is not None
+                               else database_transaction(self._store.engine))
+                with transaction as active_connection:
+                    connection = locked_connection if locked_connection is not None else active_connection
 
-                yield execute
+                    def execute(statement, params):
+                        result = connection.execute(text(statement), params)
+                        return result.mappings() if result.returns_rows else result
+
+                    yield execute
+            except SQLAlchemyError as exc:
+                raise StorageUnavailableError() from exc
 
     def _timestamp(self) -> str:
         return self._now().astimezone(UTC).isoformat(timespec="microseconds")
+
+    @staticmethod
+    def _pending_orders(execute, params: dict) -> list[dict]:
+        return [dict(row) for row in execute("""
+            SELECT * FROM case_entitlement_orders
+            WHERE owner_id = :owner_id AND session_id = :session_id AND sku_code = :sku_code AND status = 'pending'
+            ORDER BY created_at, order_id
+        """, params)]
+
+    @staticmethod
+    def _checkout_replay(execute, params: dict) -> dict | None:
+        replay = _row(execute("""
+            SELECT o.*, k.material_snapshot_fingerprint AS request_fingerprint
+            FROM case_checkout_keys k JOIN case_entitlement_orders o ON o.order_id = k.order_id
+            WHERE k.owner_id = :owner_id AND k.idempotency_key = :idempotency_key
+        """, params))
+        if replay is not None and (
+            any(replay[key] != params[key] for key in ("session_id", "sku_code"))
+            or (params["provider_channel"] is not None and replay["provider_channel"] != params["provider_channel"])
+            or replay["request_fingerprint"] != params["material_snapshot_fingerprint"]
+        ):
+            raise BillingConflictError("下单幂等键已用于不同的订单参数")
+        return replay
+
+    def checkout_orders(self, **params) -> tuple[dict | None, list[dict], bool]:
+        with self._transaction() as execute:
+            return (
+                self._checkout_replay(execute, params),
+                self._pending_orders(execute, params),
+                self._has_active_entitlement(execute, params["session_id"], params["owner_id"], params["sku_code"]),
+            )
+
+    def pending_orders_after_payment(self, order: dict) -> list[dict]:
+        with self._transaction() as execute:
+            return [dict(row) for row in execute("""
+                SELECT pending.* FROM case_entitlement_orders pending
+                JOIN case_entitlement_orders paid ON paid.order_id = :order_id
+                JOIN case_entitlements e ON e.order_id = paid.order_id
+                WHERE paid.status = 'paid' AND e.status = 'active'
+                    AND pending.owner_id = paid.owner_id AND pending.session_id = paid.session_id
+                    AND pending.sku_code = paid.sku_code AND pending.status = 'pending'
+                    AND pending.created_at <= paid.paid_at
+            """, order)]
+
+    def close_unpaid_order(self, order_id: str) -> None:
+        """Only call after the original gateway authenticated a terminal close."""
+        with self._transaction(write=True) as execute:
+            execute("""
+                UPDATE case_entitlement_orders SET status = 'closed', updated_at = :now,
+                    checkout_code_url = NULL, checkout_code_expires_at = NULL
+                WHERE order_id = :order_id AND status = 'pending'
+            """, dict(order_id=order_id, now=self._timestamp()))
+
+    def cached_payment(self, order: dict) -> tuple[str, int]:
+        expires_at = order["checkout_code_expires_at"]
+        if order["status"] == "pending" and expires_at:
+            remaining = ceil((datetime.fromisoformat(expires_at) - self._now()).total_seconds())
+            if remaining > 0:
+                return order["checkout_code_url"], remaining
+        return "", 0
+
+    def save_payment_code(self, order_id: str, code_url: str, expires_in_seconds: int) -> dict:
+        with self._transaction(write=True) as execute:
+            now = self._now().astimezone(UTC)
+            execute("""
+                UPDATE case_entitlement_orders
+                SET checkout_code_url = :code_url, checkout_code_expires_at = :expires_at
+                WHERE order_id = :order_id AND status = 'pending'
+            """, dict(order_id=order_id, code_url=code_url,
+                expires_at=(now + timedelta(seconds=expires_in_seconds)).isoformat(timespec="microseconds")))
+            return _row(execute("SELECT * FROM case_entitlement_orders WHERE order_id = :order_id", {"order_id": order_id}))
 
     def create_order(
         self,
@@ -111,8 +247,19 @@ class CaseEntitlementService:
                     AND deleted_at IS NULL AND expires_at > CAST(:now AS TIMESTAMPTZ) FOR UPDATE"""
             if execute(case_lookup, params).fetchone() is None:
                 raise SessionNotFoundError()
-            if checkout and self._has_active_entitlement(execute, params["session_id"], params["owner_id"]):
-                raise CaseEntitlementAlreadyActiveError()
+            if checkout:
+                if self._has_active_entitlement(execute, params["session_id"], params["owner_id"], params["sku_code"]):
+                    raise CaseEntitlementAlreadyActiveError()
+                replay = self._checkout_replay(execute, params)
+                pending = self._pending_orders(execute, params)
+                if len(pending) > 1 or (replay is not None and replay["status"] != "pending"):
+                    raise BillingConflictError()
+                if pending:
+                    order = pending[0]
+                    if order["provider_channel"] != provider_channel:
+                        raise BillingConflictError()
+                    self._bind_checkout_key(execute, order, params)
+                    return order
             execute("""
                 INSERT INTO case_entitlement_orders (order_id, owner_id, session_id, sku_code, amount_fen, currency,
                     idempotency_key, provider_channel, material_snapshot_fingerprint, created_at, updated_at)
@@ -130,7 +277,20 @@ class CaseEntitlementService:
                 or (provider_channel is not None and order["provider_channel"] != provider_channel)
             ):
                 raise BillingConflictError("下单幂等键已用于不同的订单参数")
+            self._bind_checkout_key(execute, order, params)
             return order
+
+    @staticmethod
+    def _bind_checkout_key(execute, order: dict, params: dict) -> None:
+        bound = params | {"order_id": order["order_id"]}
+        execute("""
+            INSERT INTO case_checkout_keys (owner_id, idempotency_key, order_id, session_id, material_snapshot_fingerprint)
+            VALUES (:owner_id, :idempotency_key, :order_id, :session_id, :material_snapshot_fingerprint)
+            ON CONFLICT (owner_id, idempotency_key) DO NOTHING
+        """, bound)
+        binding = CaseEntitlementService._checkout_replay(execute, params)
+        if binding["order_id"] != order["order_id"]:
+            raise BillingConflictError("下单幂等键已用于不同的订单参数")
 
     def find_order(self, order_id: str) -> dict | None:
         """Find the order by merchant order ID for authenticated callbacks and admins."""
@@ -196,6 +356,14 @@ class CaseEntitlementService:
         _identifier(provider_channel, 64)
         _identifier(provider_trade_no, 128)
         with self._transaction(write=True) as execute:
+            if not self._sqlite:
+                # Match the order-creation lock order even if the case has
+                # expired. The payment itself still belongs in the ledger.
+                execute("""
+                    SELECT s.id FROM consultation_sessions s JOIN case_entitlement_orders o
+                        ON s.id = CAST(o.session_id AS UUID) AND s.owner_id = CAST(o.owner_id AS UUID)
+                    WHERE o.order_id = :order_id AND o.owner_id = :owner_id FOR UPDATE OF s
+                """, dict(order_id=str(UUID(order_id)), owner_id=str(UUID(owner_id)))).fetchone()
             order = self._lock_order(execute, order_id=order_id, owner_id=owner_id)
             if (order["amount_fen"], order["currency"]) != (amount_fen, currency):
                 raise BillingConflictError("实收金额或币种与订单不符")
@@ -203,7 +371,7 @@ class CaseEntitlementService:
                 if (order["provider_channel"], order["provider_trade_no"]) != (provider_channel, provider_trade_no):
                     raise BillingConflictError("此订单已绑定其他支付交易")
                 return self._entitlement(execute, order)
-            if order["status"] != "pending" or order["provider_channel"] not in {None, provider_channel}:
+            if order["status"] not in {"pending", "closed"} or order["provider_channel"] not in {None, provider_channel}:
                 raise BillingConflictError("订单状态或支付渠道不允许入账")
             now = self._timestamp()
             order |= dict(provider_channel=provider_channel, provider_trade_no=provider_trade_no,
@@ -211,7 +379,8 @@ class CaseEntitlementService:
             try:
                 execute("""
                     UPDATE case_entitlement_orders SET status = 'paid', provider_channel = :provider_channel,
-                        provider_trade_no = :provider_trade_no, paid_at = :now, updated_at = :now
+                        provider_trade_no = :provider_trade_no, paid_at = :now, updated_at = :now,
+                        checkout_code_url = NULL, checkout_code_expires_at = NULL
                     WHERE order_id = :order_id
                 """, order)
             except (IntegrityError, sqlite3.IntegrityError) as exc:
@@ -266,9 +435,9 @@ class CaseEntitlementService:
             AND o.status = 'paid' AND e.status = 'active' LIMIT 1
     """
 
-    def _has_active_entitlement(self, execute, session_id: str, owner_id: str) -> bool:
+    def _has_active_entitlement(self, execute, session_id: str, owner_id: str, sku_code: str = CASE_PRO_PASS) -> bool:
         return execute(self._active_entitlement_query, dict(
-            owner_id=owner_id, session_id=session_id, sku=CASE_PRO_PASS,
+            owner_id=owner_id, session_id=session_id, sku=sku_code,
         )).fetchone() is not None
 
     def has_active_entitlement(self, session_id: str, owner_id: str) -> bool:

@@ -1,7 +1,7 @@
 """Add case professional pass orders, entitlements, and append-only ledger."""
 from alembic import op
 
-from app.billing.schema import metadata
+from app.billing.schema import initial_metadata as metadata
 
 
 revision = "20261202_0014"

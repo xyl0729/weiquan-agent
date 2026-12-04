@@ -109,6 +109,38 @@ class AlipayGateway:
             raise PaymentGatewayError()
         return PaymentInitResult("alipay", qr, 900)
 
+    async def query_payment(self, *, order_id: str):
+        data = await self._request("alipay.trade.query", {"out_trade_no": order_id})
+        if data.get("out_trade_no") != order_id:
+            raise PaymentGatewayError()
+        state = data.get("trade_status")
+        if state == "TRADE_CLOSED":
+            return "closed"
+        if state == "WAIT_BUYER_PAY":
+            return "pending"
+        if state in ("TRADE_SUCCESS", "TRADE_FINISHED"):
+            try:
+                trade = payment_identifier(data.get("trade_no"))
+                amount = _amount_fen(data.get("total_amount"))
+                if 0 < amount <= 10_000_000:
+                    return VerifiedPaymentNotice("alipay", order_id, trade, amount, "CNY", "paid")
+            except ValueError:
+                pass
+        raise PaymentGatewayError()
+
+    async def close_payment(self, *, order_id: str) -> VerifiedPaymentNotice | None:
+        try:
+            data = await self._request("alipay.trade.close", {"out_trade_no": order_id})
+            if data.get("out_trade_no") != order_id:
+                raise PaymentGatewayError()
+        except PaymentGatewayError:
+            state = await self.query_payment(order_id=order_id)
+            if isinstance(state, VerifiedPaymentNotice):
+                return state
+            if state != "closed":
+                raise PaymentGatewayError() from None
+        return None
+
     def verify_webhook(self, *, headers: Mapping[str, str], raw_body: bytes) -> VerifiedPaymentNotice:
         try:
             pairs = parse_qsl(raw_body.decode("ascii"), keep_blank_values=True, strict_parsing=True,

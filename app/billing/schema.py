@@ -1,7 +1,7 @@
-"""Initial billing schema shared by SQLite bootstrap and migration 0014."""
+"""Billing tables shared by SQLite bootstrap and PostgreSQL migrations."""
 from sqlalchemy import (
     BigInteger, CheckConstraint, Column, ForeignKeyConstraint, Index, MetaData,
-    String, Table, UniqueConstraint,
+    String, Table, Text, UniqueConstraint,
 )
 from sqlalchemy.dialects.sqlite import dialect as sqlite_dialect
 from sqlalchemy.schema import CreateIndex, CreateTable
@@ -112,6 +112,31 @@ for table in metadata.tables.values():
             constraint.name = conv(constraint.name)
 
 
+# Revision 0014 uses the original tables. Keep its metadata independent of
+# additions made by later migrations.
+initial_metadata = metadata
+metadata = MetaData(naming_convention=initial_metadata.naming_convention)
+for table in initial_metadata.sorted_tables:
+    table.to_metadata(metadata)
+orders = metadata.tables["case_entitlement_orders"]
+orders.append_column(Column("checkout_code_url", Text))
+orders.append_column(Column("checkout_code_expires_at", String(32)))
+
+checkout_keys = Table(
+    "case_checkout_keys", metadata,
+    Column("owner_id", String(36), primary_key=True),
+    Column("idempotency_key", String(128), primary_key=True),
+    Column("order_id", String(36), nullable=False),
+    Column("session_id", String(36), nullable=False),
+    Column("material_snapshot_fingerprint", String(64)),
+    ForeignKeyConstraint(
+        ["order_id", "owner_id", "session_id"],
+        ["case_entitlement_orders.order_id", "case_entitlement_orders.owner_id", "case_entitlement_orders.session_id"],
+        name="fk_case_checkout_key_order_scope",
+    ),
+)
+
+
 def sqlite_schema() -> str:
     dialect = sqlite_dialect()
     ddl = []
@@ -133,3 +158,18 @@ def sqlite_schema() -> str:
         BEGIN SELECT RAISE(ABORT, 'case billing ledger entry already exists'); END
     """)
     return ";\n".join(ddl) + ";"
+
+
+BACKFILL_CHECKOUT_KEYS = """
+    INSERT INTO case_checkout_keys (owner_id, idempotency_key, order_id, session_id, material_snapshot_fingerprint)
+    SELECT owner_id, idempotency_key, order_id, session_id, material_snapshot_fingerprint
+    FROM case_entitlement_orders WHERE 1 = 1
+    ON CONFLICT (owner_id, idempotency_key) DO NOTHING
+"""
+
+
+def upgrade_sqlite_checkout(connection) -> None:
+    connection.execute("ALTER TABLE case_entitlement_orders ADD COLUMN checkout_code_url TEXT")
+    connection.execute("ALTER TABLE case_entitlement_orders ADD COLUMN checkout_code_expires_at VARCHAR(32)")
+    connection.execute(str(CreateTable(checkout_keys).compile(dialect=sqlite_dialect())))
+    connection.execute(BACKFILL_CHECKOUT_KEYS)

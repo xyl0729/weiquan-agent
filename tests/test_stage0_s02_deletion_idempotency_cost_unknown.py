@@ -459,7 +459,7 @@ def test_legacy_sqlite_v7_migration_smoothly_adds_s02_columns_and_handles_null_l
     )
 
     with sqlite3.connect(db_path) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 9
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 10
         cols = {
             row[1]
             for row in conn.execute("PRAGMA table_info(attachments)").fetchall()
@@ -1141,7 +1141,7 @@ def test_supported_database_revisions_matches_alembic_head_and_probe_database_pa
     alembic_cfg = Config(str(project_root / "alembic.ini"))
     script = ScriptDirectory.from_config(alembic_cfg)
     heads = script.get_heads()
-    assert heads == ["20261202_0014"]
+    assert heads == ["20261204_0015"]
     assert set(heads) == set(SUPPORTED_DATABASE_REVISIONS)
 
     def _make_probe_engine(version_num: str) -> _RecordingPgEngine:
@@ -1154,13 +1154,13 @@ def test_supported_database_revisions_matches_alembic_head_and_probe_database_pa
         return _RecordingPgEngine(handler=handler)
 
     # Current Alembic head passes probe_database and production readiness check.
-    head_engine = _make_probe_engine("20261202_0014")
+    head_engine = _make_probe_engine("20261204_0015")
     assert (
         probe_database(
             head_engine,  # type: ignore[arg-type]
             supported_revisions=set(SUPPORTED_DATABASE_REVISIONS),
         )
-        == "20261202_0014"
+        == "20261204_0015"
     )
 
     health_api.clear_readiness_cache()
