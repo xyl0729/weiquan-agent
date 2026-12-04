@@ -336,6 +336,8 @@ def test_postgres_migration_and_concurrent_billing_transactions():
     from sqlalchemy.engine import make_url
     from sqlalchemy.exc import DBAPIError
 
+    from app.billing.gateway import VerifiedPaymentNotice
+    from app.billing.reconciliation import record_notice
     from app.billing.service import BillingConflictError, CaseEntitlementAlreadyActiveError, CaseEntitlementService
     from app.db.postgres import PostgresApplicationStore
     from app.db.tables import users
@@ -451,6 +453,28 @@ def test_postgres_migration_and_concurrent_billing_transactions():
         assert report['order_count'] == 2 and report['discrepancy_fen'] == 0
         with pytest.raises(DBAPIError, match='append-only'), engine.begin() as conn:
             conn.execute(text('UPDATE case_billing_ledger SET amount_fen = 1'))
+
+        review_case = store.create_session(owner_id=OWNER).id
+        checkout_args = dict(owner_id=OWNER, session_id=review_case, amount_fen=1990, provider_channel='alipay', checkout=True)
+        old = service.create_order(**checkout_args, idempotency_key='review-old')
+        assert not service.close_order_for_payment(old['order_id'], review=True)
+        with service.checkout_lock(review_case):
+            fresh = service.create_order(**checkout_args, idempotency_key='review-fresh')
+        assert fresh['order_id'] != old['order_id']
+        asyncio.run(record_notice(service, fresh, VerifiedPaymentNotice(
+            'alipay', fresh['order_id'], 'pg-new-payment', 1990, 'CNY', 'paid',
+        ), current_state_verified=True))
+        for _ in range(2):
+            entitlement = asyncio.run(record_notice(service, old, VerifiedPaymentNotice(
+                'alipay', old['order_id'], 'pg-old-refund', 1990, 'CNY', 'refunded',
+            ), current_state_verified=True))
+            assert entitlement['status'] == 'revoked'
+        assert service.get_case_entitlement_status(review_case, OWNER)['entitlement']['order_id'] == fresh['order_id']
+        with engine.connect() as conn:
+            entries = conn.execute(text("""
+                SELECT entry_type, amount_fen FROM case_billing_ledger WHERE order_id = :order_id ORDER BY entry_type
+            """), {'order_id': old['order_id']}).all()
+        assert entries == [('payment_captured', 1990), ('refund_issued', -1990)]
 
         migrate(command.downgrade, '20261204_0015')
         with pytest.raises(MigrationVersionError):

@@ -188,7 +188,7 @@ class CaseEntitlementService:
         return [dict(row) for row in execute("""
             SELECT pending.* FROM case_entitlement_orders pending
             WHERE (pending.status = 'pending' AND pending.payment_reconciliation IS NOT NULL
-                   OR pending.status = 'closed' AND pending.payment_reconciliation = 'review')
+                   OR pending.status IN ('closed', 'paid') AND pending.payment_reconciliation = 'review')
                 AND pending.order_id = COALESCE(:order_id, pending.order_id)
                 AND pending.updated_at <= :cutoff
                 AND (CAST(:paid_order_id AS VARCHAR(36)) IS NULL OR EXISTS (
@@ -214,7 +214,7 @@ class CaseEntitlementService:
                 return False
             return execute("""
                 UPDATE case_entitlement_orders SET updated_at = :now
-                WHERE order_id = :order_id AND status IN ('pending', 'closed')
+                WHERE order_id = :order_id AND status IN ('pending', 'closed', 'paid')
                     AND payment_reconciliation IS NOT NULL RETURNING order_id
             """, dict(order_id=order_id, now=self._timestamp())).fetchone() is not None
 
@@ -232,19 +232,36 @@ class CaseEntitlementService:
                       preserve_closing=preserve_closing, now=self._timestamp()))
             return _row(execute("SELECT * FROM case_entitlement_orders WHERE order_id = :order_id", {"order_id": order_id}))
 
-    def close_unpaid_order(self, order_id: str) -> bool:
-        """Only call after the original gateway authenticated a terminal close."""
+    def close_order_for_payment(
+        self, order_id: str, *, review: bool = False,
+        paid_identity: tuple[str | None, int | None, str | None] | None = None,
+    ) -> bool:
+        """Retire a code after authenticated closure, preserving any financial review."""
         with self._transaction(write=True) as execute:
-            execute("""
-                UPDATE case_entitlement_orders SET status = 'closed', updated_at = :now,
-                    checkout_code_url = NULL, checkout_code_expires_at = NULL, payment_reconciliation = NULL
-                WHERE order_id = :order_id AND status = 'pending'
-                    AND (payment_reconciliation IS NULL OR payment_reconciliation = 'closing')
-            """, dict(order_id=order_id, now=self._timestamp()))
             current = _row(execute("""
-                SELECT status, payment_reconciliation FROM case_entitlement_orders WHERE order_id = :order_id
-            """, {"order_id": order_id}))
-            return current["status"] in {"paid", "refunded", "closed"} and current["payment_reconciliation"] is None
+                SELECT * FROM case_entitlement_orders WHERE order_id = :order_id
+            """ + ("" if self._sqlite else " FOR UPDATE"), {"order_id": order_id}))
+            now = self._timestamp()
+            if current["status"] == "paid" and paid_identity == (
+                current["provider_trade_no"], current["amount_fen"], current["currency"],
+            ):
+                # A verified payment may have committed while the close query
+                # was in flight. Pair its saved identity with the terminal state.
+                self._record_full_refund(execute, current, f"refund:provider:{order_id}", now)
+                return True
+            if current["status"] == "paid" and current["provider_channel"] == "alipay":
+                review = True
+            execute("""
+                UPDATE case_entitlement_orders SET
+                    status = CASE WHEN status = 'pending' THEN 'closed' ELSE status END,
+                    updated_at = :now,
+                    checkout_code_url = NULL, checkout_code_expires_at = NULL,
+                    payment_reconciliation = CASE
+                        WHEN :review OR payment_reconciliation = 'review' THEN 'review' ELSE NULL END
+                WHERE order_id = :order_id AND (status = 'pending'
+                    OR (status IN ('closed', 'paid') AND payment_reconciliation IS NULL AND :review))
+            """, dict(order_id=order_id, review=review, now=now))
+            return current["status"] == "refunded" or not (review or current["payment_reconciliation"] == "review")
 
     def cached_payment(self, order: dict) -> tuple[str, int]:
         expires_at = order["checkout_code_expires_at"]
@@ -425,12 +442,17 @@ class CaseEntitlementService:
             if order["status"] in {"paid", "refunded"}:
                 if (order["provider_channel"], order["provider_trade_no"]) != (provider_channel, provider_trade_no):
                     raise BillingConflictError("此订单已绑定其他支付交易")
-                if fully_refunded and order["status"] == "paid":
-                    self._record_full_refund(execute, order, f"refund:provider:{order_id}", self._timestamp())
+                if order["status"] == "paid":
+                    if fully_refunded:
+                        self._record_full_refund(execute, order, f"refund:provider:{order_id}", self._timestamp())
+                    elif order["payment_reconciliation"] == "review":
+                        raise PaymentRequiresCurrentStateError()
                 return self._entitlement(execute, order)
             if order["status"] not in {"pending", "closed"} or order["provider_channel"] not in {None, provider_channel}:
                 raise BillingConflictError("订单状态或支付渠道不允许入账")
-            if provider_channel == "alipay" and not current_state_verified:
+            if provider_channel == "alipay" and (
+                not current_state_verified or (order["status"] == "closed" and not fully_refunded)
+            ):
                 raise PaymentRequiresCurrentStateError()
             now = self._timestamp()
             order |= dict(provider_channel=provider_channel, provider_trade_no=provider_trade_no,
@@ -482,7 +504,8 @@ class CaseEntitlementService:
         self._append_refund(execute, order, key, now)
         order["now"] = now
         execute("""
-            UPDATE case_entitlement_orders SET status = 'refunded', refunded_at = :now, updated_at = :now
+            UPDATE case_entitlement_orders SET status = 'refunded', refunded_at = :now, updated_at = :now,
+                payment_reconciliation = NULL
             WHERE order_id = :order_id
         """, order)
         execute("""

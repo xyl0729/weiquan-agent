@@ -24,7 +24,7 @@ class PaymentSignatureError(PaymentGatewayError):
 
 
 class PaymentReviewRequiredError(PaymentGatewayError):
-    """An authenticated terminal response does not establish the money movement."""
+    """The available evidence does not establish the money movement."""
 
 
 class PaymentChannelUnavailableError(PaymentGatewayError):
@@ -49,6 +49,17 @@ class VerifiedPaymentNotice:
 
 
 @dataclass(frozen=True)
+class VerifiedClosedTrade:
+    """The code is no longer payable. Financial settlement is still unknown."""
+
+    channel: str
+    order_id: str
+    provider_trade_no: str | None = None
+    amount_fen: int | None = None
+    currency: str | None = None
+
+
+@dataclass(frozen=True)
 class RefundResult:
     channel: str
     refund_no: str
@@ -60,10 +71,12 @@ class PaymentGateway(Protocol):
         self, *, order_id: str, amount_fen: int, currency: str, description: str, notify_url: str,
     ) -> PaymentInitResult: ...
 
-    async def query_payment(self, *, order_id: str) -> Literal["pending", "closed"] | VerifiedPaymentNotice: ...
+    async def query_payment(
+        self, *, order_id: str,
+    ) -> Literal["pending", "closed"] | VerifiedPaymentNotice | VerifiedClosedTrade: ...
 
-    async def close_payment(self, *, order_id: str) -> VerifiedPaymentNotice | None:
-        """Return an authenticated payment or None for a confirmed close. Raise when uncertain."""
+    async def close_payment(self, *, order_id: str) -> VerifiedPaymentNotice | VerifiedClosedTrade | None:
+        """Return verified financial evidence or a confirmed close. Raise when still payable or unknown."""
         ...
 
     def verify_webhook(self, *, headers: Mapping[str, str], raw_body: bytes) -> VerifiedPaymentNotice: ...

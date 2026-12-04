@@ -14,9 +14,9 @@ import httpx
 from app.billing.gateway import (
     PaymentGatewayError,
     PaymentInitResult,
-    PaymentReviewRequiredError,
     PaymentSignatureError,
     RefundResult,
+    VerifiedClosedTrade,
     VerifiedPaymentNotice,
     load_rsa_private_key,
     load_rsa_public_key,
@@ -40,6 +40,11 @@ def _amount_fen(value: str) -> int:
     if not isinstance(value, str) or not re.fullmatch(r"[0-9]{1,16}(?:\.[0-9]{1,2})?", value):
         raise ValueError("Invalid Alipay amount")
     return int(Decimal(value) * 100)
+
+
+def _is_cny(data: Mapping) -> bool:
+    # The domestic product uses CNY when no currency field is supplied.
+    return all(data.get(key, "CNY") == "CNY" for key in ("currency", "trans_currency"))
 
 
 def _raw_response_member(body: str, member: str) -> bytes:
@@ -123,20 +128,21 @@ class AlipayGateway:
             try:
                 trade = payment_identifier(data.get("trade_no"))
                 amount = _amount_fen(data.get("total_amount"))
-                if 0 < amount <= 10_000_000:
+                if 0 < amount <= 10_000_000 and _is_cny(data):
                     return VerifiedPaymentNotice("alipay", order_id, trade, amount, "CNY", "paid")
             except ValueError:
                 pass
         raise PaymentGatewayError()
 
-    async def _closed_payment(self, order_id: str, data: dict) -> VerifiedPaymentNotice:
+    async def _closed_payment(self, order_id: str, data: dict) -> VerifiedPaymentNotice | VerifiedClosedTrade:
+        closed = VerifiedClosedTrade("alipay", order_id)
         try:
             trade = payment_identifier(data.get("trade_no"))
             amount = _amount_fen(data.get("total_amount"))
-            if not 0 < amount <= 10_000_000:
-                raise ValueError()
+            if not 0 < amount <= 10_000_000 or not _is_cny(data):
+                return closed
         except ValueError:
-            raise PaymentReviewRequiredError() from None
+            return closed
 
         # A signed payout timestamp establishes that this CLOSED transaction
         # previously paid. Alipay defines that combination as fully refunded.
@@ -150,22 +156,23 @@ class AlipayGateway:
                     any(refund.get(key) != value for key, value in identity.items())
                     or refund.get("out_trade_no", order_id) != order_id
                     or refund.get("refund_status") != "REFUND_SUCCESS"
+                    or not _is_cny(refund)
                     or _amount_fen(refund.get("total_amount", data["total_amount"])) != amount
                     or _amount_fen(refund.get("refund_amount")) != amount
                 ):
                     raise ValueError()
             except (PaymentGatewayError, ValueError):
-                raise PaymentReviewRequiredError() from None
+                return VerifiedClosedTrade("alipay", order_id, trade, amount, "CNY")
         return VerifiedPaymentNotice("alipay", order_id, trade, amount, "CNY", "refunded")
 
-    async def close_payment(self, *, order_id: str) -> VerifiedPaymentNotice | None:
+    async def close_payment(self, *, order_id: str) -> VerifiedPaymentNotice | VerifiedClosedTrade | None:
         try:
             data = await self._request("alipay.trade.close", {"out_trade_no": order_id})
             if data.get("out_trade_no") != order_id:
                 raise PaymentGatewayError()
         except PaymentGatewayError:
             state = await self.query_payment(order_id=order_id)
-            if isinstance(state, VerifiedPaymentNotice):
+            if isinstance(state, (VerifiedPaymentNotice, VerifiedClosedTrade)):
                 return state
             if state != "closed":
                 raise PaymentGatewayError() from None
@@ -191,6 +198,7 @@ class AlipayGateway:
         if (
             params["out_trade_no"] != order_id or params.get("app_id") != self._app_id
             or params.get("trade_status") not in ("TRADE_SUCCESS", "TRADE_FINISHED")
+            or not _is_cny(params)
             or not 0 < amount <= 10_000_000
         ):
             raise ValueError("Invalid Alipay payment notice")

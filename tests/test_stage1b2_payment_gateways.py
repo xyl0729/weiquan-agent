@@ -404,23 +404,23 @@ def test_alipay_closed_query_preserves_refund_or_holds_for_review(checkout, keys
     client, store, calls, mode = checkout
     sid = store.create_session().id
     original = place(client, sid, "alipay").json()
-    mode.update(reject_close=True, query_state="TRADE_CLOSED", query_trade_no="alipay-trade")
+    mode.update(reject_close=True, query_state="TRADE_CLOSED",
+                query_trade_no="alipay-trade" if payment_proof else "different-trade")
     if payment_proof == "settled_at":
         mode["query_fields"] = {"send_pay_date": "2026-12-04 12:30:00"}
     elif payment_proof == "refund_receipt":
         mode["alipay_refund_status"] = "REFUND_SUCCESS"
 
     switched = place(client, sid, "wechat")
-    assert switched.status_code == (200 if payment_proof else 503)
+    assert switched.status_code == 200
     order_path = order_url(sid) + "/" + original["order_id"]
     for _ in range(2):
         webhook = notice(client, keys, "alipay", original)
         assert webhook.status_code == (200 if payment_proof else 503)
     final = client.get(order_path).json()
-    assert final["status"] == ("refunded" if payment_proof else "pending")
+    assert final["status"] == ("refunded" if payment_proof else "closed")
     if not payment_proof:
         assert final["payment_reconciliation"] == "review"
-        assert place(client, sid, "alipay").status_code == 503
         assert len([call for call in calls if call[0] == "alipay.trade.precreate"]) == 1
     assert not final["has_pro_pass"]
     with store.transaction() as db:
@@ -434,14 +434,14 @@ def test_alipay_late_notice_for_locally_closed_order_requires_current_evidence(c
     original = place(client, sid, "alipay").json()
     replacement = place(client, sid, "wechat")
     assert replacement.status_code == 200
-    mode.update(query_state="TRADE_CLOSED", query_trade_no="alipay-trade")
+    mode.update(query_state="TRADE_SUCCESS", query_trade_no="alipay-trade")
     assert notice(client, keys, "alipay", original).status_code == 503
     state = client.get(order_url(sid) + "/" + original["order_id"]).json()
     assert state["status"] == "closed"
     assert state["payment_reconciliation"] == "review" and not state["has_pro_pass"]
     with store.transaction() as db:
         assert db.execute("SELECT count(*) FROM case_billing_ledger").fetchone()[0] == 0
-    mode["query_fields"] = {"send_pay_date": "2026-12-04 12:30:00"}
+    mode.update(query_state="TRADE_CLOSED", query_fields={"send_pay_date": "2026-12-04 12:30:00"})
     worker = CaseEntitlementService(store, now=lambda: datetime.now(UTC) + timedelta(hours=1))
     assert asyncio.run(reconcile_legacy_orders(worker, client.app.state.payment_gateways)) == 1
     assert worker.find_order(original["order_id"])["status"] == "refunded"
@@ -467,7 +467,7 @@ def test_temporary_alipay_query_does_not_lose_existing_close_obligation(checkout
 
 
 @pytest.mark.parametrize("payout_evidence", [False, True])
-def test_alipay_first_delayed_success_cannot_grant_on_a_closed_trade(checkout, keys, payout_evidence):
+def test_alipay_matching_first_delayed_success_records_refund_on_closed_trade(checkout, keys, payout_evidence):
     client, store, _, mode = checkout
     sid = store.create_session().id
     original = place(client, sid, "alipay").json()
@@ -476,13 +476,71 @@ def test_alipay_first_delayed_success_cannot_grant_on_a_closed_trade(checkout, k
         mode["query_fields"] = {"send_pay_date": "2026-12-04 12:30:00"}
     for _ in range(2):
         webhook = notice(client, keys, "alipay", original)
-        assert webhook.status_code == (200 if payout_evidence else 503)
+        assert webhook.status_code == 200
     final = client.get(order_url(sid) + "/" + original["order_id"]).json()
-    assert final["status"] == ("refunded" if payout_evidence else "pending")
+    assert final["status"] == "refunded"
     assert not final["has_pro_pass"]
     with store.transaction() as db:
-        expected = (2, 0) if payout_evidence else (0, 0)
-        assert db.execute("SELECT count(*), coalesce(sum(amount_fen), 0) FROM case_billing_ledger").fetchone()[:] == expected
+        assert db.execute("SELECT count(*), sum(amount_fen) FROM case_billing_ledger").fetchone()[:] == (2, 0)
+
+
+@pytest.mark.parametrize("channel", ["alipay", "wechat"])
+@pytest.mark.parametrize("periodic", [False, True])
+def test_alipay_review_releases_checkout_only_after_verified_closure(checkout, keys, channel, periodic):
+    client, store, calls, mode = checkout
+    case = store.create_session()
+    old = place(client, case.id, "alipay", key="old-qr").json()
+    order_id = old["order_id"]
+    order_path = order_url(case.id) + "/" + order_id
+    mode["query_state"] = "WAIT_BUYER_PAY"
+    assert notice(client, keys, "alipay", old).status_code == 503
+    assert client.get(order_path).json()["payment_reconciliation"] == "review"
+    assert place(client, case.id, channel).status_code == 503
+    mode.update(query_state="TRADE_CLOSED", query_fields={"out_trade_no": str(uuid4())})
+    assert place(client, case.id, channel).status_code == 503
+    assert client.get(order_path).json()["status"] == "pending"
+    assert len([call for call in calls if call[0] in {"alipay.trade.precreate", "/v3/pay/transactions/native"}]) == 1
+    mode.pop("query_fields")
+    if periodic:
+        worker = CaseEntitlementService(store, now=lambda: datetime.now(UTC) + timedelta(hours=1))
+        assert asyncio.run(reconcile_legacy_orders(worker, client.app.state.payment_gateways)) == 0
+        assert worker.find_order(order_id)["status"] == "closed"
+
+    fresh = place(client, case.id, channel)
+    assert fresh.status_code == 200
+    assert fresh.json()["order_id"] != order_id
+    final = client.get(order_path).json()
+    assert (final["status"], final["payment_reconciliation"]) == ("closed", "review")
+    assert place(client, case.id, "alipay", key="old-qr").status_code == 409
+
+
+@pytest.mark.parametrize("conflicting_query", [{"trade_no": "other"}, {"total_amount": "19.89"}, {"currency": "USD"}, {}])
+def test_alipay_closed_callback_evidence_is_bound_to_original_order(checkout, keys, conflicting_query):
+    client, store, _, mode = checkout
+    sid = store.create_session().id
+    original = place(client, sid, "alipay").json()
+    mode.update(reject_close=True, query_state="TRADE_CLOSED", query_fields=conflicting_query)
+    replacement = place(client, sid, "wechat")
+    assert replacement.status_code == 200
+    assert notice(client, keys, "wechat", replacement.json()).status_code == 200
+    for _ in range(2):
+        response = notice(client, keys, "alipay", original)
+        assert response.status_code == (503 if conflicting_query else 200)
+    with store.transaction() as db:
+        entries = db.execute(
+            "SELECT entry_type, amount_fen FROM case_billing_ledger WHERE order_id = ? ORDER BY entry_type",
+            (original["order_id"],),
+        ).fetchall()
+        assert [tuple(row) for row in entries] == ([] if conflicting_query else [
+            ("payment_captured", 1990), ("refund_issued", -1990),
+        ])
+        states = dict(db.execute("SELECT order_id, status FROM case_entitlements"))
+        assert states[replacement.json()["order_id"]] == "active"
+        assert states.get(original["order_id"]) == (None if conflicting_query else "revoked")
+    old = client.get(order_url(sid) + "/" + original["order_id"]).json()
+    assert (old["status"], old["payment_reconciliation"]) == (
+        ("closed", "review") if conflicting_query else ("refunded", None)
+    )
 
 
 def test_checkout_requires_registered_owner_and_csrf(checkout):

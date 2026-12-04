@@ -9,7 +9,7 @@ from uuid import uuid4
 
 import pytest
 
-from app.billing.gateway import PaymentGatewayError, PaymentInitResult, VerifiedPaymentNotice
+from app.billing.gateway import PaymentGatewayError, PaymentInitResult, VerifiedClosedTrade, VerifiedPaymentNotice
 from app.billing.reconciliation import reconcile_legacy_orders
 from app.billing.service import CaseEntitlementService
 from app.db.session import SessionStore
@@ -164,7 +164,7 @@ def test_legacy_double_order_records_both_late_payments(checkout, callback_first
     session = store.create_session()
     service = CaseEntitlementService(store)
     orders = []
-    for channel in ("wechat", "alipay"):
+    for channel in ("alipay", "wechat"):
         order = service.create_order(
             owner_id=session.owner_id, session_id=session.id, idempotency_key=uuid4().hex,
             amount_fen=1990, provider_channel=channel,
@@ -173,15 +173,15 @@ def test_legacy_double_order_records_both_late_payments(checkout, callback_first
         orders.append(order)
 
     if callback_first:
-        response = client.post("/api/billing/webhooks/wechat", content=f"{orders[0]['order_id']} wechat-trade")
+        response = client.post("/api/billing/webhooks/alipay", content=f"{orders[0]['order_id']} alipay-trade")
         assert response.status_code == 200
         assert not payments.live
     else:
-        checkout_response = place(client, session.id, "wechat")
+        checkout_response = place(client, session.id, "alipay")
         assert checkout_response.status_code == 200
         assert checkout_response.json()["order_id"] == orders[0]["order_id"]
-        assert payments.live == {orders[0]["order_id"]: "wechat"}
-    for order in reversed(orders):
+        assert payments.live == {orders[0]["order_id"]: "alipay"}
+    for order in orders:
         channel, order_id = order["provider_channel"], order["order_id"]
         for _ in range(2):
             response = client.post(f"/api/billing/webhooks/{channel}", content=f"{order_id} {channel}-trade")
@@ -212,6 +212,44 @@ def test_payment_wins_the_channel_switch_race(checkout):
         assert callback.status_code == 200
     with store.transaction() as db:
         assert db.execute("SELECT count(*) FROM case_billing_ledger").fetchone()[0] == 1
+
+
+@pytest.mark.parametrize("matching", [False, True])
+def test_alipay_closed_trade_reconciles_payment_committed_during_close(checkout, monkeypatch, matching):
+    client, store, _, _ = checkout
+    payments = FakePayments(client).install()
+    case = store.create_session()
+    old = place(client, case.id, "alipay").json()
+    service = CaseEntitlementService(store)
+
+    async def close(order_id, channel):
+        payments.live.pop(order_id)
+        # The callback got a signed paid query before close got the signed CLOSED query.
+        service.capture_payment_and_grant(
+            order_id=order_id, owner_id=case.owner_id, provider_channel=channel,
+            provider_trade_no="earlier-trade", amount_fen=1990, current_state_verified=True,
+        )
+        return VerifiedClosedTrade(channel, order_id, "earlier-trade" if matching else "other-trade", 1990, "CNY")
+
+    payments.on_close = close
+    response = place(client, case.id, "wechat")
+    assert response.status_code == (200 if matching else 409)
+    current = service.find_order(old["order_id"])
+    assert (current["status"], current["payment_reconciliation"]) == (
+        ("refunded", None) if matching else ("paid", "review")
+    )
+    with store.transaction() as db:
+        expected = (2, 0) if matching else (1, 1990)
+        assert db.execute("SELECT count(*), sum(amount_fen) FROM case_billing_ledger").fetchone()[:] == expected
+    if not matching:
+        async def query(*, order_id):
+            return VerifiedClosedTrade("alipay", order_id, "earlier-trade", 1990, "CNY")
+
+        gateways = client.app.state.payment_gateways
+        monkeypatch.setattr(gateways.get("alipay"), "query_payment", query)
+        worker = CaseEntitlementService(store, now=lambda: datetime.now(UTC) + timedelta(hours=1))
+        assert asyncio.run(reconcile_legacy_orders(worker, gateways)) == 1
+        assert worker.find_order(old["order_id"])["status"] == "refunded"
 
 
 def test_active_pass_is_reported_while_a_legacy_order_remains_uncertain(checkout):
