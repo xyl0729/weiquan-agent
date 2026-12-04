@@ -37,7 +37,7 @@ async def record_notice(
     ):
         raise PaymentGatewayError()
     try:
-        return await anyio.to_thread.run_sync(partial(
+        entitlement = await anyio.to_thread.run_sync(partial(
             service.capture_payment_and_grant,
             order_id=notice.order_id, owner_id=order["owner_id"], amount_fen=notice.amount_fen,
             currency=notice.currency, provider_channel=notice.channel, provider_trade_no=notice.provider_trade_no,
@@ -53,6 +53,10 @@ async def record_notice(
         if notice.paid_status == "refunded":
             await _retire_for_review(service, order, notice)
         raise
+    if not current_state_verified and (notice.amount_fen, notice.currency) != (order["amount_fen"], order["currency"]):
+        # Report the conflict only after the authenticated evidence has committed.
+        raise BillingConflictError("实收金额或币种与订单不符")
+    return entitlement
 
 
 async def _retire_for_review(

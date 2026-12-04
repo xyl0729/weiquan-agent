@@ -483,15 +483,16 @@ class CaseEntitlementService:
                 evidence = json.loads(order["payment_evidence"] or "{}")
                 if requires_prior_payment and "notice" not in evidence and order["status"] != "paid":
                     return None
-            if (order["amount_fen"], order["currency"]) != (amount_fen, currency):
-                raise BillingConflictError("实收金额或币种与订单不符")
-            _money(amount_fen, currency)
             if provider_channel == "alipay" and not current_state_verified and (
                 order["status"] in {"pending", "closed"} or
                 (order["status"] == "paid" and order["payment_reconciliation"] == "review")
             ):
+                _money(amount_fen, currency)
                 self._remember_payment_notice(execute, order, (provider_trade_no, amount_fen, currency))
                 return None
+            if (order["amount_fen"], order["currency"]) != (amount_fen, currency):
+                raise BillingConflictError("实收金额或币种与订单不符")
+            _money(amount_fen, currency)
             if order["status"] in {"paid", "refunded"}:
                 if (order["provider_channel"], order["provider_trade_no"]) != (provider_channel, provider_trade_no):
                     raise BillingConflictError("此订单已绑定其他支付交易")

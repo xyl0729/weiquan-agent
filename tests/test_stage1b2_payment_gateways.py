@@ -303,12 +303,11 @@ def test_verified_payment_only_grants_once(checkout, keys, channel):
         assert notice(client, keys, channel, order, serial="WRONG").status_code == 401
         assert notice(client, keys, channel, order, mchid="other").status_code == 400
         bad_amount = {"amount": {"total": 1989, "currency": "CNY"}}
+        assert notice(client, keys, channel, order, **bad_amount).status_code == 409
     else:
         assert notice(client, keys, channel, order, tamper=True).status_code == 401
         assert notice(client, keys, channel, order, app_id="other").status_code == 400
         assert notice(client, keys, channel, order, total_amount="19.901").status_code == 400
-        bad_amount = {"total_amount": "19.89"}
-    assert notice(client, keys, channel, order, **bad_amount).status_code == 409
     assert client.get(order_url(sid) + "/" + order["order_id"]).json()["status"] == "pending"
     with store.transaction() as db:
         assert db.execute("SELECT count(*) FROM case_billing_ledger").fetchone()[0] == 0
@@ -576,6 +575,32 @@ def test_alipay_conflicting_query_cannot_settle_after_restart(checkout, keys, qu
             [("payment_captured", 1990), ("refund_issued", -1990)]
             if query_state == "TRADE_CLOSED" else [("payment_captured", 1990)]
         )
+
+
+@pytest.mark.parametrize("close_required", [False, True])
+def test_alipay_amount_conflict_cannot_settle_after_restart(checkout, keys, close_required):
+    client, store, _, mode = checkout
+    case = store.create_session()
+    order = place(client, case.id, "alipay").json()
+    if close_required:
+        CaseEntitlementService(store).mark_order_reconciliation(order["order_id"])
+    response = notice(client, keys, "alipay", order, total_amount="19.89", trade_no="conflicting-trade")
+    assert response.status_code == 409
+
+    mode.update(query_state="TRADE_SUCCESS", query_trade_no="alipay-trade")
+    if close_required:
+        mode["reject_close"] = True
+    for hours in (1, 2):
+        worker = CaseEntitlementService(SessionStore(store.path), now=lambda: datetime.now(UTC) + timedelta(hours=hours))
+        assert asyncio.run(reconcile_legacy_orders(worker, client.app.state.payment_gateways)) == 0
+        assert not worker.has_active_entitlement(case.id, case.owner_id)
+        row = worker.find_order(order["order_id"])
+        assert (row["status"], row["payment_reconciliation"]) == ("pending", "review")
+        evidence = json.loads(row["payment_evidence"])
+        assert evidence["notice"] == ["conflicting-trade", 1989, "CNY"]
+        assert evidence["query_conflict"]["identity"] == ["alipay-trade", 1990, "CNY"]
+    with store.transaction() as db:
+        assert db.execute("SELECT count(*) FROM case_billing_ledger").fetchone()[0] == 0
 
 
 @pytest.mark.parametrize("review_first", [True, False])
