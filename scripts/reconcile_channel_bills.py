@@ -23,7 +23,8 @@
   支付宝暂以完成时间定账期，仍待实账确认。金额按业务类型转为正收款或负退款。
   双方按单号允许跨日匹配。反查本站缺失渠道行时以账本时间换算为北京时间，
   跨期入账需结合相邻渠道账单复核。本站每单最多一条全额退款分录，
-  渠道的多笔部分退款逐笔检查，退款批次不合并。
+  渠道的多笔部分退款逐笔检查，退款批次不合并。支付宝自动确认的全额退款若能唯一
+  对应到渠道明细，会输出 refund_batch_unconfirmed，由操作人核对退款批次号。
 
 退出码
   0 零差异；1 有待复核差异；2 输入无效或无法读取。
@@ -44,6 +45,7 @@ import json
 import re
 import sqlite3
 import sys
+from collections import Counter
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
@@ -271,6 +273,13 @@ def _reconcile(channel: str, bill: list[BillRow], snapshot: list[dict], start: d
     trades = {row["order_trade_no"]: order_id for order_id, row in orders.items()
               if row["order_channel"] == channel and row["order_trade_no"]}
     trades.update({row["ledger_trade_no"]: row["order_id"] for row in movements.values()})
+    refund_orders = Counter()
+    refund_trades = Counter()
+    if channel == "alipay":
+        for row in bill:
+            if row.kind == REFUND:
+                refund_orders[_order_id(row.merchant_order)] += 1
+                refund_trades[row.trade_no] += 1
     observed = set()
     first_lines = {}
     differences = []
@@ -329,10 +338,21 @@ def _reconcile(channel: str, bill: list[BillRow], snapshot: list[dict], start: d
             elif row.status == "SUCCESS":
                 differences.append(dict(info, code="missing_site_refund"))
             continue
-        if row.kind == REFUND and (not row.refund_no or entry["idempotency_key"] != f"refund:{row.refund_no}"):
-            differences.append(dict(info, code="refund_id_mismatch",
-                                    ledger_refund_no=entry["idempotency_key"].removeprefix("refund:")))
-            continue
+        if row.kind == REFUND:
+            ledger_key = entry["idempotency_key"]
+            ledger_refund_no = ledger_key.removeprefix("refund:")
+            automatic_alipay_refund = channel == "alipay" and ledger_key == f"refund:provider:{order_id}"
+            if (
+                automatic_alipay_refund and row.status == "SUCCESS" and row.refund_no
+                and merchant_id and row.trade_no
+                and refund_orders[merchant_id] == refund_trades[row.trade_no] == 1
+                and row.amount_fen == int(entry["ledger_amount_fen"]) == -int(order["order_amount_fen"])
+                and row.currency == entry["ledger_currency"] == order["order_currency"]
+            ):
+                differences.append(dict(info, code="refund_batch_unconfirmed", ledger_refund_no=ledger_refund_no))
+            elif automatic_alipay_refund or not row.refund_no or ledger_key != f"refund:{row.refund_no}":
+                differences.append(dict(info, code="refund_id_mismatch", ledger_refund_no=ledger_refund_no))
+                continue
 
         observed.add(key)
         if int(entry["ledger_amount_fen"]) != row.amount_fen or entry["ledger_currency"] != row.currency:
