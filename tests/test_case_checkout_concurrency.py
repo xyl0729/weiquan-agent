@@ -23,6 +23,7 @@ class FakePayments:
         self.client = client
         self.live = {}
         self.closed = set()
+        self.paid = {}
         self.creates = []
         self.close_attempts = []
         self.fail_create = False
@@ -65,6 +66,8 @@ class FakeChannel:
         return None
 
     async def query_payment(self, *, order_id):
+        if order_id in self.payments.paid:
+            return self.payments.paid[order_id]
         if order_id in self.payments.live:
             return "pending"
         if order_id in self.payments.closed:
@@ -74,7 +77,9 @@ class FakeChannel:
     def verify_webhook(self, *, headers, raw_body):
         order_id, trade = raw_body.decode().split()
         self.payments.live.pop(order_id, None)
-        return VerifiedPaymentNotice(self.channel, order_id, trade, 1990, "CNY", "paid")
+        notice = VerifiedPaymentNotice(self.channel, order_id, trade, 1990, "CNY", "paid")
+        self.payments.paid[order_id] = notice
+        return notice
 
 
 def test_two_tabs_reuse_one_merchant_order(checkout):
@@ -107,10 +112,10 @@ def test_timeout_retains_order_until_old_channel_confirms_closure(checkout):
     old_id, = payments.live
     assert place(client, sid, "alipay").status_code == 503
     assert payments.live == {old_id: "wechat"}
+    assert place(client, sid, "wechat", key="retry-in-another-tab").status_code == 503
+    assert payments.creates == [("wechat", old_id)]
 
     payments.fail_create = payments.fail_close = False
-    retry = place(client, sid, "wechat", key="retry-in-another-tab")
-    assert retry.json()["order_id"] == old_id
     replacement = place(client, sid, "alipay")
     assert replacement.status_code == 200
     assert payments.closed == {old_id}
@@ -228,7 +233,7 @@ def test_active_pass_is_reported_while_a_legacy_order_remains_uncertain(checkout
     assert payments.live == {legacy["order_id"]: "alipay"}
 
 
-@pytest.mark.parametrize("provider_result", ["closed", "paid", "refunded"])
+@pytest.mark.parametrize("provider_result", ["closed", "paid", "refunded", "closed_after_original_refund"])
 def test_legacy_close_retries_after_gateway_recovers(checkout, monkeypatch, provider_result):
     client, store, _, _ = checkout
     payments = FakePayments(client).install()
@@ -269,6 +274,10 @@ def test_legacy_close_retries_after_gateway_recovers(checkout, monkeypatch, prov
     assert cleanup.main(["--limit", "1"]) == 0
     assert payments.close_attempts == [old_id, old_id]
 
+    if provider_result == "closed_after_original_refund":
+        CaseEntitlementService(store).record_refund_and_revoke(
+            order_id=first["order_id"], owner_id=session.owner_id, idempotency_key="original-payment-refund",
+        )
     if provider_result == "paid":
         async def confirmed_payment(order_id, channel):
             payments.live.pop(order_id)
@@ -293,14 +302,16 @@ def test_legacy_close_retries_after_gateway_recovers(checkout, monkeypatch, prov
     now += timedelta(hours=1)
     assert cleanup.main(["--limit", "1"]) == 0
     assert payments.close_attempts == [old_id, old_id, old_id]
-    assert CaseEntitlementService(store).find_order(old_id)["status"] == provider_result
+    expected_status = "closed" if provider_result == "closed_after_original_refund" else provider_result
+    assert CaseEntitlementService(store).find_order(old_id)["status"] == expected_status
     assert not payments.live
     assert len(payments.creates) == 1
-    if provider_result != "closed":
+    if provider_result in {"paid", "refunded"}:
         replay = client.post("/api/billing/webhooks/alipay", content=f"{old_id} late-paid")
         assert replay.status_code == 200
     with store.transaction() as db:
-        expected = {"closed": (1, 1990), "paid": (2, 3980), "refunded": (3, 1990)}
+        expected = {"closed": (1, 1990), "paid": (2, 3980), "refunded": (3, 1990),
+                    "closed_after_original_refund": (2, 0)}
         assert db.execute("SELECT count(*), sum(amount_fen) FROM case_billing_ledger").fetchone()[:] == expected[provider_result]
 
 
@@ -330,16 +341,22 @@ def test_periodic_close_rechecks_after_checkout_lock_contention(checkout, refund
                 order_id=first["order_id"], owner_id=case.owner_id, idempotency_key="first-refund",
             )
 
-    assert asyncio.run(reconcile_legacy_orders(worker, gateways)) == (0 if refund_winner else 1)
     if refund_winner:
-        assert not payments.close_attempts
+        payments.fail_close = True
+        assert place(client, case.id, "alipay").status_code == 503
+        assert payments.creates == [("wechat", first["order_id"])]
+        payments.close_attempts.clear()
+        payments.fail_close = False
+    assert asyncio.run(reconcile_legacy_orders(worker, gateways)) == 1
+    assert payments.close_attempts == [legacy_id]
+    assert service.find_order(legacy_id)["status"] == "closed"
+    if refund_winner:
         new_checkout = place(client, case.id, "alipay")
         assert new_checkout.status_code == 200
-        assert new_checkout.json()["order_id"] == legacy_id
+        assert new_checkout.json()["order_id"] != legacy_id
         assert service.find_order(first["order_id"])["status"] == "refunded"
-    else:
-        assert payments.close_attempts == [legacy_id]
-        assert service.find_order(legacy_id)["status"] == "closed"
+        assert asyncio.run(reconcile_legacy_orders(worker, gateways)) == 0
+        assert payments.live == {new_checkout.json()["order_id"]: "alipay"}
 
 
 def _sqlite_worker(path, scope, key, ready, result):
@@ -389,6 +406,7 @@ def test_sqlite_v9_upgrade_preserves_existing_orders_and_key_bindings(checkout):
         db.execute("DROP TABLE case_checkout_keys")
         db.execute("ALTER TABLE case_entitlement_orders DROP COLUMN checkout_code_url")
         db.execute("ALTER TABLE case_entitlement_orders DROP COLUMN checkout_code_expires_at")
+        db.execute("ALTER TABLE case_entitlement_orders DROP COLUMN payment_reconciliation")
         db.execute("PRAGMA user_version = 9")
     store.initialize()
     store.initialize()
@@ -397,3 +415,24 @@ def test_sqlite_v9_upgrade_preserves_existing_orders_and_key_bindings(checkout):
     assert replay.status_code == 200
     assert replay.json()["order_id"] == before["order_id"]
     assert set(payments.live) == {before["order_id"]}
+
+
+def test_sqlite_v10_reconstructs_legacy_obligation_after_original_refund(checkout):
+    _, store, _, _ = checkout
+    case = store.create_session()
+    service = CaseEntitlementService(store)
+    scope = dict(owner_id=case.owner_id, session_id=case.id, amount_fen=1990, provider_channel="wechat")
+    first = service.create_order(**scope, idempotency_key="winner")
+    legacy = service.create_order(**scope, idempotency_key="legacy")
+    service.capture_payment_and_grant(
+        order_id=first["order_id"], provider_trade_no="winner-trade",
+        **{key: scope[key] for key in ("owner_id", "amount_fen", "provider_channel")},
+    )
+    service.record_refund_and_revoke(
+        order_id=first["order_id"], owner_id=case.owner_id, idempotency_key="winner-refund",
+    )
+    with store.transaction(immediate=True) as db:
+        db.execute("ALTER TABLE case_entitlement_orders DROP COLUMN payment_reconciliation")
+        db.execute("PRAGMA user_version = 10")
+    store.initialize()
+    assert service.find_order(legacy["order_id"])["payment_reconciliation"] == "closing"

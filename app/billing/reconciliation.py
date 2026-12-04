@@ -7,7 +7,9 @@ from functools import partial
 import anyio
 
 from app.agent.errors import StorageUnavailableError
-from app.billing.gateway import PaymentGatewayError, PaymentGatewayRegistry, VerifiedPaymentNotice
+from app.billing.gateway import (
+    PaymentGateway, PaymentGatewayError, PaymentGatewayRegistry, PaymentReviewRequiredError, VerifiedPaymentNotice,
+)
 from app.billing.service import BillingConflictError, CaseEntitlementService
 
 
@@ -26,21 +28,50 @@ async def checkout_gateway_lock(service: CaseEntitlementService, session_id: str
             await anyio.to_thread.run_sync(guard.__exit__, None, None, None)
 
 
-async def record_notice(service: CaseEntitlementService, order: dict, notice: VerifiedPaymentNotice) -> dict:
-    if (notice.order_id, notice.channel, notice.paid_status) != (
-        order["order_id"], order["provider_channel"], "paid",
+async def record_notice(
+    service: CaseEntitlementService, order: dict, notice: VerifiedPaymentNotice, *, current_state_verified: bool = False,
+) -> dict:
+    if (notice.order_id, notice.channel) != (order["order_id"], order["provider_channel"]) or (
+        notice.paid_status != "paid" and not (current_state_verified and notice.paid_status == "refunded")
     ):
         raise PaymentGatewayError()
-    return await anyio.to_thread.run_sync(partial(
-        service.capture_payment_and_grant,
-        order_id=notice.order_id, owner_id=order["owner_id"], amount_fen=notice.amount_fen,
-        currency=notice.currency, provider_channel=notice.channel, provider_trade_no=notice.provider_trade_no,
-    ))
+    try:
+        return await anyio.to_thread.run_sync(partial(
+            service.capture_payment_and_grant,
+            order_id=notice.order_id, owner_id=order["owner_id"], amount_fen=notice.amount_fen,
+            currency=notice.currency, provider_channel=notice.channel, provider_trade_no=notice.provider_trade_no,
+            current_state_verified=current_state_verified, fully_refunded=notice.paid_status == "refunded",
+        ))
+    except BillingConflictError:
+        if notice.paid_status == "refunded":
+            await anyio.to_thread.run_sync(partial(service.mark_order_reconciliation, order["order_id"], review=True))
+        raise
+
+
+async def query_checkout_payment(service: CaseEntitlementService, gateway: PaymentGateway, order: dict):
+    try:
+        return await gateway.query_payment(order_id=order["order_id"])
+    except PaymentReviewRequiredError:
+        await anyio.to_thread.run_sync(partial(service.mark_order_reconciliation, order["order_id"], review=True))
+        raise
 
 
 async def close_checkout_order(service: CaseEntitlementService, gateways: PaymentGatewayRegistry, order: dict) -> None:
+    order = await anyio.to_thread.run_sync(service.mark_order_reconciliation, order["order_id"])
+    if order["status"] != "pending" and order["payment_reconciliation"] != "review":
+        return
     try:
-        notice = await gateways.get(order["provider_channel"]).close_payment(order_id=order["order_id"])
+        gateway = gateways.get(order["provider_channel"])
+        if order["payment_reconciliation"] == "review":
+            state = await gateway.query_payment(order_id=order["order_id"])
+            if not isinstance(state, VerifiedPaymentNotice):
+                raise PaymentReviewRequiredError()
+            notice = state
+        else:
+            notice = await gateway.close_payment(order_id=order["order_id"])
+    except PaymentReviewRequiredError:
+        await anyio.to_thread.run_sync(partial(service.mark_order_reconciliation, order["order_id"], review=True))
+        raise
     except PaymentGatewayError:
         # A callback can commit while the gateway rejects a close on a paid order.
         current = await anyio.to_thread.run_sync(service.find_order, order["order_id"])
@@ -48,9 +79,9 @@ async def close_checkout_order(service: CaseEntitlementService, gateways: Paymen
             raise
         return
     if notice is not None:
-        await record_notice(service, order, notice)
-    else:
-        await anyio.to_thread.run_sync(service.close_unpaid_order, order["order_id"])
+        await record_notice(service, order, notice, current_state_verified=True)
+    elif not await anyio.to_thread.run_sync(service.close_unpaid_order, order["order_id"]):
+        raise PaymentReviewRequiredError()
 
 
 async def try_close_paid_scope_orders(

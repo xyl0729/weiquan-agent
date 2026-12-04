@@ -303,7 +303,7 @@ def test_existing_sqlite_v8_case_survives_billing_schema_upgrade(tmp_path):
 
 
 def test_readiness_uses_current_alembic_revision(tmp_path):
-    assert set(ScriptDirectory.from_config(Config('alembic.ini')).get_heads()) == SUPPORTED_DATABASE_REVISIONS == {'20261204_0015'}
+    assert set(ScriptDirectory.from_config(Config('alembic.ini')).get_heads()) == SUPPORTED_DATABASE_REVISIONS == {'20261204_0016'}
     pipeline, _ = make_pipeline(tmp_path)
     app = create_app(pipeline.settings, pipeline=pipeline)
     engine = create_engine('sqlite:///' + (tmp_path / 'probe.db').as_posix())
@@ -312,8 +312,8 @@ def test_readiness_uses_current_alembic_revision(tmp_path):
     try:
         with engine.begin() as conn:
             conn.execute(text('CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL)'))
-            conn.execute(text("INSERT INTO alembic_version VALUES ('20261204_0015')"))
-        assert probe_database(engine, supported_revisions=set(SUPPORTED_DATABASE_REVISIONS)) == '20261204_0015'
+            conn.execute(text("INSERT INTO alembic_version VALUES ('20261204_0016')"))
+        assert probe_database(engine, supported_revisions=set(SUPPORTED_DATABASE_REVISIONS)) == '20261204_0016'
         client = TestClient(app)
         assert client.get('/ready').json()['checks']['session_database'] == 'ok'
         with engine.begin() as conn:
@@ -368,7 +368,7 @@ def test_postgres_migration_and_concurrent_billing_transactions():
         with pytest.raises(MigrationVersionError):
             probe_database(engine, supported_revisions=set(SUPPORTED_DATABASE_REVISIONS))
         migrate(command.upgrade, 'head')
-        assert probe_database(engine, supported_revisions=set(SUPPORTED_DATABASE_REVISIONS)) == '20261204_0015'
+        assert probe_database(engine, supported_revisions=set(SUPPORTED_DATABASE_REVISIONS)) == '20261204_0016'
         service = CaseEntitlementService(store)
         assert service.create_order(
             owner_id=OWNER, session_id=legacy_case, idempotency_key='legacy-key',
@@ -427,6 +427,9 @@ def test_postgres_migration_and_concurrent_billing_transactions():
         with cleanup.checkout_lock(sid, wait=False):
             assert cleanup.begin_legacy_close_attempt(legacy_pending["order_id"], None)
             assert not cleanup.begin_legacy_close_attempt(legacy_pending["order_id"], None)
+            assert cleanup.mark_order_reconciliation(
+                legacy_pending["order_id"], review=True, preserve_closing=True,
+            )["payment_reconciliation"] == "closing"
         assert service.find_order(legacy_pending["order_id"])["status"] == "pending"
         assert service.get_case_entitlement_status(sid, OWNER)['has_pro_pass'] is True
         assert service.get_order(order['order_id'], OWNER, sid)['has_pro_pass'] is True
@@ -449,12 +452,17 @@ def test_postgres_migration_and_concurrent_billing_transactions():
         with pytest.raises(DBAPIError, match='append-only'), engine.begin() as conn:
             conn.execute(text('UPDATE case_billing_ledger SET amount_fen = 1'))
 
+        migrate(command.downgrade, '20261204_0015')
+        with pytest.raises(MigrationVersionError):
+            probe_database(engine, supported_revisions=set(SUPPORTED_DATABASE_REVISIONS))
+        migrate(command.upgrade, 'head')
+        assert service.find_order(legacy_pending["order_id"])["payment_reconciliation"] == "closing"
         migrate(command.downgrade, '20261202_0013')
         with engine.connect() as conn:
             assert conn.execute(text("SELECT to_regclass('case_billing_ledger')")).scalar_one() is None
             assert conn.execute(text('SELECT version_num FROM alembic_version')).scalar_one() == '20261202_0013'
         migrate(command.upgrade, 'head')
-        assert probe_database(engine, supported_revisions=set(SUPPORTED_DATABASE_REVISIONS)) == '20261204_0015'
+        assert probe_database(engine, supported_revisions=set(SUPPORTED_DATABASE_REVISIONS)) == '20261204_0016'
     finally:
         engine.dispose()
         with admin.begin() as conn:

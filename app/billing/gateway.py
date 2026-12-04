@@ -23,6 +23,10 @@ class PaymentSignatureError(PaymentGatewayError):
     """A provider message failed authenticity checks."""
 
 
+class PaymentReviewRequiredError(PaymentGatewayError):
+    """An authenticated terminal response does not establish the money movement."""
+
+
 class PaymentChannelUnavailableError(PaymentGatewayError):
     """The selected payment channel has no usable configuration."""
 

@@ -35,6 +35,10 @@ class CaseEntitlementAlreadyActiveError(BillingConflictError):
     """This case already has an active pass."""
 
 
+class PaymentRequiresCurrentStateError(BillingConflictError):
+    """First Alipay settlement requires the current authenticated trade state."""
+
+
 def _identifier(value: str, limit: int) -> str:
     if not isinstance(value, str) or not value.strip() or len(value) > limit or "\x00" in value:
         raise ValueError("无效的订单或支付标识")
@@ -183,17 +187,17 @@ class CaseEntitlementService:
             cutoff -= _LEGACY_CLOSE_RETRY_INTERVAL
         return [dict(row) for row in execute("""
             SELECT pending.* FROM case_entitlement_orders pending
-            WHERE pending.status = 'pending' AND pending.provider_channel IS NOT NULL
+            WHERE (pending.status = 'pending' AND pending.payment_reconciliation IS NOT NULL
+                   OR pending.status = 'closed' AND pending.payment_reconciliation = 'review')
                 AND pending.order_id = COALESCE(:order_id, pending.order_id)
                 AND pending.updated_at <= :cutoff
-                AND EXISTS (
-                    SELECT 1 FROM case_entitlement_orders paid JOIN case_entitlements e ON e.order_id = paid.order_id
-                    WHERE paid.status = 'paid' AND e.status = 'active'
-                        AND paid.order_id = COALESCE(:paid_order_id, paid.order_id)
+                AND (CAST(:paid_order_id AS VARCHAR(36)) IS NULL OR EXISTS (
+                    SELECT 1 FROM case_entitlement_orders paid
+                    WHERE paid.order_id = :paid_order_id AND paid.status IN ('paid', 'refunded')
                         AND pending.owner_id = paid.owner_id AND pending.session_id = paid.session_id
                         AND pending.sku_code = paid.sku_code AND pending.created_at <= paid.paid_at
-                        AND (CAST(:paid_order_id AS VARCHAR(36)) IS NULL OR pending.updated_at <= paid.paid_at)
-                )
+                        AND pending.updated_at <= paid.paid_at
+                ))
             ORDER BY pending.updated_at, pending.order_id
             LIMIT :limit
         """, dict(order_id=order_id, paid_order_id=paid_order_id, limit=limit,
@@ -210,21 +214,41 @@ class CaseEntitlementService:
                 return False
             return execute("""
                 UPDATE case_entitlement_orders SET updated_at = :now
-                WHERE order_id = :order_id AND status = 'pending' RETURNING order_id
+                WHERE order_id = :order_id AND status IN ('pending', 'closed')
+                    AND payment_reconciliation IS NOT NULL RETURNING order_id
             """, dict(order_id=order_id, now=self._timestamp())).fetchone() is not None
 
-    def close_unpaid_order(self, order_id: str) -> None:
+    def mark_order_reconciliation(self, order_id: str, *, review: bool = False, preserve_closing: bool = False) -> dict:
+        with self._transaction(write=True) as execute:
+            execute("""
+                UPDATE case_entitlement_orders
+                SET payment_reconciliation = :state, checkout_code_url = NULL, checkout_code_expires_at = NULL,
+                    updated_at = :now
+                WHERE order_id = :order_id AND (status = 'pending' OR (:state = 'review' AND status = 'closed'))
+                    AND (payment_reconciliation IS NULL OR (
+                        :state = 'review' AND payment_reconciliation = 'closing' AND NOT :preserve_closing
+                    ))
+            """, dict(order_id=order_id, state="review" if review else "closing",
+                      preserve_closing=preserve_closing, now=self._timestamp()))
+            return _row(execute("SELECT * FROM case_entitlement_orders WHERE order_id = :order_id", {"order_id": order_id}))
+
+    def close_unpaid_order(self, order_id: str) -> bool:
         """Only call after the original gateway authenticated a terminal close."""
         with self._transaction(write=True) as execute:
             execute("""
                 UPDATE case_entitlement_orders SET status = 'closed', updated_at = :now,
-                    checkout_code_url = NULL, checkout_code_expires_at = NULL
+                    checkout_code_url = NULL, checkout_code_expires_at = NULL, payment_reconciliation = NULL
                 WHERE order_id = :order_id AND status = 'pending'
+                    AND (payment_reconciliation IS NULL OR payment_reconciliation = 'closing')
             """, dict(order_id=order_id, now=self._timestamp()))
+            current = _row(execute("""
+                SELECT status, payment_reconciliation FROM case_entitlement_orders WHERE order_id = :order_id
+            """, {"order_id": order_id}))
+            return current["status"] in {"paid", "refunded", "closed"} and current["payment_reconciliation"] is None
 
     def cached_payment(self, order: dict) -> tuple[str, int]:
         expires_at = order["checkout_code_expires_at"]
-        if order["status"] == "pending" and expires_at:
+        if order["status"] == "pending" and order["payment_reconciliation"] is None and expires_at:
             remaining = ceil((datetime.fromisoformat(expires_at) - self._now()).total_seconds())
             if remaining > 0:
                 return order["checkout_code_url"], remaining
@@ -236,7 +260,7 @@ class CaseEntitlementService:
             execute("""
                 UPDATE case_entitlement_orders
                 SET checkout_code_url = :code_url, checkout_code_expires_at = :expires_at
-                WHERE order_id = :order_id AND status = 'pending'
+                WHERE order_id = :order_id AND status = 'pending' AND payment_reconciliation IS NULL
             """, dict(order_id=order_id, code_url=code_url,
                 expires_at=(now + timedelta(seconds=expires_in_seconds)).isoformat(timespec="microseconds")))
             return _row(execute("SELECT * FROM case_entitlement_orders WHERE order_id = :order_id", {"order_id": order_id}))
@@ -285,7 +309,7 @@ class CaseEntitlementService:
                     raise BillingConflictError()
                 if pending:
                     order = pending[0]
-                    if order["provider_channel"] != provider_channel:
+                    if order["provider_channel"] != provider_channel or order["payment_reconciliation"] is not None:
                         raise BillingConflictError()
                     self._bind_checkout_key(execute, order, params)
                     return order
@@ -380,6 +404,8 @@ class CaseEntitlementService:
         provider_channel: str,
         provider_trade_no: str,
         currency: str = "CNY",
+        current_state_verified: bool = False,
+        fully_refunded: bool = False,
     ) -> dict:
         _money(amount_fen, currency)
         _identifier(provider_channel, 64)
@@ -399,17 +425,23 @@ class CaseEntitlementService:
             if order["status"] in {"paid", "refunded"}:
                 if (order["provider_channel"], order["provider_trade_no"]) != (provider_channel, provider_trade_no):
                     raise BillingConflictError("此订单已绑定其他支付交易")
+                if fully_refunded and order["status"] == "paid":
+                    self._record_full_refund(execute, order, f"refund:provider:{order_id}", self._timestamp())
                 return self._entitlement(execute, order)
             if order["status"] not in {"pending", "closed"} or order["provider_channel"] not in {None, provider_channel}:
                 raise BillingConflictError("订单状态或支付渠道不允许入账")
+            if provider_channel == "alipay" and not current_state_verified:
+                raise PaymentRequiresCurrentStateError()
             now = self._timestamp()
             order |= dict(provider_channel=provider_channel, provider_trade_no=provider_trade_no,
-                now=now, entitlement_id=str(uuid4()))
+                now=now, entitlement_id=str(uuid4()), status="refunded" if fully_refunded else "paid",
+                revoked_at=now if fully_refunded else None, entitlement_status="revoked" if fully_refunded else "active")
             try:
                 execute("""
-                    UPDATE case_entitlement_orders SET status = 'paid', provider_channel = :provider_channel,
+                    UPDATE case_entitlement_orders SET status = :status, provider_channel = :provider_channel,
                         provider_trade_no = :provider_trade_no, paid_at = :now, updated_at = :now,
-                        checkout_code_url = NULL, checkout_code_expires_at = NULL
+                        refunded_at = :revoked_at, checkout_code_url = NULL, checkout_code_expires_at = NULL,
+                        payment_reconciliation = NULL
                     WHERE order_id = :order_id
                 """, order)
             except (IntegrityError, sqlite3.IntegrityError) as exc:
@@ -423,13 +455,39 @@ class CaseEntitlementService:
             if not self._append_ledger(execute, order, key=f"payment:{order['order_id']}",
                     entry_type="payment_captured", now=now, amount_fen=amount_fen):
                 raise BillingConflictError("订单已有支付分录")
+            if fully_refunded:
+                self._append_refund(execute, order, f"refund:provider:{order_id}", now)
             execute("""
                 INSERT INTO case_entitlements (entitlement_id, owner_id, session_id, order_id, sku_code, status,
-                    material_snapshot_fingerprint, granted_at)
-                VALUES (:entitlement_id, :owner_id, :session_id, :order_id, :sku_code, 'active',
-                    :material_snapshot_fingerprint, :now)
+                    material_snapshot_fingerprint, granted_at, revoked_at)
+                VALUES (:entitlement_id, :owner_id, :session_id, :order_id, :sku_code, :entitlement_status,
+                    :material_snapshot_fingerprint, :now, :revoked_at)
             """, order)
+            if not fully_refunded:
+                execute("""
+                    UPDATE case_entitlement_orders SET payment_reconciliation = 'closing',
+                        checkout_code_url = NULL, checkout_code_expires_at = NULL
+                    WHERE owner_id = :owner_id AND session_id = :session_id AND sku_code = :sku_code
+                        AND status = 'pending' AND provider_channel IS NOT NULL
+                        AND payment_reconciliation IS NULL AND created_at <= :now
+                """, order)
             return self._entitlement(execute, order)
+
+    def _append_refund(self, execute, order: dict, key: str, now: str) -> None:
+        if not self._append_ledger(execute, order, key=key, entry_type="refund_issued",
+                now=now, amount_fen=-order["amount_fen"]):
+            raise BillingConflictError("此退款幂等键已用于其他订单")
+
+    def _record_full_refund(self, execute, order: dict, key: str, now: str) -> None:
+        self._append_refund(execute, order, key, now)
+        order["now"] = now
+        execute("""
+            UPDATE case_entitlement_orders SET status = 'refunded', refunded_at = :now, updated_at = :now
+            WHERE order_id = :order_id
+        """, order)
+        execute("""
+            UPDATE case_entitlements SET status = 'revoked', revoked_at = :now WHERE order_id = :order_id
+        """, order)
 
     def record_refund_and_revoke(self, *, order_id: str, owner_id: str, idempotency_key: str) -> dict:
         key = f"refund:{_identifier(idempotency_key, 128)}"
@@ -444,18 +502,7 @@ class CaseEntitlementService:
                     return self._entitlement(execute, order)
             if order["status"] != "paid":
                 raise BillingConflictError("只有已支付订单可以退款")
-            now = self._timestamp()
-            if not self._append_ledger(execute, order, key=key, entry_type="refund_issued",
-                    now=now, amount_fen=-order["amount_fen"]):
-                raise BillingConflictError("此退款幂等键已用于其他订单")
-            order["now"] = now
-            execute("""
-                UPDATE case_entitlement_orders SET status = 'refunded', refunded_at = :now, updated_at = :now
-                WHERE order_id = :order_id
-            """, order)
-            execute("""
-                UPDATE case_entitlements SET status = 'revoked', revoked_at = :now WHERE order_id = :order_id
-            """, order)
+            self._record_full_refund(execute, order, key, self._timestamp())
             return self._entitlement(execute, order)
 
     _active_entitlement_query = """

@@ -20,9 +20,13 @@ from app.billing.gateway import (
     VerifiedPaymentNotice,
 )
 from app.billing.reconciliation import (
-    checkout_gateway_lock, close_checkout_order, reconcile_legacy_orders, record_notice, try_close_paid_scope_orders,
+    checkout_gateway_lock, close_checkout_order, query_checkout_payment, reconcile_legacy_orders,
+    record_notice, try_close_paid_scope_orders,
 )
-from app.billing.service import CASE_PRO_PASS, BillingConflictError, CaseEntitlementAlreadyActiveError, CaseEntitlementService
+from app.billing.service import (
+    CASE_PRO_PASS, BillingConflictError, CaseEntitlementAlreadyActiveError, CaseEntitlementService,
+    PaymentRequiresCurrentStateError,
+)
 from app.config import Settings
 from app.db.contracts import SessionRepository
 from app.deps import get_active_settings, get_session_store
@@ -70,6 +74,7 @@ def _case_not_found(exc: SessionNotFoundError) -> HTTPException:
 def _public_order(order: dict) -> dict:
     return {key: order[key] for key in (
         "order_id", "sku_code", "status", "amount_fen", "currency", "created_at", "updated_at", "paid_at", "refunded_at",
+        "payment_reconciliation",
     )} | {"channel": order["provider_channel"]}
 
 
@@ -84,7 +89,8 @@ async def _checkout(
         raise CaseEntitlementAlreadyActiveError()
     if replay is not None and replay["status"] != "pending":
         raise BillingConflictError()
-    keep = replay or next((order for order in pending if order["provider_channel"] == channel), None)
+    reusable = [order for order in pending if order["provider_channel"] == channel and order["payment_reconciliation"] is None]
+    keep = next((order for order in reusable if replay is None or order["order_id"] == replay["order_id"]), None)
     for order in pending:
         if keep is None or order["order_id"] != keep["order_id"]:
             await close_checkout_order(service, gateways, order)
@@ -112,11 +118,11 @@ async def _checkout(
     except PaymentGatewayError:
         current = await anyio.to_thread.run_sync(service.find_order, order["order_id"])
         if current["status"] != "paid":
-            state = await gateway.query_payment(order_id=order["order_id"])
+            state = await query_checkout_payment(service, gateway, order)
             if state == "closed":
                 await anyio.to_thread.run_sync(service.close_unpaid_order, order["order_id"])
             elif isinstance(state, VerifiedPaymentNotice):
-                await record_notice(service, order, state)
+                await record_notice(service, order, state, current_state_verified=True)
             elif keep is not None:
                 # A retry could not recover the QR for the existing merchant
                 # order. Let the original channel settle or close it.
@@ -243,9 +249,22 @@ async def receive_payment_webhook(
     if notice.paid_status != "paid" or notice.channel != channel or order["provider_channel"] != channel:
         raise _error(409, "billing_payment_conflict", "订单渠道或交易状态不符")
     try:
-        entitlement = await record_notice(service, order, notice)
+        try:
+            entitlement = await record_notice(service, order, notice)
+        except PaymentRequiresCurrentStateError:
+            order = await anyio.to_thread.run_sync(partial(
+                service.mark_order_reconciliation, order["order_id"], review=True, preserve_closing=True,
+            ))
+            state = await query_checkout_payment(service, gateway, order)
+            if not isinstance(state, VerifiedPaymentNotice) or (
+                state.provider_trade_no, state.amount_fen, state.currency
+            ) != (notice.provider_trade_no, notice.amount_fen, notice.currency):
+                raise PaymentGatewayError()
+            entitlement = await record_notice(service, order, state, current_state_verified=True)
     except BillingConflictError:
         raise _error(409, "billing_payment_conflict", "订单金额、状态或交易号冲突") from None
+    except PaymentGatewayError as exc:
+        raise _provider_error(exc) from None
     background = None
     if entitlement["status"] == "active":
         # Acknowledge first. If checkout still owns the gateway lock, leave

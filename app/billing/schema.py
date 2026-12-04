@@ -121,6 +121,7 @@ for table in initial_metadata.sorted_tables:
 orders = metadata.tables["case_entitlement_orders"]
 orders.append_column(Column("checkout_code_url", Text))
 orders.append_column(Column("checkout_code_expires_at", String(32)))
+orders.append_column(Column("payment_reconciliation", String(8)))
 
 checkout_keys = Table(
     "case_checkout_keys", metadata,
@@ -173,3 +174,21 @@ def upgrade_sqlite_checkout(connection) -> None:
     connection.execute("ALTER TABLE case_entitlement_orders ADD COLUMN checkout_code_expires_at VARCHAR(32)")
     connection.execute(str(CreateTable(checkout_keys).compile(dialect=sqlite_dialect())))
     connection.execute(BACKFILL_CHECKOUT_KEYS)
+
+
+BACKFILL_CLOSING_ORDERS = """
+    UPDATE case_entitlement_orders AS pending
+    SET payment_reconciliation = 'closing', checkout_code_url = NULL, checkout_code_expires_at = NULL
+    WHERE pending.status = 'pending' AND pending.provider_channel IS NOT NULL
+        AND EXISTS (
+            SELECT 1 FROM case_entitlement_orders paid
+            WHERE paid.owner_id = pending.owner_id AND paid.session_id = pending.session_id
+                AND paid.sku_code = pending.sku_code AND paid.status IN ('paid', 'refunded')
+                AND pending.created_at <= paid.paid_at
+        )
+"""
+
+
+def upgrade_sqlite_reconciliation(connection) -> None:
+    connection.execute("ALTER TABLE case_entitlement_orders ADD COLUMN payment_reconciliation VARCHAR(8)")
+    connection.execute(BACKFILL_CLOSING_ORDERS)

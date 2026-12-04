@@ -198,7 +198,7 @@ def test_schema5_upgrade_preserves_existing_advice_and_progress(case):
     store.initialize();store.initialize()
     assert store.list_turns(sid)==before
     with sqlite3.connect(store.path) as c:
-        assert c.execute('PRAGMA user_version').fetchone()[0]==SCHEMA_VERSION==10
+        assert c.execute('PRAGMA user_version').fetchone()[0]==SCHEMA_VERSION==11
         assert c.execute('SELECT count(*) FROM case_letter_drafts').fetchone()[0]==0
         assert c.execute('SELECT notes FROM case_action_progress').fetchone()[0]=='原有办理记录'
 

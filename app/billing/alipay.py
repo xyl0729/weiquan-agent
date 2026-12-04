@@ -14,6 +14,7 @@ import httpx
 from app.billing.gateway import (
     PaymentGatewayError,
     PaymentInitResult,
+    PaymentReviewRequiredError,
     PaymentSignatureError,
     RefundResult,
     VerifiedPaymentNotice,
@@ -115,7 +116,7 @@ class AlipayGateway:
             raise PaymentGatewayError()
         state = data.get("trade_status")
         if state == "TRADE_CLOSED":
-            return "closed"
+            return await self._closed_payment(order_id, data)
         if state == "WAIT_BUYER_PAY":
             return "pending"
         if state in ("TRADE_SUCCESS", "TRADE_FINISHED"):
@@ -127,6 +128,35 @@ class AlipayGateway:
             except ValueError:
                 pass
         raise PaymentGatewayError()
+
+    async def _closed_payment(self, order_id: str, data: dict) -> VerifiedPaymentNotice:
+        try:
+            trade = payment_identifier(data.get("trade_no"))
+            amount = _amount_fen(data.get("total_amount"))
+            if not 0 < amount <= 10_000_000:
+                raise ValueError()
+        except ValueError:
+            raise PaymentReviewRequiredError() from None
+
+        # A signed payout timestamp establishes that this CLOSED transaction
+        # previously paid. Alipay defines that combination as fully refunded.
+        try:
+            datetime.strptime(data.get("send_pay_date"), "%Y-%m-%d %H:%M:%S")
+        except (TypeError, ValueError):
+            identity = {"trade_no": trade, "out_request_no": UUID(order_id).hex}
+            try:
+                refund = await self._request("alipay.trade.fastpay.refund.query", identity)
+                if (
+                    any(refund.get(key) != value for key, value in identity.items())
+                    or refund.get("out_trade_no", order_id) != order_id
+                    or refund.get("refund_status") != "REFUND_SUCCESS"
+                    or _amount_fen(refund.get("total_amount", data["total_amount"])) != amount
+                    or _amount_fen(refund.get("refund_amount")) != amount
+                ):
+                    raise ValueError()
+            except (PaymentGatewayError, ValueError):
+                raise PaymentReviewRequiredError() from None
+        return VerifiedPaymentNotice("alipay", order_id, trade, amount, "CNY", "refunded")
 
     async def close_payment(self, *, order_id: str) -> VerifiedPaymentNotice | None:
         try:
