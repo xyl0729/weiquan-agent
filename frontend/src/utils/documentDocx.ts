@@ -10,7 +10,7 @@
  *  - word/_rels/document.xml.rels
  */
 import { aiMetadata, labelAiText } from './aiLabeling';
-import type { BattlePackResponse } from '../api/battle-pack';
+import { formatBattlePackCitationMetadata, type BattlePackResponse } from '../api/battle-pack';
 
 // CRC32 Lookup Table for standard IEEE 802.3 polynomial
 const CRC32_TABLE = new Uint32Array(256);
@@ -1228,7 +1228,9 @@ export function buildBattlePackDocxSpec(pack: BattlePackResponse): StructuredTab
       }
       if (platform.citations.length > 0) {
         platformParagraphs.push(
-          '参考法条依据：\n' + platform.citations.map((c) => `- ${c.ref}：${c.summary}`).join('\n')
+          '参考法条依据：\n' + platform.citations.map(
+            (c) => `- ${c.ref}：${c.summary}\n${formatBattlePackCitationMetadata(pack.citation_metadata?.[c.ref])}`,
+          ).join('\n')
         );
       }
       sections.push({
@@ -1296,6 +1298,16 @@ export function buildBattlePackDocxSpec(pack: BattlePackResponse): StructuredTab
           : [['暂无匹配话术', '—', '—']],
     },
   });
+
+  const rebuttalRefs = new Set(pack.documents_and_rebuttals.rebuttals.flatMap((card) => card.citations));
+  if (rebuttalRefs.size > 0) {
+    sections.push({
+      heading: '反制卡参考法条',
+      paragraphs: Array.from(rebuttalRefs, (ref) =>
+        `${ref}\n${formatBattlePackCitationMetadata(pack.citation_metadata?.[ref])}`,
+      ),
+    });
+  }
 
   return {
     aiGenerated: Boolean(pack.has_ai_content),

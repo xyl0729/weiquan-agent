@@ -128,6 +128,15 @@ export interface BattlePackCitation {
   summary: string;
 }
 
+export interface BattlePackCitationMetadata {
+  source_url: string | null;
+  effective_date: string | null;
+}
+
+export function formatBattlePackCitationMetadata(metadata?: BattlePackCitationMetadata): string {
+  return `官方来源：${metadata?.source_url || '待核实'} · 版本生效日期：${metadata?.effective_date || '待核实'}`;
+}
+
 export interface FilingChecklistField {
   field_id: string;
   label: string;
@@ -218,6 +227,7 @@ export interface BattlePackResponse {
   chronology_index: ChronologyIndex;
   filing_checklists: PlatformFilingChecklist[];
   documents_and_rebuttals: DocumentsAndRebuttals;
+  citation_metadata: Record<string, BattlePackCitationMetadata>;
   disclaimer: string;
 }
 
@@ -546,6 +556,20 @@ function validateCitation(val: unknown): BattlePackCitation {
   };
 }
 
+function validateCitationMetadata(val: unknown): Record<string, BattlePackCitationMetadata> {
+  if (val === undefined) return {};
+  if (!isRecord(val)) throw invalidResponseError();
+  return Object.fromEntries(
+    Object.entries(val).map(([ref, metadata]) => {
+      if (!isRecord(metadata)) throw invalidResponseError();
+      return [ref, {
+        source_url: expectNullableString(metadata.source_url),
+        effective_date: expectNullableString(metadata.effective_date),
+      }];
+    }),
+  );
+}
+
 function validateFilingField(val: unknown): FilingChecklistField {
   if (!isRecord(val)) throw invalidResponseError();
   const charLimit = expectNonNegativeInt(val.char_limit);
@@ -716,6 +740,7 @@ export function validateBattlePackResponse(val: unknown): BattlePackResponse {
     chronology_index: validateChronologyIndex(val.chronology_index),
     filing_checklists: val.filing_checklists.map(validatePlatformChecklist),
     documents_and_rebuttals: validateDocumentsAndRebuttals(val.documents_and_rebuttals),
+    citation_metadata: validateCitationMetadata(val.citation_metadata),
     disclaimer: expectString(val.disclaimer),
   };
 }

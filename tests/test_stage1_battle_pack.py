@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import timedelta
+from datetime import date, timedelta
 import json
 from pathlib import Path
+import sqlite3
+from contextlib import closing
 from uuid import uuid4
 
 import pytest
@@ -24,6 +26,7 @@ from app.db.contracts import (
 )
 from app.health.drain import begin_drain, reset_drain
 from app.main import create_app
+from app.retrieval.machine_release import install_machine_bundle
 from app.tools.channels import _CITATION_SUMMARIES
 from tests.test_auth_api import ORIGIN, _client as _auth_client, _register_and_verify
 from tests.test_channels_and_objections import _load_verified_statute_refs
@@ -37,6 +40,50 @@ def _make_consult_case(tmp_path: Path, message: str, *, owner_id: str = LOCAL_DE
     app = create_app(pipeline.settings, pipeline=pipeline)
     client = TestClient(app)
     return client, app, pipeline, store, result.session_id, result.turn_id
+
+
+def test_battle_pack_citation_metadata_uses_exact_verified_records(tmp_path: Path):
+    client, app, _, _, sid, _ = _make_consult_case(tmp_path, "老板拖欠工资后把我辞退了。")
+    path = f"/api/sessions/{sid}/battle-pack"
+    params = {"scenario": "labor_wage_dismissal"}
+    missing = {"source_url": None, "effective_date": None}
+    ref = "劳动合同法.第八十七条"
+    seed_ref = "劳动合同法.第三十条"
+    seed = client.get(path, params=params)
+    assert seed.status_code == 200
+    assert seed.json()["citation_metadata"][ref] == missing
+    seed_metadata = seed.json()["citation_metadata"][seed_ref]
+    assert seed_metadata == {
+        "source_url": "https://flk.npc.gov.cn/detail?id=2c909fdd678bf17901678bf74d7106b3",
+        "effective_date": "2013-07-01",
+    }
+
+    library = tmp_path / "law-library.db"
+    bundle = Path(__file__).resolve().parents[1] / "data/legal_library/2026-10-25"
+    install_machine_bundle(bundle, library, as_of=date(2026, 10, 25))
+    app.state.settings = app.state.settings.model_copy(update={"law_library_db_path": library})
+    expanded = client.get(path, params=params)
+    assert expanded.status_code == 200
+    metadata = expanded.json()["citation_metadata"]
+    assert metadata[ref]["effective_date"] == "2013-07-01"
+    assert "id=2c909fdd678bf17901678bf74d7106b3" in metadata[ref]["source_url"]
+    assert metadata[seed_ref] == seed_metadata
+
+    with closing(sqlite3.connect(library)) as connection:
+        connection.execute(
+            "UPDATE statutes SET effective_date = '', source_url = 'https://example.org/' "
+            "WHERE law_short = '劳动合同法' AND article_no = '第三十条'"
+        )
+        connection.commit()
+    # The exact row exists. Do not silently replace its missing fields with values from another corpus.
+    assert client.get(path, params=params).json()["citation_metadata"][seed_ref] == missing
+
+    with closing(sqlite3.connect(library)) as connection:
+        connection.execute("UPDATE metadata SET value = 'true' WHERE key = 'placeholder_data'")
+        connection.commit()
+    metadata = client.get(path, params=params).json()["citation_metadata"]
+    assert metadata[ref] == missing
+    assert metadata[seed_ref] == seed_metadata
 
 
 def _confirm_facts(client: TestClient, sid: str, updates: dict) -> dict:

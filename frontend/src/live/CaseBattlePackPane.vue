@@ -2,7 +2,13 @@
 import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue';
 import type { ConsultationState } from '@/composables/useConsultation';
 import { createCaseBattlePack } from '@/composables/useCaseBattlePack';
-import { formatFenToYuan, type BattlePackScenarioInput, type EvidenceMatchStatus, type PlatformId } from '@/api/battle-pack';
+import {
+  formatBattlePackCitationMetadata,
+  formatFenToYuan,
+  type BattlePackScenarioInput,
+  type EvidenceMatchStatus,
+  type PlatformId,
+} from '@/api/battle-pack';
 import CasePassPurchaseModal from './CasePassPurchaseModal.vue';
 import {
   ShieldCheck,
@@ -516,11 +522,14 @@ onBeforeUnmount(() => {
             <div v-if="activeChecklist.citations.length > 0" class="bp-citations-block">
               <div class="bp-sub-heading">
                 <BookOpen :size="13" aria-hidden="true" />
-                <span>已核参考法条</span>
+                <span>参考法条</span>
               </div>
               <ul class="bp-citations-list">
                 <li v-for="cit in activeChecklist.citations" :key="cit.ref">
                   <strong>{{ cit.ref }}</strong>：{{ cit.summary }}
+                  <span class="bp-citation-metadata">
+                    {{ formatBattlePackCitationMetadata(pack.citation_metadata?.[cit.ref]) }}
+                  </span>
                 </li>
               </ul>
             </div>
@@ -804,11 +813,14 @@ onBeforeUnmount(() => {
               </div>
               <p class="bp-item-desc"><strong>法律漏洞：</strong>{{ card.legal_flaw }}</p>
               <p class="bp-trap-warning"><strong>避坑警示：</strong>{{ card.trap_warning }}</p>
-              <div v-if="card.citations.length > 0" class="bp-chip-row">
-                <span v-for="cit in card.citations" :key="cit" class="bp-chip">
-                  {{ cit }}
-                </span>
-              </div>
+              <ul v-if="card.citations.length > 0" class="bp-citations-list">
+                <li v-for="cit in card.citations" :key="cit">
+                  <strong>{{ cit }}</strong>
+                  <span class="bp-citation-metadata">
+                    {{ formatBattlePackCitationMetadata(pack.citation_metadata?.[cit]) }}
+                  </span>
+                </li>
+              </ul>
 
               <div class="bp-tiers-grid">
                 <div class="bp-tier-box">
@@ -1619,6 +1631,11 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: 3px;
+}
+
+.bp-citation-metadata {
+  display: block;
+  overflow-wrap: anywhere;
 }
 
 .bp-fields-list {

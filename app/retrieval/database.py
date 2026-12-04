@@ -4,6 +4,8 @@ import os
 import re
 import sqlite3
 import unicodedata
+from collections.abc import Iterable
+from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -197,4 +199,33 @@ def get_statute_by_ref(
 def get_metadata(connection: sqlite3.Connection) -> dict[str, str]:
     rows = connection.execute("SELECT key, value FROM metadata").fetchall()
     return {str(row["key"]): str(row["value"]) for row in rows}
+
+
+def lookup_verified_statutes(
+    paths: Iterable[Path], refs: Iterable[str],
+) -> dict[str, StatuteRecord]:
+    """Resolve exact references in corpus priority order, using read-only connections."""
+    pending = set(refs)
+    found: dict[str, StatuteRecord] = {}
+    for path in dict.fromkeys(paths):
+        if not pending:
+            break
+        try:
+            with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as conn:
+                conn.row_factory = sqlite3.Row
+                metadata = get_metadata(conn)
+                if (
+                    metadata.get("placeholder_data") != "false"
+                    or metadata.get("schema_version") != str(SCHEMA_VERSION)
+                ):
+                    continue
+                matches = {
+                    ref: record for ref in pending
+                    if (record := get_statute_by_ref(conn, ref)) is not None
+                }
+        except (OSError, sqlite3.Error):
+            continue
+        found.update(matches)
+        pending.difference_update(matches)
+    return found
 

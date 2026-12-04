@@ -48,6 +48,7 @@ def _service(
     return BattlePackService(
         history,
         jurisdiction_registry=_optional_jurisdiction_registry(settings),
+        statute_paths=(settings.law_library_database_path, settings.statute_database_path),
     )
 
 

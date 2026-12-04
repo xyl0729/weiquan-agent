@@ -6,8 +6,8 @@ Aggregates only owner-scoped, session-scoped records:
 - bound attachments for this session only (status == "bound" and session_id == sid).
 
 Zero LLM calls, 100% deterministic, zero AI quota consumption.
-All statute citations come exclusively from verified entries in ``app/tools/channels.py``
-and ``app/tools/objections.py``.
+Statute references come from ``app/tools/channels.py`` and ``app/tools/objections.py``.
+Their source URLs and version dates come from exact records in the verified law library.
 """
 from __future__ import annotations
 
@@ -16,7 +16,9 @@ from datetime import UTC, date, datetime
 import hashlib
 import json
 import re
+from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -28,6 +30,7 @@ from app.db.models import AttachmentRecord, SessionHistoryTurnRecord, SessionRec
 from app.history.service import SessionHistoryService, history_title
 from app.jurisdiction.rules import JurisdictionRegistry
 from app.privacy.outbound import _luhn
+from app.retrieval.database import StatuteRecord, lookup_verified_statutes
 from app.tools.channels import _CITATION_SUMMARIES, _resolve_jurisdiction
 from app.tools.objections import OBJECTION_ITEMS, _CATEGORY_LABELS
 
@@ -245,6 +248,13 @@ class BattlePackCitation(BaseModel):
     summary: str
 
 
+class BattlePackCitationMetadata(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    source_url: str | None = None
+    effective_date: date | None = None
+
+
 class FilingChecklistField(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -351,6 +361,7 @@ class BattlePackResponse(BaseModel):
     chronology_index: ChronologyIndex
     filing_checklists: list[PlatformFilingChecklist]
     documents_and_rebuttals: DocumentsAndRebuttals
+    citation_metadata: dict[str, BattlePackCitationMetadata] = Field(default_factory=dict)
     disclaimer: str
 
 
@@ -1301,6 +1312,33 @@ def _citations_from_channels(refs: Sequence[str]) -> list[BattlePackCitation]:
     return [BattlePackCitation(ref=ref, summary=_CITATION_SUMMARIES[ref]) for ref in refs]
 
 
+def _citation_metadata(record: StatuteRecord | None) -> BattlePackCitationMetadata:
+    if record is None:
+        return BattlePackCitationMetadata()
+
+    try:
+        url = urlsplit(record.source_url)
+        official_source = (
+            url.scheme == "https"
+            and (url.hostname or "").endswith(".gov.cn")
+            and url.username is None
+            and url.password is None
+        )
+    except ValueError:
+        official_source = False
+    try:
+        version_date = date.fromisoformat(record.effective_date)
+        if version_date.isoformat() != record.effective_date:
+            version_date = None
+    except ValueError:
+        version_date = None
+
+    return BattlePackCitationMetadata(
+        source_url=record.source_url if official_source else None,
+        effective_date=version_date,
+    )
+
+
 def _make_field(
     *,
     field_id: str,
@@ -2207,12 +2245,14 @@ class BattlePackService:
         history: SessionHistoryService,
         *,
         jurisdiction_registry: JurisdictionRegistry | None = None,
+        statute_paths: Sequence[Path] = (),
     ) -> None:
         self.history = history
         self.store = history.store
         self.registry = history.registry
         self.review = CaseReviewService(history)
         self.jurisdiction_registry = jurisdiction_registry
+        self.statute_paths = statute_paths
 
     def build(
         self,
@@ -2374,6 +2414,12 @@ class BattlePackService:
             redactor=redactor,
         )
 
+        citation_refs = dict.fromkeys(
+            [citation.ref for checklist in filing_checklists for citation in checklist.citations]
+            + [ref for card in documents_and_rebuttals.rebuttals for ref in card.citations]
+        )
+        statutes = lookup_verified_statutes(self.statute_paths, citation_refs)
+
         safe_case_title = redactor.apply(raw_case_title)
         generated_at = self.store._utc(None) if hasattr(self.store, "_utc") else datetime.now(UTC)
 
@@ -2404,5 +2450,6 @@ class BattlePackService:
             chronology_index=chronology_index,
             filing_checklists=filing_checklists,
             documents_and_rebuttals=documents_and_rebuttals,
+            citation_metadata={ref: _citation_metadata(statutes.get(ref)) for ref in citation_refs},
             disclaimer=BATTLE_PACK_DISCLAIMER,
         )
