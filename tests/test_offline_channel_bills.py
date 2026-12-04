@@ -50,6 +50,7 @@ class OfflineChannelBillTests(unittest.TestCase):
             self.service.capture_payment_and_grant(
                 order_id=order_id, owner_id=LOCAL_DEVELOPMENT_OWNER_ID, amount_fen=1990,
                 provider_channel=channel, provider_trade_no=trade,
+                current_state_verified=channel == "alipay",
             )
         if refunded:
             self.service.record_refund_and_revoke(
@@ -144,29 +145,17 @@ class OfflineChannelBillTests(unittest.TestCase):
                          {"refund_id_mismatch", "missing_channel_refund"})
 
     def test_alipay_provider_refund_has_manual_review_when_unique(self):
-        from scripts.reconcile_channel_bills import SNAPSHOT_SQL
-
         trade = "2026120422000012345678000001"
-        order = self.order(trade, "alipay", refunded=True)
-        snapshot = self.root / "snapshot.csv"
-        with closing(sqlite3.connect(self.db)) as connection, snapshot.open(
-            "w", newline="", encoding="utf-8"
-        ) as output:
-            connection.row_factory = sqlite3.Row
-            records = connection.execute(SNAPSHOT_SQL)
-            fields = [column[0] for column in records.description]
-            writer = csv.DictWriter(output, fieldnames=fields)
-            writer.writeheader()
-            for record in records:
-                entry = dict(record)
-                if entry["entry_type"] == "refund_issued":
-                    entry["idempotency_key"] = f"refund:provider:{order}"
-                writer.writerow(entry)
+        order = self.order(trade, "alipay", captured=False)
+        self.service.capture_payment_and_grant(
+            order_id=order, owner_id=LOCAL_DEVELOPMENT_OWNER_ID, amount_fen=1990,
+            provider_channel="alipay", provider_trade_no=trade,
+            current_state_verified=True, fully_refunded=True,
+        )
 
         payment = [trade, order, "交易", "测试", TIME, TIME, "19.90", "17.90", ""]
         refund = [trade, order, "退款", "测试", TIME, TIME, "-19.90", "-17.90", "channel-batch"]
-        source = ("--site-csv", str(snapshot))
-        findings = self.report("alipay", [payment, refund], 1, *source)["differences"]
+        findings = self.report("alipay", [payment, refund], 1)["differences"]
         self.assertEqual([row["code"] for row in findings], ["refund_batch_unconfirmed"])
         self.assertEqual(findings[0]["merchant_refund_no"], "channel-batch")
         self.assertEqual(findings[0]["ledger_refund_no"], f"provider:{order}")
@@ -180,7 +169,7 @@ class OfflineChannelBillTests(unittest.TestCase):
             [["different-trade", *refund[1:]]],
         ):
             with self.subTest(refunds=other_refunds):
-                findings = self.report("alipay", [payment, *other_refunds], 1, *source)["differences"]
+                findings = self.report("alipay", [payment, *other_refunds], 1)["differences"]
                 codes = {row["code"] for row in findings}
                 self.assertIn("missing_channel_refund", codes)
                 self.assertNotIn("refund_batch_unconfirmed", codes)
