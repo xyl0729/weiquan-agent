@@ -1,14 +1,20 @@
+import asyncio
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
 from multiprocessing import get_context
 from pathlib import Path
 from threading import Barrier
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
 
 from app.billing.gateway import PaymentGatewayError, PaymentInitResult, VerifiedPaymentNotice
+from app.billing.reconciliation import reconcile_legacy_orders
 from app.billing.service import CaseEntitlementService
 from app.db.session import SessionStore
+from app.jobs import cleanup
+from tests.test_cleanup_jobs import RecordingCleanupStore
 from tests.test_stage1b2_payment_gateways import checkout, keys, order_url, place
 
 
@@ -18,6 +24,7 @@ class FakePayments:
         self.live = {}
         self.closed = set()
         self.creates = []
+        self.close_attempts = []
         self.fail_create = False
         self.fail_close = False
         self.on_create = None
@@ -48,6 +55,7 @@ class FakeChannel:
 
     async def close_payment(self, *, order_id):
         state = self.payments
+        state.close_attempts.append(order_id)
         if state.on_close:
             return await state.on_close(order_id, self.channel)
         if state.fail_close or (order_id not in state.live and order_id not in state.closed):
@@ -218,6 +226,120 @@ def test_active_pass_is_reported_while_a_legacy_order_remains_uncertain(checkout
     assert retry.status_code == 409
     assert retry.json()["detail"]["code"] == "case_entitlement_already_active"
     assert payments.live == {legacy["order_id"]: "alipay"}
+
+
+@pytest.mark.parametrize("provider_result", ["closed", "paid", "refunded"])
+def test_legacy_close_retries_after_gateway_recovers(checkout, monkeypatch, provider_result):
+    client, store, _, _ = checkout
+    payments = FakePayments(client).install()
+    session = store.create_session()
+    first = place(client, session.id, "wechat").json()
+    legacy = CaseEntitlementService(store).create_order(
+        owner_id=session.owner_id, session_id=session.id, idempotency_key="legacy-before-restart", amount_fen=1990,
+        provider_channel="alipay",
+    )
+    old_id = legacy["order_id"]
+    payments.live[old_id] = "alipay"
+    payments.fail_close = True
+    response = client.post("/api/billing/webhooks/wechat", content=f"{first['order_id']} first")
+    assert response.status_code == 200
+    assert payments.close_attempts == [old_id]
+    assert CaseEntitlementService(store).find_order(old_id)["status"] == "pending"
+
+    # Each invocation represents a fresh process launched by the cleanup timer.
+    # The original callback is acknowledged and no further request drives recovery.
+    now = datetime.now(UTC) + timedelta(hours=1)
+    monkeypatch.setattr("app.config.get_settings", lambda: client.app.state.settings.model_copy(
+        update={"deployment_mode": "production"},
+    ))
+    monkeypatch.setattr("app.db.engine.create_database_engine", lambda settings: SimpleNamespace(dispose=lambda: None))
+    monkeypatch.setattr("app.db.postgres.PostgresApplicationStore", lambda *args, **kwargs: SessionStore(store.path))
+    monkeypatch.setattr("app.deps.build_deletion_service", lambda *args: None)
+    monkeypatch.setattr("app.limits.reservations.PostgresQuotaStore", lambda engine: None)
+    monkeypatch.setattr("app.limits.reservations.QuotaService", lambda *args, **kwargs: None)
+    monkeypatch.setattr(cleanup, "PostgresCleanupStore", lambda engine: RecordingCleanupStore())
+    monkeypatch.setattr("app.billing.gateway.PaymentGatewayRegistry", lambda settings: client.app.state.payment_gateways)
+    monkeypatch.setattr(
+        "app.billing.service.CaseEntitlementService", lambda repository: CaseEntitlementService(repository, now=lambda: now),
+    )
+
+    assert cleanup.main(["--limit", "1"]) == 0
+    assert payments.close_attempts == [old_id, old_id]
+    assert CaseEntitlementService(store).find_order(old_id)["status"] == "pending"
+    assert cleanup.main(["--limit", "1"]) == 0
+    assert payments.close_attempts == [old_id, old_id]
+
+    if provider_result == "paid":
+        async def confirmed_payment(order_id, channel):
+            payments.live.pop(order_id)
+            return VerifiedPaymentNotice(channel, order_id, "late-paid", 1990, "CNY", "paid")
+
+        payments.on_close = confirmed_payment
+    elif provider_result == "refunded":
+        async def callback_and_refund(order_id, channel):
+            import httpx
+
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=client.app), base_url="http://test") as sender:
+                callback = await sender.post(f"/api/billing/webhooks/{channel}", content=f"{order_id} late-paid")
+            assert callback.status_code == 200
+            await asyncio.to_thread(
+                CaseEntitlementService(store).record_refund_and_revoke,
+                order_id=order_id, owner_id=session.owner_id, idempotency_key="refund-racing-close",
+            )
+            raise PaymentGatewayError()
+
+        payments.on_close = callback_and_refund
+    payments.fail_close = False
+    now += timedelta(hours=1)
+    assert cleanup.main(["--limit", "1"]) == 0
+    assert payments.close_attempts == [old_id, old_id, old_id]
+    assert CaseEntitlementService(store).find_order(old_id)["status"] == provider_result
+    assert not payments.live
+    assert len(payments.creates) == 1
+    if provider_result != "closed":
+        replay = client.post("/api/billing/webhooks/alipay", content=f"{old_id} late-paid")
+        assert replay.status_code == 200
+    with store.transaction() as db:
+        expected = {"closed": (1, 1990), "paid": (2, 3980), "refunded": (3, 1990)}
+        assert db.execute("SELECT count(*), sum(amount_fen) FROM case_billing_ledger").fetchone()[:] == expected[provider_result]
+
+
+@pytest.mark.parametrize("refund_winner", [False, True])
+def test_periodic_close_rechecks_after_checkout_lock_contention(checkout, refund_winner):
+    client, store, _, _ = checkout
+    payments = FakePayments(client).install()
+    case = store.create_session()
+    first = place(client, case.id, "wechat").json()
+    service = CaseEntitlementService(store)
+    legacy = service.create_order(
+        owner_id=case.owner_id, session_id=case.id, idempotency_key="legacy-in-flight", amount_fen=1990,
+        provider_channel="alipay",
+    )
+    legacy_id = legacy["order_id"]
+    payments.live[legacy_id] = "alipay"
+    gateways = client.app.state.payment_gateways
+    worker = CaseEntitlementService(store, now=lambda: datetime.now(UTC) + timedelta(hours=1))
+
+    with service.checkout_lock(case.id):
+        paid = client.post("/api/billing/webhooks/wechat", content=f"{first['order_id']} first")
+        assert paid.status_code == 200
+        assert asyncio.run(reconcile_legacy_orders(worker, gateways)) == 0
+        assert not payments.close_attempts
+        if refund_winner:
+            service.record_refund_and_revoke(
+                order_id=first["order_id"], owner_id=case.owner_id, idempotency_key="first-refund",
+            )
+
+    assert asyncio.run(reconcile_legacy_orders(worker, gateways)) == (0 if refund_winner else 1)
+    if refund_winner:
+        assert not payments.close_attempts
+        new_checkout = place(client, case.id, "alipay")
+        assert new_checkout.status_code == 200
+        assert new_checkout.json()["order_id"] == legacy_id
+        assert service.find_order(first["order_id"])["status"] == "refunded"
+    else:
+        assert payments.close_attempts == [legacy_id]
+        assert service.find_order(legacy_id)["status"] == "closed"
 
 
 def _sqlite_worker(path, scope, key, ready, result):

@@ -21,6 +21,7 @@ from app.db.session import SessionStore
 
 
 CASE_PRO_PASS = "case_pro_pass"
+_LEGACY_CLOSE_RETRY_INTERVAL = timedelta(minutes=30)
 # The application pool has five regular connections plus overflow. Leave
 # connections available for callbacks while checkout waits on payment providers.
 _POSTGRES_CHECKOUT_SLOTS = BoundedSemaphore(4)
@@ -65,13 +66,15 @@ class CaseEntitlementService:
         self._checkout_connection = None
 
     @contextmanager
-    def checkout_lock(self, session_id: str):
+    def checkout_lock(self, session_id: str, *, wait: bool = True):
         """Serialize gateway operations across workers without blocking payment callbacks."""
         if self._sqlite:
             # The sidecar holds only SQLite's checkout mutex. The application
             # database must stay writable while a gateway call is in flight.
             try:
-                connection = sqlite3.connect(f"{self._store.path}.checkout-lock", timeout=5, check_same_thread=False)
+                connection = sqlite3.connect(
+                    f"{self._store.path}.checkout-lock", timeout=5 if wait else 0, check_same_thread=False,
+                )
                 try:
                     connection.execute("BEGIN IMMEDIATE")
                     yield
@@ -104,7 +107,7 @@ class CaseEntitlementService:
                             except SQLAlchemyError:
                                 connection.invalidate()
                         return
-                if time.monotonic() >= deadline:
+                if not wait or time.monotonic() >= deadline:
                     raise StorageUnavailableError()
                 time.sleep(0.05)
         except SQLAlchemyError as exc:
@@ -172,17 +175,43 @@ class CaseEntitlementService:
                 self._has_active_entitlement(execute, params["session_id"], params["owner_id"], params["sku_code"]),
             )
 
-    def pending_orders_after_payment(self, order: dict) -> list[dict]:
+    def _legacy_close_candidates(
+        self, execute, *, limit: int, paid_order_id: str | None, order_id: str | None = None,
+    ) -> list[dict]:
+        cutoff = self._now().astimezone(UTC)
+        if paid_order_id is None:
+            cutoff -= _LEGACY_CLOSE_RETRY_INTERVAL
+        return [dict(row) for row in execute("""
+            SELECT pending.* FROM case_entitlement_orders pending
+            WHERE pending.status = 'pending' AND pending.provider_channel IS NOT NULL
+                AND pending.order_id = COALESCE(:order_id, pending.order_id)
+                AND pending.updated_at <= :cutoff
+                AND EXISTS (
+                    SELECT 1 FROM case_entitlement_orders paid JOIN case_entitlements e ON e.order_id = paid.order_id
+                    WHERE paid.status = 'paid' AND e.status = 'active'
+                        AND paid.order_id = COALESCE(:paid_order_id, paid.order_id)
+                        AND pending.owner_id = paid.owner_id AND pending.session_id = paid.session_id
+                        AND pending.sku_code = paid.sku_code AND pending.created_at <= paid.paid_at
+                        AND (CAST(:paid_order_id AS VARCHAR(36)) IS NULL OR pending.updated_at <= paid.paid_at)
+                )
+            ORDER BY pending.updated_at, pending.order_id
+            LIMIT :limit
+        """, dict(order_id=order_id, paid_order_id=paid_order_id, limit=limit,
+                  cutoff=cutoff.isoformat(timespec="microseconds")))]
+
+    def pending_legacy_orders(self, *, limit: int, paid_order_id: str | None = None) -> list[dict]:
         with self._transaction() as execute:
-            return [dict(row) for row in execute("""
-                SELECT pending.* FROM case_entitlement_orders pending
-                JOIN case_entitlement_orders paid ON paid.order_id = :order_id
-                JOIN case_entitlements e ON e.order_id = paid.order_id
-                WHERE paid.status = 'paid' AND e.status = 'active'
-                    AND pending.owner_id = paid.owner_id AND pending.session_id = paid.session_id
-                    AND pending.sku_code = paid.sku_code AND pending.status = 'pending'
-                    AND pending.created_at <= paid.paid_at
-            """, order)]
+            return self._legacy_close_candidates(execute, paid_order_id=paid_order_id, limit=limit)
+
+    def begin_legacy_close_attempt(self, order_id: str, paid_order_id: str | None) -> bool:
+        """Recheck eligibility inside the checkout lock and persist the retry time."""
+        with self._transaction(write=True) as execute:
+            if not self._legacy_close_candidates(execute, paid_order_id=paid_order_id, order_id=order_id, limit=1):
+                return False
+            return execute("""
+                UPDATE case_entitlement_orders SET updated_at = :now
+                WHERE order_id = :order_id AND status = 'pending' RETURNING order_id
+            """, dict(order_id=order_id, now=self._timestamp())).fetchone() is not None
 
     def close_unpaid_order(self, order_id: str) -> None:
         """Only call after the original gateway authenticated a terminal close."""

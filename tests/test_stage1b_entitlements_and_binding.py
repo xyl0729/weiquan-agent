@@ -396,6 +396,10 @@ def test_postgres_migration_and_concurrent_billing_transactions():
 
         sid = store.create_session(owner_id=OWNER).id
         orders = [_order(service, sid, key) for key in ('first', 'second')]
+        legacy_pending = service.create_order(
+            owner_id=OWNER, session_id=sid, idempotency_key='legacy-pending',
+            amount_fen=1990, provider_channel='wechat',
+        )
         assert service.find_order(orders[0]['order_id']) == orders[0]
         assert service.get_order(orders[0]['order_id'], OWNER, sid)['has_pro_pass'] is False
         other_sid = store.create_session(owner_id=OWNER).id
@@ -413,6 +417,17 @@ def test_postgres_migration_and_concurrent_billing_transactions():
         grant = first or second
         order = orders[0] if first else orders[1]
         assert _capture(service, order) == grant
+        cleanup = CaseEntitlementService(store, now=lambda: datetime.now(UTC) + timedelta(hours=1))
+        assert [candidate["order_id"] for candidate in cleanup.pending_legacy_orders(
+            limit=1, paid_order_id=order["order_id"],
+        )] == [legacy_pending["order_id"]]
+        assert [candidate["order_id"] for candidate in cleanup.pending_legacy_orders(limit=1)] == [
+            legacy_pending["order_id"],
+        ]
+        with cleanup.checkout_lock(sid, wait=False):
+            assert cleanup.begin_legacy_close_attempt(legacy_pending["order_id"], None)
+            assert not cleanup.begin_legacy_close_attempt(legacy_pending["order_id"], None)
+        assert service.find_order(legacy_pending["order_id"])["status"] == "pending"
         assert service.get_case_entitlement_status(sid, OWNER)['has_pro_pass'] is True
         assert service.get_order(order['order_id'], OWNER, sid)['has_pro_pass'] is True
         with pytest.raises(CaseEntitlementAlreadyActiveError):

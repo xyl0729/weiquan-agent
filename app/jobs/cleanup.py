@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import inspect
 import json
 from collections.abc import Callable
@@ -640,6 +641,9 @@ def main(argv: list[str] | None = None) -> int:
     arguments = parser.parse_args(argv)
     limit = _bounded_limit(arguments.limit)
 
+    from app.billing.gateway import PaymentGatewayRegistry
+    from app.billing.reconciliation import reconcile_legacy_orders
+    from app.billing.service import CaseEntitlementService
     from app.config import get_settings
     from app.db.engine import create_database_engine
     from app.db.postgres import PostgresApplicationStore
@@ -676,9 +680,13 @@ def main(argv: list[str] | None = None) -> int:
                 hours=settings.pending_registration_ttl_hours
             ),
         )
+        report = job.run_once(limit=limit).to_dict()
+        report["legacy_checkout_orders_settled"] = asyncio.run(reconcile_legacy_orders(
+            CaseEntitlementService(repository), PaymentGatewayRegistry(settings), limit=limit,
+        ))
         print(
             json.dumps(
-                job.run_once(limit=limit).to_dict(),
+                report,
                 ensure_ascii=True,
                 separators=(",", ":"),
                 sort_keys=True,
