@@ -26,9 +26,8 @@ test('App.vue and live.css wire homepage centering, max-width and mobile gutters
   // Homepage container uses live-home-workspace
   assert.match(appVue, /class="[^"]*live-home-workspace[^"]*"/);
 
-  // live.css specifies max-width 820px, margin auto, and desktop padding >= 12px
-  assert.match(css, /\.live-main\.is-home\s*\{[^}]*max-width:\s*820px/);
-  assert.match(css, /\.live-main\.is-home\s*\{[^}]*margin:\s*0 auto/);
+  // Center the form column within the scrollable workspace.
+  assert.match(css, /\.live-home-workspace\s*\{[^}]*max-width:\s*720px;[^}]*margin:\s*0 auto/);
   assert.match(css, /\.live-main\.is-home\s*\{[^}]*padding:\s*24px\s+32px/);
 
   // Mobile media query provides >= 12px gutters (e.g. 14px)

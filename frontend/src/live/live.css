@@ -744,8 +744,6 @@ summary:focus-visible {
 /* Homepage Main Container */
 .live-main.is-home {
   overflow-y: auto;
-  max-width: 820px;
-  margin: 0 auto;
   padding: 24px 32px 48px;
   padding-left: max(32px, env(safe-area-inset-left));
   padding-right: max(32px, env(safe-area-inset-right));
@@ -758,6 +756,11 @@ summary:focus-visible {
   width: 100%;
   margin: 0 auto;
   padding-top: clamp(16px, 6vh, 60px);
+}
+.live-main.is-home > .live-recovery {
+  width: 100%;
+  max-width: 720px;
+  margin-inline: auto;
 }
 
 .live-identity-strip {

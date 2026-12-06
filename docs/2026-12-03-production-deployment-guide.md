@@ -1,10 +1,21 @@
 # 维权助手生产部署手册
 
+## 2026-12-06 首页滚动条修复
+
+本次发布把未登录首页的滚动条移到主区域最右侧，保留居中的表单、匿名试用提示及滚动操作。修复以 `cef64ef` 为基线，当前在本地工作区。生产构建和前端 802 项测试已通过。浏览器已验证未登录、开始试用、桌面居中、小屏间距及相关咨询流程。
+
+**已上线站点按下面顺序升级。** 本次补丁是前端样式和回归测试，数据库目标版本仍是 `20261204_0017`，沿用站点当前的 Nginx 和应用环境配置。
+
+1. 将本次修复纳入获批发布提交，记录完整 SHA，按第 1 节发布。服务器使用第 2 节的 Git 检出命令放到新发布目录，保留正在运行的版本作为回滚锚点。
+2. 按第 4 节固定新镜像并执行预检，再执行第 5 节的**已有数据库升级**流程。记录旧镜像，确认备份成功后再切换应用。`ALLOW_INITIAL_DEPLOY=1` 仅适用于空库首次部署。
+3. 按第 6 节确认 `smoke_succeeded`，核对 `docker inspect` 返回的新镜像。用桌面浏览器新开无痕窗口访问首页，分别在开始试用前、同意隐私政策进入试用后查看。页面需要滚动时，滚动条贴主区域最右侧，表单仍然居中，底部的常见咨询场景可以滚到。
+4. 验收通过后按第 7 节同步发布目录和计划备份的镜像引用。若需回滚，按第 8 节切回登记的旧镜像并复跑巡检。
+
 ## 2026-12-05 发布交接
 
 本次候选版包含支付弹窗和窄屏布局修复。前端生产构建成功，前端 802 项、后端 5,052 项、PostgreSQL 集成 64 项、Playwright 浏览器 315 项通过。后端另有 1 项因 Windows 无法创建符号链接而跳过。目标数据库版本为 `20261204_0017`，镜像包含核心法库 121 条和 2026-10-25 快照扩展法库 5,563 条。
 
-**发布源码待固定。** 本地验收覆盖 `codex/prelaunch-plan25` 上以 `af2bb75` 为基线的工作区，修复还未纳入发布提交。先把已验收的改动纳入获批提交，登记其完整 SHA。服务器按该 SHA 检出。通过预发布验收后，正式环境使用同一镜像摘要。
+本地验收覆盖 `codex/prelaunch-plan25` 上以 `af2bb75` 为基线的工作区。该轮修复随后纳入 `cef64ef`。正式环境应使用通过预发布验收的同一镜像摘要。
 
 **先走预发布。** 使用独立 Linux 主机或虚拟机、独立数据库和 HTTPS 域名。生产 Compose 固定了容器名、卷名、宿主机端口和目录，原样运行时每台主机承载一套实例。先设置 `ROLLOUT_STAGE=internal`、`PUBLIC_LAUNCH_APPROVED=false`、`ANONYMOUS_TRIAL_ENABLED=false`、`NEW_WORK_ENABLED=true` 和 `REQUIRE_CASE_ENTITLEMENT_FOR_AI_TOOLS=false`。使用受控账号执行第 6 节。真实邮件、模型、商户支付和 OSS 恢复通过目标环境验收后，再批准对应的公开功能。
 
@@ -17,11 +28,11 @@
 - 在离线受控环境清点旧发布包、备份和副本。对曾以明文出现的私钥或凭据先做泄露处置，在凭据签发方轮换或吊销，并核对切换后的访问。对 `age` 历史备份保留必要的离线旧解密身份，确认保留期内仍可恢复后再清理。清理旧发布包之前先确认它已退出回滚窗口。
 - 服务器通过 Git 获取源码。上传前离线审查本次提交和待同步的 Git 历史，发布内容应包括 Dockerfile、`deploy/`、迁移、前端 lockfile 和 `data/legal_library/2026-10-25/` 的三份跟踪文件。真实 `.env`、私钥、生产备份、本地数据库和用户材料均留在受控位置。凭据通过服务器的私密配置渠道注入，操作时关闭 shell xtrace，Compose 配置检查使用 `config --quiet`。
 
-本地发布人核对已获批提交后，将它推到单独的发布分支。示例使用 `origin` 和 `release/weiquan-2026-12-05`。采用其他远端或分支时，服务器使用同一个分支名和获批 SHA。
+本地发布人核对已获批提交后，将它推到单独的发布分支。示例使用 `origin` 和 `release/weiquan-2026-12-06-home-scroll`。采用其他远端或分支时，服务器使用同一个分支名和获批 SHA。
 
 ```powershell
 $releaseSha = (Read-Host '已批准提交的完整 SHA').Trim()
-$releaseBranch = 'release/weiquan-2026-12-05'
+$releaseBranch = 'release/weiquan-2026-12-06-home-scroll'
 $headSha = git rev-parse HEAD
 if ($LASTEXITCODE -ne 0 -or $releaseSha -cnotmatch '^[0-9a-f]{40}$' -or $headSha -cne $releaseSha) {
     throw '当前 HEAD 必须与已批准的完整 SHA 一致'
@@ -62,10 +73,10 @@ fi
 ```bash
 set -euo pipefail
 read -r -p '仓库 URL：' REPO_URL
-read -r -p '发布分支 [release/weiquan-2026-12-05]：' RELEASE_BRANCH
+read -r -p '发布分支 [release/weiquan-2026-12-06-home-scroll]：' RELEASE_BRANCH
 read -r -p '已批准提交的完整 SHA：' RELEASE_SHA
 [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]]
-RELEASE_BRANCH="${RELEASE_BRANCH:-release/weiquan-2026-12-05}"
+RELEASE_BRANCH="${RELEASE_BRANCH:-release/weiquan-2026-12-06-home-scroll}"
 git check-ref-format --branch "$RELEASE_BRANCH" >/dev/null
 RELEASE_DIR="/srv/weiquan/releases/$RELEASE_SHA"
 (umask 022; git clone --branch "$RELEASE_BRANCH" --single-branch "$REPO_URL" "$RELEASE_DIR")

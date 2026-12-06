@@ -127,6 +127,33 @@ def test_guest_can_open_privacy_next_to_draft_without_implicit_consent(public_be
         context.close()
 
 
+@pytest.mark.parametrize('start_trial', [False, True], ids=['guest', 'trial'])
+def test_long_home_scrolls_at_the_workspace_edge(public_beta_server, browser, start_trial):
+    context = browser.new_context(viewport={'width': 1920, 'height': 875})
+    page = context.new_page()
+    try:
+        page.goto(public.BASE_URL)
+        strip = page.locator('.live-home-workspace .live-identity-strip')
+        expect(strip).to_contain_text('未登录用户可免费试用')
+        if start_trial:
+            strip.get_by_role('button', name='阅读政策并开始试用').click()
+            policy = page.get_by_role('dialog', name='隐私政策')
+            policy.get_by_role('checkbox').check()
+            policy.get_by_role('button', name='同意并开始试用').click()
+            expect(strip).to_contain_text('试用咨询不保存历史记录')
+
+        main = page.locator('#live-main')
+        assert main.evaluate('element => element.scrollHeight > element.clientHeight')
+        box = main.bounding_box()
+        workspace = page.locator('.live-layout').bounding_box()
+        assert abs(box['x'] + box['width'] - workspace['x'] - workspace['width']) <= 1
+        page.mouse.move(box['x'] + box['width'] / 2, box['y'] + 90)
+        page.mouse.wheel(0, 200)
+        page.wait_for_function("() => document.querySelector('#live-main').scrollTop > 0")
+    finally:
+        context.close()
+
+
 def test_escape_after_failed_delete_closes_only_confirmation_not_history(local_full_test_server, browser):
     context = browser.new_context(viewport={'width': 390, 'height': 844})
     page = context.new_page()
