@@ -245,6 +245,7 @@ export interface CasePassOffer extends CaseEntitlementFlags {
   enabled_payment_channels: PaymentChannel[];
   entitlement: Record<string, unknown> | null;
   order: Record<string, unknown> | null;
+  checkout_order_id?: string | null;
 }
 
 // Older entitlement responses only expose the gate flags.
@@ -272,6 +273,7 @@ export interface CasePassOrderStatus extends Omit<CasePassOrder, 'channel'> {
   // Orders from the original ledger may have no checkout channel.
   channel: PaymentChannel | null;
   has_pro_pass: boolean;
+  payment_reconciliation?: 'closing' | 'review' | null;
 }
 
 export interface FetchBattlePackOptions {
@@ -756,9 +758,10 @@ export async function fetchCaseEntitlement(
     throw invalidBillingResponse();
   }
   const { enforcement_enabled, has_pro_pass, price_fen, currency, sku_code, enabled_payment_channels,
-    entitlement, order } = payload;
+    entitlement, order, checkout_order_id } = payload;
   if ((entitlement !== undefined && entitlement !== null && !isRecord(entitlement)) ||
-      (order !== undefined && order !== null && !isRecord(order))) {
+      (order !== undefined && order !== null && !isRecord(order)) ||
+      (checkout_order_id != null && (typeof checkout_order_id !== 'string' || !UUID_PATTERN.test(checkout_order_id)))) {
     throw invalidBillingResponse();
   }
   const flags = { enforcement_enabled, has_pro_pass };
@@ -772,7 +775,7 @@ export async function fetchCaseEntitlement(
     throw invalidBillingResponse();
   }
   return { ...flags, price_fen, currency, sku_code, enabled_payment_channels: [...new Set(enabled_payment_channels)],
-    entitlement, order };
+    entitlement, order, ...(checkout_order_id !== undefined ? { checkout_order_id } : {}) };
 }
 
 const BILLING_MESSAGES: Record<string, string> = {
@@ -920,10 +923,13 @@ export async function fetchCasePassOrder(
   }
   const payload = await requestBilling(`${path}/orders/${orderId.toLowerCase()}`, { method: 'GET', signal });
   const order = parseCasePassOrder(payload);
-  const { channel, has_pro_pass } = payload;
+  const { channel, has_pro_pass, payment_reconciliation } = payload;
   if (order.order_id !== orderId || typeof has_pro_pass !== 'boolean' ||
-      (channel !== null && !isPaymentChannel(channel))) throw invalidBillingResponse();
-  return { ...order, channel, has_pro_pass };
+      (channel !== null && !isPaymentChannel(channel)) ||
+      (payment_reconciliation != null && payment_reconciliation !== 'closing' &&
+        payment_reconciliation !== 'review')) throw invalidBillingResponse();
+  return { ...order, channel, has_pro_pass,
+    ...(payment_reconciliation !== undefined ? { payment_reconciliation } : {}) };
 }
 
 export async function fetchCaseBattlePack(

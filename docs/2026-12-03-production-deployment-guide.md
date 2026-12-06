@@ -1,6 +1,14 @@
 # 维权助手生产部署手册
 
-本手册沿用 `ce283d8` 的部署和恢复流程，包含 `90a65dd` 的本地法库自动发现。上线时固定实际批准的源码提交与镜像，目标数据库版本为 `20261204_0017`，镜像内含核心法库 121 条和 2026-10-25 快照扩展法库 5,563 条。示例站点为 `https://weiquan.072988.xyz`。首次部署和已有数据库升级分别执行第 4 节和第 5 节，随后统一验收。
+## 2026-12-05 发布交接
+
+本次候选版包含支付弹窗和窄屏布局修复。前端生产构建成功，前端 802 项、后端 5,052 项、PostgreSQL 集成 64 项、Playwright 浏览器 315 项通过。后端另有 1 项因 Windows 无法创建符号链接而跳过。目标数据库版本为 `20261204_0017`，镜像包含核心法库 121 条和 2026-10-25 快照扩展法库 5,563 条。
+
+**发布源码待固定。** 本地验收覆盖 `codex/prelaunch-plan25` 上以 `af2bb75` 为基线的工作区，修复还未纳入发布提交。先把已验收的改动纳入获批提交，登记其完整 SHA。服务器按该 SHA 检出。通过预发布验收后，正式环境使用同一镜像摘要。
+
+**先走预发布。** 使用独立 Linux 主机或虚拟机、独立数据库和 HTTPS 域名。生产 Compose 固定了容器名、卷名、宿主机端口和目录，原样运行时每台主机承载一套实例。先设置 `ROLLOUT_STAGE=internal`、`PUBLIC_LAUNCH_APPROVED=false`、`ANONYMOUS_TRIAL_ENABLED=false`、`NEW_WORK_ENABLED=true` 和 `REQUIRE_CASE_ENTITLEMENT_FOR_AI_TOOLS=false`。使用受控账号执行第 6 节。真实邮件、模型、商户支付和 OSS 恢复通过目标环境验收后，再批准对应的公开功能。
+
+首次部署从第 2 节配置 Linux、Nginx 与环境文件，再走第 4 节。已有站点核对第 1 至 4 节的发布准备后，走第 5 节备份和升级。两条路径都走第 6 节验收，并保留第 8 节的回滚及恢复信息。`https://weiquan.072988.xyz` 是下面的生产域名示例。
 
 ## 1. 发布前准备
 
@@ -9,13 +17,22 @@
 - 在离线受控环境清点旧发布包、备份和副本。对曾以明文出现的私钥或凭据先做泄露处置，在凭据签发方轮换或吊销，并核对切换后的访问。对 `age` 历史备份保留必要的离线旧解密身份，确认保留期内仍可恢复后再清理。清理旧发布包之前先确认它已退出回滚窗口。
 - 服务器通过 Git 获取源码。上传前离线审查本次提交和待同步的 Git 历史，发布内容应包括 Dockerfile、`deploy/`、迁移、前端 lockfile 和 `data/legal_library/2026-10-25/` 的三份跟踪文件。真实 `.env`、私钥、生产备份、本地数据库和用户材料均留在受控位置。凭据通过服务器的私密配置渠道注入，操作时关闭 shell xtrace，Compose 配置检查使用 `config --quiet`。
 
-本地发布人核对已获批提交后，将它推到单独的发布分支。下面的 `origin` 和分支名用于示例，实际分支须由发布人确认。
+本地发布人核对已获批提交后，将它推到单独的发布分支。示例使用 `origin` 和 `release/weiquan-2026-12-05`。采用其他远端或分支时，服务器使用同一个分支名和获批 SHA。
 
 ```powershell
-git status --short --branch
-git rev-parse HEAD
+$releaseSha = (Read-Host '已批准提交的完整 SHA').Trim()
+$releaseBranch = 'release/weiquan-2026-12-05'
+$headSha = git rev-parse HEAD
+if ($LASTEXITCODE -ne 0 -or $releaseSha -cnotmatch '^[0-9a-f]{40}$' -or $headSha -cne $releaseSha) {
+    throw '当前 HEAD 必须与已批准的完整 SHA 一致'
+}
+$worktreeStatus = git status --porcelain
+if ($LASTEXITCODE -ne 0 -or $worktreeStatus) {
+    throw '请确认已批准的修复已完整纳入提交，且发布工作区干净'
+}
 git ls-files -- data/legal_library/2026-10-25
-git push origin HEAD:refs/heads/release/weiquan-2026-12-03
+git push origin "${releaseSha}:refs/heads/$releaseBranch"
+if ($LASTEXITCODE -ne 0) { throw '发布分支推送失败' }
 ```
 
 ## 2. 服务器目录与 Nginx
@@ -40,15 +57,18 @@ fi
 
 `preflight.sh` 仍硬编码检查旧路径 `/etc/weiquan/weiquan.env` 是否可读。新站点用上面的空文件通过这一检查。生产 Compose 从三份分离的环境文件读取配置，旧文件中的值不会进入容器。已有旧文件按第 1 节做离线处置，切换后三份文件应各自具备所需配置。
 
-克隆本次发布。填入仓库地址与本地发布人登记的完整提交 SHA。仓库地址使用不含口令或令牌的 URL，访问授权由服务器的 Git 凭据机制提供。
+克隆本次发布。填入仓库地址、本地发布人登记的发布分支和完整提交 SHA。仓库地址使用不含口令或令牌的 URL，访问授权由服务器的 Git 凭据机制提供。
 
 ```bash
 set -euo pipefail
 read -r -p '仓库 URL：' REPO_URL
+read -r -p '发布分支 [release/weiquan-2026-12-05]：' RELEASE_BRANCH
 read -r -p '已批准提交的完整 SHA：' RELEASE_SHA
 [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]]
+RELEASE_BRANCH="${RELEASE_BRANCH:-release/weiquan-2026-12-05}"
+git check-ref-format --branch "$RELEASE_BRANCH" >/dev/null
 RELEASE_DIR="/srv/weiquan/releases/$RELEASE_SHA"
-(umask 022; git clone --branch release/weiquan-2026-12-03 --single-branch "$REPO_URL" "$RELEASE_DIR")
+(umask 022; git clone --branch "$RELEASE_BRANCH" --single-branch "$REPO_URL" "$RELEASE_DIR")
 cd "$RELEASE_DIR"
 test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
 ```
@@ -58,7 +78,7 @@ test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
 - 在宿主机可直接运行 `./deploy/scripts/preflight.sh`、`./deploy/scripts/deploy.sh`、`./deploy/scripts/smoke.sh`、`./deploy/scripts/rollback.sh`（或继续用 `bash deploy/scripts/...`）。监控和告警的 systemd unit 仍通过 `/usr/bin/bash` 调用 `deploy/monitoring/check-services.sh` 和 `deploy/monitoring/send-alert.sh`。
 - 生产备份在隔离的 `backup` profile 容器中调用 `/app/deploy/backup/backup-postgres.sh`，Dockerfile 也会将镜像内 `/app/deploy/backup/*.sh` 统一设为 `0555`。在独立 Linux 环境直接从 Git 检出目录运行 `deploy/backup/backup-postgres.sh` 或 `deploy/backup/restore-postgres.sh` 时，子脚本 `check-postgres-compatibility.sh`、`prune-backups.sh` 和 `replay-deletions.sh` 默认已具可执行权限，无需再手工 `chmod a+x`（若经非 POSIX 介质拷贝导致执行位丢失，再补设 `chmod 0755 deploy/backup/*.sh`）。
 
-首次上线先完成证书签发。使用 HTTP-01 时让现有 ACME 客户端通过 `/var/www/letsencrypt` 提供 challenge，待证书文件就位再加载仓库的完整 HTTPS 配置。已有站点若 Nginx 正在服务，先比对线上站点配置、域名和证书续期方式，再安排配置重载。以下以 Nginx 加载 `/etc/nginx/sites-enabled/` 的布局为例，其他布局安装到主配置实际加载的目录，同一虚拟主机只启用一份。
+首次上线先完成证书签发。使用 HTTP-01 时让现有 ACME 客户端通过 `/var/www/letsencrypt` 提供 challenge，待证书文件就位再加载仓库的完整 HTTPS 配置。已有站点若 Nginx 正在服务，先比对线上站点配置、域名和证书续期方式，再安排配置重载。以下命令使用生产示例域名和 `/etc/nginx/sites-enabled/` 布局。用于预发布时先把配置内的 `server_name` 和证书路径换为预发布域名，再按实际配置名安装。其他布局安装到主配置实际加载的目录，同一虚拟主机只启用一份。
 
 ```bash
 test -s /etc/letsencrypt/live/weiquan.072988.xyz/fullchain.pem
@@ -137,13 +157,15 @@ Compose 为 app 固定注入 `STATUTES_DB_PATH=/app/data/statutes.db` 和 `LAW_L
 
 ## 4. 固定镜像与首次部署
 
-从本次 Git 发布目录执行预检。下面默认在服务器构建，标签中的完整提交 SHA 对应本次检出。每个标签只用于一次发布产物。若发布人已推送包含同一份源码的构建镜像，则把 `IMAGE_SOURCE` 改为 `pull`，并设置 `IMAGE_REF` 为登记的 `镜像仓库/镜像名@sha256:摘要`。`latest` 会被脚本拒绝。
+从本次 Git 发布目录执行预检。下面是在服务器构建的示例，标签中的完整提交 SHA 对应本次检出。每个标签只用于一次发布产物。已上传到镜像仓库并完成预发布验收的镜像，通过 `IMAGE_SOURCE=pull` 和 `IMAGE_REF=镜像仓库/镜像名@sha256:摘要` 正式发布。`latest` 会被脚本拒绝。
 
 ```bash
 cd "$RELEASE_DIR"
 export IMAGE_SOURCE=build
 export IMAGE_REF="weiquan-agent:$RELEASE_SHA"
-export PUBLIC_BASE_URL=https://weiquan.072988.xyz
+read -r -p '本环境 HTTPS 站点根地址：' PUBLIC_BASE_URL
+[[ "$PUBLIC_BASE_URL" =~ ^https://[A-Za-z0-9._-]+(:[0-9]+)?$ ]]
+export PUBLIC_BASE_URL
 bash deploy/scripts/preflight.sh
 ```
 
@@ -234,11 +256,11 @@ docker compose -f deploy/compose.production.yml exec -T app python -m alembic cu
 
 ## 6. 部署后验收
 
-在服务器运行公开与回环巡检。`PUBLIC_BASE_URL` 为脚本进程的环境变量，`app.env` 中的同名变量只配置容器。需要从其他机器巡检公网时，可设置 `SMOKE_SKIP_LOCAL=1` 并保留 `PUBLIC_BASE_URL`。`smoke.sh` 检查存活、就绪、本地指标、公网页面、安全头、同源 CORS、SSE 预检和公网指标 404。SSE 用 OPTIONS 检查代理，整个巡检不消耗模型额度。下面的 JSON 断言命令使用服务器的 `python3`。
+在服务器运行公开与回环巡检。沿用第 4 节导出的 `PUBLIC_BASE_URL`，新终端须重新导出实际目标地址。`app.env` 中的同名变量只配置容器。需要从其他机器巡检时，可设置 `SMOKE_SKIP_LOCAL=1` 并保留 `PUBLIC_BASE_URL`。`smoke.sh` 检查存活、就绪、本地指标、HTTPS 页面、安全头、同源 CORS、SSE 预检和公网指标 404。SSE 用 OPTIONS 检查代理，整个巡检不消耗模型额度。下面的 JSON 断言命令使用服务器的 `python3`。
 
 ```bash
-export PUBLIC_BASE_URL=https://weiquan.072988.xyz
-PUBLIC_BASE_URL="$PUBLIC_BASE_URL" bash deploy/scripts/smoke.sh
+test -n "${PUBLIC_BASE_URL:?请先导出第 4 节的站点地址}"
+bash deploy/scripts/smoke.sh
 docker compose -f deploy/compose.production.yml ps
 docker inspect --format '{{.Config.Image}} {{.Image}}' weiquan-app
 docker compose -f deploy/compose.production.yml exec -T app python -m alembic current
@@ -248,7 +270,7 @@ docker compose -f deploy/compose.production.yml exec -T app \
 curl -fsS http://127.0.0.1:8001/live
 curl -fsS http://127.0.0.1:8001/ready | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["status"] == "ready"; assert all(d["checks"][k] == "ok" for k in ("session_database", "statute_database", "law_library")); print(d["checks"])'
 curl -fsS "$PUBLIC_BASE_URL/api/tools/laws?limit=1" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["total_statutes"] == 5563 and d["verification_mode"] == "machine_verified"; print(d["total_statutes"], d["verification_mode"])'
-curl -fsS "$PUBLIC_BASE_URL/api/runtime-config"
+curl -fsS "$PUBLIC_BASE_URL/api/runtime-config" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("identity_mode") == "account"; assert isinstance(d.get("anonymous_trial_enabled"), bool); print(d)'
 ```
 
 应得到 `smoke_succeeded`、`20261204_0017 (head)`、`5563 machine_verified` 和生产身份模式 `account`。按发布阶段核对 `anonymous_trial_enabled`。`/ready` 验证扩展法库可读且为机器核验库，精确条数以法规接口验收为准。浏览器确认新版前端能加载静态资源，法规页能翻页，搜索旅游法、保险法和物业管理条例可查看原文与来源。扩展库的效力时间以快照为准。
@@ -275,7 +297,17 @@ docker compose -f deploy/compose.production.yml exec app \
     python scripts/create_admin.py "$ADMIN_EMAIL" --privacy-consent-recorded
 ```
 
-双供应商命令验证配置可用性。真实模型权限、余额及生成质量须用受控测试账号分别选择 DeepSeek 和 Qwen 验收，并记录结果和使用量。用测试案件验证免费模式无需通行证。在批准接入支付的环境里，通过测试账号的 `GET /api/sessions/{sid}/entitlement` 核对 `enforcement_enabled`、`price_fen` 和 `enabled_payment_channels`，再按商户获批方案验证创建订单、有效回调、重复通知和通行证到账。真实支付、退款和外部服务调用在各自授权范围内执行。
+### 预发布现场验收
+
+| 项目 | 完成标准 |
+| --- | --- |
+| 账号和邮件 | 测试邮箱实际收验证码，完成验证、登录和退出。`internal` 阶段确认自助注册与匿名试用关闭。 |
+| 模型和案件 | 双供应商脚本确认配置后，用受控账号分别选择 DeepSeek 和 Qwen 发起一次测试咨询，查看流式输出与用量记录。检查案件历史、材料上传和文书导出。免费模式下验证无需通行证。 |
+| 本次界面修复 | 用 324px 视口打开测试案件，确认提示条出现时仍能点开「查看案件资料」，标题可读且文书主要输入框在首屏。桌面拖动工作台侧栏后，中央内容仍可正常使用。 |
+| 支付 | 在批准接入支付的环境里，通过测试账号的 `GET /api/sessions/{sid}/entitlement` 核对 `enforcement_enabled`、`price_fen` 和 `enabled_payment_channels`。对每个计划启用的渠道，按获批方案验证下单、到账、重复通知、退款和渠道对账。关闭购买弹窗后完成全额退款，再打开并点击取码，首次请求应生成新订单。核对历史订单和账务记录。 |
+| 备份和恢复 | 确认目标环境实际备份到私有 OSS，再按第 8 节在隔离库恢复，观察到 `restore-ready`，核对迁移版本和删除清单重放。 |
+
+保持未完成验收的功能关闭。验收完成并批准时，依实际开放范围调整第 3 节环境变量，重建 app，然后重复本节的巡检和获准功能验收。
 
 ## 7. systemd、日志轮转与告警
 
@@ -332,7 +364,8 @@ journalctl -u weiquan-backup.service -u weiquan-monitor.service --since today
 | `backup_failed` | 隔离 `backup` profile 容器使用的 `/etc/weiquan/backup.env`、PostgreSQL 16 客户端与服务端、独立备份角色、tmpfs 容量、`age` 接收者、OSS 权限及成功标记。 |
 | `recent_backup_marker_missing` / `recent_backup_marker_invalid` / `recent_backup_marker_stale` | 仅在 `SKIP_PRE_DEPLOY_BACKUP=1` 时触发。核对 `BACKUP_SUCCESS_MARKER`（默认 `/srv/weiquan/backup-staging/last-success.json`）可读非空、`completed_at` 为合法 UTC ISO-8601、宿主机时钟同步且未超出 `PRE_DEPLOY_BACKUP_MAX_AGE_SECONDS`（默认 3600 秒）；否则先补跑隔离备份或取消跳过标志。 |
 | `/ready` 503 | 检查返回体 `checks`。`session_database` 失败时核对实际迁移 revision。`statute_database` 或 `law_library` 失败时核对镜像与只读库。 |
-| 公网 smoke 失败 | 查 TLS、CORS 同源配置、Nginx 到回环端口的代理、SSE 和 `/internal/` 拦截。 |
+| `public_runtime_config_invalid` | 核对运行镜像、域名和反向代理是否命中本次 app。`/api/runtime-config` 应包含布尔字段 `anonymous_trial_enabled`。 |
+| 其他公网 smoke 失败 | 查 TLS、CORS 同源配置、Nginx 到回环端口的代理、SSE 和 `/internal/` 拦截。 |
 
 ```bash
 docker compose -f deploy/compose.production.yml logs --tail 100 app postgres
@@ -347,15 +380,16 @@ ls -l /srv/weiquan/logs
 
 ```bash
 STATE_DIR=/srv/weiquan/release-state
+test -n "${PUBLIC_BASE_URL:?请先导出第 4 节的站点地址}"
 test -s "$STATE_DIR/previous-image"
 docker image inspect --format '{{.Id}}' "$(<"$STATE_DIR/previous-image")"
-PUBLIC_BASE_URL=https://weiquan.072988.xyz bash deploy/scripts/rollback.sh
+bash deploy/scripts/rollback.sh
 export IMAGE_REF="$(<"$STATE_DIR/current-image")"
 printf 'IMAGE_REF=%s\n' "$IMAGE_REF" > /etc/weiquan/release.env.changing
 chmod 0600 /etc/weiquan/release.env.changing
 mv -f /etc/weiquan/release.env.changing /etc/weiquan/release.env
 docker inspect --format '{{.Config.Image}} {{.Image}}' weiquan-app
-PUBLIC_BASE_URL=https://weiquan.072988.xyz bash deploy/scripts/smoke.sh
+bash deploy/scripts/smoke.sh
 ```
 
 预期 `rollback_succeeded` 和 `smoke_succeeded`。若配置也随回滚恢复，按记录恢复已验证、与当前 schema 兼容的配置和 `/srv/weiquan/current` 指向，然后复验。发布过程中 app 已切换但 `current-image` 尚未更新时，以 `docker inspect` 确认实际运行引用。若备份失败且迁移尚未执行，可以运行 `IMAGE_REF="$old_image" docker compose -f deploy/compose.production.yml up -d --no-deps app` 并跑 smoke 恢复维护前服务。

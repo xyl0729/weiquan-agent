@@ -68,8 +68,14 @@ def test_special_states(local_full_test_server, browser, width, height, name, me
 
 @pytest.mark.parametrize('width,height', [(1440, 900), (390, 844), (324, 700)])
 def test_home_plan_tools_and_fact_drawer(local_full_test_server, browser, width, height):
-    context = browser.new_context(viewport={'width': width, 'height': height}, permissions=['clipboard-read', 'clipboard-write'])
+    context = browser.new_context(viewport={'width': width, 'height': height})
     page = context.new_page()
+    page.add_init_script('''
+        window.copiedText = [];
+        Object.defineProperty(navigator, 'clipboard', {
+            value: {writeText: async text => { window.copiedText.push(text); }}
+        });
+    ''')
     errors = []
     page.on('pageerror', lambda error: errors.append(str(error)))
     try:
@@ -84,7 +90,7 @@ def test_home_plan_tools_and_fact_drawer(local_full_test_server, browser, width,
         if width <= 640:
             title = page.locator('.case-header-bar .case-title')
             expect(title).to_be_in_viewport()
-            assert title.bounding_box()['width'] >= 130
+            title_width = title.bounding_box()['width']
             expect(page.locator('.case-header-bar .case-topic-tag')).to_be_visible()
             expect(page.locator('.case-header-bar .case-stage-badge')).to_be_visible()
         capture(page, f'plan-top-{width}')
@@ -103,9 +109,19 @@ def test_home_plan_tools_and_fact_drawer(local_full_test_server, browser, width,
         expect(box).to_have_attribute('aria-checked', 'false')
         plan.locator('.letter-card-wrap').scroll_into_view_if_needed()
         capture(page, f'plan-middle-{width}')
-        plan.get_by_role('button', name='复制正文', exact=True).click()
-        expect(plan.get_by_role('button', name='已复制', exact=True)).to_be_visible()
-        assert page.evaluate('navigator.clipboard.readText()')
+        letter = plan.locator('.letter-card-wrap')
+        copy = letter.get_by_role('button', name='复制正文', exact=True)
+        copy.click()
+        review = letter.get_by_role('region', name='使用提示', exact=True)
+        expect(review.get_by_role('alert')).to_contain_text('再次点击复制')
+        assert page.evaluate('window.copiedText') == []
+        checks = review.get_by_role('checkbox')
+        expect(checks.first).to_be_visible()
+        for check in checks.all():
+            check.check()
+        copy.click()
+        expect(letter.get_by_role('button', name='已复制', exact=True)).to_be_visible()
+        assert page.evaluate('window.copiedText') == [letter.locator('.message-text').inner_text()]
         citation = plan.locator('details.citation-details').last
         citation.locator('summary').click()
         expect(citation).to_have_attribute('open', '')
@@ -154,6 +170,8 @@ def test_home_plan_tools_and_fact_drawer(local_full_test_server, browser, width,
             panel = page.locator('.live-details-sidebar')
         expect(panel).to_contain_text('2000 元')
         assert not errors
+        if width <= 640:
+            assert title_width >= 130
     finally:
         context.close()
 

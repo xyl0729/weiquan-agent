@@ -207,8 +207,9 @@ def test_document_drafting_previews_edits_and_downloads_current_text(
     try:
         page.goto(local.BASE_URL); expect(page.locator('#live-message')).to_be_enabled()
         region = open_tool(page, '文书起草')
-        assert region.locator('#draft-facts').bounding_box()['y'] < height * 0.7, 'the primary facts input must be accessible in the first screen'
-        region.locator('#draft-facts').fill('我已付款299元，请核对订单。')
+        facts = region.locator('#draft-facts')
+        initial_facts_y = facts.bounding_box()['y']
+        facts.fill('我已付款299元，请核对订单。')
         geometry(page, region, 'document-form', width)
         template_btn = open_free_template_button(region)
         with page.expect_response(lambda r: r.url.endswith('/api/tools/documents/preview')) as response:
@@ -233,6 +234,7 @@ def test_document_drafting_previews_edits_and_downloads_current_text(
         text = target.read_text(encoding='utf-8-sig')
         assert edited in text and '../个人编辑稿' in text and '草稿' in text
         assert page.evaluate('window.TOOL_SCRIPT === undefined') and not errors
+        assert initial_facts_y < height * 0.7, 'the primary facts input must begin in the top 70% of the first screen'
     finally:
         context.close()
 

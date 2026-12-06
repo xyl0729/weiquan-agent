@@ -224,14 +224,19 @@ def test_real_qwen_transport_usage_is_durable_without_controls(tmp_path, content
     import httpx
     from app.providers.qwen import QwenProvider
     pipeline, store = make_pipeline(tmp_path)
+    requests = []
+
     def handler(request):
+        requests.append(request)
         return httpx.Response(200,json={'choices':[{'message':{'content':content}}], 'usage':{'prompt_tokens':10,'completion_tokens':20,'total_tokens':30}})
     transport_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     pipeline.provider = QwenProvider(api_key='fixture-only', model='qwen-fixture', client=transport_client)
     with TestClient(create_app(pipeline.settings,pipeline=pipeline)) as client:
         result = client.post('/api/tools/documents/generate',json={'kind':'refund_request','facts':'已付款，尚未交付。'})
         assert result.status_code == (503 if content is None else 200), result.text
+    assert len(requests) == (2 if content is None else 1)
     usage = store.get_usage(day=datetime.now(UTC).date(),client_hash=hash_client_identifier('0.0.0.0'),provider='qwen')
-    assert usage is not None and usage.request_count == 1 and usage.total_tokens == 30
+    assert usage is not None and usage.request_count == 1
+    assert usage.total_tokens == 30 * len(requests)
     assert usage.estimated_cost_usd is None
     asyncio.run(transport_client.aclose())

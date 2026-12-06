@@ -8,7 +8,7 @@ from tests.e2e.test_v2_production_ui import (
     ROOT, OUT, vue_entry, local, public, browser, playwright,
     local_full_test_server, public_beta_server,
 )
-from tests.test_custom_provider_api import CustomFake
+from tests.test_custom_provider_api import CustomFake, PROFILE
 
 KEY = 'browser-only-api-sentinel'
 MODEL = 'deepseek-flash'
@@ -121,12 +121,14 @@ def test_guest_cannot_activate_custom_credentials(public_beta_server, browser, c
     try:
         page.goto(public.BASE_URL)
         expect(page.locator('#live-message')).to_be_enabled()
-        dialog = open_settings(page)
-        expect(dialog).to_contain_text('自有API仅对登录用户开放')
-        expect(dialog.locator('#custom-api-key')).to_have_count(0)
+        expect(page.get_by_role('button', name='登录 / 注册', exact=True)).to_be_visible()
+        expect(page.get_by_role('button', name='选择咨询模型', exact=True)).to_have_count(0)
+        expect(page.get_by_role('button', name='模型设置', exact=True)).to_have_count(0)
+        expect(page.locator('#custom-api-key')).to_have_count(0)
+        response = context.request.post(public.BASE_URL + '/api/providers/custom/test',
+            headers={'Origin': public.BASE_URL}, data=PROFILE)
+        assert response.status == 401, response.text()
         assert custom_calls == []
-        page.keyboard.press('Escape')
-        expect(dialog).to_have_count(0)
     finally:
         context.close()
 

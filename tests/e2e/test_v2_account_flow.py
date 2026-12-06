@@ -1,15 +1,11 @@
 """Vue public-account workflow, isolated test server and in-memory email only."""
 from pathlib import Path
-import pytest
 from playwright.sync_api import expect
 import tests.e2e.test_public_beta_flows as legacy
 from tests.e2e.test_public_beta_flows import public_beta_server, browser, playwright
+from tests.e2e.test_v2_production_ui import vue_entry
 
 ROOT = Path(__file__).resolve().parents[2]
-@pytest.fixture(autouse=True)
-def vue_entry(monkeypatch):
-    original = legacy.create_app
-    monkeypatch.setattr(legacy, 'create_app', lambda *args, **kwargs: original(*args, **kwargs, web_root=ROOT/'frontend/dist'))
 
 def test_vue_register_verify_login_consult_logout(public_beta_server, browser):
     application, _ = public_beta_server

@@ -146,10 +146,11 @@ def test_hidden_inputs_still_prompt_before_leaving(practical_qwen, local_full_te
     try:
         tool = open_skill(page, 'timeline')
         tool.get_by_role('tab', name='选择案件附件 (1–3份)', exact=True).click()
-        tool.get_by_role('button', name='返回技能中心', exact=True).click()
+        page.get_by_role('navigation', name='功能导航', exact=True).get_by_role('button', name='技能中心', exact=True).click()
         dialog = page.get_by_role('dialog', name='离开当前工具？', exact=True)
         expect(dialog).to_be_visible()
-        dialog.get_by_role('button', name='取消', exact=True).click()
+        dialog.get_by_role('button', name='取消并去保存', exact=True).click()
+        expect(dialog).to_have_count(0)
         tool.get_by_role('tab', name='直接录入文本 (1–3份)', exact=True).click()
         expect(tool.locator('.card-textarea').first).to_have_value(SOURCES[0]['text'])
     finally:

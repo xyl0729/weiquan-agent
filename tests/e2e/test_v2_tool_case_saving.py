@@ -1,12 +1,11 @@
 """Independent browser acceptance of edited reports and actual case persistence."""
 import re
-import socket
 import json
 
 import pytest
 from playwright.sync_api import expect
 
-from tests.e2e.test_v2_production_ui import local, vue_entry, browser, playwright
+from tests.e2e.test_v2_production_ui import local, vue_entry, browser, playwright, local_full_test_server
 from tests.e2e.test_v2_ai_material_review import analysis_qwen
 from tests.e2e.test_v2_negotiation import negotiation_qwen, open_negotiation, generate
 from tests.e2e.test_v2_case_workbench import start_case, workbench
@@ -19,24 +18,14 @@ from tests.test_material_crosscheck import SOURCES as CROSSCHECK_SOURCES
 from tests.test_practical_skills import SOURCES
 
 
-def _isolated_server(tmp_path, monkeypatch):
-    # Keep concurrent acceptance suites and the user's port 8000 independent.
-    with socket.socket() as probe:
-        probe.bind(('127.0.0.1', 0))
-        port = probe.getsockname()[1]
-    monkeypatch.setattr(local, 'PORT', port)
-    monkeypatch.setattr(local, 'BASE_URL', f'http://127.0.0.1:{port}')
-    yield from local.local_full_test_server.__wrapped__(tmp_path, monkeypatch)
+@pytest.fixture
+def saving_server(negotiation_qwen, vue_entry, local_full_test_server):
+    return local_full_test_server
 
 
 @pytest.fixture
-def saving_server(negotiation_qwen, vue_entry, tmp_path, monkeypatch):
-    yield from _isolated_server(tmp_path, monkeypatch)
-
-
-@pytest.fixture
-def document_saving_server(drafting_qwen, vue_entry, tmp_path, monkeypatch):
-    yield from _isolated_server(tmp_path, monkeypatch)
+def document_saving_server(drafting_qwen, vue_entry, local_full_test_server):
+    return local_full_test_server
 
 
 def owned_report(page, context):
@@ -167,7 +156,7 @@ def test_ai_document_save_reload_restore_and_edit_preserves_ai_provenance(docume
         assert original_draft in stored
         assert 'AI' in stored and 'browser-draft-fixture' in stored
         assert '免费固定模板' not in stored
-        expect(region.get_by_role('button', name=re.compile('已保存|保存到本咨询'))).to_be_disabled()
+        expect(region.get_by_role('button', name='已保存到本咨询', exact=True)).to_be_disabled()
 
         page.reload()
         page.locator('.live-history-item .live-history-open').first.click()
@@ -190,7 +179,7 @@ def test_ai_document_save_reload_restore_and_edit_preserves_ai_provenance(docume
         assert stored in versions[-1]['body']
         assert 'AI' in versions[-1]['body'] and 'browser-draft-fixture' in versions[-1]['body']
         assert '免费固定模板' not in versions[-1]['body']
-        expect(page.get_by_role('button', name=re.compile('已保存|保存到本咨询'))).to_be_disabled()
+        expect(page.get_by_role('button', name='已保存到本咨询', exact=True)).to_be_disabled()
         assert not errors
     finally:
         context.close()

@@ -495,6 +495,8 @@ def test_alipay_review_releases_checkout_only_after_verified_closure(checkout, k
     mode["query_state"] = "WAIT_BUYER_PAY"
     assert notice(client, keys, "alipay", old).status_code == 503
     assert client.get(order_path).json()["payment_reconciliation"] == "review"
+    entitlement_path = f"/api/sessions/{case.id}/entitlement"
+    assert client.get(entitlement_path).json()["checkout_order_id"] == order_id
     assert place(client, case.id, channel).status_code == 503
     mode.update(query_state="TRADE_CLOSED", query_fields={"out_trade_no": str(uuid4())})
     assert place(client, case.id, channel).status_code == 503
@@ -511,6 +513,7 @@ def test_alipay_review_releases_checkout_only_after_verified_closure(checkout, k
     assert fresh.json()["order_id"] != order_id
     final = client.get(order_path).json()
     assert (final["status"], final["payment_reconciliation"]) == ("closed", "review")
+    assert client.get(entitlement_path).json()["checkout_order_id"] == fresh.json()["order_id"]
     assert place(client, case.id, "alipay", key="old-qr").status_code == 409
 
 

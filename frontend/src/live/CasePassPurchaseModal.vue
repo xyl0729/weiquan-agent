@@ -16,7 +16,7 @@ const emit = defineEmits<{ unlocked: [] }>();
 
 const labels: Record<PaymentChannel, string> = { wechat: '微信支付', alipay: '支付宝' };
 const {
-  opened, channel, channels, order, qr, submitting, checking, canSubmit, canRegenerate, notice,
+  opened, channel, channels, order, qr, submitting, checking, restoreFailed, canSubmit, canRegenerate, notice,
   open, close, chooseChannel, submit, refresh,
 } = useCasePassPurchase({
   session: props.session,
@@ -30,7 +30,7 @@ defineExpose({ open });
 const copyFeedback = ref('');
 watch(qr, () => { copyFeedback.value = ''; }, { flush: 'sync' });
 const validity = computed(() => {
-  const seconds = order.value?.expires_in_seconds ?? 0;
+  const seconds = order.value && 'expires_in_seconds' in order.value ? order.value.expires_in_seconds : 0;
   const minutes = Math.floor(seconds / 60);
   const remainder = seconds % 60;
   return `${minutes ? `${minutes} 分钟` : ''}${remainder ? ` ${remainder} 秒` : ''}`.trim();
@@ -39,7 +39,7 @@ const validity = computed(() => {
 async function copyLink() {
   const currentQr = qr.value;
   const currentOrder = order.value;
-  if (!currentOrder || !currentQr) return;
+  if (!currentOrder || !currentQr || !('code_url' in currentOrder)) return;
   const copied = await copyTextToClipboard(currentOrder.code_url);
   if (qr.value === currentQr) copyFeedback.value = copied ? '已复制支付链接。' : '复制失败，请使用扫码支付。';
 }
@@ -59,13 +59,14 @@ async function copyLink() {
           type="button"
           class="live-button"
           :aria-pressed="channel === option"
+          :disabled="submitting"
           @click="chooseChannel(option)"
         >{{ labels[option] }}</button>
       </div>
       <p v-else-if="offer">当前暂未启用在线支付渠道，请稍后重试或联系管理员。</p>
       <p v-else>暂时无法获取通行证价格，请稍后刷新案件状态。</p>
 
-      <div v-if="order && qr" class="cp-payment-code">
+      <div v-if="order && qr && order.channel" class="cp-payment-code">
         <svg
           :viewBox="qr.viewBox"
           class="cp-qr"
@@ -91,7 +92,7 @@ async function copyLink() {
           @click="submit"
         >{{ submitting ? '正在获取支付码…' : canRegenerate ? '重新生成支付码' : '生成支付码' }}</button>
         <button
-          v-if="order"
+          v-if="order || restoreFailed"
           type="button"
           class="live-button"
           :disabled="checking || submitting"

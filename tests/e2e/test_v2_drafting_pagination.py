@@ -1,6 +1,5 @@
 """Independent browser acceptance; isolated fake server, never real API credit."""
 import re
-import socket
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -15,16 +14,6 @@ from app.agent.models import UsageInfo
 from app.providers.catalog import ProviderCatalog, ProviderResolver
 from app.providers.document_drafting import DocumentComposition
 from app.providers.fake import FakeProvider
-
-
-@pytest.fixture(autouse=True)
-def isolated_drafting_ports(monkeypatch):
-    for module in (local, public):
-        with socket.socket() as probe:
-            probe.bind(('127.0.0.1', 0))
-            port = probe.getsockname()[1]
-        monkeypatch.setattr(module, 'PORT', port)
-        monkeypatch.setattr(module, 'BASE_URL', f'http://127.0.0.1:{port}')
 
 
 def open_drafting_tool(page):
@@ -76,7 +65,10 @@ def test_law_jump_first_last_and_page_size(local_full_test_server, browser, widt
     page = context.new_page()
     try:
         page.goto(local.BASE_URL)
-        region = open_tool(page, '法规查询')
+        with page.expect_response(lambda response: urlsplit(response.url).path == '/api/tools/laws') as response:
+            region = open_tool(page, '法规查询')
+        total = response.value.json()['total']
+        pages = (total + 9) // 10
         expect(region.locator('.law-item-card')).to_have_count(10)
         card = region.locator('.law-item-card').first
         card.get_by_role('button', name='复制法条', exact=True).click()
@@ -85,24 +77,25 @@ def test_law_jump_first_last_and_page_size(local_full_test_server, browser, widt
         assert card.locator('h3').inner_text() in copied
         assert card.get_by_role('link', name='权威出处').get_attribute('href') in copied
         footer = region.locator('.law-pagination-bar')
-        expect(footer).to_contain_text('第 1 / 10 页')
+        expect(footer).to_contain_text(f'第 1 / {pages} 页')
         jump = region.locator('#bottom-jump-input')
         jump.fill('3')
         jump.dispatch_event('keydown', {'key': 'Enter', 'code': 'Enter', 'isComposing': True})
-        expect(footer).to_contain_text('第 1 / 10 页')
+        expect(footer).to_contain_text(f'第 1 / {pages} 页')
         jump.press('Enter')
-        expect(footer).to_contain_text('第 3 / 10 页')
+        expect(footer).to_contain_text(f'第 3 / {pages} 页')
         footer.get_by_title('跳转到末页', exact=True).click()
-        expect(footer).to_contain_text('第 10 / 10 页')
-        expect(region.locator('.law-item-card')).to_have_count(7)
+        expect(footer).to_contain_text(f'第 {pages} / {pages} 页')
+        expect(region.locator('.law-item-card')).to_have_count(total - (pages - 1) * 10)
         footer.get_by_title('跳转到第一页', exact=True).click()
-        expect(footer).to_contain_text('第 1 / 10 页')
+        expect(footer).to_contain_text(f'第 1 / {pages} 页')
         region.get_by_label('每页条数', exact=True).select_option('50')
         expect(region.locator('.law-item-card')).to_have_count(50)
-        expect(footer).to_contain_text('第 1 / 2 页')
+        pages = (total + 49) // 50
+        expect(footer).to_contain_text(f'第 1 / {pages} 页')
         footer.get_by_title('跳转到末页', exact=True).click()
-        expect(region.locator('.law-item-card')).to_have_count(47)
-        expect(footer).to_contain_text('第 2 / 2 页')
+        expect(region.locator('.law-item-card')).to_have_count(total - (pages - 1) * 50)
+        expect(footer).to_contain_text(f'第 {pages} / {pages} 页')
         geometry(page, region, 'quick-pagination', width)
     finally:
         context.close()
@@ -113,18 +106,20 @@ def test_failed_page_size_change_keeps_committed_result_and_page(local_full_test
     page = context.new_page()
     try:
         page.goto(local.BASE_URL)
-        region = open_tool(page, '法规查询')
+        with page.expect_response(lambda response: urlsplit(response.url).path == '/api/tools/laws') as response:
+            region = open_tool(page, '法规查询')
+        pages = (response.value.json()['total'] + 9) // 10
         expect(region.locator('.law-item-card')).to_have_count(10)
         region.locator('#bottom-jump-input').fill('3')
         region.locator('#bottom-jump-input').press('Enter')
         footer = region.locator('.law-pagination-bar')
-        expect(footer).to_contain_text('第 3 / 10 页')
+        expect(footer).to_contain_text(f'第 3 / {pages} 页')
         first = region.locator('.law-item-card').first.inner_text()
         page.route('**/api/tools/laws?**', lambda route: route.fulfill(
             status=503, json={'detail': {'code': 'unavailable', 'message': 'fixture failure'}}))
         region.get_by_label('每页条数', exact=True).select_option('20')
         expect(region.get_by_role('alert')).to_be_visible()
-        expect(footer).to_contain_text('第 3 / 10 页')
+        expect(footer).to_contain_text(f'第 3 / {pages} 页')
         expect(region.locator('.law-item-card').first).to_have_text(first, use_inner_text=True)
         expect(region.get_by_label('每页条数', exact=True)).to_have_value('10')
     finally:
@@ -143,7 +138,8 @@ def test_paging_does_not_apply_unsubmitted_search_draft(local_full_test_server, 
             region.locator('.law-pagination-bar').get_by_role('button', name='下一页', exact=True).click()
         query = parse_qs(urlsplit(response.value.url).query)
         assert not query.get('q')
-        expect(region.locator('.law-pagination-bar')).to_contain_text('第 2 / 10 页')
+        pages = (response.value.json()['total'] + 9) // 10
+        expect(region.locator('.law-pagination-bar')).to_contain_text(f'第 2 / {pages} 页')
         expect(region.locator('.law-item-card')).to_have_count(10)
     finally:
         context.close()
@@ -160,7 +156,7 @@ def test_ai_draft_uses_selected_qwen_and_downloads_edited_output(
         page.goto(local.BASE_URL)
         region = open_drafting_tool(page)
         expect(region).to_contain_text('Qwen3.8-27B')
-        region.get_by_role('radio', name='投诉申请', exact=False).click()
+        region.get_by_role('radio', name='向平台或部门投诉', exact=True).click()
         region.locator('#draft-facts').fill('已付款299元，尚未收到商品。')
         region.locator('#draft-request').fill('请核对订单并退还已支付的299元。')
         geometry(page, region, 'ai-draft-form', width)
@@ -168,11 +164,15 @@ def test_ai_draft_uses_selected_qwen_and_downloads_edited_output(
             region.get_by_role('button', name='AI 智能起草', exact=True).click()
         assert response.value.status == 200, response.value.text()
         assert response.value.json()['provider_id'] == 'qwen'
-        assert len(calls) == 1 and calls[0].kind == 'complaint_letter'
+        assert len(calls) == 1 and calls[0].document_use == 'complaint'
         body = region.locator('#doc-edit-body')
         expect(body).not_to_have_value(re.compile('原始填写事实'))
         expect(body).to_have_value(re.compile('299元'))
         body.fill('人工核对后的投诉正文。')
+        review = region.get_by_role('region', name='使用提示', exact=True)
+        review.locator('details > summary').first.click()
+        for check in review.get_by_role('checkbox').all():
+            check.check()
         with page.expect_download() as pending:
             region.get_by_role('button', name='下载 TXT', exact=True).click()
         target = tmp_path / 'draft.txt'
@@ -200,7 +200,8 @@ def test_failed_ai_draft_preserves_facts_and_free_template_still_works(
         region.get_by_role('button', name='AI 智能起草', exact=True).click()
         expect(region.get_by_role('alert')).to_be_visible()
         expect(region.locator('#draft-facts')).to_have_value(facts)
-        region.get_by_role('button', name=re.compile('免费模板起草')).click()
+        region.get_by_text('更多设置：语气、补充信息、固定模板', exact=True).click()
+        region.get_by_role('button', name='免费模板起草', exact=True).click()
         expect(region.locator('#doc-edit-body')).to_have_value(re.compile('299元'))
         assert len(calls) == 1
     finally:
@@ -387,7 +388,8 @@ def test_offline_ai_is_explicitly_unavailable_and_template_stays_free(local_full
         region.get_by_role('button', name='AI 智能起草', exact=True).click()
         expect(region.get_by_role('alert')).to_contain_text('离线演示')
         expect(region.locator('#draft-facts')).to_have_value(facts)
-        region.get_by_role('button', name=re.compile('免费模板起草')).click()
+        region.get_by_text('更多设置：语气、补充信息、固定模板', exact=True).click()
+        region.get_by_role('button', name='免费模板起草', exact=True).click()
         expect(region.locator('#doc-edit-body')).to_have_value(re.compile(facts))
         assert not ai_calls
     finally:
@@ -408,12 +410,11 @@ def test_ai_requests_missing_goal_before_call_but_statement_can_omit_it(drafting
         expect(region.get_by_role('alert')).to_contain_text('希望')
         assert len(calls) == 0
         expect(region.locator('#draft-facts')).to_have_value(facts)
-        region.get_by_role('radio', name='情况说明', exact=False).click()
         region.get_by_role('radio', name='陈述情况或留档', exact=True).click()
         region.get_by_role('button', name='AI 智能起草', exact=True).click()
         body = region.locator('#doc-edit-body')
         expect(body).to_have_value(re.compile('2000元'))
         expect(body).not_to_have_value(re.compile('原始填写事实|待填写：金额|待填写：具体请求'))
-        assert len(calls) == 1 and calls[0].kind == 'factual_statement'
+        assert len(calls) == 1 and calls[0].document_use == 'statement'
     finally:
         context.close()

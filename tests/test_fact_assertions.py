@@ -299,13 +299,13 @@ def test_typed_review_values_bind_to_their_immutable_turn_marker():
     ('service_started', '课程已经开始。', '课程尚未开始。'),
     ('has_payment_proof', '我有付款凭证。', '我没有付款凭证。'),
 ])
-def test_composition_uses_user_correction_after_historical_material(field, old_claim, current_claim):
+def test_composition_uses_user_correction_after_historical_material(tmp_path, field, old_claim, current_claim):
     from time import monotonic
     from types import SimpleNamespace
     from app.agent.fact_assertions import unsupported_condition_claims
     from app.agent.grounding import GroundedAnswerComposition, build_local_answer
     from app.agent.models import UsageInfo
-    from app.agent.pipeline import ConsultationPipeline, _RunState
+    from app.agent.pipeline import _RunState
     from app.providers.content_review import build_review_packet
     from tests.test_grounding import packet
 
@@ -322,7 +322,7 @@ def test_composition_uses_user_correction_after_historical_material(field, old_c
             assert any(row.role == 'material_statement' for row in review.sources)
             return GroundedAnswerComposition(**draft.model_dump(), provider=self.name, model=self.model)
 
-    pipeline = object.__new__(ConsultationPipeline)
+    pipeline, _ = make_pipeline(tmp_path)
     pipeline._historical_materials = lambda *args, **kwargs: (
         (SimpleNamespace(original_name='旧材料', confirmed_text=old_claim),), False)
     turn = SimpleNamespace(user_message='用户在界面更正本案事实。',

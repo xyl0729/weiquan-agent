@@ -28,7 +28,7 @@ def test_workspace_has_one_model_picker_and_preserves_work_when_details_toggle(
             details=page.locator('.live-details-sidebar')
             expect(details).to_be_visible()
             before=page.locator('.live-main').bounding_box()['width']
-            toggle=page.locator('.desktop-details-toggle-btn')
+            toggle=page.locator('.details-edge-toggle-btn')
             toggle.click();expect(details).to_be_hidden()
             expect(page.locator('.right-splitter')).to_be_hidden()
             assert page.locator('.live-main').bounding_box()['width']>before+200
@@ -41,15 +41,17 @@ def test_workspace_has_one_model_picker_and_preserves_work_when_details_toggle(
             page.get_by_role('button',name='查看案件资料',exact=True).click()
             dialog=page.get_by_role('dialog',name='案件资料与材料',exact=True)
             expect(dialog).to_be_visible()
+            tools=dialog.locator('.case-tools-secondary-grid')
             for name in ['协商文书','行动记录','导出摘要']:
-                expect(dialog.get_by_role('button',name=name,exact=True)).to_be_visible()
-            tools=dialog.locator('.case-tools-grid')
-            assert tools.evaluate('(el)=>el.scrollWidth <= el.clientWidth'), 'tool labels must fit inside the drawer'
-            bounds=tools.bounding_box()
-            for name in ['协商文书','行动记录','导出摘要']:
-                box=dialog.get_by_role('button',name=name,exact=True).bounding_box()
-                assert box['x']>=bounds['x']-1
-                assert box['x']+box['width']<=bounds['x']+bounds['width']+1
+                expect(tools.get_by_role('button',name=name,exact=True)).to_be_visible()
+            # Measure the grid and buttons together while the drawer can still be sliding in.
+            assert tools.evaluate('''grid => {
+                const bounds = grid.getBoundingClientRect();
+                return grid.scrollWidth <= grid.clientWidth && [...grid.querySelectorAll('button')].every(button => {
+                    const box = button.getBoundingClientRect();
+                    return box.left >= bounds.left - 1 && box.right <= bounds.right + 1;
+                });
+            }'''), 'tool labels and buttons must fit inside the drawer grid'
             page.keyboard.press('Escape');expect(dialog).to_have_count(0)
         expect(field).to_have_value('尚未发送的案情补充')
         assert document.inner_text()==original

@@ -9,6 +9,7 @@ from app.auth.principal import LocalPrincipal
 from app.billing.gateway import PaymentInitResult
 from app.billing.service import CaseEntitlementService
 from tests.e2e.test_v2_case_workbench import start_case
+from tests.e2e.test_v2_case_management import history_panel
 from tests.e2e.test_v2_production_ui import browser, local, local_full_test_server, playwright, vue_entry
 
 
@@ -150,12 +151,41 @@ def test_case_pass_checkout_and_402_unlock(
             pass
         assert pending.value.json()['status'] == 'pending'
         ledger = CaseEntitlementService(app.state.session_store)
-        ledger.capture_payment_and_grant(
+        payment = dict(
             order_id=order_id, owner_id=LocalPrincipal().user_id, amount_fen=PRICE_FEN,
             currency='CNY', provider_channel=channel, provider_trade_no=f'fixture-{channel}',
         )
+        if channel == 'alipay':
+            assert ledger.capture_payment_and_grant(**payment) is None
+            with page.expect_response(ORDER, timeout=8000) as reviewing:
+                pass
+            assert reviewing.value.json()['payment_reconciliation'] == 'review'
+            expect(svg).to_have_count(0)
+            expect(copy).to_have_count(0)
+            expect(dialog.get_by_role('status')).to_contain_text('请勿重复支付')
+            expect(manual).to_be_enabled()
+            page.keyboard.press('Escape')
+            with page.expect_response(ORDER) as restored:
+                entry.click()
+            assert restored.value.json()['order_id'] == order_id
+            expect(dialog.get_by_role('status')).to_contain_text('请勿重复支付')
+            dialog.get_by_role('button', name='微信支付', exact=True).click()
+            expect(dialog.get_by_role('button', name=re.compile('生成支付码'))).to_have_count(0)
+            page.reload()
+            history_panel(page).locator('.live-history-open').first.click()
+            if width < 1200:
+                page.keyboard.press('Escape')
+            page.get_by_role('button', name='打开维权作战包', exact=True).click()
+            with page.expect_response(ORDER) as restored:
+                entry.click()
+            assert restored.value.json()['order_id'] == order_id
+            expect(dialog.get_by_role('status')).to_contain_text('请勿重复支付')
+            expect(manual).to_be_enabled()
+        granted = ledger.capture_payment_and_grant(**payment, current_state_verified=channel == 'alipay')
+        assert granted['status'] == 'active'
         with page.expect_response(ORDER, timeout=8000) as paid, page.expect_response(BATTLE_PACK) as unlocked:
-            pass
+            if channel == 'alipay':
+                manual.click()
         assert paid.value.json()['status'] == 'paid'
         assert paid.value.json()['has_pro_pass'] is True
         assert unlocked.value.ok
@@ -166,7 +196,7 @@ def test_case_pass_checkout_and_402_unlock(
         expect(pane.locator('.bp-audit-card')).to_be_visible()
         expect(pane.locator('.bp-entitlement')).to_be_focused()
         page.wait_for_timeout(3200)
-        assert len(polls) == 2
+        assert len(polls) == (5 if channel == 'alipay' else 2)
         assert external_requests == []
         assert errors == []
 
@@ -183,7 +213,7 @@ def test_case_pass_disables_checkout_without_channels(local_full_test_server, br
         expect(dialog.get_by_role('button', name='生成支付码', exact=True)).to_be_disabled()
 
 
-def test_refunded_order_can_be_regenerated_after_reopening_single_channel_checkout(
+def test_first_checkout_succeeds_after_refund_while_dialog_was_closed(
     local_full_test_server, browser,
 ):
     app = local_full_test_server
@@ -220,15 +250,8 @@ def test_refunded_order_can_be_regenerated_after_reopening_single_channel_checko
         )
 
         entry.click()
-        with page.expect_response(ORDERS) as conflict:
-            submit.click()
-        assert conflict.value.status == 409
-        assert conflict.value.json()['detail']['code'] == 'billing_order_conflict'
-        assert conflict.value.request.headers['idempotency-key'] == original_key
-        expect(dialog.get_by_role('status')).to_contain_text('原订单状态已变化')
-        regenerate = dialog.get_by_role('button', name='重新生成支付码', exact=True)
         with page.expect_response(ORDERS) as regenerated:
-            regenerate.click()
+            submit.click()
         assert regenerated.value.ok
         assert regenerated.value.request.headers['idempotency-key'] != original_key
         assert regenerated.value.json()['order_id'] != original_order

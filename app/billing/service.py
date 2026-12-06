@@ -601,20 +601,26 @@ class CaseEntitlementService:
         with self._transaction() as execute:
             row = _row(execute("""
                 SELECT o.order_id, o.sku_code, o.amount_fen, o.currency, o.status, o.created_at, o.paid_at, o.refunded_at,
-                    e.entitlement_id, e.status AS entitlement_status, e.material_snapshot_fingerprint, e.granted_at, e.revoked_at
+                    e.entitlement_id, e.status AS entitlement_status, e.material_snapshot_fingerprint, e.granted_at, e.revoked_at,
+                    (SELECT p.order_id FROM case_entitlement_orders p
+                     WHERE p.owner_id = o.owner_id AND p.session_id = o.session_id AND p.sku_code = o.sku_code
+                         AND p.status = 'pending'
+                     ORDER BY CASE WHEN p.close_required OR p.payment_reconciliation IS NOT NULL THEN 0 ELSE 1 END,
+                         p.created_at, p.order_id LIMIT 1) AS checkout_order_id
                 FROM case_entitlement_orders o LEFT JOIN case_entitlements e ON e.order_id = o.order_id
                 WHERE o.owner_id = :owner_id AND o.session_id = :session_id AND o.sku_code = :sku
                 ORDER BY CASE WHEN o.status = 'paid' AND e.status = 'active' THEN 0 ELSE 1 END,
                     o.created_at DESC, o.order_id DESC LIMIT 1
             """, dict(owner_id=owner_id, session_id=session_id, sku=CASE_PRO_PASS)))
         if row is None:
-            return dict(has_pro_pass=False, entitlement=None, order=None)
+            return dict(has_pro_pass=False, entitlement=None, order=None, checkout_order_id=None)
         entitlement = None
         if row["entitlement_id"] is not None:
             entitlement = {key: row[key] for key in (
                 "entitlement_id", "order_id", "sku_code", "material_snapshot_fingerprint", "granted_at", "revoked_at",
             )} | {"status": row["entitlement_status"]}
         return dict(has_pro_pass=row["status"] == "paid" and row["entitlement_status"] == "active",
+            checkout_order_id=row["checkout_order_id"],
             entitlement=entitlement, order={key: row[key] for key in (
                 "order_id", "sku_code", "amount_fen", "currency", "status", "created_at", "paid_at", "refunded_at",
             )})

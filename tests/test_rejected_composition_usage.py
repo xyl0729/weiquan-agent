@@ -7,7 +7,7 @@ import pytest
 from app.agent.errors import ProviderError, ProviderOutputError
 from app.agent.grounding import GroundedAnswerComposition, build_local_answer
 from app.agent.models import ExtractionResult, UsageInfo
-from app.agent.pipeline import ConsultationPipeline, _RunState
+from app.agent.pipeline import _RunState
 from app.providers.deepseek import DeepSeekProvider
 from tests.test_grounding import packet
 from tests.test_providers import deepseek_response, make_client, run
@@ -166,7 +166,7 @@ def test_structured_request_failure_preserves_existing_usage(monkeypatch):
 
 @pytest.mark.parametrize('failure', ['provider_validation', 'merge', 'success', 'identity', 'timeout'])
 @pytest.mark.parametrize('with_controls', [False, True])
-def test_composition_accounting_preserves_failure_and_counts_once(monkeypatch, failure, with_controls):
+def test_composition_accounting_preserves_failure_and_counts_once(tmp_path, monkeypatch, failure, with_controls):
     source = packet()
     draft = build_local_answer(source)
     measured = UsageInfo(input_tokens=12, output_tokens=8)
@@ -194,7 +194,7 @@ def test_composition_accounting_preserves_failure_and_counts_once(monkeypatch, f
         monkeypatch.setattr('app.agent.pipeline.merge_grounded_answer', reject)
     provider = SimpleNamespace(name='qwen', model='test-model', compose_grounded_answer=compose)
     state = _RunState(provider_deadline=monotonic() + 30)
-    pipeline = object.__new__(ConsultationPipeline)
+    pipeline, _ = make_pipeline(tmp_path)
     result, usage, _ = run(pipeline._compose_grounded_answer(
         run=state, packet=source, draft=draft, is_followup=True, provider=provider,
         usage_controls=controls, client_identifier='test-client',

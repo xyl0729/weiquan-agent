@@ -4,14 +4,9 @@ import pytest
 from playwright.sync_api import expect
 import tests.e2e.test_local_full_test_flow as legacy
 from tests.e2e.test_local_full_test_flow import browser, playwright, local_full_test_server
+from tests.e2e.test_v2_production_ui import vue_entry
 
 ROOT = Path(__file__).resolve().parents[2]
-
-@pytest.fixture(autouse=True)
-def vue_entry(monkeypatch):
-    original = legacy.create_app
-    assert (ROOT / 'frontend/dist/index.html').exists(), 'Build frontend before live browser tests'
-    monkeypatch.setattr(legacy, 'create_app', lambda *args, **kwargs: original(*args, **kwargs, web_root=ROOT / 'frontend/dist'))
 
 @pytest.mark.parametrize('width,height', [(1440, 900), (390, 844), (324, 700)])
 def test_live_consult_history_and_compact_composer(local_full_test_server, browser, width, height):

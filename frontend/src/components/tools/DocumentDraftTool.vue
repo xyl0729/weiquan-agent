@@ -2424,6 +2424,9 @@ defineExpose({
 }
 
 @media (max-width: 640px) {
+  .draft-form-view {
+    gap: 12px;
+  }
   .form-row-2 {
     grid-template-columns: 1fr;
   }

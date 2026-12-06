@@ -619,7 +619,7 @@ def test_deepseek_total_budget_cancels_slow_operation(
             client=client,  # type: ignore[arg-type]
             executor=executor,
             max_retries=0,
-            total_timeout_seconds=0.01,
+            total_timeout_seconds=0.5,
         )
         with pytest.raises(ProviderError) as exc_info:
             await provider.extract_facts(

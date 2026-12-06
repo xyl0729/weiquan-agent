@@ -17,6 +17,7 @@ from playwright.sync_api import expect
 
 import tests.e2e.test_local_full_test_flow as legacy
 from tests.e2e.test_local_full_test_flow import browser, playwright  # noqa: F401
+from tests.e2e.test_v2_production_ui import vue_web_root
 from app.attachments.service import AttachmentService
 from app.config import Settings
 from app.main import create_app
@@ -24,7 +25,6 @@ from app.providers.fake import FakeProvider
 from tests.test_api import ApiExtractionWorker
 from tests.test_pipeline import make_pipeline
 
-ROOT = Path(__file__).resolve().parents[2]
 E2E_PORT = 8779
 E2E_BASE_URL = f"http://127.0.0.1:{E2E_PORT}"
 
@@ -231,7 +231,6 @@ class _HoldComposeProvider(FakeProvider):
 
 @pytest.fixture
 def gated_preview_server(tmp_path: Path) -> Iterator[_HoldComposeProvider]:
-    assert (ROOT / "frontend/dist/index.html").exists(), "Build frontend before live browser tests"
     provider = _HoldComposeProvider()
     pipeline, store = make_pipeline(tmp_path, provider=provider)
     settings = Settings(
@@ -259,7 +258,7 @@ def gated_preview_server(tmp_path: Path) -> Iterator[_HoldComposeProvider]:
     app = create_app(
         settings,
         pipeline=pipeline,
-        web_root=ROOT / "frontend/dist",
+        web_root=vue_web_root(),
     )
     app.state.attachment_store = pipeline.attachments
     app.state.attachment_service = service

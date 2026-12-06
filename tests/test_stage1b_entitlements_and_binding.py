@@ -112,6 +112,29 @@ def _capture(service, order, trade='capture-trade', channel='fixture'):
         amount_fen=order['amount_fen'], provider_channel=channel, provider_trade_no=trade)
 
 
+def _assert_checkout_order_survives_newer_refund(service, store):
+    sid = store.create_session(owner_id=OWNER).id
+    pending = _order(service, sid, str(uuid4()))
+    service.mark_order_reconciliation(pending['order_id'], review=True)
+    newer = _order(service, sid, str(uuid4()))
+    _capture(service, newer, trade=str(uuid4()))
+    service.record_refund_and_revoke(order_id=newer['order_id'], owner_id=OWNER, idempotency_key=str(uuid4()))
+    status = service.get_case_entitlement_status(sid, OWNER)
+    assert not status['has_pro_pass']
+    assert status['order']['order_id'] == newer['order_id']
+    assert status['order']['status'] == 'refunded'
+    assert status['checkout_order_id'] == pending['order_id']
+    service.close_order_for_payment(pending['order_id'], review=True)
+    assert service.get_case_entitlement_status(sid, OWNER)['checkout_order_id'] is None
+
+
+def test_checkout_status_restores_older_review_order_after_a_newer_refund(tmp_path):
+    from app.billing.service import CaseEntitlementService
+
+    _, store = make_pipeline(tmp_path)
+    _assert_checkout_order_survives_newer_refund(CaseEntitlementService(store), store)
+
+
 def test_capture_replay_refund_and_reconciliation(tmp_path):
     from app.billing.service import BillingConflictError, CaseEntitlementService
 
@@ -251,7 +274,7 @@ def test_entitlement_status_requires_registered_read_principal(tmp_path):
     owner = client.get('/api/auth/me').json()['user']['id']
     sid = store.create_session(owner_id=owner).id
     assert client.get(f'/api/sessions/{sid}/entitlement').json() == {
-        'enforcement_enabled': False, 'has_pro_pass': False, 'entitlement': None, 'order': None,
+        'enforcement_enabled': False, 'has_pro_pass': False, 'entitlement': None, 'order': None, 'checkout_order_id': None,
         'price_fen': 1990, 'currency': 'CNY', 'sku_code': 'case_pro_pass', 'enabled_payment_channels': [],
     }
     response = client.get(f'/api/sessions/{foreign}/entitlement')
@@ -486,6 +509,8 @@ def test_postgres_migration_and_concurrent_billing_transactions():
                 SELECT entry_type, amount_fen FROM case_billing_ledger WHERE order_id = :order_id ORDER BY entry_type
             """), {'order_id': old['order_id']}).all()
         assert entries == [('payment_captured', 1990), ('refund_issued', -1990)]
+
+        _assert_checkout_order_survives_newer_refund(service, store)
 
         migrate(command.downgrade, '20261204_0016')
         migrate(command.upgrade, 'head')

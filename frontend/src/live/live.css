@@ -3011,6 +3011,7 @@ summary:focus-visible {
   }
   .desktop-header-row { gap: 6px; }
   .case-header-left { column-gap: 5px; }
+  .case-header-right .drawer-toggle-btn { padding-inline: 4px; }
   .live-case-composer-dock {
     padding: 6px 8px max(6px, env(safe-area-inset-bottom));
     padding-left: max(8px, env(safe-area-inset-left));

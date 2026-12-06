@@ -14,10 +14,15 @@ ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / '.tmp/v2-production-ui-verified'
 
 
+def vue_web_root() -> Path:
+    web_root = Path(os.environ.get('V2_UI_ACCEPTANCE_WEB_ROOT', ROOT / 'frontend/dist'))
+    assert (web_root / 'index.html').is_file(), f'Build frontend before browser tests: {web_root}'
+    return web_root
+
+
 @pytest.fixture(autouse=True)
 def vue_entry(monkeypatch):
-    web_root = Path(os.environ.get('V2_UI_ACCEPTANCE_WEB_ROOT', ROOT / 'frontend/dist'))
-    assert (web_root / 'index.html').is_file()
+    web_root = vue_web_root()
     for module in (local, public):
         original = module.create_app
 

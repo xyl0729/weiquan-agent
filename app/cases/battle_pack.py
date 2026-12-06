@@ -2150,9 +2150,14 @@ def _build_communication_summary(
             "逾期未妥善处理的，本人将向 12345/住建部门反映并通过「人民法院在线服务」依法立案。"
         )
     elif scenario == "ecommerce_counterfeit":
+        prepared_names = list(dict.fromkeys(
+            name for item in evidence_audit.items if item.status == "present" for name in item.matched_evidence
+        ))
+        prepared_line = f"本人已整理以下材料：{'、'.join(prepared_names)}。" if prepared_names else ""
+        confirmed_line = f"已确认的情况包括：{facts_line}。" if confirmed_facts else ""
         draft = (
-            "您好，关于本次网购订单售后争议，本人已完整固定订单付款凭证、商品页面及查验对比证据"
-            f"（{facts_line}）。依据《消费者权益保护法》第25条、第55条及《产品质量法》第40条，"
+            f"您好，我想就本次网购订单的售后争议与您协商。{confirmed_line}{prepared_line}"
+            "依据《消费者权益保护法》第25条、第55条及《产品质量法》第40条，"
             "请贵店于【48小时内】依法办理退货退款并就消费欺诈/质量问题给出明确赔付方案；"
             "逾期本人将同步提交全国 12315 投诉举报并视情向法院在线起诉。"
         )

@@ -304,6 +304,30 @@ def test_battle_pack_strict_same_case_bound_attachments_and_fingerprint(tmp_path
 # ---------------------------------------------------------------------------
 
 
+def test_ecommerce_communication_only_names_prepared_evidence(tmp_path: Path):
+    client, _, _, _, sid, _ = _make_consult_case(tmp_path, "我在网购买到假货，商家拒绝退货。")
+
+    def draft():
+        pack = client.get(f"/api/sessions/{sid}/battle-pack?scenario=ecommerce_counterfeit").json()
+        return pack["documents_and_rebuttals"]["communication_summary"]["draft_snippet"]
+
+    assert "本人已" not in draft()
+    items = [
+        {"id": str(uuid4()), "name": name, "status": status, "attachment_id": None, "purpose": "", "notes": ""}
+        for name, status in [("付款凭证", "collected"), ("商品详情页截图", "missing"), ("品牌鉴定材料", "missing")]
+    ]
+    _save_workbench(client, sid, evidence=items)
+    partial = draft()
+    assert "付款凭证" in partial
+    assert "商品详情页截图" not in partial
+    assert "品牌鉴定材料" not in partial
+
+    _save_workbench(client, sid, evidence=[item | {"status": "collected"} for item in items])
+    ready = draft()
+    assert all(item["name"] in ready for item in items)
+    assert "完整固定" not in ready
+
+
 def test_rental_deposit_confirmed_facts_only_and_evidence_audit_progression(tmp_path: Path):
     client, _, _, _, sid, _ = _make_consult_case(
         tmp_path,

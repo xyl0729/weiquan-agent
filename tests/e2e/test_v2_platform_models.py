@@ -1,8 +1,11 @@
 """Platform picker acceptance uses a synthetic server provider, never real credit."""
+import re
+
 import pytest
 from playwright.sync_api import expect
 
 from app.providers.catalog import ProviderCatalog, ProviderResolver
+from app.providers.qwen import QWEN_PLATFORM_MODELS
 from tests.test_platform_qwen import QwenFake
 from tests.e2e.test_v2_production_ui import (
     OUT, local, vue_entry, browser, playwright, local_full_test_server,
@@ -15,13 +18,22 @@ def qwen_platform(monkeypatch):
     build = local.make_pipeline
 
     def settings(**kwargs):
-        return settings_type(**(kwargs | {"qwen_api_key": "server-browser-sentinel", "deepseek_api_key": None}))
+        return settings_type(**(kwargs | {
+            "qwen_api_key": "server-browser-sentinel", "deepseek_api_key": None, "zhipu_api_key": None,
+        }))
 
     def pipeline(*args, **kwargs):
         result, store = build(*args, **kwargs)
-        result.settings = result.settings.model_copy(update={"qwen_api_key": settings().qwen_api_key, "deepseek_api_key": None})
-        result.provider_resolver = ProviderResolver(ProviderCatalog.from_settings(result.settings),
-            {"fake": result.provider, "qwen": QwenFake()})
+        result.settings = result.settings.model_copy(update={
+            "qwen_api_key": settings().qwen_api_key, "deepseek_api_key": None, "zhipu_api_key": None,
+        })
+        providers = {"fake": result.provider, "qwen": QwenFake()}
+        for provider_id, model in QWEN_PLATFORM_MODELS.items():
+            provider = QwenFake()
+            provider.name = provider_id
+            provider.model = model
+            providers[provider_id] = provider
+        result.provider_resolver = ProviderResolver(ProviderCatalog.from_settings(result.settings), providers)
         return result, store
 
     monkeypatch.setattr(local, "Settings", settings)
@@ -41,13 +53,30 @@ def test_picker_keeps_draft_and_material_then_sends_platform_id(
     try:
         page.goto(local.BASE_URL)
         field = page.locator("#live-message")
+        submit = page.locator("#live-composer button[type=submit]")
         expect(field).to_be_enabled()
         field.fill(local.FOLLOWUP_MESSAGE)
+        submit.click()
+        expect(page.locator(".plan-document-box")).to_be_visible(timeout=15000)
+        expect(field).to_be_enabled()
+        assert len(requests) == 1
+        draft = "如果房东拿不出扣款凭证，我该怎么要求退还押金？"
+        confirmed_text = "我已退房，房东扣了2000元押金，未提供扣款凭证。"
+        field.fill(draft)
         page.locator("#live-file-input").set_input_files(local.ATTACHMENT_PATH)
-        materials = page.locator(".live-materials")
+        materials = page.get_by_role("dialog", name="发送前核对材料", exact=True)
         expect(materials).to_be_visible(timeout=15000)
-        materials.get_by_role("button", name="确认并使用这些文字", exact=True).click()
+        materials.get_by_label("核对并编辑全文", exact=True).fill(confirmed_text)
+        with page.expect_response(lambda response: response.request.method == "PATCH"
+                                  and "/api/attachments/" in response.url) as confirmed:
+            materials.get_by_role("button", name="确认并使用这些文字", exact=True).click()
+        assert confirmed.value.ok
+        attachment_id = confirmed.value.json()["id"]
         expect(materials.get_by_text("已确认，可发送", exact=True)).to_be_visible()
+        materials.get_by_role("button", name="完成核对", exact=True).click()
+        expect(materials).to_have_count(0)
+        docked = page.get_by_role("region", name="待发送材料", exact=True)
+        expect(docked).to_contain_text("材料 (1/3)")
         trigger = page.locator("#live-composer").get_by_role("button", name="选择咨询模型", exact=True)
         trigger.click()
         menu = page.get_by_role("listbox", name="咨询模型列表")
@@ -56,9 +85,11 @@ def test_picker_keeps_draft_and_material_then_sends_platform_id(
         menu.get_by_role("option", name="Qwen3.8-27B", exact=False).click()
         expect(menu).to_have_count(0)
         expect(trigger).to_contain_text("Qwen3.8-27B")
-        expect(field).to_have_value(local.FOLLOWUP_MESSAGE)
-        assert requests == []
-        expect(page.locator(".live-turn")).to_have_count(0)
+        expect(field).to_have_value(draft)
+        expect(docked).to_contain_text("材料 (1/3)")
+        expect(docked.get_by_text("已确认", exact=True)).to_be_visible()
+        assert len(requests) == 1
+        expect(page.locator(".live-turn")).to_have_count(1)
         trigger.press("Enter")
         expect(menu).to_be_visible()
         expect(menu.get_by_role("option", name="Qwen3.8-27B", exact=False)).to_have_attribute("aria-selected", "true")
@@ -69,13 +100,17 @@ def test_picker_keeps_draft_and_material_then_sends_platform_id(
         assert box["y"] >= 0 and box["y"] + box["height"] <= height + 1
         page.keyboard.press("Escape")
         expect(trigger).to_be_focused()
-        page.locator("#live-composer button[type=submit]").click()
-        expect(page.locator(".live-turn")).to_have_count(1, timeout=15000)
+        submit.click()
+        expect(page.locator(".live-turn")).to_have_count(2, timeout=15000)
         expect(field).to_be_enabled()
-        assert len(requests) == 1
-        assert requests[0]["provider_id"] == "qwen"
-        assert len(requests[0]["attachment_ids"]) == 1
-        assert "custom_provider" not in requests[0]
+        assert len(requests) == 2
+        assert requests[1]["message"] == draft
+        assert requests[1]["provider_id"] == "qwen"
+        assert requests[1]["attachment_ids"] == [attachment_id]
+        bound = page.locator(".live-turn").last.locator(".live-bound-materials .live-attachment")
+        expect(bound).to_have_count(1)
+        expect(bound).to_contain_text(confirmed_text)
+        assert "custom_provider" not in requests[1]
         assert "server-browser-sentinel" not in str(requests)
         assert "server-browser-sentinel" not in page.locator("body").inner_text()
         assert "server-browser-sentinel" not in page.evaluate("JSON.stringify([localStorage,sessionStorage])")
@@ -100,13 +135,17 @@ def test_picker_directory_retry_outside_and_keyboard(qwen_platform, local_full_t
         expect(menu.get_by_role("option")).to_have_count(0)
         page.unroute("**/api/providers")
         menu.get_by_role("button", name="重试", exact=True).click()
-        expect(menu.get_by_role("option")).to_have_count(3)
+        options = menu.get_by_role("option")
+        expect(options).to_have_count(6)
+        assert {option.get_attribute("id").split("-opt-")[-1] for option in options.all()} == {
+            "fake", "deepseek", "qwen", "qwen_flash", "qwen_glm", "qwen_kimi",
+        }
         page.keyboard.press("Escape")
         expect(trigger).to_be_focused()
         trigger.press("ArrowDown")
         expect(menu).to_be_focused()
         page.keyboard.press("ArrowDown")
-        expect(menu).to_have_attribute("aria-activedescendant", __import__("re").compile("-opt-qwen$"))
+        expect(menu).to_have_attribute("aria-activedescendant", re.compile("-opt-qwen$"))
         page.keyboard.press("Enter")
         expect(trigger).to_contain_text("Qwen3.8-27B")
         trigger.click()

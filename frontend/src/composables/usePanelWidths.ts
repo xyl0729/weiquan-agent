@@ -7,7 +7,7 @@ export const MAX_LEFT_WIDTH = 420;
 export const MIN_RIGHT_WIDTH = 260;
 export const MAX_RIGHT_WIDTH = 520;
 export const MIN_MAIN_WIDTH = 480;
-export const ICON_RAIL_WIDTH = 52;
+export const ICON_RAIL_WIDTH = 56; // Matches .live-icon-rail in live.css.
 
 export const STORAGE_KEY_LEFT = 'weiquan_history_width';
 export const STORAGE_KEY_RIGHT = 'weiquan_summary_width';

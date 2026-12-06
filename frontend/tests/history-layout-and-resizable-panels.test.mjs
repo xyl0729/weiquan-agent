@@ -28,7 +28,7 @@ test('usePanelWidths exports required constants and helpers', () => {
   assert.equal(usePanelWidthsModule.MIN_RIGHT_WIDTH, 260);
   assert.equal(usePanelWidthsModule.MAX_RIGHT_WIDTH, 520);
   assert.equal(usePanelWidthsModule.MIN_MAIN_WIDTH, 480);
-  assert.equal(usePanelWidthsModule.ICON_RAIL_WIDTH, 52);
+  assert.equal(usePanelWidthsModule.ICON_RAIL_WIDTH, 56);
 });
 
 test('clamp respects lower and upper bounds', () => {
@@ -49,11 +49,11 @@ test('panel widths dynamic clamping with and without right panel', () => {
   assert.equal(panelsLarge.maxLeftWidth.value, 420);
   assert.equal(panelsLarge.effectiveLeftWidth.value, 264);
 
-  // Window 1200px with right panel: 1200 - rail(52) - right(340) - 480 = 328
+  // Window 1200px with right panel: 1200 - rail(56) - right(340) - main(480) = 324
   panelsLarge.windowWidth.value = 1200;
-  assert.equal(panelsLarge.maxLeftWidth.value, 328);
+  assert.equal(panelsLarge.maxLeftWidth.value, 324);
   panelsLarge.preferredLeftWidth.value = 400;
-  assert.equal(panelsLarge.effectiveLeftWidth.value, 328);
+  assert.equal(panelsLarge.effectiveLeftWidth.value, 324);
   assert.equal(panelsLarge.preferredLeftWidth.value, 400);
 
   // When window widens back to 1440px, effective left restores to 400

@@ -117,9 +117,12 @@ def test_attempt_budget_is_shared_by_material_and_contract_and_persists(tmp_path
 @pytest.mark.parametrize('raw_valid',[True,False])
 def test_real_transport_records_usage_for_success_and_rejected_output(tmp_path,raw_valid):
     pipeline,store=make_pipeline(tmp_path)
+    requests = []
+
     def respond(request):
         import json
         from app.providers.material_analysis import MaterialAnalysisPacket
+        requests.append(request)
         packet=MaterialAnalysisPacket.model_validate_json(json.loads(request.content)['messages'][1]['content'])
         return httpx.Response(200,json={'choices':[{'message':{'content':json.dumps(prose(packet),ensure_ascii=False) if raw_valid else None}}],
             'usage':{'prompt_tokens':10,'completion_tokens':20,'total_tokens':30}})
@@ -128,8 +131,10 @@ def test_real_transport_records_usage_for_success_and_rejected_output(tmp_path,r
     with TestClient(create_app(pipeline.settings,pipeline=pipeline)) as client:
         response=client.post('/api/tools/materials/analyze',json={'text':TEXT})
         assert response.status_code==(200 if raw_valid else 503),response.text
+    assert len(requests) == (1 if raw_valid else 2)
     usage=store.get_usage(day=datetime.now(UTC).date(),client_hash=hash_client_identifier('0.0.0.0'),provider='qwen')
-    assert usage.request_count==1 and usage.total_tokens==30
+    assert usage is not None and usage.request_count == 1
+    assert usage.total_tokens == 30 * len(requests)
     asyncio.run(transport.aclose())
 
 

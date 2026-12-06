@@ -188,7 +188,7 @@ def test_lifespan_drains_background_consults_before_engine_dispose(
     pipeline, _ = make_pipeline(tmp_path)
     events: list[str] = []
 
-    async def fake_drain(timeout: float = 5.0) -> None:
+    async def fake_drain(timeout: float) -> None:
         events.append(f"drain:{timeout}")
 
     class FakeEngine:
@@ -203,7 +203,7 @@ def test_lifespan_drains_background_consults_before_engine_dispose(
     with TestClient(app):
         pass
 
-    assert events == ["drain:5.0", "dispose"]
+    assert events == [f"drain:{pipeline.settings.shutdown_drain_timeout_seconds}", "dispose"]
 
 
 def test_probe_ocr_readiness_does_not_construct_rapid_ocr_engine(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -4,8 +4,7 @@ import re
 import pytest
 from playwright.sync_api import expect
 
-from tests.e2e.test_v2_production_ui import local, vue_entry, browser, playwright
-from tests.e2e.test_v2_tool_case_saving import _isolated_server
+from tests.e2e.test_v2_production_ui import local, vue_entry, browser, playwright, local_full_test_server
 from tests.e2e.test_v2_drafting_pagination import drafting_qwen
 from tests.e2e.test_v2_legal_tools import open_tool, geometry
 
@@ -15,8 +14,8 @@ REQUEST = '请核实旧零件去向和后续维修安排，赔偿金额之后再
 
 
 @pytest.fixture
-def purpose_server(drafting_qwen, vue_entry, tmp_path, monkeypatch):
-    yield from _isolated_server(tmp_path, monkeypatch)
+def purpose_server(drafting_qwen, vue_entry, local_full_test_server):
+    return local_full_test_server
 
 
 def choose_use(tool, label):
@@ -47,7 +46,6 @@ def test_use_controls_request_and_final_document_then_downloads_edits(
     try:
         page.goto(local.BASE_URL)
         tool = open_tool(page, '文书起草')
-        tool.get_by_role('radio', name='情况说明', exact=False).click()
         choose_use(tool, label)
         tool.locator('#draft-facts').fill(FACTS)
         tool.locator('#draft-request').fill('' if use == 'statement' else REQUEST)
@@ -77,6 +75,10 @@ def test_use_controls_request_and_final_document_then_downloads_edits(
         expect(editor).to_have_value(result['body'])
         edited = result['body'] + '\n人工核对后保留的结尾。'
         editor.fill(edited)
+        review = tool.get_by_role('region', name='使用提示', exact=True)
+        review.locator('details > summary').first.click()
+        for check in review.get_by_role('checkbox').all():
+            check.check()
         with page.expect_download() as downloaded:
             tool.get_by_role('button', name='下载 TXT', exact=True).click()
         target = tmp_path / f'{use}-{width}.txt'
@@ -116,6 +118,7 @@ def test_free_template_does_not_require_use_or_send_ai_fields(purpose_server, br
         page.goto(local.BASE_URL)
         tool = open_tool(page, '文书起草')
         tool.locator('#draft-facts').fill(FACTS)
+        tool.locator('.extra-elements-summary').click()
         with page.expect_response(lambda response: response.url.endswith('/api/tools/documents/preview')) as preview:
             tool.get_by_role('button', name='免费模板起草', exact=True).click()
         assert preview.value.status == 200

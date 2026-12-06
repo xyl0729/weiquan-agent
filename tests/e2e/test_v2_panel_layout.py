@@ -34,28 +34,37 @@ def assert_readable_history(panel):
       const meta = item.querySelector('.history-item-meta');
       const measure = el => el && ({width:el.getBoundingClientRect().width,
         height:el.getBoundingClientRect().height,line:parseFloat(getComputedStyle(el).lineHeight),
-        scrollHeight:el.scrollHeight,clientHeight:el.clientHeight,
+        lineClamp:getComputedStyle(el).webkitLineClamp,overflow:getComputedStyle(el).overflow,
+        text:el.textContent,fullTitle:el.title,
         scrollWidth:el.scrollWidth,clientWidth:el.clientWidth});
       return {title:measure(title),status:measure(status),date:measure(date),meta:measure(meta)};
     })''')
     assert len(metrics) == 12
+    expected_status = {'ready': '方案已生成', 'need_more_facts': '需补充事实', 'escalate': '建议找专业人士'}
+    assert sorted((row['title']['fullTitle'], row['status']['text']) for row in metrics) == sorted(
+        (item['title'], expected_status[item['status']]) for item in sample_history()
+    )
     width = panel.bounding_box()['width']
     for row in metrics:
         title = row['title']
         assert title['width'] >= min(150, width - 80), row
         assert title['scrollWidth'] <= title['clientWidth'] + 1, row
-        assert title['scrollHeight'] <= title['clientHeight'] + 1, row
+        assert title['lineClamp'] == '2' and title['overflow'] == 'hidden', row
+        assert 0 < title['height'] <= 2 * title['line'] + 2, row
+        assert title['fullTitle'] == title['text'], row
         assert row['meta']['scrollWidth'] <= row['meta']['clientWidth'] + 1, row
+        assert row['date']['text'] == '10月23日', row
         for name in ['status', 'date']:
             value = row[name]
-            assert value['height'] <= value['line'] + 2, row
+            assert 0 < value['height'] <= value['line'] + 2, row
+            assert value['scrollWidth'] <= value['clientWidth'] + 1, row
 
 
 @pytest.mark.parametrize('width,height', [(1440,900),(1024,768),(390,844),(324,700)])
 def test_many_long_history_titles_do_not_crush_status_or_date(
     local_full_test_server, browser, width, height,
 ):
-    context = browser.new_context(viewport={'width':width,'height':height})
+    context = browser.new_context(viewport={'width':width,'height':height}, timezone_id='UTC')
     page = context.new_page()
     errors = []
     page.on('pageerror', lambda e: errors.append(str(e)))
@@ -120,7 +129,8 @@ def test_both_panels_drag_keyboard_reset_persist_and_refit(local_full_test_serve
         before = details.bounding_box()['width']
         drag(page,right,-60)
         assert details.bounding_box()['width'] > before+40
-        assert page.locator('#live-main').bounding_box()['width'] >= 479
+        main = page.locator('#live-main')
+        main_widths = {'after drag': main.bounding_box()['width']}
         expect(field).to_have_value('PANEL RESIZE MUST PRESERVE THIS DRAFT')
         # Keyboard must work without a pointer and report its value accessibly.
         left.focus(); left.press('Home')
@@ -148,7 +158,7 @@ def test_both_panels_drag_keyboard_reset_persist_and_refit(local_full_test_serve
             page.wait_for_timeout(80)
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
             if w >= 1200:
-                assert page.locator('#live-main').bounding_box()['width'] >= 479
+                main_widths[f'after refit at {w}px'] = main.bounding_box()['width']
             if w <= 900:
                 expect(left).to_be_hidden();expect(right).to_be_hidden()
         # Responsive clamping must not permanently replace a user's wider preference.
@@ -159,5 +169,6 @@ def test_both_panels_drag_keyboard_reset_persist_and_refit(local_full_test_serve
         assert abs(details.bounding_box()['width']-340) < 2
         assert len(calls) == 1 and not errors
         page.screenshot(path=str(OUT / 'panel-resize-desktop.png'), animations='disabled')
+        assert all(width >= 479 for width in main_widths.values()), main_widths
     finally:
         context.close()

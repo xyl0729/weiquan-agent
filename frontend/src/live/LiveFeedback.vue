@@ -198,15 +198,23 @@ const emit = defineEmits<{
   }
 }
 
-@media (max-width: 480px) {
+@media (max-width: 640px) {
   .live-feedback-region {
-    top: var(--space-3);
-    right: max(var(--space-3), env(safe-area-inset-right));
-    left: max(var(--space-3), env(safe-area-inset-left));
+    position: static;
+    flex: none;
     width: auto;
-    max-width: calc(100vw - var(--space-6));
+    max-block-size: 30vh;
+    margin-inline: max(var(--space-3), env(safe-area-inset-left)) max(var(--space-3), env(safe-area-inset-right));
+    overflow-y: auto;
+    pointer-events: auto;
   }
 
+  .live-feedback-region:not(:empty) {
+    margin-block-start: var(--space-3);
+  }
+}
+
+@media (max-width: 480px) {
   .live-feedback-item {
     padding: var(--space-2) var(--space-3);
     font-size: var(--text-xs);

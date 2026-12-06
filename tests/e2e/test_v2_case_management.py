@@ -143,6 +143,12 @@ def test_explicit_fact_review_keeps_draft_material_and_historical_plan(
         material = page.get_by_role('dialog', name='发送前核对材料', exact=True)
         expect(material.get_by_text('selectable.pdf', exact=False).first).to_be_visible()
         material.get_by_role('button', name='关闭对话框', exact=True).click()
+        if width == 324:
+            notice = page.locator('.live-feedback-notice')
+            expect(notice.get_by_role('button', name='关闭提示', exact=True)).to_be_visible()
+            bounds = notice.bounding_box()
+            details = page.get_by_role('button', name='查看案件资料', exact=True).bounding_box()
+            assert bounds['y'] + bounds['height'] <= details['y']
         dialog = facts_dialog(page)
         row = dialog.locator('.fact-field-card').filter(has_text='扣款金额')
         expect(row.locator('input[type=number]')).to_have_value('300')

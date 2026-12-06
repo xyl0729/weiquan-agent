@@ -126,6 +126,10 @@ test('order status is bound to the requested order', async (t) => {
     body = { ...order, status, has_pro_pass: status === 'paid' };
     assert.deepEqual(await api.fetchCasePassOrder(sid, orderId, { signal }), body);
   }
+  for (const payment_reconciliation of [null, 'closing', 'review']) {
+    body = { ...order, has_pro_pass: false, payment_reconciliation };
+    assert.deepEqual(await api.fetchCasePassOrder(sid, orderId, { signal }), body);
+  }
   body = { ...body, order_id: sid };
   await assert.rejects(api.fetchCasePassOrder(sid, orderId, { signal }), { code: 'invalid_response' });
   await assert.rejects(api.fetchCasePassOrder(sid, 'wrong', { signal }), { code: 'invalid_request' });
@@ -161,10 +165,12 @@ test('SVG path encodes three finder patterns, timing and a quiet zone', async ()
   assert.doesNotMatch(modal, /(?:\s|^):?style\s*=|v-html/);
 });
 
-async function setupPurchase(t, handler) {
+async function setupPurchase(t, handler, readEntitlement = () => Response.json(entitlement), readOffer = () => entitlement) {
   purchase ??= await server.ssrLoadModule('/src/composables/useCasePassPurchase.ts');
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 0 });
-  const fetch = t.mock.method(globalThis, 'fetch', handler);
+  const fetch = t.mock.fn(handler);
+  t.mock.method(globalThis, 'fetch', (url, init) =>
+    url.endsWith('/entitlement') ? readEntitlement(url, init) : fetch(url, init));
   const session = {
     sessionId: ref(sid), identity: ref('account'), account: ref({ user: { id: 'owner' } }),
   };
@@ -173,16 +179,231 @@ async function setupPurchase(t, handler) {
   t.after(() => scope.stop());
   const unlocked = t.mock.fn();
   const state = scope.run(() => purchase.useCasePassPurchase({
-    session, generation: () => generation.value, offer: () => entitlement,
+    session, generation: () => generation.value, offer: readOffer,
     fingerprint: () => fingerprint, onUnlocked: unlocked,
   }));
-  state.open();
+  await state.open();
   return { state, session, generation, scope, fetch, unlocked };
 }
 
 async function drainPromises() {
   await new Promise(resolve => setImmediate(resolve));
 }
+
+test('restores the server-selected order after a reload and keeps it through channel changes and reopening', async (t) => {
+  let reply = { ...order, payment_reconciliation: 'review', has_pro_pass: false };
+  const { state, fetch, unlocked } = await setupPurchase(t, async (url, { method }) => {
+    assert.equal(method, 'GET');
+    assert.ok(url.endsWith(`/orders/${orderId}`));
+    return Response.json(reply);
+  }, () => Response.json({ ...entitlement, checkout_order_id: orderId, order: { order_id: sid } }));
+
+  assert.equal(state.order.value?.order_id, orderId);
+  assert.equal(state.qr.value, null);
+  state.chooseChannel('alipay');
+  assert.equal(state.order.value?.order_id, orderId);
+  assert.equal(state.canSubmit.value, false);
+  state.close();
+  await state.open();
+  assert.equal(state.order.value?.order_id, orderId);
+  assert.match(state.notice.value, /请勿重复支付/);
+  assert.equal(state.canSubmit.value, false);
+  reply = paid;
+  await state.refresh();
+  assert.equal(unlocked.mock.callCount(), 1);
+  assert.equal(fetch.mock.callCount(), 3);
+});
+
+test('a restored waiting order can retrieve its payment code and a confirmed closure allows a new purchase', async (t) => {
+  let reply = { ...order, channel: 'alipay', has_pro_pass: false, payment_reconciliation: null };
+  const { state, fetch } = await setupPurchase(t, async (_url, { method }) =>
+    Response.json(method === 'POST' ? { ...checkout, channel: 'alipay', code_url: urls.alipay } : reply),
+  () => Response.json({ ...entitlement, checkout_order_id: orderId }));
+  assert.equal(state.order.value?.order_id, orderId);
+  assert.equal(state.canSubmit.value, true);
+  await state.submit();
+  assert.equal(JSON.parse(fetch.mock.calls[1].arguments[1].body).channel, 'alipay');
+  assert.ok(state.qr.value);
+  reply = { ...reply, status: 'closed' };
+  await state.refresh();
+  assert.equal(state.qr.value, null);
+  assert.equal(state.canSubmit.value, true);
+});
+
+test('switching channels preserves a restored waiting order for manual refresh', async (t) => {
+  let reply = { ...order, has_pro_pass: false };
+  const { state, unlocked } = await setupPurchase(t, async () => Response.json(reply),
+    () => Response.json({ ...entitlement, checkout_order_id: orderId }));
+  state.chooseChannel('alipay');
+  assert.equal(state.order.value?.order_id, orderId);
+  assert.equal(state.canSubmit.value, true);
+  assert.match(state.notice.value, /请勿重复支付/);
+  reply = paid;
+  await state.refresh();
+  assert.equal(unlocked.mock.callCount(), 1);
+});
+
+test('a failed payment-code retrieval keeps the original order and reuses the retry key', async (t) => {
+  let reply = { ...order, has_pro_pass: false };
+  const { state, fetch, unlocked } = await setupPurchase(t, async (_url, { method }) =>
+    method === 'POST' ? errorResponse(503, 'payment_gateway_unavailable') : Response.json(reply),
+  () => Response.json({ ...entitlement, checkout_order_id: orderId }));
+  await state.submit();
+  assert.equal(state.order.value?.order_id, orderId);
+  assert.equal(state.canSubmit.value, false);
+  await state.refresh();
+  assert.equal(state.canSubmit.value, true);
+  await state.submit();
+  const keys = fetch.mock.calls.map(({ arguments: [, init] }) => init)
+    .filter(init => init.method === 'POST').map(init => init.headers.get('Idempotency-Key'));
+  assert.equal(keys[0], keys[1]);
+  reply = paid;
+  await state.refresh();
+  assert.equal(unlocked.mock.callCount(), 1);
+});
+
+test('refresh checks the replacement order after a channel change times out', async (t) => {
+  let currentOrder = order;
+  let complete;
+  const { state, fetch } = await setupPurchase(t, async (url, { method }) => {
+    if (method === 'POST') {
+      currentOrder = { ...order, order_id: sid, channel: 'alipay', payment_reconciliation: 'review' };
+      return new Promise(resolve => { complete = resolve; });
+    }
+    return Response.json(url.endsWith(currentOrder.order_id)
+      ? { ...currentOrder, has_pro_pass: false } : { ...order, status: 'closed', has_pro_pass: false });
+  }, () => Response.json({ ...entitlement, checkout_order_id: currentOrder.order_id }));
+  state.chooseChannel('alipay');
+  const submitted = state.submit();
+  t.mock.timers.tick(15000);
+  assert.equal(state.order.value?.order_id, orderId);
+  assert.equal(state.canSubmit.value, false);
+  complete(errorResponse(503, 'payment_gateway_unavailable'));
+  await submitted;
+  await state.refresh();
+  assert.ok(fetch.mock.calls.at(-1).arguments[0].endsWith(`/orders/${sid}`));
+  assert.equal(state.order.value?.order_id, sid);
+  assert.match(state.notice.value, /请勿重复支付/);
+  assert.equal(state.canSubmit.value, false);
+});
+
+test('a refresh with no open order keeps the key of an unacknowledged submission', async (t) => {
+  let checkoutOrderId = orderId;
+  const { state, fetch } = await setupPurchase(t, async (_url, { method }) =>
+    method === 'POST' ? errorResponse(503, 'payment_gateway_unavailable')
+      : Response.json({ ...order, has_pro_pass: false }),
+  () => Response.json({ ...entitlement, checkout_order_id: checkoutOrderId }));
+  await state.submit();
+  checkoutOrderId = null;
+  await state.refresh();
+  assert.equal(state.order.value, null);
+  assert.equal(state.canSubmit.value, true);
+  await state.submit();
+  const keys = fetch.mock.calls.map(({ arguments: [, init] }) => init)
+    .filter(init => init.method === 'POST').map(init => init.headers.get('Idempotency-Key'));
+  assert.equal(keys[0], keys[1]);
+});
+
+test('reopening with no open order discards the key of an acknowledged checkout', async (t) => {
+  const { state, fetch } = await setupPurchase(t, async () => Response.json(checkout),
+    () => Response.json({ ...entitlement, checkout_order_id: null }));
+
+  await state.submit();
+  assert.ok(state.qr.value);
+  state.close();
+  await state.open();
+  assert.equal(state.canSubmit.value, true);
+  await state.submit();
+
+  const keys = fetch.mock.calls.map(({ arguments: [, init] }) => init.headers.get('Idempotency-Key'));
+  assert.notEqual(keys[0], keys[1]);
+});
+
+test('reopening a replacement order does not replay the key of the previous checkout', async (t) => {
+  let checkoutOrderId = null;
+  const replacement = { ...checkout, order_id: sid };
+  const keys = [];
+  const { state } = await setupPurchase(t, async (_url, init) => {
+    if (init.method === 'GET') return Response.json({ ...order, order_id: sid, has_pro_pass: false });
+    keys.push(init.headers.get('Idempotency-Key'));
+    if (keys.length === 1) return Response.json(checkout);
+    return keys[1] === keys[0] ? errorResponse(409, 'billing_order_conflict') : Response.json(replacement);
+  }, () => Response.json({ ...entitlement, checkout_order_id: checkoutOrderId }));
+
+  await state.submit();
+  state.close();
+  checkoutOrderId = sid;
+  await state.open();
+  assert.equal(state.order.value?.order_id, sid);
+  await state.submit();
+
+  assert.notEqual(keys[0], keys[1]);
+  assert.ok(state.qr.value);
+});
+
+test('reopening after a payment code expired explains why it must be regenerated', async (t) => {
+  const { state } = await setupPurchase(t, async () => Response.json(checkout),
+    () => Response.json({ ...entitlement, checkout_order_id: null }));
+
+  await state.submit();
+  state.close();
+  t.mock.timers.tick(checkout.expires_in_seconds * 1000);
+  await state.open();
+
+  assert.match(state.notice.value, /支付码已失效，请重新生成/);
+  assert.equal(state.canSubmit.value, true);
+});
+
+test('failed restoration blocks checkout until a successful manual retry', async (t) => {
+  let response = errorResponse(503, 'payment_gateway_unavailable');
+  const { state, fetch } = await setupPurchase(t, async () => Response.json(checkout), () => response);
+  assert.equal(state.canSubmit.value, false);
+  state.chooseChannel('alipay');
+  await state.submit();
+  assert.equal(fetch.mock.callCount(), 0);
+  response = Response.json({ ...entitlement, checkout_order_id: null });
+  await state.refresh();
+  assert.equal(state.canSubmit.value, true);
+});
+
+test('changing case aborts restoration and ignores its late result', async (t) => {
+  let release, signal;
+  const { state, session, unlocked } = await setupPurchase(t, async () => Response.json(paid));
+  state.close();
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    signal = init.signal;
+    return new Promise(resolve => { release = resolve; });
+  });
+  const opening = state.open();
+  assert.equal(state.checking.value, true);
+  session.sessionId.value = orderId;
+  assert.equal(signal.aborted, true);
+  release(Response.json({ ...entitlement, checkout_order_id: orderId }));
+  await opening;
+  assert.equal(state.opened.value, false);
+  assert.equal(state.order.value, null);
+  assert.equal(unlocked.mock.callCount(), 0);
+});
+
+test('late offer channels preserve the running order restoration', async (t) => {
+  const offer = ref(null);
+  const { state, fetch } = await setupPurchase(t, async () => Response.json({ ...order, has_pro_pass: false }),
+    () => Response.json(entitlement), () => offer.value);
+  state.close();
+  let release, signal;
+  t.mock.method(globalThis, 'fetch', (url, init) => {
+    if (!url.endsWith('/entitlement')) return fetch(url, init);
+    signal = init.signal;
+    return new Promise(resolve => { release = resolve; });
+  });
+  const opening = state.open();
+  offer.value = entitlement;
+  assert.equal(signal.aborted, false);
+  assert.equal(state.canSubmit.value, false);
+  release(Response.json({ ...entitlement, checkout_order_id: orderId }));
+  await opening;
+  assert.equal(state.order.value?.order_id, orderId);
+});
 
 test('paid stops polling and clears the checkout state before notifying the pane', async (t) => {
   const { state, fetch, unlocked } = await setupPurchase(t, async (_url, { method }) =>
@@ -248,6 +469,35 @@ test('a closed order clears its QR and stops polling', async (t) => {
   assert.equal(unlocked.mock.callCount(), 0);
 });
 
+for (const [status, payment_reconciliation] of [['pending', 'closing'], ['pending', 'review']]) {
+  test(`payment reconciliation (${payment_reconciliation}) hides the QR and allows manual refresh`, async (t) => {
+    let reply = { ...order, status, payment_reconciliation, has_pro_pass: false };
+    let unavailable = false;
+    const { state, fetch, unlocked } = await setupPurchase(t, async (_url, { method }) =>
+      unavailable ? errorResponse(404, 'payment_order_not_found') : Response.json(method === 'POST' ? checkout : reply));
+    await state.submit();
+    assert.ok(state.qr.value);
+    t.mock.timers.tick(3000);
+    await drainPromises();
+    assert.equal(state.qr.value, null);
+    assert.equal(state.canRegenerate.value, false);
+    assert.match(state.notice.value, /请勿重复支付/);
+    assert.equal(unlocked.mock.callCount(), 0);
+    t.mock.timers.tick(3000);
+    assert.equal(fetch.mock.callCount(), 2);
+
+    unavailable = true;
+    await state.refresh();
+    assert.equal(state.order.value?.order_id, orderId);
+    assert.equal(state.canSubmit.value, false);
+    unavailable = false;
+    reply = { ...order, status: 'closed', payment_reconciliation: 'review', has_pro_pass: false };
+    await state.refresh();
+    assert.equal(state.canRegenerate.value, true);
+    assert.match(state.notice.value, /已失效/);
+  });
+}
+
 test('already-active checkout unlocks immediately', async (t) => {
   const { state, unlocked, fetch } = await setupPurchase(t, async () =>
     errorResponse(409, 'case_entitlement_already_active'));
@@ -257,12 +507,12 @@ test('already-active checkout unlocks immediately', async (t) => {
   assert.equal(fetch.mock.callCount(), 1);
 });
 
-test('a conflict on a reopened checkout allows regeneration with a new key', async (t) => {
+test('a legacy entitlement without a checkout field can recover from a conflict', async (t) => {
   let reply = () => Response.json(checkout);
   const { state, fetch } = await setupPurchase(t, async () => reply());
   await state.submit();
   state.close();
-  state.open();
+  await state.open();
   reply = () => errorResponse(409, 'billing_order_conflict');
   await state.submit();
   assert.equal(state.canRegenerate.value, true);
@@ -278,25 +528,38 @@ test('a conflict on a reopened checkout allows regeneration with a new key', asy
   assert.notEqual(keys[2], keys[0]);
 });
 
-test('switching away from an active payment code warns against paying twice', async (t) => {
-  const { state, fetch } = await setupPurchase(t, async () => Response.json(checkout));
+test('switching away from an active payment code keeps the ongoing status query', async (t) => {
+  let release, signal;
+  const { state, unlocked } = await setupPurchase(t, async (_url, init) => {
+    if (init.method === 'POST') return Response.json(checkout);
+    signal = init.signal;
+    return new Promise(resolve => { release = resolve; });
+  });
   await state.submit();
+  t.mock.timers.tick(3000);
+  assert.equal(signal.aborted, false);
   state.chooseChannel('alipay');
   assert.equal(state.channel.value, 'alipay');
-  assert.equal(state.order.value, null);
+  assert.equal(signal.aborted, false);
+  assert.equal(state.order.value?.order_id, orderId);
   assert.equal(state.qr.value, null);
+  assert.match(state.notice.value, /请勿重复支付/);
+  release(Response.json({ ...order, has_pro_pass: false }));
+  await drainPromises();
   assert.equal(state.canSubmit.value, true);
-  assert.match(state.notice.value, /已切换支付渠道.*请勿重复支付/);
   t.mock.timers.tick(3000);
-  assert.equal(fetch.mock.callCount(), 1);
+  release(Response.json(paid));
+  await drainPromises();
+  assert.equal(unlocked.mock.callCount(), 1);
 });
 
 test('same-attempt retries keep the key and snapshot, while switching channel rotates the key', async (t) => {
-  const { state, fetch } = await setupPurchase(t, async () => errorResponse(503, 'payment_gateway_unavailable'));
+  const { state, fetch } = await setupPurchase(t, async () => errorResponse(503, 'payment_gateway_unavailable'),
+    () => Response.json({ ...entitlement, checkout_order_id: null }));
   await state.submit();
   await state.submit();
   state.close();
-  state.open();
+  await state.open();
   await state.submit();
   state.chooseChannel('alipay');
   await state.submit();
