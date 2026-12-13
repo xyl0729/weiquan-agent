@@ -10,11 +10,28 @@ import { createServer } from 'vite';
 const FRONTEND_DIR = fileURLToPath(new URL('..', import.meta.url));
 
 function findBrowserPath() {
-  const edgePath = 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
-  const chromePath = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
-  if (existsSync(edgePath)) return edgePath;
-  if (existsSync(chromePath)) return chromePath;
-  throw new Error('Neither Edge nor Chrome was found');
+  const candidates = [
+    process.env.CHROME_PATH,
+    process.env.BROWSER_PATH,
+    // Windows
+    'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+    'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
+    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+    'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+    // Linux (GitHub Actions ubuntu-latest & standard distros)
+    '/usr/bin/google-chrome',
+    '/usr/bin/google-chrome-stable',
+    '/usr/bin/chromium',
+    '/usr/bin/chromium-browser',
+    '/usr/bin/microsoft-edge',
+    // macOS
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+  ].filter(Boolean);
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) return candidate;
+  }
+  throw new Error('Neither Edge nor Chrome/Chromium was found');
 }
 
 async function getFreePort() {
@@ -108,6 +125,7 @@ test('Headless browser: verify real rendering of direct_answer and short followu
     '--remote-debugging-address=127.0.0.1',
     '--headless=new',
     '--disable-gpu',
+    ...(process.platform === 'linux' ? ['--no-sandbox', '--disable-dev-shm-usage'] : []),
     '--no-first-run',
     '--no-default-browser-check',
     '--proxy-bypass-list=<-loopback>',
