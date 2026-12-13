@@ -186,8 +186,16 @@ def validate_material_analysis(content: str, packet: MaterialAnalysisPacket) -> 
                for error in exc.errors(include_input=False)):
             raise ProviderOutputError('单项法条引用超过3条，请保留直接支持该项分析的依据后重新生成完整稿件') from None
         raise ProviderOutputError('AI审阅结果未通过原文与引用校验，请重试或缩小审阅范围') from None
-    except (ValueError, TypeError, KeyError):
-        raise ProviderOutputError('AI审阅结果未通过原文与引用校验，请重试或缩小审阅范围') from None
+    except (ValueError, TypeError, KeyError) as exc:
+        hint = {
+            'source coverage': 'sources须按原始source_id逐一覆盖，每份材料只描述一次。',
+            'source paragraph': 'sources.paragraphs只能填写该材料实际的段号，且不得重复。',
+            'finding paragraph': 'findings中的source_id和paragraph必须同时匹配同一条输入段落。',
+            'finding numbers outside cited paragraph': '逐项对照finding引用段落，去掉清单序号，只保留该段实际记载的数值与日期。',
+            'unknown law': 'statute_refs只能使用本次输入提供的完整ref，不能重复。没有适用法条时填空数组。',
+            'unsupported source purpose': 'purpose仅说明所引段落拟证明的事项，数字和日期按该段原文书写。',
+        }.get(str(exc), '')
+        raise ProviderOutputError('AI审阅结果未通过原文与引用校验，请重试或缩小审阅范围', retry_hint=hint) from None
 
 
 def validate_material_analysis_with_omissions(content: str, packet: MaterialAnalysisPacket) -> MaterialAnalysisProse:
@@ -246,6 +254,7 @@ explanation说明材料中可看出的内容与不确定处；question列出应�
 中文数值也必须原样保留：“五百元”不能改写成“500元”，“七天”不能改成“7天”；“三千二”等口语简写存在歧义，应原样引用并提示核对，不能猜成3200或3002。不要在summary、purpose等正文里自行增加阿拉伯数字编号，分项使用已有JSON数组。
 原文是阿拉伯数字时同样保留阿拉伯数字，即使原文是英文收据，也不能将180改写为一百八十。每条finding必须填写真实paragraph，不得省略。
 findings为空只能说明当前材料不足或未形成可定位问题，不能说合同无风险；next_steps必须是纯文本字符串数组，最多6项，例如["保存原始材料", "核对交接记录"]，不能返回带step、action等键的对象数组。
+question、suggestion和next_steps中的每条只写自然句，不加“1.”、“2.”等清单序号。只说明材料记载的内容，不能把材料记载写成已证实的事件。
 JSON键严格为summary,sources,findings,next_steps；source键source_id,title,purpose,paragraphs；finding键source_id,paragraph,kind,title,explanation,question,suggestion,statute_refs。
 顶层四个键必须全部输出，不能只给summary和sources；findings和next_steps必须是数组。材料确实不足时可用空数组并在summary解释不足，不能省略字段，也不能增加其他字段。
 summary<=1000字,title<=100字,purpose<=500字,explanation<=500字,question<=300字,suggestion<=600字，每个next_step<=300字。'''

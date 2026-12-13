@@ -1,7 +1,6 @@
 """Server-configured Qwen, sharing strict fact and grounded-answer validation."""
-from copy import deepcopy
-
 from app.providers.custom import OpenAICompatibleProvider
+from app.providers.structured_output import strict_json_response_format
 
 
 QWEN_PLATFORM_MODELS = {
@@ -38,18 +37,6 @@ class QwenProvider(OpenAICompatibleProvider):
         return body
 
     def _json_response_format(self, schema, *, name):
-        if self.model != 'qwen3.8-flash':
+        if self.model != 'qwen3.8-flash' or name == 'consultation_composition':
             return super()._json_response_format(schema, name=name)
-        schema = deepcopy(schema)
-        def require_fields(node):
-            if isinstance(node, dict):
-                if node.get('type') == 'object' and 'properties' in node:
-                    node['required'] = list(node['properties'])
-                    node['additionalProperties'] = False
-                for child in node.values():
-                    require_fields(child)
-            elif isinstance(node, list):
-                for child in node:
-                    require_fields(child)
-        require_fields(schema)
-        return {'type': 'json_schema', 'json_schema': {'name': name, 'strict': True, 'schema': schema}}
+        return strict_json_response_format(schema, name=name)

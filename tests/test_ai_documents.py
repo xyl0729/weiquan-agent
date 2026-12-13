@@ -39,6 +39,65 @@ def packet():
     return DocumentDraftPacket(kind='refund_request', tone='plain', facts='我支付了200元，尚未收到商品。', request='请退款200元。')
 
 
+@pytest.mark.parametrize('ask, splits', [('请写两句微信，索要明细并问发送时间。', True),
+    ('请写最多两句微信，索要明细并问发送时间。', False)])
+def test_short_message_can_split_two_complete_requests_without_changing_words(ask, splits):
+    original = DocumentDraftPacket(kind='factual_statement', tone='plain', document_use='negotiation',
+        facts='已经退房。', request=ask, output_format='communication')
+    sent = '请提供书面押金扣款明细，什么时候可以发给我？'
+    result = validate_composition(json.dumps({'facts': original.facts, 'request': sent}), original)
+    assert result.request == (sent.replace('，', '。') if splits else sent)
+
+
+def test_short_message_preserves_a_request_to_tell_the_sending_time_when_splitting():
+    original = DocumentDraftPacket(kind='factual_statement', tone='plain', document_use='negotiation',
+        facts='已经退房。', request='请写两句微信，索要扣款明细并问发送时间。', output_format='communication')
+    sent = '请提供书面押金扣款明细，并告知什么时候可以发给我。'
+    result = validate_composition(json.dumps({'facts': original.facts, 'request': sent}), original)
+    assert result.request == '请提供书面押金扣款明细。请告知什么时候可以发给我。'
+
+
+def test_document_keeps_colloquial_past_deposit_without_authorizing_new_payment():
+    packet = DocumentDraftPacket(kind='factual_statement', tone='plain', document_use='negotiation',
+        output_format='communication', facts='租期结束后我已交还钥匙，已经交过押金2000元。',
+        request='请写两句微信，保留我已支付押金2000元的事实，索要书面扣款明细并询问发送时间，本次不要求退款。')
+    draft = {'facts':'租期结束后，我已交还钥匙，并已支付押金2000元。',
+             'request':'我已支付押金2000元。请问您什么时候能发送书面押金扣款明细？'}
+    assert validate_composition(json.dumps(draft), packet).request == draft['request']
+    alternate = '我之前支付了2000元押金。请提供书面押金扣款明细并告知何时发送。'
+    assert validate_composition(json.dumps({**draft, 'request': alternate}), packet).request == alternate
+    alternate = alternate.replace('之前支付了', '曾支付')
+    assert validate_composition(json.dumps({**draft, 'request': alternate}), packet).request == alternate
+    for wrong in ('我未交过押金2000元。', '对方已经交过押金2000元。', '我打算交押金2000元。', '我已经交过租金2000元。'):
+        with pytest.raises(ProviderOutputError):
+            validate_composition(json.dumps(draft), packet.model_copy(update={'facts': wrong}))
+    for wrong in ('我已支付押金1800元。', '请退还我已支付的押金2000元。', '我同意再支付押金2000元。'):
+        with pytest.raises(ProviderOutputError):
+            validate_composition(json.dumps({**draft, 'request': wrong}), packet)
+
+
+def test_document_retries_by_separating_recorded_payment_from_merged_actions():
+    packet = DocumentDraftPacket(kind='factual_statement', tone='plain', document_use='negotiation',
+        output_format='communication', facts='我已交还钥匙，已经交过押金2000元。',
+        request='请写两句微信，保留我已支付押金2000元的事实，并索要书面扣款明细。')
+    final_request = '我已支付押金2000元。请提供书面押金扣款明细。'
+    merged_request = '我已支付押金2000元并交还钥匙。请提供书面押金扣款明细。'
+    calls = []
+
+    def handler(request):
+        body = json.loads(request.content)
+        calls.append(body)
+        draft = final_request if len(calls) == 2 and '拆成独立短句' in body['messages'][-1]['content'] else merged_request
+        return deepseek_response(json.dumps({'facts': packet.facts, 'request': draft}, ensure_ascii=False))
+
+    async def exercise():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            return await QwenProvider(api_key='fixture', client=client, content_review_enabled=False).generate_document(packet)
+
+    assert asyncio.run(exercise()).request == final_request
+    assert len(calls) == 2
+
+
 @pytest.mark.parametrize('output_format', ['document', 'communication'])
 def test_current_unsigned_status_cannot_become_a_conditional_future_refusal(output_format):
     original = DocumentDraftPacket(kind='factual_statement', tone='plain', document_use='negotiation',

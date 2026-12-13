@@ -49,7 +49,8 @@ _CONDITION_PATTERNS = {
                                      r'我.{0,8}(?:没有|没|未)(?:确认|同意)(?:不适用|不支持|不能)(?:七天|七日)?(?:无理由)?退货'),
     'excluded_category': (r'(?:本商品|该商品)(?:属于|是)法定(?:不适用|例外)',
                          r'(?:本商品|该商品)(?:不属于|不是)法定(?:不适用|例外)'),
-    'platform_purchase': (r'(?:我|商品|东西).{0,8}(?:网购|在.{0,8}平台买|通过.{0,8}平台买)',
+    'platform_purchase': (r'(?:我|商品|东西).{0,8}(?:网购|在.{0,8}平台买|通过.{0,8}平台买)'
+                          r'|^\s*网购[^，,。；;]{1,35}(?:经鉴定|被鉴定|已收到|到货)',
                           r'(?:不是|并非)网购|(?:我|商品|东西).{0,8}(?:在实体店买|线下购买)'),
     'personal_injury': (r'(?:我|本人)(?:已经|已)?(?:受伤|烫伤|中毒)', r'(?:我|本人)(?:没有|没|未)受伤'),
     'seller_contact_available': (r'我(?:有|拿到|保留).{0,4}(?:卖家|商家)(?:的)?联系方式',
@@ -97,6 +98,10 @@ def unsupported_completed_action(text: str, source: str) -> bool:
             return True
     actions = ('投诉', '举报', '报警', '起诉', '申请仲裁')
     def completed(value: str) -> set[str]:
+        value = value.replace("提起诉讼", "起诉")
+        # A relative clause can assert filing without the word “已经”.
+        value = re.sub(r'(我|本人|你|您)(?:向(?:贵院|法院|人民法院))?(?:提起|起诉)的(?=[^，。；;\n]{0,30}(?:案件|纠纷|一案))',
+                       r'\1已起诉的', value)
         found = set()
         actor = r'(?:我|本人|你|您|用户)(?:自述|表示|称)?'
         past = r'(?:此前|之前|已(?:经)?|曾(?:经)?|刚(?:刚)?|昨天|前天|上周|上个月)'
@@ -438,6 +443,19 @@ def _boolean_assertion(text: str, name: str) -> bool | None:
                 for occurrence in re.finditer(re.escape(cue), clause):
                     prefix = clause[:occurrence.start()]
                     suffix = clause[occurrence.end():]
+                    if name in _POSSESSION_SLOTS:
+                        # A request to provide records does not establish possession.
+                        # Keep the object modifiers for the usual checks ("你已有的付款凭证").
+                        prefix = re.sub(r'^\s*(?:你|您)(?:需要|需|应当|须)(?:先)?(?:提供|出示)', '', prefix)
+                    if (name in _POSSESSION_SLOTS
+                            and re.match(r'^\s*建议(?:你|您)(?:可以|可)?(?:先)?查找(?:已有的|现有的)', prefix)
+                            and not re.search(r'(?:我|你|您|本人)(?:已经|已|仍|正在|有)', prefix)):
+                        continue
+                    if name == 'landlord_has_receipt' and re.fullmatch(
+                        r'\s*(?:房东|出租人|对方)?(?:应(?:当)?|需(?:要)?|须)(?:先|另行)?(?:提供|出示)'
+                        r'(?:(?!已|未|没有|提供|出示).)*', prefix,
+                    ):
+                        continue
                     prefix = re.sub(r'(?<=[没无未不])(?:有)?[^，。；:：]{1,8}(?:前|后|时)的$', '', prefix)
                     if re.search(r"(?:没有|没|未|无|不)(?:提供|给|出示|拿出|拍摄|拍|保留|收到|发出|任何|有效|维修|退房|书面)*$", prefix) or re.match(r"(?:已经)?(?:没有|没了|不存在|遗失|丢失)", suffix):
                         value = False

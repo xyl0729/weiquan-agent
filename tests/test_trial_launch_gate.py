@@ -5,6 +5,7 @@ import json
 import socket
 import threading
 import time
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from unittest.mock import Mock
@@ -17,10 +18,8 @@ from pydantic import SecretStr
 
 from app.agent.errors import ProviderError
 from app.config import (
+    OPENROUTER_FREE_TRIAL_PROVIDER,
     PROJECT_ROOT,
-    TRIAL_DISCLOSED_HOSTS,
-    TRIAL_LOCKED_DEEPSEEK_MODEL,
-    TRIAL_LOCKED_QWEN_MODEL,
     Settings,
 )
 from app.integrations.directmail import InMemoryMailSender
@@ -41,6 +40,157 @@ CUSTOM_PROFILE = {
     "api_key": "trial-forbidden-custom-key",
     "data_processing_accepted": True,
 }
+
+
+def test_production_trial_requires_the_free_key_and_cannot_fall_back(tmp_path: Path) -> None:
+    values = production_values(tmp_path)
+    values.update(rollout_stage="public", public_launch_approved=True,
+                  llm_fallback_providers="qwen_flash,deepseek", qwen_api_key="qwen-key")
+    settings = Settings(**values)
+    assert not settings.is_anonymous_trial_enabled()
+
+    settings = Settings(**values, openrouter_api_key="free-key")
+    assert settings.is_anonymous_trial_enabled()
+    assert settings.trial_preset_provider_id() == "openrouter_free"
+    provider = ProviderResolver.from_settings(settings).resolve_trial("openrouter_free")
+    assert provider.reviewer_provider is None
+    payload = provider._prepare_request_payload({"model": "paid-model"})
+    assert payload["model"] == "nvidia/nemotron-3.5-super-vl:free"
+    assert payload["provider"]["max_price"] == {"prompt": 0, "completion": 0, "request": 0}
+    assert payload["provider"]["allow_fallbacks"] is False
+
+
+def test_production_kado_trial_requires_its_own_key_and_cannot_fall_back(tmp_path):
+    from app.privacy.policy import load_privacy_policy
+
+    values = production_values(tmp_path)
+    values.update(
+        rollout_stage="public",
+        public_launch_approved=True,
+        trial_llm_provider="kado_free",
+        deepseek_api_key="platform-deepseek",
+        qwen_api_key="platform-qwen",
+        openrouter_api_key="other-free-key",
+        llm_fallback_providers="deepseek,qwen_flash",
+        content_review_provider="qwen",
+    )
+    assert not Settings(**values).is_anonymous_trial_enabled()
+    settings = Settings(**values, kado_trial_api_key="free-kado-key", kado_trial_stream_budget_seconds=150)
+    assert settings.is_anonymous_trial_enabled()
+    assert settings.trial_review_provider_id() == "kado_free"
+    assert settings.trial_consent_scope() == "kado"
+    assert "Kado" in load_privacy_policy(version="test", trial_provider="kado_free").text
+
+    requests = []
+
+    def reject(request):
+        requests.append(request)
+        return httpx.Response(429, json={"error": {"code": "rate_limit"}})
+
+    async def exercise():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(reject)) as client:
+            resolver = ProviderResolver.from_settings(settings, client=client)
+            provider = resolver.resolve_trial("kado_free")
+            assert provider._total_timeout == 150
+            assert provider.reviewer_provider is None
+            assert provider.content_review_enabled and provider.supports_compact_review
+            with pytest.raises(ProviderError, match="限流"):
+                await provider._request({
+                    "model": "deepseek",
+                    "models": ["deepseek"],
+                    "messages": [{"role": "user", "content": "示例"}],
+                    "max_tokens": 256,
+                })
+
+    asyncio.run(exercise())
+    assert len(requests) == 1
+    request = requests[0]
+    assert str(request.url) == "https://api.kado.so/v1/chat/completions"
+    assert request.headers["x-api-key"] == "free-kado-key"
+    assert request.headers["x-kado-web-search"] == "off"
+    assert "Authorization" not in request.headers
+    body = json.loads(request.content)
+    assert body["model"] == "kado" and "models" not in body
+    assert body["safety_identifier"] == "weiquan_anonymous_trial"
+
+
+def test_explicit_paid_deepseek_trial_uses_only_official_flash_and_refreshes_consent(tmp_path):
+    from app.privacy.policy import load_privacy_policy
+
+    values = production_values(tmp_path)
+    values.update(
+        rollout_stage="public",
+        public_launch_approved=True,
+        trial_llm_provider="deepseek",
+        deepseek_api_key="production-deepseek-key",
+        deepseek_model="deepseek-v4-pro",
+        qwen_api_key="production-qwen-key",
+        content_review_provider="qwen",
+        llm_fallback_providers="qwen",
+    )
+    settings = Settings(**values, trial_allow_paid_deepseek=True)
+    assert settings.is_anonymous_trial_enabled()
+    assert settings.trial_review_provider_id() == "deepseek"
+    assert settings.trial_consent_scope() == "deepseek"
+    assert "DeepSeek 官方 Flash" in load_privacy_policy(version="test", trial_provider="deepseek").text
+
+    recorded: list[dict[str, Any]] = []
+    result, resolver = _run_production_trial_consult(tmp_path, settings=settings, recorded=recorded)
+    assert not result.degraded
+    assert {call["host"] for call in recorded} == {"api.deepseek.com"}
+    assert {call["body"]["model"] for call in recorded} == {"deepseek-flash"}
+    assert {"composition", "review"} <= {call["stage"] for call in recorded}
+    assert resolver.resolve_trial("deepseek").reviewer_provider is None
+    with pytest.raises(ProviderError):
+        resolver.resolve_trial("qwen")
+
+    failed_requests: list[dict[str, Any]] = []
+    with pytest.raises(ProviderError):
+        _run_production_trial_consult(
+            tmp_path,
+            settings=settings.model_copy(update={"llm_max_retries": 0}),
+            recorded=failed_requests,
+            fail_first_host="api.deepseek.com",
+        )
+    assert [call["host"] for call in failed_requests] == ["api.deepseek.com"]
+
+
+def test_production_can_explicitly_select_the_siliconflow_promotion_and_stops_at_expiry(tmp_path, monkeypatch):
+    from app import config
+    from app.privacy.policy import load_privacy_policy
+    from app.agent.errors import ProviderUnavailableError
+
+    values = production_values(tmp_path)
+    values.update(rollout_stage='public', public_launch_approved=True,
+                  llm_fallback_providers='deepseek', siliconflow_trial_api_key='trial-key')
+    monkeypatch.setattr(config, 'SILICONFLOW_TRIAL_FREE_UNTIL', datetime.now(UTC) + timedelta(hours=1), raising=False)
+    assert not Settings(**values).is_anonymous_trial_enabled()
+    settings = Settings(**values, trial_llm_provider='siliconflow_free')
+    assert settings.is_anonymous_trial_enabled()
+    assert settings.trial_review_provider_id() == settings.trial_preset_provider_id() == 'siliconflow_free'
+    assert settings.trial_consent_scope() == 'siliconflow'
+    assert Settings(**values).trial_consent_scope() == 'openrouter'
+    assert '硅基流动' in load_privacy_policy(version='test', trial_provider='siliconflow_free').text
+    assert 'OpenRouter' in load_privacy_policy(version='test').text
+
+    async def check():
+        transport = httpx.MockTransport(lambda request: pytest.fail('expired route sent an upstream request'))
+        async with httpx.AsyncClient(transport=transport) as client:
+            resolver = ProviderResolver.from_settings(settings, client=client)
+            provider = resolver.resolve_trial('siliconflow_free')
+            assert provider.reviewer_provider is None
+            assert provider._endpoint == 'https://api.siliconflow.cn/v1/chat/completions'
+            request = provider._prepare_request_payload({'model': 'paid', 'models': ['paid']})
+            assert request['model'] == 'XingChenAGI/Xing4.1-Preview' and request['enable_thinking'] is False
+            assert 'models' not in request
+            monkeypatch.setattr(config, 'SILICONFLOW_TRIAL_FREE_UNTIL', datetime.now(UTC))
+            assert not settings.is_anonymous_trial_enabled()
+            with pytest.raises(ProviderUnavailableError):
+                resolver.resolve_trial('siliconflow_free')
+            with pytest.raises(ProviderUnavailableError):
+                await provider._request({'messages': [{'role': 'user', 'content': '示例'}]})
+
+    asyncio.run(check())
 
 
 class NamedFakeProvider(FakeProvider):
@@ -149,6 +299,7 @@ def test_anonymous_trial_enabled_truth_table(
             "public_launch_approved": public_launch_approved,
             "anonymous_trial_enabled": anonymous_trial_enabled,
             "deepseek_api_key": SecretStr("deepseek-test-key"),
+            "openrouter_api_key": SecretStr("free-test-key"),
         }
     )
     assert settings.is_anonymous_trial_enabled() is expected
@@ -186,7 +337,7 @@ def test_production_settings_validate_explicit_trial_provider_secret(
 
     values["qwen_api_key"] = "production-qwen-key"
     settings = Settings(**values)
-    assert settings.is_anonymous_trial_enabled() is True
+    assert settings.is_anonymous_trial_enabled() is False
     assert settings.trial_preset_provider_id() == "qwen_flash"
 
 
@@ -716,6 +867,7 @@ def test_p0_trial_uses_disclosed_review_even_with_an_unused_zhipu_key(
         llm_provider="deepseek",
         content_review_provider="qwen_kimi" if with_qwen_credential else None,
         deepseek_api_key="prod-deepseek-key",
+        openrouter_api_key="prod-openrouter-test-key",
         qwen_api_key="prod-qwen-key" if with_qwen_credential else None,
         zhipu_api_key="prod-zhipu-key",
         statutes_db_path=PROJECT_ROOT / "data" / "statutes.db",
@@ -738,27 +890,32 @@ def test_p0_trial_uses_disclosed_review_even_with_an_unused_zhipu_key(
         assert account_provider.reviewer_provider is None
     assert resolver.catalog.get("zhipu") is None
 
-    # Trial outbound requests must never touch open.bigmodel.cn and must execute content review.
+    # Every trial stage, including content review, uses the same locked free route.
     assert result.degraded is False
     hosts = [item["host"] for item in recorded]
     stages = [item["stage"] for item in recorded]
-    assert "open.bigmodel.cn" not in hosts
-    assert set(hosts).issubset(TRIAL_DISCLOSED_HOSTS)
+    assert set(hosts) == {"openrouter.ai"}
     assert "composition" in stages
     assert "review" in stages
     review_calls = [item for item in recorded if item["stage"] == "review"]
     assert len(review_calls) >= 1
-    if with_qwen_credential:
-        assert review_calls[0]["host"] == "maas.qianwenaiapi.com"
-        assert review_calls[0]["body"]["model"] == TRIAL_LOCKED_QWEN_MODEL
-    else:
-        assert review_calls[0]["host"] == "api.deepseek.com"
-        assert review_calls[0]["body"]["model"] == TRIAL_LOCKED_DEEPSEEK_MODEL
+    review_format = review_calls[0]["body"]["response_format"]
+    assert review_format["type"] == "json_schema"
+    review_schema = review_format["json_schema"]["schema"]
+    assert set(review_schema["required"]) == set(review_schema["properties"])
+    for item in recorded:
+        assert item["body"]["model"] == "nvidia/nemotron-3.5-super-vl:free"
+        assert item["body"]["provider"]["max_price"] == {"prompt": 0, "completion": 0, "request": 0}
+        assert item["body"]["provider"]["allow_fallbacks"] is False
 
 
-def test_p0_trial_failover_keeps_the_review_on_the_disclosed_low_cost_chain(
-    tmp_path: Path,
+@pytest.mark.parametrize('trial_provider, host', [('openrouter_free', 'openrouter.ai'), ('siliconflow_free', 'api.siliconflow.cn')])
+def test_production_trial_provider_failure_never_switches_to_platform_fallback(
+    tmp_path: Path, monkeypatch, trial_provider, host,
 ) -> None:
+    from app import config
+
+    monkeypatch.setattr(config, 'SILICONFLOW_TRIAL_FREE_UNTIL', datetime.now(UTC) + timedelta(hours=1))
     values = production_values(tmp_path)
     values.update(
         rollout_stage="public",
@@ -769,42 +926,23 @@ def test_p0_trial_failover_keeps_the_review_on_the_disclosed_low_cost_chain(
         content_review_provider="qwen_kimi",
         deepseek_api_key="prod-deepseek-key",
         qwen_api_key="prod-qwen-key",
+        openrouter_api_key="prod-openrouter-test-key",
+        siliconflow_trial_api_key="prod-siliconflow-test-key",
+        trial_llm_provider=trial_provider,
         zhipu_api_key="prod-zhipu-key",
         statutes_db_path=PROJECT_ROOT / "data" / "statutes.db",
     )
     settings = Settings(**values)
     recorded: list[dict[str, Any]] = []
-    result, _ = _run_production_trial_consult(
-        tmp_path,
-        settings=settings,
-        recorded=recorded,
-        fail_first_host="api.deepseek.com",
-    )
-    assert result.degraded is False
-    hosts = [item["host"] for item in recorded]
-    assert "open.bigmodel.cn" not in hosts
-    assert set(hosts).issubset(TRIAL_DISCLOSED_HOSTS)
-    assert any(item["stage"] == "review" for item in recorded)
-    assert any(
-        item["host"] == "maas.qianwenaiapi.com"
-        and item["body"]["model"] == TRIAL_LOCKED_QWEN_MODEL
-        for item in recorded
-    )
+    with pytest.raises(ProviderError):
+        _run_production_trial_consult(tmp_path, settings=settings, recorded=recorded,
+                                      fail_first_host=host)
+    assert [item["host"] for item in recorded] == [host]
 
 
-@pytest.mark.parametrize(
-    ("trial_provider_id", "expected_model", "expected_host"),
-    [
-        ("deepseek", TRIAL_LOCKED_DEEPSEEK_MODEL, "api.deepseek.com"),
-        ("qwen", TRIAL_LOCKED_QWEN_MODEL, "maas.qianwenaiapi.com"),
-        ("qwen_flash", TRIAL_LOCKED_QWEN_MODEL, "maas.qianwenaiapi.com"),
-    ],
-)
-def test_p1_trial_locks_low_cost_non_thinking_model_despite_account_overrides(
-    tmp_path: Path,
-    trial_provider_id: str,
-    expected_model: str,
-    expected_host: str,
+@pytest.mark.parametrize("trial_provider_id", ["deepseek", "qwen", "qwen_flash"])
+def test_legacy_trial_setting_cannot_send_production_traffic_to_paid_providers(
+    tmp_path: Path, trial_provider_id: str,
 ) -> None:
     values = production_values(tmp_path)
     values.update(
@@ -817,35 +955,20 @@ def test_p1_trial_locks_low_cost_non_thinking_model_despite_account_overrides(
         content_review_provider=None,
         deepseek_api_key="prod-deepseek-key",
         qwen_api_key="prod-qwen-key",
+        openrouter_api_key="prod-openrouter-test-key",
         statutes_db_path=PROJECT_ROOT / "data" / "statutes.db",
     )
     settings = Settings(**values)
-    recorded: list[dict[str, Any]] = []
-    result, resolver = _run_production_trial_consult(
-        tmp_path,
-        settings=settings,
-        recorded=recorded,
-    )
+    assert not settings.is_anonymous_trial_enabled()
+    resolver = ProviderResolver.from_settings(settings)
 
     # Account-level resolvers preserve operator free-form model overrides.
     assert resolver.resolve("deepseek").model == "deepseek-v4-pro"
     assert resolver.resolve("qwen").model == "glm-5.3"
 
-    # Every trial outbound call (extraction, composition, review) must use locked low-cost non-thinking model.
-    assert result.degraded is False
-    stages = {item["stage"] for item in recorded}
-    assert {"extraction", "composition", "review"}.issubset(stages)
-    for item in recorded:
-        body = item["body"]
-        assert item["host"] == expected_host
-        assert body["model"] == expected_model
-        assert body["model"] not in {"deepseek-v4-pro", "glm-5.3"}
-        assert body.get("enable_thinking") is not True
-        assert "reasoning_effort" not in body
-        if expected_host == "maas.qianwenaiapi.com":
-            assert body.get("enable_thinking") is False
-        else:
-            assert body.get("thinking") == {"type": "disabled"}
+    with pytest.raises(ProviderError):
+        resolver.resolve_trial(trial_provider_id)
+    assert resolver.resolve_trial(OPENROUTER_FREE_TRIAL_PROVIDER).reviewer_provider is None
 
 
 def test_p2_trial_enabled_requires_disclosed_credentials_when_only_zhipu_configured(

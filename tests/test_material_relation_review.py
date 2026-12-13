@@ -673,6 +673,54 @@ def test_both_quotes_alone_do_not_establish_comparable_events():
         parse_review(json.dumps(raw), packet)
 
 
+@pytest.mark.parametrize('rewrites_claim', [True, False])
+def test_crosscheck_rewrite_preserves_the_difference_as_a_gap_when_stage_is_unverified(rewrites_claim):
+    from app.providers.qwen import QwenProvider
+    from tests.test_providers import deepseek_response
+    import httpx
+
+    packet = CrossCheckPacket(sources=[dict(source_id=f'm{i}', name=f'材料{i}',
+        paragraphs=[dict(index=1, text=value)]) for i, value in enumerate([
+            '收据记载已转账押金1500元。', '确认书记载应付押金1200元。'])])
+    refs = [dict(source_id='m0', paragraph=1), dict(source_id='m1', paragraph=1)]
+    calls = []
+
+    def handler(request):
+        body = json.loads(request.content)
+        calls.append(body)
+        if len(calls) in (1, 3):
+            repaired = len(calls) == 3 and rewrites_claim
+            issue = dict(kind='conflict', title='押金数额待核对', question='', suggestion='',
+                explanation='收据写已转账1500元；确认书写应付1200元，需核对对应款项。' if repaired
+                else '同一笔款项的金额互相矛盾，分别写为1500元和1200元。', references=refs)
+            return deepseek_response(json.dumps(dict(summary='请核对押金记录。', issues=[issue], next_steps=[])))
+        review = json.loads(body['messages'][1]['content'])
+        original = [dict(source_id=s['source_id'], excerpt_id=s['excerpts'][0]['excerpt_id'])
+                    for s in review['sources'] if s['role'] == 'material_statement']
+        units = [dict(unit_id=u['unit_id'], status='supported', category=None,
+            references=[r for r in original if r['source_id'] in u['allowed_source_ids']]) for u in review['units']]
+        comparisons = []
+        for item in review['comparisons']:
+            conflict = item['declared_kind'] == 'conflict' or '金额互相矛盾' in item['text']
+            comparisons.append(dict(comparison_id=item['comparison_id'], asserted_relation='conflict' if conflict else 'none',
+                **{axis: dict(status='unknown' if axis == 'stage' else 'same', references=original) if conflict else None
+                   for axis in ('subject', 'object', 'stage', 'time')}))
+        return deepseek_response(json.dumps(dict(units=units, comparisons=comparisons, unresolved_needs=[])))
+
+    async def exercise():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            return await QwenProvider(api_key='fixture', client=client, content_review_enabled=True).crosscheck_materials(packet)
+
+    if rewrites_claim:
+        result = asyncio.run(exercise())
+        assert result.issues[0].kind == 'gap'
+        assert [ref.source_id for ref in result.issues[0].references] == ['m0', 'm1']
+    else:
+        with pytest.raises(ContentReviewRequired):
+            asyncio.run(exercise())
+    assert len(calls) == 4
+
+
 @pytest.mark.parametrize('axis', ['subject', 'object', 'stage', 'time'])
 @pytest.mark.parametrize('status', ['different', 'unknown'])
 @pytest.mark.parametrize('kind', ['conflict', 'support'])
@@ -683,6 +731,9 @@ def test_comparison_requires_all_four_axes_to_align(axis, status, kind):
     with pytest.raises(ContentReviewRequired) as caught:
         parse_review(json.dumps(raw), packet)
     assert caught.value.review_issues[0]['category'] == 'source_conflict'
+    assert caught.value.repair_feedback['comparison_faults'] == [
+        {'candidate_path': 'issues[0]', 'unaligned_dimensions': {axis: status}},
+    ]
 
 
 @pytest.mark.parametrize('corruption', ['one_side', 'invented_quote', 'omitted', 'duplicate', 'deny_kind'])
@@ -1244,6 +1295,8 @@ def test_crosscheck_repairs_incomplete_candidate_sources_then_reviews_whole_resu
         if len(captured) in (1,3):
             if len(captured)==3 and fixes_reference:
                 draft['issues'][0]['references'].append(dict(source_id='m1',paragraph=1))
+                if '不计算差额、合计或比例' not in body['messages'][-1]['content']:
+                    draft['summary'] = '需核对金额差额200元。'
             return deepseek_response(json.dumps(draft))
         review=json.loads(body['messages'][1]['content'])
         source=next(s for s in review['sources'] if ''.join(e['text'] for e in s['excerpts'])=='项目部尚未收货。')

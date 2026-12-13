@@ -876,7 +876,7 @@ async function responseError(response) {
     trial_unavailable: "当前仅限受邀/已注册账户登录使用，暂未开放匿名试用。",
     trial_model_selection_forbidden: "匿名试用仅支持平台预设模型，不支持自定义或切换模型。",
     trial_identity_required: "请先确认隐私政策并领取试用次数。",
-    trial_identity_limit_exceeded: "当前设备暂时无法领取新的试用次数。",
+    trial_identity_limit_exceeded: "当前网络环境的试用领取次数已达上限。",
     trial_quota_exceeded: "试用次数已经用完，注册后可继续使用。",
     trial_daily_capacity_exceeded: "今日匿名试用名额已用完，请明天再试。",
     daily_token_quota_exceeded: "今日剩余 token 不足以完成下一步模型调用，请在北京时间零点重置后继续。",

@@ -41,8 +41,9 @@ class ProviderConfigurationError(ProviderError):
 
 
 class ProviderOutputError(ProviderError):
-    def __init__(self, safe_message: str = "模型返回格式无效") -> None:
+    def __init__(self, safe_message: str = "模型返回格式无效", *, retry_hint: str = "") -> None:
         super().__init__("provider_invalid_output", safe_message)
+        self.retry_hint = retry_hint
 
 
 class ProviderUnavailableError(ProviderError):

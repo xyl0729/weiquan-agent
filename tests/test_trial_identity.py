@@ -33,6 +33,7 @@ def _manager(
     captcha: Captcha,
     *,
     now: datetime = NOW,
+    consent_scope: str = "",
 ) -> TrialIdentityManager:
     return TrialIdentityManager(
         store=store,
@@ -41,6 +42,7 @@ def _manager(
         token_codec=TrialTokenCodec(b"t" * 32),
         ip_hmac_secret=b"i" * 32,
         now=lambda: now,
+        consent_scope=consent_scope,
     )
 
 
@@ -56,6 +58,26 @@ def _start(
         privacy_accepted=True,
         client_ip=client_ip,
     )
+
+
+@pytest.mark.parametrize('old_scope, new_scope', [('', 'openrouter'), ('openrouter', 'siliconflow'), ('siliconflow', 'openrouter')])
+def test_new_trial_provider_requires_fresh_consent_without_resetting_identity(old_scope, new_scope) -> None:
+    store = InMemoryTrialIdentityStore()
+    captcha = Captcha()
+    old = _start(_manager(store, captcha, consent_scope=old_scope))
+    manager = _manager(store, captcha, consent_scope=new_scope)
+    assert manager.authenticate(old.cookie_value) is None
+
+    start = dict(existing_token=old.cookie_value, captcha_token="",
+                 privacy_version="2026-08-10", client_ip="203.0.113.8")
+    with pytest.raises(PrivacyRequiredError):
+        manager.start(**start, privacy_accepted=False)
+    renewed = manager.start(**start, privacy_accepted=True)
+
+    assert renewed.identity.id == old.identity.id
+    assert renewed.cookie_value is None
+    assert manager.authenticate(old.cookie_value) == renewed.identity
+    assert store.identity_count == 1
 
 
 def test_identity_is_only_created_after_captcha_and_privacy() -> None:

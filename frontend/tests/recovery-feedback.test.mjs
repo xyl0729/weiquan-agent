@@ -289,21 +289,33 @@ test('runtime negative test: provider_configuration, 409 and 5xx are NOT safe va
   assert.equal(isSafeValidationRejection(new Error('plain error')), false, 'Plain Error must NOT be safe rejection');
 });
 
-test('completed review rejections preserve the draft and permit manual retry without ambiguous-result recovery', async () => {
+test('terminal generation rejections preserve the draft and allow manual retry without ambiguous-result recovery', async () => {
   const { requiresSubmissionRecovery } = presentationModule;
   assert.equal(typeof requiresSubmissionRecovery, 'function');
   const { ApiError } = clientModule;
-  for (const [code, status] of [['content_review_unavailable', 503], ['content_review_required', 422]]) {
+  for (const [code, status] of [
+    ['content_review_unavailable', 503],
+    ['content_review_required', 422],
+    ['provider_invalid_output', 503],
+    ['provider_rejected', 503],
+    ['provider_network', 503],
+    ['provider_timeout', 503],
+    ['provider_rate_limited', 503],
+    ['provider_busy', 503],
+    ['provider_unavailable', 503],
+    ['trial_daily_capacity_exceeded', 429],
+    ['trial_quota_exceeded', 429],
+  ]) {
     const error = new ApiError({ code, status, message: '', userMessage: '本次正文暂未发布' });
     const session = createSession(mockClient({ consultStream: async () => { throw error; } }));
     await session.initialize();
-    session.draft.value = '旅行社更换酒店，请说明如何处理';
+    session.draft.value = '网购名牌运动鞋经鉴定为假货，要求商家退一赔三但被拒绝。';
     await assert.rejects(session.send(session.draft.value), caught => caught === error);
-    assert.equal(session.draft.value, '旅行社更换酒店，请说明如何处理');
+    assert.equal(session.draft.value, '网购名牌运动鞋经鉴定为假货，要求商家退一赔三但被拒绝。');
     assert.equal(session.turns.value.length, 0);
     assert.equal(requiresSubmissionRecovery(error), false);
   }
-  for (const [code, status] of [['network_error', 0], ['stream_interrupted', 503], ['consultation_conflict', 409], ['content_review_unavailable', 0], ['internal_error', 500]]) {
+  for (const [code, status] of [['network_error', 0], ['stream_interrupted', 503], ['consultation_conflict', 409], ['content_review_unavailable', 0], ['provider_invalid_output', 0], ['internal_error', 500]]) {
     assert.equal(requiresSubmissionRecovery(new ApiError({ code, status, message: '', userMessage: '' })), true, code);
   }
   assert.equal(requiresSubmissionRecovery(new Error('context changed after success')), true);

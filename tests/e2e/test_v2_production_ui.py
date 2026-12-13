@@ -127,6 +127,59 @@ def test_guest_can_open_privacy_next_to_draft_without_implicit_consent(public_be
         context.close()
 
 
+@pytest.mark.parametrize('tab,field,value,endpoint,payload_key', [
+    ('劳动赔偿', '#calc-labor-wage', '6200', 'labor', 'monthly_wage'),
+    ('消费食安预付', '#calc-cons-price', '280', 'consumer', 'purchase_amount'),
+    ('诉讼费与小额门槛', '#calc-lit-amount', '2000', 'litigation-fee', 'claim_amount'),
+    ('逾期利息与时效倒计时', '#calc-int-principal', '15000', 'interest-deadline', 'principal_yuan'),
+])
+def test_calculator_submits_edited_numbers(local_full_test_server, browser, tab, field, value, endpoint, payload_key):
+    page = browser.new_page(viewport={'width': 1440, 'height': 900})
+    try:
+        page.goto(local.BASE_URL)
+        navigation = page.get_by_role('navigation', name='功能导航')
+        navigation.get_by_role('button', name='法规查询', exact=True).click()
+        page.locator('.tool-subtab-btn[aria-label="赔偿与诉讼费计算器"]').click()
+        calculator = page.get_by_role('region', name='维权赔偿与诉讼费计算器工作区')
+        calculator.get_by_role('tab', name=tab, exact=True).click()
+        calculator.locator(field).fill(value)
+        requests = []
+        page.on('request', lambda request: requests.append(request)
+                if request.url.endswith('/api/tools/calculators/' + endpoint) and request.method == 'POST' else None)
+        calculator.get_by_role('button', name='立即精确试算').click()
+        result = calculator.get_by_role('region', name='试算明细与法律依据')
+        feedback = calculator.get_by_role('alert')
+        expect(result.or_(feedback)).to_be_visible(timeout=10000)
+        assert result.is_visible(), feedback.inner_text() if feedback.is_visible() else '计算结果未显示'
+        assert len(requests) == 1
+        assert requests[0].post_data_json[payload_key] == int(value)
+    finally:
+        page.close()
+
+
+def test_channel_guide_submits_edited_amount(local_full_test_server, browser):
+    page = browser.new_page(viewport={'width': 1440, 'height': 900})
+    try:
+        page.goto(local.BASE_URL)
+        navigation = page.get_by_role('navigation', name='功能导航')
+        navigation.get_by_role('button', name='法规查询', exact=True).click()
+        page.locator('.tool-subtab-btn[aria-label="官方维权渠道与反制话术"]').click()
+        guide = page.get_by_role('region', name='维权渠道与反制话术工作区')
+        guide.locator('#ch-amount').fill('2000')
+        requests = []
+        page.on('request', lambda request: requests.append(request)
+                if request.url.endswith('/api/tools/channels/route') and request.method == 'POST' else None)
+        guide.get_by_role('button', name='生成维权渠道、填报清单与起诉状').click()
+        result = guide.get_by_role('region', name='官方维权升级阶梯')
+        feedback = guide.get_by_role('alert')
+        expect(result.or_(feedback)).to_be_visible(timeout=10000)
+        assert result.is_visible(), feedback.inner_text() if feedback.is_visible() else '维权渠道未显示'
+        assert len(requests) == 1
+        assert requests[0].post_data_json['amount_yuan'] == 2000
+    finally:
+        page.close()
+
+
 @pytest.mark.parametrize('start_trial', [False, True], ids=['guest', 'trial'])
 def test_long_home_scrolls_at_the_workspace_edge(public_beta_server, browser, start_trial):
     context = browser.new_context(viewport={'width': 1920, 'height': 875})

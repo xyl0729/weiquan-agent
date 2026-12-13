@@ -100,6 +100,16 @@ def test_citation_can_only_be_converted_from_statute_record() -> None:
         )
 
 
+def test_deposit_guide_does_not_require_the_landlords_deduction_explanation_before_asking_for_it():
+    playbook = _playbook()
+    evaluation = evaluate_playbook(playbook, {'deposit_amount': 2000, 'withheld_amount': 2000,
+        'landlord_reason': 'no_reason', 'contract_has_deduction_term': False})
+    guide = build_communication_guide(playbook, evaluation)
+    assert '已有' in guide.when_to_send
+    assert '扣款说明后' not in guide.when_to_send
+    assert '请逐项列明' in guide.message
+
+
 def test_builder_requires_every_mandatory_reference() -> None:
     playbook = _playbook()
     draft = _draft()

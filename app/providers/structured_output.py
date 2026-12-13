@@ -1,6 +1,7 @@
 """Decode unambiguous JSON envelopes before task-specific validation."""
 import json
 import re
+from copy import deepcopy
 from typing import Any
 
 from app.agent.errors import ProviderOutputError
@@ -10,6 +11,23 @@ _FENCED_JSON = re.compile(
     r"^```(?:[a-zA-Z0-9_-]+)?\s*(.*?)\s*```$",
     re.DOTALL,
 )
+
+
+def strict_json_response_format(schema, *, name):
+    def require_fields(node):
+        if isinstance(node, dict):
+            if node.get('type') == 'object' and 'properties' in node:
+                node['required'] = list(node['properties'])
+                node['additionalProperties'] = False
+            for child in node.values():
+                require_fields(child)
+        elif isinstance(node, list):
+            for child in node:
+                require_fields(child)
+
+    schema = deepcopy(schema)
+    require_fields(schema)
+    return {'type': 'json_schema', 'json_schema': {'name': name, 'strict': True, 'schema': schema}}
 
 
 def _reject_non_finite_constant(token: str) -> Any:

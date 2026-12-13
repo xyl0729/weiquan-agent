@@ -344,3 +344,11 @@ def test_message_to_opponent_can_attribute_claim_to_your_reply():
     assert not unsafe_material_advice('我看到你们10月14日的回复说已完成检测，实际情况待核对。', original)
     assert unsafe_material_advice('我看到你们的回复。已完成检测。', original)
 
+def test_second_person_evidence_collection_advice_is_not_a_possession_claim():
+    from app.providers.prose_guards import unsupported_evidence_possession
+
+    original = "网购的运动鞋经鉴定为假货。"
+    advice = "建议你保存好商品实物、包装、鉴定材料及交易凭证。"
+    assert not unsupported_evidence_possession(advice, original)
+    assert unsupported_evidence_possession(advice + "你已保存鉴定材料。", original)
+    assert unsupported_evidence_possession("建议你已保存鉴定材料。", original)

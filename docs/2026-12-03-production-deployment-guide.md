@@ -1,5 +1,14 @@
 # 维权助手生产部署手册
 
+## 2026-12-09 免费 Kado 候选版
+
+这一版同时更新后端、前端和发布脚本。第 1 节中的 12 月 6 日分支名仅适用于当时的首页补丁。发布前记录本次实际源码包的 SHA-256 和构建出的镜像 ID，已有站点按第 5 节升级并保留可恢复备份。
+
+匿名试用使用免费 Kado 时，在服务器的 `app.env` 设置 `ANONYMOUS_TRIAL_ENABLED=true`、`TRIAL_LLM_PROVIDER=kado_free`、`TRIAL_ALLOW_PAID_DEEPSEEK=false`，并从服务器的私密配置渠道注入 `KADO_TRIAL_API_KEY`。其余开放条件、超时和额度见第 3 节。登录后使用自有 Kado Key 的工具还需允许主机 `api.kado.so`。
+
+发布后按第 6 节检查 HTTPS、`/ready`、前端资源和流式接口，再从未登录页面提交已验收的假货样本，核对方案、沟通稿和引用。登录后分别检查材料审阅、交叉核对、文书和时间线。记录错误码以区分渠道限流、超时和内容校验失败。
+
+
 ## 2026-12-06 首页滚动条修复
 
 本次发布把未登录首页的滚动条移到主区域最右侧，保留居中的表单、匿名试用提示及滚动操作。修复以 `cef64ef` 为基线，当前在本地工作区。生产构建和前端 802 项测试已通过。浏览器已验证未登录、开始试用、桌面居中、小屏间距及相关咨询流程。
@@ -127,7 +136,7 @@ systemctl reload nginx
 | 推荐 | `DEEPSEEK_BASE_URL`、`DEEPSEEK_MODEL` | 源码默认 `https://api.deepseek.com`、`deepseek-flash`。 |
 | 推荐 | `QWEN_BASE_URL`、`QWEN_MODEL` | 源码默认 `https://maas.qianwenaiapi.com/compatible-mode/v1`、`qwen3.8-27b`。模型权限由上线验收确认。 |
 | 可选 | `LLM_FALLBACK_PROVIDERS`、`CONTENT_REVIEW_PROVIDER`、`CUSTOM_LLM_ENABLED`、`CUSTOM_LLM_ALLOWED_HOSTS` | 前两项也受生产供应商白名单约束，回退模型按逗号分隔。无需自定义模型时可设 `CUSTOM_LLM_ENABLED=false`，启用时仅使用获批域名。`zhipu` 不符合当前生产平台白名单。 |
-| 推荐 | `LLM_TIMEOUT_SECONDS`、`LLM_TOTAL_TIMEOUT_SECONDS`、`LLM_MAX_RETRIES` | 模板为 `45`、`60`、`1`。生产总等待时间上限为 90 秒。 |
+| 推荐 | `LLM_TIMEOUT_SECONDS`、`LLM_TOTAL_TIMEOUT_SECONDS`、`LLM_MAX_RETRIES` | 模板为 `45`、`90`、`1`。匿名免费模型的正式方案已在 90 秒总时限下实测，已有部署启用匿名免费模型时同步更新 `LLM_TOTAL_TIMEOUT_SECONDS=90`。生产总等待时间上限为 90 秒。 |
 | 必填 | `ALIYUN_ACCESS_KEY_ID`、`ALIYUN_ACCESS_KEY_SECRET`、`DIRECTMAIL_ACCOUNT_NAME` | 使用 app 专用 RAM 身份，授权 DirectMail 发信和私有 OSS 的删除清单前缀写入。邮箱使用已验证的发信地址。 |
 | 必填 | `OSS_ENDPOINT`、`OSS_BUCKET`、`DELETION_MANIFEST_RECIPIENT` | 填实际 HTTPS OSS endpoint、私有 Bucket 名和加密删除清单用的 `age` 公开接收者。 |
 | 推荐 | `DIRECTMAIL_REGION`、`DIRECTMAIL_FROM_ALIAS`、`TRUSTED_PROXY_CIDRS` | 邮件区域默认 `cn-hangzhou`，发件别名默认 `维权咨询助手`。代理只信任回环和实际代理来源，Docker 桥接范围按生产网络核对。 |
@@ -135,11 +144,14 @@ systemctl reload nginx
 | 推荐 | `INVITED_USER_LIMIT`、`REGISTRATION_CAPACITY_LIMIT`、`SESSION_RETENTION_DAYS` | 按批准的规模设置人数，模板两个上限均为 `1001`。会话保留默认且最多 `30` 天。 |
 | 推荐 | `REGISTERED_DAILY_TOKEN_QUOTA`、`PLATFORM_DAILY_TOKEN_QUOTA`、`DAILY_SPEND_LIMIT_USD`、`DOCUMENT_GENERATION_ATTEMPT_LIMIT_PER_DAY` | 模板依次为 `100000`、`1000000`、`5.0`、`30`。按实际预算核对。 |
 | 可选 | `PLATFORM_MAX_USD_PER_MILLION_TOKENS`、`DEEPSEEK_PRICE_INPUT_PER_MILLION`、`DEEPSEEK_PRICE_OUTPUT_PER_MILLION` | 可设置每百万 token 的美元单价上限。DeepSeek 输入、输出价均须配置或均留空。 |
-| 可选 | `ANONYMOUS_TRIAL_ENABLED`、`TRIAL_LLM_PROVIDER`、`TRIAL_TOTAL_QUOTA`、`TRIAL_GLOBAL_DAILY_QUOTA` | `ANONYMOUS_TRIAL_ENABLED=false` 强制关闭。`true` 或省略时，生产仅在 `public`、`PUBLIC_LAUNCH_APPROVED=true` 且低价主模型与审核模型凭据齐全时开放。试用可选 `deepseek`、`qwen_flash`、`qwen`，锁定官方网关及 `deepseek-flash` 或 `qwen3.8-flash`。两项试用额度默认分别为 `5` 和 `50`，同时也是上限。 |
+| 可选 | `ANONYMOUS_TRIAL_ENABLED`、`TRIAL_LLM_PROVIDER`、`OPENROUTER_API_KEY`、`SILICONFLOW_TRIAL_API_KEY`、`KADO_TRIAL_API_KEY`、`TRIAL_ALLOW_PAID_DEEPSEEK` | 生产匿名试用仅在 `public` 且 `PUBLIC_LAUNCH_APPROVED=true` 时开放。默认 `openrouter_free` 使用固定的 NVIDIA 免费模型并设置零价格上限。`siliconflow_free` 使用截至北京时间 2026 年 12 月 15 日的 Xing4.1-Preview 免费期。站点承担 DeepSeek 费用时，可同时设置 `TRIAL_LLM_PROVIDER=deepseek` 和 `TRIAL_ALLOW_PAID_DEEPSEEK=true`，提取、生成和内容核对均使用官方 Flash，计入现有试用及平台令牌限额。渠道切换后试用者需重新确认隐私说明。免费期结束、所选密钥缺失、选择未启用的渠道或显式关闭时，匿名试用关闭。 |
+| 可选 | `TRIAL_TOTAL_QUOTA`、`TRIAL_GLOBAL_DAILY_QUOTA` | 站内试用次数默认分别为 `5` 和 `50`，同时也是上限。一次咨询可能产生多次模型请求，服务商另行计算额度。 |
 | 推荐 | `REQUIRE_CASE_ENTITLEMENT_FOR_AI_TOOLS`、`CASE_PRO_PASS_PRICE_FEN` | 免费公测设 `false`，五项 AI 工具免通行证门槛。默认单案价格 `1990` 分（19.90 元）。收费模式经批准后才设 `true`。配置支付渠道会单独开放相应的下单能力。 |
 | 可选 | `CAPTCHA_ENABLED`、`CAPTCHA_SCENE_ID`、`CAPTCHA_PREFIX`、`CAPTCHA_ENDPOINT` | 默认 `false`。启用后场景 ID、前缀必填，endpoint 默认 `captcha.cn-shanghai.aliyuncs.com`。 |
 
 Compose 为 app 固定注入 `STATUTES_DB_PATH=/app/data/statutes.db` 和 `LAW_LIBRARY_DB_PATH=/app/data/law-library.db`，后者用于法规查询及咨询补充检索（2026-10-25 快照全量 5,563 条机器核验法条）。Compose 同时设置 `ATTACHMENT_TEMP_DIR=/app/.runtime/attachments`、`BACKUP_STAGING_DIR=/srv/weiquan/backup-staging`、`LOG_DIR=/srv/weiquan/logs`。这些值来自 Compose 的 `environment`，优先于 `app.env`。发布时直接使用镜像内由 Dockerfile 构建并设为 `0444` 的只读法库（注：本地开发模式 `DEPLOYMENT_MODE=local` 下，仅当使用默认 `data/statutes.db` 且未显式设置 `LAW_LIBRARY_DB_PATH` 时，应用才会按 `90a65dd` 自动发现项目根目录的 `data/law-library.db`；生产模式不走本地自动发现，始终以 Compose 显式注入路径为准）。
+
+使用 Kado Managed Free 开放匿名试用时，在 app.env 设置 `TRIAL_LLM_PROVIDER=kado_free` 和 `TRIAL_ALLOW_PAID_DEEPSEEK=false`，通过 `KADO_TRIAL_API_KEY` 注入免费密钥。候选配置使用 `LLM_STREAM_FIRST_CONTENT_TIMEOUT_SECONDS=35` 和 `LLM_TOTAL_TIMEOUT_SECONDS=90`。为匿名 Kado 页面配置 `KADO_TRIAL_STREAM_BUDGET_SECONDS=150`，让多步咨询共享这段时间完成成稿和审核。省略此配置时沿用全站总时限。自有 API 功能若也需要 Kado，将 `api.kado.so` 加入现有 `CUSTOM_LLM_ALLOWED_HOSTS`，在页面选用 `https://api.kado.so/v1` 和模型 `kado`。自有 API 使用用户在该页面提供的密钥。
 
 #### 可选支付渠道
 
@@ -167,6 +179,8 @@ Compose 为 app 固定注入 `STATUTES_DB_PATH=/app/data/statutes.db` 和 `LAW_L
 备份脚本要求 `pg_dump` 与服务端均为 PostgreSQL 16，顺序为导出、`age` 加密、SHA-256 校验、私有 OSS 上传和轮换。`prune-backups.sh` 保留 7 份日备份、4 份周备份，上限 28 天。周备份按 UTC 周日生成。`last-success.json` 仅在这些步骤完成后更新。
 
 ## 4. 固定镜像与首次部署
+
+小内存服务器可直接导入隔离环境验过的应用镜像。将镜像压缩包和配套的 SHA-256 校验文件放在同一目录，先运行 `sha256sum -c 校验文件`，通过后运行 `docker load -i 镜像压缩包`。用 `docker tag 导入的镜像标签 weiquan-agent:本次唯一版本号` 设置发布标签。在下面的预检和发布步骤中，将 `IMAGE_SOURCE` 设为 `local`，`IMAGE_REF` 设为这个唯一标签。这一路径使用本地应用镜像，PostgreSQL 仍按 Compose 中固定的摘要拉取。
 
 从本次 Git 发布目录执行预检。下面是在服务器构建的示例，标签中的完整提交 SHA 对应本次检出。每个标签只用于一次发布产物。已上传到镜像仓库并完成预发布验收的镜像，通过 `IMAGE_SOURCE=pull` 和 `IMAGE_REF=镜像仓库/镜像名@sha256:摘要` 正式发布。`latest` 会被脚本拒绝。
 
@@ -221,6 +235,10 @@ test "$(docker image inspect --format '{{.Id}}' "$old_image")" = "$old_image_id"
 printf 'previous_image=%s image_id=%s\n' "$old_image" "$old_image_id"
 
 case "$IMAGE_SOURCE" in
+    local)
+        docker image inspect "$IMAGE_REF" >/dev/null || exit 1
+        docker compose -f deploy/compose.production.yml pull postgres
+        ;;
     build)
         docker compose -f deploy/compose.production.yml pull postgres
         docker compose -f deploy/compose.production.yml build --pull app

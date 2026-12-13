@@ -138,21 +138,18 @@ const selectedJurisdictionMeta = computed(() => {
   return jurisdictions.value.find((j) => j.code === code) || null;
 });
 
-function parseOptionalPositive(raw: string): number | null {
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  const num = Number(trimmed);
-  return Number.isFinite(num) && num > 0 ? num : null;
+function parseOptionalPositive(raw: string | number): number | null {
+  const num = parseOptionalNonNegative(raw);
+  return num !== null && num > 0 ? num : null;
 }
 
-function parseOptionalNonNegative(raw: string): number | null {
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  const num = Number(trimmed);
+function parseOptionalNonNegative(raw: string | number): number | null {
+  if (typeof raw === 'string' && !raw.trim()) return null;
+  const num = Number(raw);
   return Number.isFinite(num) && num >= 0 ? num : null;
 }
 
-function parseNonNegativeOrZero(raw: string): number {
+function parseNonNegativeOrZero(raw: string | number): number {
   const n = parseOptionalNonNegative(raw);
   return n ?? 0;
 }

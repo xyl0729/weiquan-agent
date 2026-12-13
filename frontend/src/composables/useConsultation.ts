@@ -395,6 +395,9 @@ export function createConsultation(client: ConsultationClient = network) {
       if (!disposed && version === context) {
         if (identity.value === 'account' && status(error) === 401) {
           expireAccountSession();
+        } else if (identity.value === 'trial' && status(error) === 401) {
+          identity.value = 'guest';
+          quota.value = null;
         } else {
           await refreshQuota();
         }

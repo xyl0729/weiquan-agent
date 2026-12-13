@@ -12,9 +12,14 @@ export function requiresSubmissionRecovery(error: unknown): boolean {
   // interruptions and post-response state changes still have unknown outcomes.
   if (error instanceof ApiError && (
     (error.code === 'content_review_required' && error.status === 422) ||
-    (error.code === 'content_review_unavailable' && error.status === 503) ||
+    (error.status === 503 && [
+      'content_review_unavailable', 'provider_invalid_output', 'provider_rejected', 'provider_network',
+      'provider_timeout', 'provider_busy', 'provider_rate_limited', 'provider_unavailable',
+    ].includes(error.code)) ||
     (['trial_unavailable', 'trial_model_selection_forbidden'].includes(error.code) && error.status === 403) ||
-    (['daily_token_quota_exceeded', 'platform_token_quota_exceeded'].includes(error.code) && error.status === 429)
+    (error.status === 429 && [
+      'daily_token_quota_exceeded', 'platform_token_quota_exceeded', 'trial_quota_exceeded', 'trial_daily_capacity_exceeded',
+    ].includes(error.code))
   )) return false;
   return !isSafeValidationRejection(error);
 }

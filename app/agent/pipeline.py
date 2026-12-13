@@ -137,7 +137,6 @@ from app.playbooks.schema import Playbook
 from app.agent.fact_summary import summarize_case_facts
 from app.providers.base import LLMProvider
 from app.providers.catalog import (
-    TRIAL_DISCLOSED_LOW_COST_PROVIDERS,
     ProviderResolver,
     is_compliant_trial_provider,
     is_disclosed_platform_provider,
@@ -518,21 +517,12 @@ class ConsultationPipeline:
     def trial_provider(self, provider_id: str) -> LLMProvider:
         """Resolve the single locked low-cost preset model for anonymous trials."""
         normalized = provider_id.strip()
-        if self.settings.deployment_mode == "production":
-            if normalized not in TRIAL_DISCLOSED_LOW_COST_PROVIDERS:
-                raise InvalidProviderError()
-            if self.provider_resolver is not None:
-                return self.provider_resolver.resolve_trial(normalized)
-            if (
-                self.provider.name not in {"deepseek", "qwen"}
-                or normalized != self.provider.name
-            ):
-                raise InvalidProviderError()
-            if not is_compliant_trial_provider(self.provider):
-                from app.agent.errors import ProviderUnavailableError
-
-                raise ProviderUnavailableError("匿名试用模型未满足已披露低成本配置要求")
-            return self.provider
+        if self.settings.deployment_mode == "production" and (
+            not self.settings.production_trial_provider_allowed(normalized)
+            or normalized != self.settings.trial_preset_provider_id()
+            or self.provider_resolver is None
+        ):
+            raise InvalidProviderError()
         if self.provider_resolver is not None:
             return self.provider_resolver.resolve_trial(normalized)
         if normalized != self.provider.name:
@@ -688,6 +678,7 @@ class ConsultationPipeline:
         preview: Callable[[dict[str, Any]], None] | None = None,
         request_key: UUID | None = None,
         idempotency_claim_token: str | None = None,
+        provider_budget_seconds: float | None = None,
     ) -> PipelineResult:
         normalized_owner_id = self._owner_id(owner_id)
         effective_preview = (
@@ -700,7 +691,8 @@ class ConsultationPipeline:
             transient_store=transient_store,
             quota_call=quota_call,
             provider_deadline=(
-                monotonic() + self.settings.llm_total_timeout_seconds
+                monotonic() + (self.settings.llm_total_timeout_seconds if provider_budget_seconds is None
+                               else provider_budget_seconds)
             ),
             progress=progress,
             preview=effective_preview if callable(effective_preview) else None,
@@ -2366,6 +2358,15 @@ class ConsultationPipeline:
             letter=artifacts.draft.plan.communication_guide,
         )
         plan = artifacts.draft.plan
+        if (not letter_request and has_delivery_context(coverage.topic_id, packet.case_summary)
+                and delivery_resolution(packet.case_summary) == 'replacement'):
+            guide = plan.communication_guide.model_copy(update={
+                'objective': '请商家书面答复补发请求',
+                'message': '您好，我要求补发正确商品。请书面说明办理方式和预计时间；若无法办理，请说明理由。',
+            })
+            plan = plan.model_copy(update={'communication_guide': guide, 'communication_text': guide.message})
+            artifacts = replace(artifacts, draft=artifacts.draft.model_copy(update={'plan': plan}))
+            packet = packet.model_copy(update={'letter_draft': guide.message, 'letter_objective': guide.objective})
         plan_refs = {citation.ref for citation in plan.citations}
         packet = packet.model_copy(update={'verified_statutes': [
             statute if statute.statute_id in plan_refs else statute.model_copy(update={'basis_scope': 'general'})

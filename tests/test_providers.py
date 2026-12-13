@@ -939,6 +939,42 @@ def test_reviewed_extraction_normalizes_stated_goal_without_an_answer():
     assert result.bounded_answer is None
 
 
+def test_reviewed_extraction_accepts_a_counterfeit_claim_already_refused_by_the_seller():
+    requests = []
+    context = {
+        "allowed_topic_ids": ["counterfeit_goods"],
+        "topic_definitions": {"counterfeit_goods": {"coverage": "formal"}},
+        "scenario_definitions": {"counterfeit_goods": {
+            "allowed_slot_names": ["issue_type"],
+            "required_slot_names": ["issue_type"],
+        }},
+    }
+    output = {
+        "candidate_topic_id": "counterfeit_goods",
+        "topic_label": "假货与商品欺诈",
+        "turn_intent": "completed_action",
+        "facts": {"issue_type": "counterfeit"},
+        "confidence": 0.9,
+    }
+
+    def handler(request):
+        requests.append(json.loads(request.content))
+        return deepseek_response(json.dumps(output, ensure_ascii=False))
+
+    async def exercise():
+        async with make_client(handler) as client:
+            provider = DeepSeekProvider(api_key="fixture", client=client, content_review_enabled=True)
+            return await provider.extract_facts(
+                "网购名牌运动鞋经鉴定为假货，要求商家退一赔三但被拒绝。", context
+            )
+
+    result = run(exercise())
+    assert result.turn_intent == "completed_action"
+    assert result.facts == output["facts"]
+    assert result.bounded_answer is None
+    assert len(requests) == 1
+
+
 def test_deepseek_provider_discards_unverified_non_whitelisted_fields() -> None:
     request_bodies: list[dict[str, object]] = []
     context = {
@@ -1170,6 +1206,92 @@ def test_deepseek_provider_keeps_rejecting_cross_topic_formal_slots(
         run(exercise())
 
     assert len(request_bodies) == 1
+
+
+def test_reviewable_extraction_retries_out_of_scope_unknown_slots_from_original_text():
+    response = {
+        "candidate_topic_id": "return_refused", "topic_label": "退货换货被拒",
+        "turn_intent": "question", "facts": {}, "unknown_slots": ["issue_type"],
+        "risk_flags": [], "explicit_question": "我应该怎么办？", "confidence": 0.9,
+    }
+    attempts = []
+
+    def handler(request):
+        attempts.append(json.loads(request.content))
+        output = dict(response, unknown_slots=["issue_type", "deposit_amount"]) if len(attempts) == 1 else response
+        return deepseek_response(json.dumps(output, ensure_ascii=False))
+
+    async def exercise():
+        async with make_client(handler) as client:
+            return await DeepSeekProvider(api_key="secret", client=client, content_review_enabled=True).extract_facts(
+                "网购运动鞋，商家拒绝退货。我应该怎么办？", FORMAL_RETURN_CONTEXT)
+
+    result = run(exercise())
+    assert result.unknown_slots == ["issue_type"]
+    assert result.facts == {}
+    assert len(attempts) == 2
+    assert all(message["role"] != "assistant" for message in attempts[-1]["messages"])
+    assert "待核实" in attempts[-1]["messages"][-1]["content"]
+
+
+def test_extraction_drops_invalid_enum_and_retries_required_classification() -> None:
+    context = {**FORMAL_RETURN_CONTEXT, "scenario_definitions": {"return_refused": {
+        **FORMAL_RETURN_CONTEXT["scenario_definitions"]["return_refused"],
+        "slot_definitions": {"issue_type": {"type": "enum", "values": ["quality_problem"]}},
+    }}}
+    response = {
+        "candidate_topic_id": "return_refused", "topic_label": "退货换货被拒",
+        "turn_intent": "question", "facts": {"issue_type": "invented", "purchase_amount": 200},
+        "unknown_slots": [], "risk_flags": [], "explicit_question": "我应该怎么办？",
+        "bounded_answer": "可以先保存订单和商家沟通记录，再向平台申请处理。",
+        "facts_to_verify": ["商品情况"], "confidence": 0.9,
+    }
+    requests = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return deepseek_response(json.dumps(response, ensure_ascii=False))
+
+    async def exercise():
+        async with make_client(handler) as client:
+            return await DeepSeekProvider(api_key="secret", client=client).extract_facts(
+                "商家拒绝退货，商品花了200元，我应该怎么办？", context,
+            )
+
+    result = run(exercise())
+    assert result.facts == {"purchase_amount": 200}
+    assert result.unknown_slots == ["issue_type"]
+    assert len(requests) == 2
+
+
+def test_free_trial_retries_out_of_scope_extraction_slots() -> None:
+    from app.providers.custom import OpenRouterFreeTrialProvider
+
+    requests = []
+    response = {
+        "candidate_topic_id": "return_refused", "topic_label": "退货换货被拒",
+        "turn_intent": "question", "facts": {"issue_type": "quality_problem"},
+        "unknown_slots": [], "risk_flags": [], "explicit_question": "我应该怎么办？",
+        "confidence": 0.9,
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(json.loads(request.content))
+        if len(requests) == 1:
+            data = {**response, "facts": {**response["facts"], "deposit_amount": 200}}
+        else:
+            data = response
+        return deepseek_response(json.dumps(data, ensure_ascii=False))
+
+    async def exercise():
+        async with make_client(handler) as client:
+            provider = OpenRouterFreeTrialProvider(api_key="secret", client=client)
+            return await provider.extract_facts("商家拒绝退货，我应该怎么办？", FORMAL_RETURN_CONTEXT)
+
+    result = run(exercise())
+    assert result.facts == response["facts"]
+    assert len(requests) == 2
+    assert "allowed_slot_names" in requests[1]["messages"][-1]["content"]
 
 
 def test_deepseek_provider_rejects_unbounded_legal_answer_once() -> None:
@@ -1439,6 +1561,153 @@ def test_composer_receives_actual_next_question_after_history_deduplication(ques
     result = run(exercise())
     assert result.next_question is None
     assert json.loads(captured["messages"][1]["content"])["one_allowed_next_question"] is None
+
+
+def test_formal_composer_requires_named_inline_citations_without_sending_review_only_output():
+    from app.agent.grounding import build_local_answer
+    from tests.test_grounding import packet as make_packet
+
+    packet = make_packet(topic_id='service_contract', review_plan=True,
+        current_message='服务没有按约完成，能要求补救吗？', current_goal=None,
+        review_outputs=['供发布审核的固定计划段'], review_runtime_notices=['供审核的运行说明'])
+    law = packet.verified_statutes[0]
+    bodies = []
+
+    def handler(request):
+        body = json.loads(request.content)
+        bodies.append(body)
+        named_citation = f'《{law.law_name}》{law.article_no}'
+        if '条号前紧挨写明法名' not in body['messages'][0]['content']:
+            named_citation = law.article_no
+        answer = build_local_answer(packet).model_dump(mode='json')
+        answer.update(direct_reply=f'依据{named_citation}，服务未按约完成时可要求补救。', used_statute_ids=[law.statute_id])
+        return deepseek_response(json.dumps(answer, ensure_ascii=False))
+
+    async def exercise():
+        async with make_client(handler) as client:
+            return await DeepSeekProvider(api_key='test-secret', client=client).compose_grounded_answer(packet)
+
+    result = run(exercise())
+    assert f'《{law.law_name}》{law.article_no}' in result.direct_reply
+    assert len(bodies) == 1
+    sent_packet = json.loads(bodies[0]['messages'][1]['content'])
+    assert not {'review_outputs', 'review_runtime_notices', 'review_plan_citation_ids'}.intersection(sent_packet)
+    assert sent_packet['verified_statutes'][0]['verified_text'] == law.verified_text
+
+
+@pytest.mark.parametrize(("invalid_reply", "invalid_letter"), [(True, True), (True, False), (False, True)])
+def test_guidance_composer_retries_only_the_rejected_fields(invalid_reply, invalid_letter):
+    from tests.test_grounding import packet as make_packet
+
+    sample = "网购名牌运动鞋经鉴定为假货，要求商家退一赔三但被拒绝。"
+    reply = "先保存订单、鉴定结论和商家的拒绝记录，再请商家书面说明处理意见。能否获得赔偿，还要核对交易和证据。"
+    letter = "您好，这双运动鞋经鉴定为假货。我此前提出退一赔三，未获同意。请书面说明拒绝理由和预计回复时间。"
+    packet = make_packet(current_message=sample, case_summary=sample, current_goal=None,
+        turn_intent="completed_action", coverage_mode="unverified_guidance", topic_id="general_consumer",
+        direct_answer_draft=None, letter_recipient="商家", letter_draft=letter, verified_statutes=[])
+    answer = {"direct_reply": reply, "letter_body": letter, "actions": packet.allowed_actions,
+              "evidence": packet.evidence_targets, "next_question": None, "used_statute_ids": []}
+    rejected = dict(answer)
+    if invalid_reply:
+        rejected["direct_reply"] += "根据《消费者权益保护法》第五十五条，你必然能够获得三倍赔偿。"
+    if invalid_letter:
+        rejected["letter_body"] += "请在七日内答复，否则我会向市场监管部门举报。"
+    bodies = []
+
+    def handler(request):
+        bodies.append(json.loads(request.content))
+        candidate = rejected if len(bodies) == 1 else answer
+        return deepseek_response(json.dumps(candidate, ensure_ascii=False))
+
+    async def exercise():
+        async with make_client(handler) as client:
+            return await DeepSeekProvider(api_key="test-secret", client=client).compose_grounded_answer(packet)
+
+    result = run(exercise())
+    assert result.direct_reply == reply
+    assert result.letter_body == letter
+    assert len(bodies) == 2
+    assert "条号由引用区展示" in bodies[0]["messages"][0]["content"]
+    retry = bodies[1]["messages"][-1]["content"]
+    assert ("重写答复正文（direct_reply）" in retry) is invalid_reply
+    assert ("重写沟通稿（letter_body）" in retry) is invalid_letter
+    assert ("不要把倍数当作已成立的赔偿项目" in retry) is invalid_reply
+    assert "七日内答复" not in json.dumps(bodies[1], ensure_ascii=False)
+
+
+def test_consultation_reviews_complete_draft_when_two_attempts_supply_valid_parts(monkeypatch):
+    from tests.test_grounding import packet as make_packet
+
+    sample = "网购名牌运动鞋经鉴定为假货，要求商家退一赔三但被拒绝。"
+    reply = "先保存订单、鉴定结论和商家的拒绝记录，再请商家书面说明处理意见。能否获得赔偿，还要核对交易和证据。"
+    letter = "您好，这双运动鞋经鉴定为假货。我此前提出退一赔三，未获同意。请书面说明拒绝理由和预计回复时间。"
+    packet = make_packet(current_message=sample, case_summary=sample, current_goal=None,
+        turn_intent="completed_action", coverage_mode="unverified_guidance", topic_id="general_consumer",
+        direct_answer_draft=None, letter_recipient="商家", letter_draft=letter, verified_statutes=[])
+    answer = {"direct_reply": reply, "letter_body": letter, "actions": packet.allowed_actions,
+              "evidence": packet.evidence_targets, "next_question": None, "used_statute_ids": []}
+    drafts = iter([
+        dict(answer, letter_body=letter + "请在七日内答复，否则我会向市场监管部门举报。"),
+        dict(answer, direct_reply=reply + "根据《消费者权益保护法》第五十五条，你必然能够获赔。"),
+    ])
+    reviewed = []
+
+    async def review(self, task, packet, candidate, measured_usage):
+        reviewed.append((task, candidate.direct_reply, candidate.letter_body, candidate.used_statute_ids))
+        return candidate
+
+    monkeypatch.setattr(DeepSeekProvider, "_review_candidate", review)
+
+    async def exercise():
+        def handler(request):
+            return deepseek_response(json.dumps(next(drafts), ensure_ascii=False))
+
+        async with make_client(handler) as client:
+            return await DeepSeekProvider(api_key="test-secret", client=client,
+                content_review_enabled=True).compose_grounded_answer(packet)
+
+    result = run(exercise())
+    assert reviewed == [("consultation", reply, letter, [])]
+    assert result.direct_reply == reply
+    assert result.letter_body == letter
+
+
+def test_kado_rewrites_only_rejected_letter_and_reviews_combined_answer(monkeypatch):
+    from app.providers.custom import KadoFreeTrialProvider
+    from tests.test_grounding import packet as make_packet
+
+    sample = "商品有质量问题商家拒绝退货，说是特价商品不退不换。"
+    reply = "商家拒绝退货时，可以先保留订单和质量问题记录，书面要求说明处理方式。"
+    letter = "商品存在质量问题，我要求退货。请说明退回方式以及预计回复时间。"
+    packet = make_packet(current_message=sample, case_summary=sample, current_goal=None,
+        review_plan=True, topic_id="return_refused", letter_recipient="商家", letter_draft=letter)
+    draft = {"direct_reply": reply, "letter_body": letter + "请在三日内答复。",
+             "actions": packet.allowed_actions, "evidence": packet.evidence_targets,
+             "next_question": None, "used_statute_ids": []}
+    requests = []
+    reviewed = []
+
+    def handler(request):
+        requests.append(json.loads(request.content))
+        return deepseek_response(json.dumps(draft if len(requests) == 1 else {"letter_body": letter},
+                                            ensure_ascii=False))
+
+    async def review(self, task, packet, candidate, measured_usage):
+        reviewed.append((candidate.direct_reply, candidate.letter_body))
+        return candidate
+
+    monkeypatch.setattr(KadoFreeTrialProvider, "_review_candidate", review)
+
+    async def exercise():
+        async with make_client(handler) as client:
+            return await KadoFreeTrialProvider(api_key="test-only", client=client).compose_grounded_answer(packet)
+
+    result = run(exercise())
+    assert len(requests) == 2
+    assert requests[1]["response_format"]["json_schema"]["schema"]["required"] == ["letter_body"]
+    assert all(not request.get("stream") and "stream_options" not in request for request in requests)
+    assert reviewed == [(result.direct_reply, letter)]
+    assert reply in result.direct_reply
 
 
 def test_historical_material_stays_in_untrusted_user_payload() -> None:

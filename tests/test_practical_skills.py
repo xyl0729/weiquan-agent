@@ -13,6 +13,20 @@ SOURCES = [
 SKILLS = ['timeline', 'issues', 'evidence-gaps', 'reply-analysis']
 
 
+def test_empty_timeline_is_reviewed_against_the_actual_source_paragraphs():
+    from app.providers.content_review import build_review_packet
+
+    packet = prepare_skill('timeline', SOURCES)
+    draft = prose('timeline')
+    draft['items'] = []
+    candidate = validate_skill(json.dumps(draft), packet)
+    review = build_review_packet('skill', packet, candidate)
+    missing = next((unit for unit in review.units if unit.path == 'analysis.items'), None)
+    assert missing is not None
+    assert '摘要不能代替条目' in missing.text
+    assert {source.role for source in review.sources if source.source_id in missing.allowed_source_ids} == {'material_statement'}
+
+
 @pytest.mark.parametrize('fixes_reference', [True, False])
 def test_skill_repairs_candidate_reference_scope_then_reviews_complete_result(fixes_reference):
     import asyncio

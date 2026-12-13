@@ -401,3 +401,11 @@ def test_failover_and_content_review_provider_settings_validation(tmp_path) -> N
     prod_values["qwen_api_key"] = "qwen-secret-value"
     prod_ok = Settings(**prod_values)
     assert prod_ok.content_review_provider == "qwen"
+
+
+def test_kado_trial_stream_budget_is_opt_in_and_provider_specific():
+    settings = Settings(_env_file=None, llm_total_timeout_seconds=90)
+    assert settings.trial_stream_budget('kado_free') == 90
+    configured = settings.model_copy(update={'kado_trial_stream_budget_seconds': 150})
+    assert configured.trial_stream_budget('kado_free') == 150
+    assert configured.trial_stream_budget('deepseek') == 90

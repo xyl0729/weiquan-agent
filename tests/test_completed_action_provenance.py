@@ -169,3 +169,12 @@ def test_long_current_statement_does_not_hide_correction_from_completion_metadat
     message = '更正一下，我其实没有投诉。' + '这是补充经过。' * 430
     context = grounding(message,turns=[history('我已经向平台投诉了。')],intent='correction')
     assert not context.completed_actions
+
+
+@pytest.mark.parametrize("source,unsupported", [
+    ("对方欠我8000元货款，想走小额诉讼，需要准备什么？", True),
+    ("我已经向法院提起诉讼。", False),
+    ("我打算向法院提起诉讼。", True),
+])
+def test_letter_cannot_presuppose_a_filed_case(source, unsupported):
+    assert unsupported_completed_action("关于我向贵院提起的8000元货款纠纷一案。", source) is unsupported

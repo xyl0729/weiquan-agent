@@ -183,7 +183,7 @@ async def trial_consult_stream(
     )
     return consult_event_stream(
         runner,
-        provider_budget_seconds=settings.llm_total_timeout_seconds,
+        provider_budget_seconds=settings.trial_stream_budget(preset_provider_id),
         metrics=request.app.state.operational_metrics,
         provider_id=preset_provider_id,
     )
@@ -248,6 +248,7 @@ async def _prepare_trial_consult(
             provider_override=trial_provider,
             quota_call=quota_call,
             progress=progress,
+            provider_budget_seconds=settings.trial_stream_budget(preset_provider_id) if progress is not None else None,
         )
         public_payload = result.public_payload()
         trial_status = await asyncio.to_thread(

@@ -289,6 +289,7 @@ def initialize_trial_dependencies(
             store=identity_store,
             captcha=captcha,
             policy_version=settings.privacy_policy_version,
+            consent_scope=settings.trial_consent_scope(),
             token_codec=TrialTokenCodec(trial_token_secret),
             ip_hmac_secret=ip_secret,
             identity_ttl=timedelta(

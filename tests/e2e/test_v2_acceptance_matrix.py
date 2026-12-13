@@ -138,11 +138,17 @@ def test_home_plan_tools_and_fact_drawer(local_full_test_server, browser, width,
         expect(panel).to_contain_text('根据你的陈述整理')
         details = panel.locator('.case-summary-panel')
         first_row = details.locator('.dl-row').first
-        label = first_row.locator('dt').bounding_box()
-        value = first_row.locator('dd').bounding_box()
+        # Measure all positions in one animation frame while the drawer is sliding in.
+        label, value, content_box = first_row.evaluate('''row => {
+            const bounds = element => {
+                const {x, y, width} = element.getBoundingClientRect();
+                return {x, y, width};
+            };
+            return [bounds(row.querySelector('dt')), bounds(row.querySelector('dd')),
+                    bounds(row.closest('.summary-content'))];
+        }''')
         assert abs(label['y'] - value['y']) <= 4, 'Fact labels and values must share a row'
         assert value['x'] >= label['x'] + label['width'] + 8
-        content_box = details.locator('.summary-content').bounding_box()
         assert label['x'] - content_box['x'] >= 16, 'Case details need reading gutters'
         expect(details.locator('.panel-divider').first).to_have_css('border-top-width', '1px')
         expect(details.locator('.dl-dd').first).to_have_css('font-size', re.compile(r'^(1[3-9]|2[0-4])px$'))

@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import re
 from collections.abc import Mapping
+from datetime import UTC, datetime
 from functools import lru_cache
 from pathlib import Path
 from types import MappingProxyType
@@ -30,8 +31,15 @@ def platform_supplier(provider_id: str) -> str:
     return "qwen" if provider_id in {"qwen_flash", "qwen_glm", "qwen_kimi"} else provider_id
 
 
+OPENROUTER_FREE_TRIAL_PROVIDER = "openrouter_free"
+SILICONFLOW_FREE_TRIAL_PROVIDER = "siliconflow_free"
+KADO_FREE_TRIAL_PROVIDER = "kado_free"
+SILICONFLOW_TRIAL_FREE_UNTIL = datetime(2026, 12, 15, 16, tzinfo=UTC)
+FREE_TRIAL_PROVIDERS = frozenset({
+    OPENROUTER_FREE_TRIAL_PROVIDER, SILICONFLOW_FREE_TRIAL_PROVIDER, KADO_FREE_TRIAL_PROVIDER,
+})
 TRIAL_DISCLOSED_LOW_COST_PROVIDERS: frozenset[str] = frozenset(
-    {"deepseek", "qwen_flash", "qwen"}
+    {"deepseek", "qwen_flash", "qwen"} | FREE_TRIAL_PROVIDERS
 )
 TRIAL_LOCKED_DEEPSEEK_MODEL = "deepseek-flash"
 TRIAL_LOCKED_QWEN_MODEL = "qwen3.8-flash"
@@ -54,6 +62,10 @@ TRIAL_LOCKED_BASE_URLS: Mapping[str, str] = MappingProxyType(
 TRIAL_DISCLOSED_HOSTS: frozenset[str] = frozenset(
     {"api.deepseek.com", "maas.qianwenaiapi.com"}
 )
+
+
+def siliconflow_trial_is_free() -> bool:
+    return datetime.now(UTC) < SILICONFLOW_TRIAL_FREE_UNTIL
 
 
 def _valid_payment_https_url(value: str, official_host: str | None = None) -> bool:
@@ -114,7 +126,14 @@ class Settings(BaseSettings):
     alipay_gateway_url: str = "https://openapi.alipay.com/gateway.do"
     public_launch_approved: bool = False
     anonymous_trial_enabled: bool | None = None
-    trial_llm_provider: Literal["deepseek", "qwen_flash", "qwen"] | None = None
+    trial_llm_provider: Literal[
+        "deepseek", "qwen_flash", "qwen", "openrouter_free", "siliconflow_free", "kado_free",
+    ] | None = None
+    trial_allow_paid_deepseek: bool = False
+    openrouter_api_key: SecretStr | None = Field(default=None, repr=False)
+    siliconflow_trial_api_key: SecretStr | None = Field(default=None, repr=False)
+    kado_trial_api_key: SecretStr | None = Field(default=None, repr=False)
+    kado_trial_stream_budget_seconds: float | None = Field(default=None, gt=0, le=180)
     # Account limits include the administrator: 1000 trial users plus one admin.
     invited_user_limit: int = Field(default=10, ge=1, le=1001)
     database_url: SecretStr | None = None
@@ -360,6 +379,9 @@ class Settings(BaseSettings):
         "deepseek_api_key",
         "qwen_api_key",
         "zhipu_api_key",
+        "openrouter_api_key",
+        "siliconflow_trial_api_key",
+        "kado_trial_api_key",
         "content_review_provider",
         "trial_llm_provider",
         "anonymous_trial_enabled",
@@ -749,7 +771,7 @@ class Settings(BaseSettings):
                 self.content_review_provider
             ]
             required_secrets[review_key] = review_secret
-        if self.trial_llm_provider is not None:
+        if self.trial_llm_provider in {"deepseek", "qwen_flash", "qwen"}:
             trial_key, trial_secret = provider_key_map[
                 self.trial_llm_provider
             ]
@@ -821,7 +843,24 @@ class Settings(BaseSettings):
             raise ValueError(f"生产配置无效: {fields}")
         return self
 
+    def trial_stream_budget(self, provider_id: str) -> float:
+        if provider_id == KADO_FREE_TRIAL_PROVIDER and self.kado_trial_stream_budget_seconds is not None:
+            return self.kado_trial_stream_budget_seconds
+        return self.llm_total_timeout_seconds
+
+    def production_trial_provider_allowed(self, provider_id: str) -> bool:
+        return provider_id in FREE_TRIAL_PROVIDERS or (
+            provider_id == self.trial_llm_provider == "deepseek" and self.trial_allow_paid_deepseek
+        )
+
     def _has_trial_provider_credential(self, provider_id: str) -> bool:
+        if provider_id == KADO_FREE_TRIAL_PROVIDER:
+            return bool(self.kado_trial_api_key and self.kado_trial_api_key.get_secret_value().strip())
+        if provider_id == OPENROUTER_FREE_TRIAL_PROVIDER:
+            return bool(self.openrouter_api_key and self.openrouter_api_key.get_secret_value().strip())
+        if provider_id == SILICONFLOW_FREE_TRIAL_PROVIDER:
+            return bool(siliconflow_trial_is_free() and self.siliconflow_trial_api_key
+                        and self.siliconflow_trial_api_key.get_secret_value().strip())
         if provider_id == "deepseek":
             return self.deepseek_api_key is not None
         if provider_id in {"qwen_flash", "qwen"}:
@@ -843,6 +882,8 @@ class Settings(BaseSettings):
             return None
         if not self._has_trial_provider_credential(primary):
             return None
+        if self.production_trial_provider_allowed(primary):
+            return primary
         configured = self.content_review_provider
         if (
             configured in TRIAL_DISCLOSED_LOW_COST_PROVIDERS
@@ -866,6 +907,8 @@ class Settings(BaseSettings):
 
     def has_disclosed_trial_provider_credentials(self) -> bool:
         preset = self.trial_preset_provider_id()
+        if self.deployment_mode == "production" and not self.production_trial_provider_allowed(preset):
+            return False
         if preset == "fake":
             return self.deployment_mode != "production"
         if preset not in TRIAL_DISCLOSED_LOW_COST_PROVIDERS:
@@ -905,6 +948,8 @@ class Settings(BaseSettings):
             return "fake"
         if self.trial_llm_provider is not None:
             return self.trial_llm_provider
+        if self.deployment_mode == "production":
+            return OPENROUTER_FREE_TRIAL_PROVIDER
         if self.deepseek_api_key is not None:
             return "deepseek"
         if self.qwen_api_key is not None:
@@ -912,6 +957,16 @@ class Settings(BaseSettings):
         if self.llm_provider in TRIAL_DISCLOSED_LOW_COST_PROVIDERS:
             return self.llm_provider
         return "deepseek"
+
+    def trial_consent_scope(self) -> str:
+        preset = self.trial_preset_provider_id()
+        if preset == 'deepseek' and self.production_trial_provider_allowed(preset):
+            return 'deepseek'
+        return {
+            OPENROUTER_FREE_TRIAL_PROVIDER: 'openrouter',
+            SILICONFLOW_FREE_TRIAL_PROVIDER: 'siliconflow',
+            KADO_FREE_TRIAL_PROVIDER: 'kado',
+        }.get(preset, '')
 
     @property
     def allowed_origins(self) -> list[str]:

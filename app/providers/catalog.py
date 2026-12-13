@@ -14,6 +14,9 @@ from app.agent.errors import (
     ProviderUnavailableError,
 )
 from app.config import (
+    KADO_FREE_TRIAL_PROVIDER,
+    OPENROUTER_FREE_TRIAL_PROVIDER,
+    SILICONFLOW_FREE_TRIAL_PROVIDER,
     TRIAL_DISCLOSED_HOSTS,
     TRIAL_DISCLOSED_LOW_COST_PROVIDERS,
     TRIAL_LOCKED_DEEPSEEK_BASE_URL,
@@ -27,6 +30,7 @@ from app.config import (
 )
 from app.execution.bounded import BoundedExecutor
 from app.providers.base import LLMProvider
+from app.providers.custom import KadoFreeTrialProvider, OpenRouterFreeTrialProvider, SiliconFlowFreeTrialProvider
 from app.providers.deepseek import DeepSeekProvider
 from app.providers.failover import FailoverProvider
 from app.providers.fake import FakeProvider
@@ -38,8 +42,20 @@ if TYPE_CHECKING:
     from app.limits.reservations import QuotaService
 
 
+_PINNED_TRIAL_PROVIDERS = {
+    OPENROUTER_FREE_TRIAL_PROVIDER: OpenRouterFreeTrialProvider,
+    SILICONFLOW_FREE_TRIAL_PROVIDER: SiliconFlowFreeTrialProvider,
+    KADO_FREE_TRIAL_PROVIDER: KadoFreeTrialProvider,
+}
+
+
 def is_compliant_trial_provider(provider: LLMProvider) -> bool:
     """Verify real LLM providers used in anonymous trials stay on disclosed low-cost non-thinking models."""
+    if isinstance(provider, tuple(_PINNED_TRIAL_PROVIDERS.values())):
+        return (provider.model == provider.free_model
+                and provider._endpoint == provider.base_url + "/chat/completions"
+                and provider.content_review_enabled and provider.reviewer_provider is None
+                and provider.is_free_review_route)
     if not isinstance(provider, DeepSeekProvider):
         return True
     if (
@@ -221,6 +237,8 @@ class ProviderResolver:
                     or (
                         provider_id in TRIAL_DISCLOSED_LOW_COST_PROVIDERS
                         and is_compliant_trial_provider(provider)
+                        and (provider_id not in _PINNED_TRIAL_PROVIDERS
+                             or isinstance(provider, _PINNED_TRIAL_PROVIDERS[provider_id]))
                     )
                 ):
                     filtered_trial[provider_id] = provider
@@ -487,7 +505,13 @@ class ProviderResolver:
                 providers[provider_id] = built
 
         trial_reviewers: dict[str, DeepSeekProvider] = {}
-        for reviewer_id in ("deepseek", "qwen_flash"):
+        if settings.deployment_mode != "production":
+            trial_reviewer_ids = ("deepseek", "qwen_flash")
+            trial_generation_ids = (*trial_reviewer_ids, "qwen")
+        else:
+            trial_reviewer_ids = ("deepseek",) if settings.production_trial_provider_allowed("deepseek") else ()
+            trial_generation_ids = trial_reviewer_ids
+        for reviewer_id in trial_reviewer_ids:
             built_reviewer = cls._build_trial_provider(
                 reviewer_id,
                 settings,
@@ -502,9 +526,31 @@ class ProviderResolver:
                 trial_reviewers[reviewer_id] = built_reviewer
 
         trial_providers: dict[str, LLMProvider] = {}
+        trial_keys = {}
+        if settings.deployment_mode != "production" or not trial_generation_ids:
+            trial_keys[OPENROUTER_FREE_TRIAL_PROVIDER] = settings.openrouter_api_key
+        if settings.trial_preset_provider_id() == SILICONFLOW_FREE_TRIAL_PROVIDER:
+            trial_keys[SILICONFLOW_FREE_TRIAL_PROVIDER] = settings.siliconflow_trial_api_key
+        if settings.trial_preset_provider_id() == KADO_FREE_TRIAL_PROVIDER:
+            trial_keys[KADO_FREE_TRIAL_PROVIDER] = settings.kado_trial_api_key
+        for trial_id, api_key in trial_keys.items():
+            if api_key is None:
+                continue
+            trial_providers[trial_id] = _PINNED_TRIAL_PROVIDERS[trial_id](
+                api_key=api_key,
+                timeout_seconds=settings.llm_timeout_seconds,
+                total_timeout_seconds=max(settings.llm_total_timeout_seconds, settings.trial_stream_budget(trial_id)),
+                first_content_timeout_seconds=settings.llm_stream_first_content_timeout_seconds,
+                content_idle_timeout_seconds=settings.llm_stream_content_idle_timeout_seconds,
+                review_budget_reserve_seconds=settings.llm_review_budget_reserve_seconds,
+                min_attempt_window_seconds=settings.llm_min_attempt_window_seconds,
+                client=client,
+                executor=executor,
+                health_service=health_service,
+            )
         if settings.deployment_mode != "production" and "fake" in providers:
             trial_providers["fake"] = providers["fake"]
-        for trial_id in ("deepseek", "qwen_flash", "qwen"):
+        for trial_id in trial_generation_ids:
             trial_review_id = settings.trial_review_provider_id(trial_id)
             if trial_review_id is None or trial_review_id not in trial_reviewers:
                 continue
@@ -561,10 +607,17 @@ class ProviderResolver:
                 else "所选匿名试用模型服务当前不可用"
             )
             raise ProviderUnavailableError(reason)
+        if selected in _PINNED_TRIAL_PROVIDERS:
+            provider = self._trial_providers[selected]
+            if not isinstance(provider, _PINNED_TRIAL_PROVIDERS[selected]) or not is_compliant_trial_provider(provider):
+                raise ProviderUnavailableError()
+            return provider
         return self._resolve_with_fallbacks(
             selected,
             provider_map=self._trial_providers,
-            allowed_fallback_ids=TRIAL_DISCLOSED_LOW_COST_PROVIDERS,
+            allowed_fallback_ids=TRIAL_DISCLOSED_LOW_COST_PROVIDERS - {
+                SILICONFLOW_FREE_TRIAL_PROVIDER, KADO_FREE_TRIAL_PROVIDER,
+            },
             cache=self._trial_failover_cache,
             dedupe_endpoints=True,
         )

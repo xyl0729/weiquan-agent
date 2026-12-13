@@ -588,7 +588,7 @@ async function responseError(response) {
     privacy_acceptance_required: "请先确认当前隐私政策。",
     auth_rate_limited: "操作过于频繁，请稍后重试。",
     trial_identity_required: "请先确认隐私政策并领取试用次数。",
-    trial_identity_limit_exceeded: "当前设备暂时无法领取新的试用次数。",
+    trial_identity_limit_exceeded: "当前网络环境的试用领取次数已达上限。",
     trial_quota_exceeded: "5 次试用已经用完，注册后可继续使用。",
     trial_daily_capacity_exceeded: "今日匿名试用名额已用完，请明天再试。",
     trial_unavailable: "当前仅限受邀/已注册账户登录使用，暂未开放匿名试用。",

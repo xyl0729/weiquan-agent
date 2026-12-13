@@ -155,6 +155,9 @@ def unsupported_evidence_possession(text, originals):
                 prefix = clause[:match.end('items')] if match.re is object_first else clause[:match.start()]
                 if qualified.search(prefix) or re.search(r'不确定|没有|未保留|未保存|没保留|没保存', clause):
                     continue
+                if (re.search(r'(?:建议|请)\s*$', prefix)
+                        and re.match(r'(?:你|您)(?:们)?(?:保留|保存|留存)(?!了)', match.group())):
+                    continue
                 # Interrogative objects ask which evidence is held; they do
                 # not assert possession or supply support for a later claim.
                 if (re.match(r'\s*(?:哪些|哪种|哪份|哪类|什么)', match['items'])

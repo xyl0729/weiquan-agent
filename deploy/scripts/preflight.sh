@@ -23,7 +23,7 @@ docker compose version >/dev/null 2>&1 \
 
 [[ -n "${IMAGE_REF:-}" ]] || fail "missing_IMAGE_REF"
 case "$IMAGE_SOURCE" in
-    pull|build) ;;
+    pull|build|local) ;;
     *) fail "invalid_IMAGE_SOURCE" ;;
 esac
 [[ -r "$ENV_FILE" ]] || fail "missing_environment_file"

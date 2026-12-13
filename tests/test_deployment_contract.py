@@ -600,6 +600,9 @@ def _run_deploy_harness(
     docker.write_text(
         '''#!/usr/bin/env bash
 printf '%s\\n' "$*" >> "$CALL_LOG"
+if [[ -n "${FAKE_FAIL_COMMAND:-}" && "$*" == *"$FAKE_FAIL_COMMAND" ]]; then
+    exit 1
+fi
 if [[ "$*" == *'exec -T postgres'* ]]; then
     printf '%s\\n' "$FAKE_DB_EXISTS"
 fi
@@ -650,6 +653,41 @@ fi
     )
     calls = call_log.read_text(encoding="utf-8").splitlines()
     return result, calls, state_dir
+
+
+@pytest.mark.skipif(BASH_EXECUTABLE is None, reason="bash unavailable")
+@pytest.mark.parametrize(("command", "category"), [
+    ("pull postgres", "image_prepare_failed"),
+    ("python scripts/verify_refs.py", "image_statutes_invalid"),
+])
+def test_deploy_stops_before_postgres_on_failed_prerequisite(tmp_path, command, category):
+    result, calls, state = _run_deploy_harness(
+        tmp_path, extra_env={"IMAGE_SOURCE": "build", "FAKE_FAIL_COMMAND": command},
+    )
+    assert result.returncode == 1
+    assert f"deploy_failed category={category}" in result.stderr
+    assert not any("up -d" in call for call in calls)
+    assert (state / "current-image").read_text().strip() == "weiquan:old"
+
+
+@pytest.mark.skipif(BASH_EXECUTABLE is None, reason="bash unavailable")
+@pytest.mark.parametrize("available", [True, False])
+def test_deploy_imported_image(tmp_path, available):
+    env = {"IMAGE_SOURCE": "local"}
+    if not available:
+        env["FAKE_FAIL_COMMAND"] = "image inspect weiquan:2026.12.03-1"
+    result, calls, state = _run_deploy_harness(tmp_path, extra_env=env)
+    assert any("image inspect weiquan:2026.12.03-1" in call for call in calls)
+    assert not any("pull app" in call or "build --pull app" in call for call in calls)
+    if available:
+        assert result.returncode == 0, result.stderr
+        assert any("backup-postgres.sh" in call for call in calls)
+        assert any("alembic upgrade head" in call for call in calls)
+        assert "smoke" in calls
+    else:
+        assert result.returncode != 0
+        assert not any("up -d" in call or "alembic upgrade" in call for call in calls)
+        assert (state / "current-image").read_text().strip() == "weiquan:old"
 
 
 @pytest.mark.skipif(BASH_EXECUTABLE is None, reason="bash unavailable")

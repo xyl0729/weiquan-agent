@@ -191,6 +191,8 @@ _ROUTING_SIGNALS: dict[str, tuple[tuple[str, ...], ...]] = {
         ("重新发货",),
     ),
     "counterfeit_goods": (
+        ("假货", "退一赔三"),
+        ("以假充真", "退一赔三"),
         ("假货",),
         ("以假充真",),
         ("掺假",),

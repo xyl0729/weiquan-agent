@@ -150,7 +150,7 @@ async function submitChannelRoute() {
   routeBusy.value = true;
 
   try {
-    const rawAmount = routeForm.amount_yuan.trim();
+    const rawAmount = String(routeForm.amount_yuan).trim();
     const parsedAmount = rawAmount ? Number(rawAmount) : null;
     if (rawAmount && (!Number.isFinite(parsedAmount) || (parsedAmount as number) < 0)) {
       routeError.value = '争议金额须为非负数字。';

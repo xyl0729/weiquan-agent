@@ -593,7 +593,7 @@ def test_wrong_item_goal_and_no_response_followups_use_context(
         "退款" not in action.text
         for action in first.draft.plan.actions
     )
-    assert "已经明确选择的处理诉求" in (
+    assert "补发正确商品" in (
         first.draft.plan.communication_text
     )
     assert second.turn_kind == "followup_answer"
@@ -612,6 +612,14 @@ def test_wrong_item_goal_and_no_response_followups_use_context(
     assert provider.extraction_calls == 1
     assert provider.continuation_calls == 2
     assert provider.composition_calls == 3
+
+
+def test_refused_return_does_not_claim_a_previous_choice(tmp_path):
+    pipeline, _ = make_pipeline(tmp_path, provider=FakeProvider())
+    result = run(pipeline.consult(message="商品有质量问题商家拒绝退货，说是特价商品不退不换。"))
+    guide = result.draft.plan.communication_guide
+    assert "已选择" not in guide.objective and "已经选择" not in guide.objective
+    assert "已经明确选择" not in guide.message
 
 
 def test_food_foreign_object_followups_keep_evidence_and_amount_boundary(

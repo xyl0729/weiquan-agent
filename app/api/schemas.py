@@ -157,7 +157,9 @@ class TrialConsultRequest(BaseModel):
     session_id: UUID | None = None
     message: str = Field(min_length=1, max_length=3000)
     jurisdiction: str | None = Field(default=None, max_length=100)
-    provider_id: Literal["deepseek", "qwen_flash", "qwen", "fake"] | None = None
+    provider_id: Literal[
+        "deepseek", "qwen_flash", "qwen", "openrouter_free", "siliconflow_free", "kado_free", "fake",
+    ] | None = None
 
     @field_validator("message")
     @classmethod

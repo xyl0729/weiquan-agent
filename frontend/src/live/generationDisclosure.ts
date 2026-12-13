@@ -39,6 +39,9 @@ export function generationDisclosure(response: DisclosureInput) {
     usage?.provider === 'qwen' ||
     usage?.provider === 'zhipu' ||
     usage?.provider === 'custom' ||
+    usage?.provider === 'openrouter_free' ||
+    usage?.provider === 'siliconflow_free' ||
+    usage?.provider === 'kado_free' ||
     usage?.provider === 'qwen_flash' ||
     usage?.provider === 'qwen_glm' ||
     usage?.provider === 'qwen_kimi';

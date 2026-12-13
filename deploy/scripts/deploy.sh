@@ -47,7 +47,7 @@ case "$IMAGE_REF" in
     latest|*:latest|*@latest) fail "mutable_latest_image" ;;
 esac
 case "$IMAGE_SOURCE" in
-    pull|build) ;;
+    pull|build|local) ;;
     *) fail "invalid_IMAGE_SOURCE" ;;
 esac
 case "$SKIP_PRE_DEPLOY_BACKUP" in
@@ -71,11 +71,15 @@ compose() {
 (
     cd -- "$PROJECT_DIR"
     case "$IMAGE_SOURCE" in
+        local)
+            docker image inspect "$IMAGE_REF" >/dev/null || exit 1
+            compose pull postgres
+            ;;
         pull)
             compose pull app postgres
             ;;
         build)
-            compose pull postgres
+            compose pull postgres || exit 1
             compose build --pull app
             ;;
     esac
@@ -91,7 +95,7 @@ compose() {
 
 (
     cd -- "$PROJECT_DIR"
-    compose run --rm --no-deps app python scripts/verify_refs.py
+    compose run --rm --no-deps app python scripts/verify_refs.py || exit 1
     compose run --rm --no-deps app python scripts/check_recall.py
 ) || fail "image_statutes_invalid"
 

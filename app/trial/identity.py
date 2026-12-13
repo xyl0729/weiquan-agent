@@ -39,6 +39,8 @@ class TrialIdentityStore(Protocol):
         now: datetime,
     ) -> TrialIdentity | None: ...
 
+    def update_policy_version(self, identity: TrialIdentity, version: str) -> TrialIdentity: ...
+
     def create(
         self,
         *,
@@ -153,6 +155,12 @@ class InMemoryTrialIdentityStore:
             )
             return identity
 
+    def update_policy_version(self, identity: TrialIdentity, version: str) -> TrialIdentity:
+        with self._lock:
+            updated = identity.model_copy(update={"policy_version": version})
+            self._identities[identity.token_digest] = updated
+            return updated
+
     def active_ip_grant_count(
         self,
         ip_digest: str,
@@ -250,6 +258,18 @@ class PostgresTrialIdentityStore:
                 )
             ).mappings().first()
         return _identity_from_row(row) if row is not None else None
+
+    def update_policy_version(self, identity: TrialIdentity, version: str) -> TrialIdentity:
+        from app.db.tables import trial_identities
+
+        with self._engine.begin() as connection:
+            row = connection.execute(
+                update(trial_identities)
+                .where(trial_identities.c.id == identity.id)
+                .values(policy_version=version)
+                .returning(trial_identities)
+            ).mappings().one()
+        return _identity_from_row(row)
 
     def create(
         self,
@@ -401,6 +421,7 @@ class TrialIdentityManager:
         policy_version: str,
         token_codec: TrialTokenCodec,
         ip_hmac_secret: bytes,
+        consent_scope: str = "",
         identity_ttl: timedelta = IDENTITY_TTL,
         ip_grant_ttl: timedelta = IP_GRANT_TTL,
         pending_ip_grant_ttl: timedelta = PENDING_IP_GRANT_TTL,
@@ -413,6 +434,11 @@ class TrialIdentityManager:
         self.store = store
         self.captcha = captcha
         self.policy_version = normalized_policy
+        self._consent_scope = consent_scope
+        self._stored_policy_version = (
+            hashlib.sha256(f"{consent_scope}:{normalized_policy}".encode()).hexdigest()
+            if consent_scope else normalized_policy
+        )
         self.token_codec = token_codec
         self.ip_hmac_secret = bytes(ip_hmac_secret)
         if identity_ttl <= timedelta(0):
@@ -435,6 +461,12 @@ class TrialIdentityManager:
         self._now = now or (lambda: datetime.now(UTC))
 
     def authenticate(self, token: str | None) -> TrialIdentity | None:
+        identity = self._find_identity(token)
+        if identity is not None and self._consent_scope and identity.policy_version != self._stored_policy_version:
+            return None
+        return identity
+
+    def _find_identity(self, token: str | None) -> TrialIdentity | None:
         if token is None:
             return None
         digest = self.token_codec.digest(token)
@@ -454,8 +486,12 @@ class TrialIdentityManager:
         privacy_accepted: bool,
         client_ip: str,
     ) -> TrialStartResult:
-        existing = self.authenticate(existing_token)
+        existing = self._find_identity(existing_token)
         if existing is not None:
+            if self._consent_scope and existing.policy_version != self._stored_policy_version:
+                if not privacy_accepted or privacy_version.strip() != self.policy_version:
+                    raise PrivacyRequiredError()
+                existing = self.store.update_policy_version(existing, self._stored_policy_version)
             return TrialStartResult(
                 identity=existing,
                 cookie_value=None,
@@ -486,7 +522,7 @@ class TrialIdentityManager:
                 normalized_ip,
                 self.ip_hmac_secret,
             ),
-            policy_version=self.policy_version,
+            policy_version=self._stored_policy_version,
             now=current,
             expires_at=current + self.identity_ttl,
             max_ip_grants=self.max_identities_per_ip,

@@ -62,6 +62,17 @@ def test_extraction_result_accepts_legacy_scenario_alias() -> None:
     assert "scenario_id" not in result.model_dump()
 
 
+def test_counterfeit_with_compensation_dispute_prefers_counterfeit_over_generic_return() -> None:
+    message = "网购名牌运动鞋经鉴定为假货，要求商家退一赔三但被拒绝。"
+    registry = make_registry()
+    routed = ScenarioRouter(registry, min_confidence=0.6).route(extraction("counterfeit_goods"), message=message)
+
+    assert registry.infer_from_text(message).id == "counterfeit_goods"
+    assert routed.coverage.playbook_id == "counterfeit_goods"
+    return_message = "网购商品有质量问题，要求商家退货但被拒绝。"
+    assert registry.infer_from_text(return_message).id == "return_refused"
+
+
 def test_stated_goal_can_receive_direct_answer_without_question_mark() -> None:
     result = ExtractionResult(
         candidate_topic_id="return_refused",

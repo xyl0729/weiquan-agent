@@ -39,6 +39,16 @@ def task(kind='materials'):
     return prepare_material_analysis(source(), task=kind)
 
 
+def test_material_retry_identifies_invalid_finding_locator_without_echoing_it():
+    packet, _ = task()
+    invalid = prose(packet)
+    invalid['findings'][0]['source_id'] = 'untrusted-model-value'
+    with pytest.raises(ProviderOutputError) as err:
+        validate_material_analysis(json.dumps(invalid), packet)
+    assert 'source_id' in err.value.retry_hint and 'paragraph' in err.value.retry_hint
+    assert 'untrusted-model-value' not in err.value.retry_hint
+
+
 def test_complete_multisection_material_may_reference_all_22_real_paragraphs():
     text = '\n'.join(f'材料原文段落{i}：付款凭证或交接沟通，待核对原件。' for i in range(1,23))
     packet, local = prepare_material_analysis(source(text), task='materials')
@@ -55,6 +65,29 @@ def test_outline_numbering_and_positive_amount_separator_are_not_fabricated_fact
     raw=prose(packet)
     raw['summary']='材料整理：1. 押金3200元；2. 对方提出500元清洁费+1200元维修费；3. 费用依据待核对。'
     assert validate_material_analysis(json.dumps(raw,ensure_ascii=False),packet).summary==raw['summary']
+
+
+def test_material_retry_requests_removing_inline_numbering_without_changing_original_values():
+    packet, _ = task()
+    raw = prose(packet)
+    raw['findings'][0]['suggestion'] = '1. 核对交接记录。2. 保存沟通原文。'
+    calls = []
+
+    def handler(request):
+        body = json.loads(request.content)
+        calls.append(body)
+        if len(calls) == 2 and '清单序号' in body['messages'][-1]['content']:
+            raw['findings'][0]['suggestion'] = '核对交接记录，并保存沟通原文。'
+        return deepseek_response(json.dumps(raw, ensure_ascii=False))
+
+    async def exercise():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            provider = QwenProvider(api_key='fixture', client=client, content_review_enabled=False)
+            return await provider.analyze_materials(packet)
+
+    result = asyncio.run(exercise())
+    assert len(calls) == 2
+    assert result.findings[0].suggestion == '核对交接记录，并保存沟通原文。'
 
 
 @pytest.mark.parametrize('text', ['应退1元。','实际损失为3.5元。','应于8月21日退款。','应退-1200元。'])

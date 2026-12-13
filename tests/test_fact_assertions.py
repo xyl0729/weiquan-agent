@@ -44,6 +44,21 @@ def test_colloquial_not_given_receipt_supports_no_receipt_but_not_extra_evidence
 
 
 @pytest.mark.parametrize('text', [
+    '房东主张实际损坏或欠费的，应提供维修报价、发票、收据及损坏部位对应材料。',
+    '房东需出示维修单。',
+])
+def test_recommending_a_receipt_does_not_claim_it_was_already_provided(text):
+    from app.agent.fact_assertions import filter_asserted_facts, unsupported_condition_claims
+
+    original = '房东未说明扣押金的理由。'
+    assert not unsupported_condition_claims(text, original)
+    assert 'landlord_has_receipt' not in filter_asserted_facts(text, {'landlord_has_receipt': True})
+    assert unsupported_condition_claims('房东已经提供了维修发票。', original) == ['landlord_has_receipt']
+    assert unsupported_condition_claims('房东没有提供维修发票。', original) == ['landlord_has_receipt']
+    assert unsupported_condition_claims('房东应提供补充材料以及已经交付的维修发票。', original) == ['landlord_has_receipt']
+
+
+@pytest.mark.parametrize('text', [
     '此时要求对方提供当天的作业记录和书面处理说明是合理的初步步骤。',
     '违约致使合同目的不能实现才可据此解除。',
     '合同目的不能实现，并不证明合同没有约定扣费。',
@@ -555,6 +570,15 @@ def test_joined_material_advice_does_not_assert_possession(material):
     assert unsupported_condition_claims(f'并保留{material}。你有付款凭证。', source)
 
 
+def test_requested_payment_evidence_does_not_establish_possession():
+    from app.agent.fact_assertions import unsupported_condition_claims
+    source = '健身房突然关门停业，卡里还有3000元未消费，负责人失联。'
+    advice = '你需要提供合同、付款凭证和余额截图来证明消费关系及剩余金额。'
+    assert not unsupported_condition_claims(advice, source)
+    assert 'has_payment_proof' in unsupported_condition_claims('你需要提供你已有的付款凭证。', source)
+    assert 'has_payment_proof' in unsupported_condition_claims('你有付款凭证。', advice)
+
+
 def test_payment_condition_is_not_a_completed_payment_or_its_source():
     from app.agent.fact_assertions import unsupported_payment_history
     conditional = '如已付寄养费900元，请保留凭证。'
@@ -675,3 +699,21 @@ def test_adjacent_bare_amount_correction_keeps_its_label_with_historical_evidenc
     assert filter_asserted_facts(f'如果{message}', {slot:300}, evidence_texts=[prior]) == {}
     assert filter_asserted_facts(f'{label}不是500元，具体金额不确定。', {slot:300}, evidence_texts=[prior]) == {}
     assert filter_asserted_facts(f'{label}不是500元，另收包装费是300元。', {slot:300}, evidence_texts=[prior]) == {}
+def test_subjectless_online_purchase_supports_restating_the_same_transaction():
+    from app.agent.fact_assertions import unsupported_condition_claims
+
+    sample = "网购名牌运动鞋经鉴定为假货，要求商家退一赔三但被拒绝。"
+    letter = "我网购的运动鞋经鉴定为假货。请书面说明拒绝退一赔三的理由。"
+    assert not unsupported_condition_claims(letter, sample)
+    assert unsupported_condition_claims(letter, "如果网购运动鞋经鉴定为假货，怎么办？") == ["platform_purchase"]
+    assert unsupported_condition_claims(letter, "网购商品鉴定流程怎么走？") == ["platform_purchase"]
+    assert unsupported_condition_claims(letter, sample + "更正：我是在实体店买的。") == ["platform_purchase"]
+
+
+def test_advice_to_look_for_existing_records_does_not_assert_possession():
+    from app.agent.fact_assertions import unsupported_condition_claims
+
+    sample = "网购名牌运动鞋经鉴定为假货，要求商家退一赔三但被拒绝。"
+    advice = "建议你可查找已有的商品实物、包装、鉴定材料及交易凭证，如有则妥善保存。"
+    assert not unsupported_condition_claims(advice, sample)
+    assert unsupported_condition_claims(advice + "你已有鉴定材料。", sample) == ["has_authentication_evidence"]

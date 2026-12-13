@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 import pytest
 
 
@@ -22,11 +24,12 @@ def test_negated_outcome_guarantee_keeps_assertions_numbers_and_citations_guarde
 @pytest.mark.parametrize('reference', ['民法典第五百七十七条', '《中华人民共和国民法典》第577条',
     '现有资料尚不能确定《民法典》第577条', '《民法典》适用时，依据其第577条',
     '《民法典》第577条；第577条'])
-def test_named_inline_statute_is_retained_and_bound_to_delivered_source(reference):
+@pytest.mark.parametrize('prefix', ['根据', '依'])
+def test_named_inline_statute_is_retained_and_bound_to_delivered_source(reference, prefix):
     source = packet(topic_id='service_contract', current_goal=None,
         current_message='服务未按约完成，能要求补救吗？', case_summary='服务未按约完成。')
     local = build_local_answer(source)
-    text = f'根据{reference}，如履行不符合约定，可要求采取补救措施；具体责任仍须核对合同和履行证据。'
+    text = f'{prefix}{reference}，如履行不符合约定，可要求采取补救措施；具体责任仍须核对合同和履行证据。'
     candidate = GroundedAnswerComposition(**(local.model_dump() | {'direct_reply':text,
         'used_statute_ids':[]}),provider='fake',model='test')
     merged = merge_grounded_answer(source, local, candidate)
@@ -51,6 +54,106 @@ def test_inline_reference_requires_same_law_and_exact_supplied_article(reference
     text = f'根据{reference}，如履行不符合约定，可要求采取补救措施。'
     candidate = GroundedAnswerComposition(**(local.model_dump() | {'direct_reply':text}),provider='fake',model='test')
     assert merge_grounded_answer(source, local, candidate).direct_reply != text
+
+
+@pytest.mark.parametrize('selected, ambiguous, resolves', [
+    (True, False, True), (False, False, False), (True, True, False),
+])
+def test_formal_plan_resolves_only_unambiguous_parenthesized_article_from_selected_sources(selected, ambiguous, resolves):
+    source = packet(topic_id='service_contract', current_goal=None, review_plan=True,
+        current_message='服务未按约完成，能要求补救吗？', case_summary='服务未按约完成。')
+    law = source.verified_statutes[0]
+    if ambiguous:
+        other = law.model_copy(update={'statute_id': '其他法规.第五百七十七条', 'law_name': '其他法规'})
+        source = source.model_copy(update={'verified_statutes': [law, other]})
+    local = build_local_answer(source)
+    text = '服务未按约完成时，可要求补救（第五百七十七条），具体仍须核对合同。'
+    answer = GroundedAnswerComposition(**(local.model_dump() | {'direct_reply': text,
+        'used_statute_ids': [law.statute_id] if selected else []}), provider='fake', model='test')
+    merged = merge_grounded_answer(source, local, answer)
+    if resolves:
+        assert merged.direct_reply == text.replace('（', f'（《{law.law_name}》')
+        assert law.statute_id in merged.used_statute_ids
+    else:
+        assert merged.direct_reply == local.direct_reply
+
+
+def test_formal_plan_review_uses_original_statement_instead_of_extracted_fact_as_evidence():
+    from app.providers.content_review import build_review_packet
+
+    source = packet(topic_id='service_contract', current_goal=None, review_plan=True,
+        current_message='我已经支付了2000元。', confirmed_facts={'amount': 2000})
+    review = build_review_packet('consultation', source, build_local_answer(source))
+    assert any(item.role == 'user_statement' and item.text == source.current_message for item in review.sources)
+    assert all(item.role != 'extracted_fact' for item in review.sources)
+
+
+@pytest.mark.parametrize('intervening, resolves', [('', True), ('《服务合同》另有约定；', False)])
+@pytest.mark.parametrize('separator', ['；', '，'])
+def test_formal_explanation_can_continue_an_explicit_law_reference_only_in_its_own_scope(intervening, resolves, separator):
+    source = packet(topic_id='service_contract', current_goal=None, review_plan=True,
+        current_message='服务未按约完成，能要求补救吗？', case_summary='服务未按约完成。')
+    law = source.verified_statutes[0]
+    local = build_local_answer(source)
+    first = f'依《{law.law_name}》{law.article_no}，服务未按约完成时可核对违约责任{separator}'
+    text = first + intervening + f'{law.article_no}规定，实际责任还须核对合同和履行记录。'
+    answer = GroundedAnswerComposition(**(local.model_dump() | {'direct_reply': text,
+        'used_statute_ids': [law.statute_id]}), provider='fake', model='test')
+    merged = merge_grounded_answer(source, local, answer)
+    if resolves:
+        assert merged.direct_reply == first + f'《{law.law_name}》{law.article_no}规定，实际责任还须核对合同和履行记录。'
+    else:
+        assert merged.direct_reply == local.direct_reply
+
+
+@pytest.mark.parametrize('edited_clause, resolves', [(False, True), (True, False)])
+def test_formal_plan_binds_a_bare_article_followed_by_its_exact_original_clause(edited_clause, resolves):
+    clause = '承租人应当妥善保管租赁物'
+    law = general_statute().model_copy(update={'statute_id': '民法典.第七百一十四条',
+        'article_no': '第七百一十四条', 'verified_text': clause + '，因保管不善造成租赁物毁损、灭失的，应当承担赔偿责任。'})
+    source = packet(topic_id='rental_deposit', current_goal=None, review_plan=True, verified_statutes=[law],
+        current_message='房东还没有退押金，我该怎么办？', case_summary='房东还没有退押金。')
+    local = build_local_answer(source)
+    cited_clause = clause.replace('保管', '购买') if edited_clause else clause
+    text = f'押金可先与房东核对。{law.article_no}，{cited_clause}，仍须核对租赁物情况。'
+    answer = GroundedAnswerComposition(**(local.model_dump() | {'direct_reply': text,
+        'used_statute_ids': [law.statute_id]}), provider='fake', model='test')
+    merged = merge_grounded_answer(source, local, answer)
+    if resolves:
+        assert merged.direct_reply == text.replace(law.article_no, f'《{law.law_name}》{law.article_no}')
+    else:
+        assert merged.direct_reply == local.direct_reply
+
+
+def test_formal_law_review_identifies_the_exact_law_and_original_evidence_for_each_citation():
+    from app.providers.content_review import build_review_packet, review_payload
+
+    source = packet(topic_id='service_contract', current_goal=None, review_plan=True,
+        current_message='服务未按约完成，能要求补救吗？', case_summary='服务未按约完成。')
+    review = build_review_packet('consultation', source, build_local_answer(source))
+    law = next(item for item in review.sources if item.role == 'statute')
+    original = next(item for item in review.sources if item.path == 'current_message')
+    wire = json.loads(review_payload(review, compact_references=True)['messages'][1]['content'])
+    unit = next(item for item in wire['units'] if item['path'] == 'plan_citations[0]')
+    assert unit['text'].startswith(f'本条原文用{law.source_id}的片段')
+    assert unit['required_source_groups'] == [[original.source_id], [law.source_id]]
+
+
+@pytest.mark.parametrize('selected, conflicting, resolves', [(True, False, True), (False, False, False), (True, True, False)])
+def test_formal_legal_phrase_uses_only_its_unambiguous_selected_source(selected, conflicting, resolves):
+    source = packet(topic_id='service_contract', current_goal=None, review_plan=True,
+        current_message='服务未按约完成，能要求补救吗？', case_summary='服务未按约完成。')
+    law = source.verified_statutes[0]
+    local = build_local_answer(source)
+    prefix = '《另一本法规》另有规定，' if conflicting else '服务未按约完成的，'
+    text = f'{prefix}依{law.article_no}可以核对补救条件，实际责任仍须依据履行记录判断。'
+    answer = GroundedAnswerComposition(**(local.model_dump() | {'direct_reply': text,
+        'used_statute_ids': [law.statute_id] if selected else []}), provider='fake', model='test')
+    merged = merge_grounded_answer(source, local, answer)
+    if resolves:
+        assert merged.direct_reply == text.replace(law.article_no, f'《{law.law_name}》{law.article_no}')
+    else:
+        assert merged.direct_reply == local.direct_reply
 
 
 @pytest.mark.parametrize('text', [
@@ -1303,3 +1406,48 @@ def test_record_limits_and_negative_repair_instruction_are_not_new_facts(text):
     source = packet(current_message='我还没同意维修，也没有付款，只想先拿检测结果。', coverage_mode='unverified_guidance')
     assert not _unverified_prose_overreach(text, source)
 
+
+
+@pytest.mark.parametrize("message,accepted", [
+    ("请告知需准备几份起诉状和证据材料。", True),
+    ("请告知需准备几份起诉状，否则我会起诉。", False),
+    ("请告知起诉状的格式，我会向媒体曝光。", False),
+])
+def test_court_letter_distinguishes_pleading_from_escalation(message, accepted):
+    from app.agent.grounding import _merged_letter
+    source = packet(topic_id="small_claim_procedure", letter_recipient="人民法院立案部门",
+                    letter_draft="请说明立案需要的材料。")
+    draft = GroundedAnswerComposition(**(build_local_answer(source).model_dump() | {"letter_body": message}),
+                                      provider="fake", model="test")
+    if accepted:
+        assert _merged_letter(source, draft) == message
+    else:
+        with pytest.raises(ValueError):
+            _merged_letter(source, draft)
+
+
+@pytest.mark.parametrize('letter', [
+    '您好，我于[请补充购买日期]购买了商品。请处理退货。',
+    '商品存在质量问题（具体问题请补充），现要求退货。',
+    '商品存在质量问题（请具体说明问题，如外观破损、功能故障等），现要求退货。',
+    '订单号：【待填写】。请处理退货。',
+    '您好，我于（请填写购买日期）购买了商品。请处理退货。',
+    '我的订单号是【订单号】，请处理退货。',
+    '合同签订时间为XX年XX月XX日，请处理延期问题。',
+])
+def test_sendable_letter_rejects_unfilled_fields(letter):
+    from app.agent.grounding import _merged_letter
+    source = packet(letter_recipient='商家', letter_draft='请说明处理方式。')
+    candidate = GroundedAnswerComposition(**(build_local_answer(source).model_dump() | {'letter_body': letter}),
+                                          provider='fake', model='test')
+    with pytest.raises(ValueError, match='占位'):
+        _merged_letter(source, candidate)
+
+
+def test_sendable_letter_can_request_order_number():
+    from app.agent.grounding import _merged_letter
+    source = packet(letter_recipient='商家', letter_draft='请说明处理方式。')
+    message = '请核对退货申请（请告知订单号及购买日期），并书面回复处理方式。'
+    candidate = GroundedAnswerComposition(**(build_local_answer(source).model_dump() | {'letter_body': message}),
+                                          provider='fake', model='test')
+    assert _merged_letter(source, candidate) == message

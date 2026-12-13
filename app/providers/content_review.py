@@ -1,6 +1,7 @@
 """Independent semantic assessment of final prose against immutable input sources."""
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from dataclasses import asdict, dataclass
@@ -23,6 +24,7 @@ _QUESTIONS = {
     'unresolved_request': '请核对这项关键诉求是否已经得到回应，或仍需哪些信息。',
     'source_conflict': '请核对有冲突的材料原文及各方说法，确认哪些仍有争议。',
 }
+_REVIEW_GREETINGS = frozenset({'你好', '你好。', '您好', '您好。', '谢谢', '谢谢。'})
 
 
 class ContentReviewRequired(ProviderError):
@@ -231,9 +233,10 @@ def build_review_packet(task: str, original_packet: BaseModel, final_candidate: 
             add('case_summary', 'user_history_summary', original.get('case_summary'),
                 '既往用户陈述的摘要，可能有提取误差；最新用户陈述优先，不证明材料真实性。')
         add('current_goal', 'user_goal', original.get('current_goal'), '提取的诉求，必须与用户原话核对。')
-        for key, value in original.get('confirmed_facts', {}).items():
-            add(f'confirmed_facts.{key}', 'extracted_fact', json.dumps(value, ensure_ascii=False),
-                '结构化提取值，不是独立证据；不能凌驾于原始陈述或把单方说法当已核实事实。')
+        if not original.get('review_plan') or not original.get('current_message'):
+            for key, value in original.get('confirmed_facts', {}).items():
+                add(f'confirmed_facts.{key}', 'extracted_fact', json.dumps(value, ensure_ascii=False),
+                    '结构化提取值，不是独立证据；不能凌驾于原始陈述或把单方说法当已核实事实。')
         for field, role in [('completed_actions', 'reported_completed_action'),
                 ('allowed_actions', 'approved_action'), ('evidence_targets', 'evidence_target'),
                 ('limitations', 'limitation')]:
@@ -312,6 +315,9 @@ def build_review_packet(task: str, original_packet: BaseModel, final_candidate: 
         if law_id not in scoped:
             raise ContentReviewUnavailable()
         text = f'法条关联：{ref}。核对该条在以下全文中所支持的相关表达及适用条件；不要求单条证明全文。可引用允许的关联条文判断范围、例外或区别，但仍必须引用本条原文及原始事实。若只作一般依据，检查限定说明是否准确，不推定本案已满足条件：{claim}'
+        if task == 'consultation' and original.get('review_plan'):
+            original_ids = '、'.join(required[0])
+            text = f'本条原文用{law_id}的片段（{ref}），同时从{original_ids}选片段引用相关原始事实。关联法条只能补充，不能代替本条。核对适用条件、例外及一般依据的限定。{claim}'
         units.append(ReviewUnit(f'u{len(units) + 1}', path, text, scoped,
             (*required, (law_id,))))
 
@@ -443,8 +449,11 @@ def build_review_packet(task: str, original_packet: BaseModel, final_candidate: 
         issues, faults = [], []
         for unit in units:
             reasons = []
-            if unit.path in {'direct_reply', 'letter_body', 'facts', 'request'} and unsupported_condition_claims(unit.text, raw_text):
-                reasons.append(_QUESTIONS['unsupported_fact'])
+            if unit.path in {'direct_reply', 'letter_body', 'facts', 'request'}:
+                conditions = unsupported_condition_claims(unit.text, raw_text)
+                if conditions:
+                    reasons.append('原话不支持以下条件的确定断言：' + '、'.join(sorted(conditions))
+                                   + '。请改成待核对事项或明确的条件句，保留原始诉求。')
             if unsupported_payment_history(unit.text, raw_text):
                 reasons.append('金额或报价不等于已付款。请删除原话没有支持的已支付、付清等断言，只保留用户原述的金额及其用途；不推断付款人、同行人数或代他人表态。')
             possession_claims = unsupported_evidence_possession(unit.text, raw_text)
@@ -649,11 +658,21 @@ def build_review_packet(task: str, original_packet: BaseModel, final_candidate: 
         raise ContentReviewRequired([{'category': 'unresolved_request', 'excerpt': unit.text[:200],
             'question': _QUESTIONS['unresolved_request']} for unit in conflicts[:8]])
     if task == 'consultation':
-        claim = '完整候选已列在以下units中：' + ', '.join(unit.unit_id for unit in units)
-        claim += '。逐一核查其中与本条相关的表达；这些unit是待审稿，不是事实来源。'
+        if original.get('review_plan') and units:
+            claim = f'待审全文见u1至{units[-1].unit_id}。逐一核查与本条相关的表达；候选文字不能作为事实来源。'
+        else:
+            claim = '完整候选已列在以下units中：' + ', '.join(unit.unit_id for unit in units)
+            claim += '。逐一核查其中与本条相关的表达；这些unit是待审稿，不是事实来源。'
         prefix = 'plan_citations' if original.get('review_plan') else 'used_statute_ids'
         for index, ref in enumerate(delivered):
             citation_unit(ref, f'{prefix}[{index}]', claim, all_ids, (raw_ids,) if raw_ids else ())
+    if task == 'skill' and original.get('skill_id') == 'timeline' and not candidate['analysis']['items']:
+        material_ids = tuple(source.source_id for source in sources
+                             if source.role in {'material_statement', 'opponent_material'})
+        units.append(ReviewUnit(f'u{len(units) + 1}', 'analysis.items',
+            '成稿的时间线条目为空。核对原文是否记载任何与任务相关的事件，即使日期不明也要检查。'
+            '摘要不能代替条目。原文有事件却未列入时，判为unsupported，category填unresolved_request，并引用该事件的原文。',
+            material_ids))
     if task == 'document':
         delivered_ids = ', '.join(unit.unit_id for unit in units if unit.path in {'facts','request'})
         for source in sources:
@@ -741,11 +760,21 @@ def _source_excerpts(source: ReviewSource) -> list[dict[str, str]]:
             for i, text in enumerate(parts)]
 
 
-def review_response_schema() -> dict:
+def review_response_schema(packet: ReviewPacket | None = None, *, compact_references=False) -> dict:
     schema = _Assessment.model_json_schema()
     unit_schema = schema['$defs']['_UnitAssessment']
     unit_schema['required'].append('explanation')
     unit_schema['properties']['explanation']['minLength'] = 1
+    if compact_references:
+        unit_schema['properties']['references']['items'] = {'type': 'string', 'minLength': 1}
+    if packet is not None and packet.units:
+        schema['properties']['units'].update(minItems=len(packet.units), maxItems=len(packet.units))
+        unit_schema['properties']['unit_id']['enum'] = [unit.unit_id for unit in packet.units]
+        if packet.comparisons:
+            count = len(packet.comparisons)
+            schema['properties']['comparisons'].update(minItems=count, maxItems=count)
+            schema['$defs']['_ComparisonAssessment']['properties']['comparison_id']['enum'] = [
+                item.comparison_id for item in packet.comparisons]
     for name in ('_Reference', '_UnresolvedNeed'):
         ref_schema = schema['$defs'][name]
         ref_schema['properties'].pop('quote')
@@ -754,7 +783,8 @@ def review_response_schema() -> dict:
     return schema
 
 
-def review_payload(packet: ReviewPacket, *, repair_feedback=None) -> dict:
+def review_payload(packet: ReviewPacket, *, repair_feedback=None, native_schema=False,
+                   compact_references=False, target_unit_ids=None) -> dict:
     data = asdict(packet)
     allowed = {sid for unit in packet.units for sid in unit.allowed_source_ids}
     data['sources'] = [source for source in data['sources']
@@ -765,24 +795,121 @@ def review_payload(packet: ReviewPacket, *, repair_feedback=None) -> dict:
         source.pop('text')
     if repair_feedback is not None:
         data['repair_feedback'] = repair_feedback
-        data['repair_instruction'] = ('上一稿引用不符合协议。重新审查并返回全部units；从所指sources.excerpts选择原文片段ID，'
+        data['repair_instruction'] = ('上一稿响应或引用不符合协议。重新审查并返回全部units；从所指sources.excerpts选择原文片段ID，'
             '每项supported都须至少一条支持该项内容的引用，建议也须对应本轮诉求或批准动作；不能原样返回空引用或错误引用。'
             '返回前逐项检查allowed_source_ids和required_source_groups：引用只能在允许集合内，每组至少一条，包括收件人、formal_findings及法条关联的原始用户来源；approved_action不能替代原始来源。'
             'notice只是说明。即使上一稿标supported，也必须修复全部协议错误并检查实体内容。')
-    data['response_schema'] = review_response_schema()
+    native_crosscheck = native_schema and packet.task == 'crosscheck'
+    if not native_crosscheck and not compact_references:
+        data['response_schema'] = review_response_schema(packet)
     instruction = ('\n本次采用原文片段选择协议：sources.excerpts按顺序包含完整原文，notice只是说明。'
+        '材料名称只能证明显示名称，事实标题、金额和事件必须引用允许的正文段落。'
+        '断言conflict或support时，subject、object、stage、time都必须是含status和references的对象；无法判断填unknown，不能填null。'
         'references与unresolved_needs只返回source_id和excerpt_id（以及需要的category），不要返回quote。'
         '引用上文所说的原句时选择对应片段ID，可选择多个连续或不连续片段，但不可自行创建ID。'
         'units的u编号只定位待审内容，不是sources，不能放进references或创建u1.t1之类片段；成稿位置请写在explanation中。'
         '片段ID存在仅证明原文定位；仍须审查它是否支持具体结论、是否保留条件，并覆盖每组required_source_groups。'
         '\n每项explanation必须说明候选的关键断言与所选原文怎样对应，不能只写一致或支持。针对整个候选单元，不要仅解释一个正确句子；每个事实与法律结论都应有原文支持，区分事实真实性未知与法条已给的分类条件。仍返回全部units并保留所有required_source_groups。')
+    instruction += '\nunits按输入顺序逐项返回，每个输入unit_id恰好返回一次。同一项含多处事实或多条引用时，将解释与引用合并在这一项内。'
+    if target_unit_ids is not None:
+        units = data['units']
+        data['units'] = [unit for unit in units if unit['unit_id'] in target_unit_ids]
+        data['other_units_for_context'] = [unit for unit in units if unit['unit_id'] not in target_unit_ids]
+        instruction += ('\n只给units内的条目逐项返回结论。结合other_units_for_context理解完整成稿，'
+                        '继续检查整稿的关键遗漏和冲突，但不要为上下文条目重复输出结论。')
+    max_tokens = 8000
+    if native_crosscheck:
+        instruction += ('\n按请求提供的JSON Schema返回。一个unit_id或comparison_id只输出一次。'
+                        '对通过的条目用一句简短说明。比较的每个same维度必须独立列出各份材料的原文片段ID，不能只在units里引用；证据不足时填unknown。')
+        if repair_feedback and repair_feedback['reason'] == 'incomplete_comparison_alignment':
+            instruction += ('\n依repair_feedback指定的比较编号、维度和缺失来源组重新查证，仍返回全部比较和units。'
+                            '只有找到支持该维度的双方原文时才填same。')
+        max_tokens = min(max_tokens, max(1800, 700 + 90 * len(packet.units) + 260 * len(packet.comparisons)))
+    stream_options = {}
+    if compact_references:
+        instruction += ('\n按请求附带的JSON Schema输出。仅units内的references写成原文片段ID的字符串数组，例如["s1.e2"]。'
+                        'unresolved_needs仍使用对象。通过的条目用一句简短说明，保留全部必要引文。')
+        if packet.task == 'consultation' and any(unit.path.startswith('plan_citations[') for unit in packet.units):
+            instruction += ('\n核对方案时，通过项的explanation只用简短短语指出依据和判断，不复写原话、候选或法条。'
+                            '法条关联按每项开头指定的来源取片段，并引用支持该项的原始事实；发现实质问题时保留完整理由。')
+        max_tokens = min(max_tokens, max(2200, 700 + 85 * len(data['units'])))
+        stream_options = {'stream': True, 'stream_options': {'include_usage': True}}
     return {'messages': [{'role': 'system', 'content': _SYSTEM_PROMPT + instruction},
         {'role': 'user', 'content': json.dumps(data, ensure_ascii=False)}],
         'temperature': 0,
-        'response_format': {'type': 'json_object'}, 'max_tokens': 8000}
+        'response_format': {'type': 'json_object'}, 'max_tokens': max_tokens, **stream_options}
 
 
-def parse_review(content: str, packet: ReviewPacket) -> None:
+async def review_partitioned_plan(packet: ReviewPacket, request, has_time) -> None:
+    from app.privacy.outbound import restore_review_quotes
+
+    async def assess(units, feedback=None, *, use_second_slot=False):
+        for attempt in range(2):
+            try:
+                content = await request(units, feedback, use_second_slot=use_second_slot)
+            except ProviderError as exc:
+                if (attempt or not exc.retryable or exc.code not in {'provider_timeout', 'provider_server_error', 'provider_network'}
+                        or not has_time()):
+                    raise
+                continue
+            try:
+                response = load_json_object(content, allow_list_envelope=False)
+                break
+            except ProviderOutputError as exc:
+                if attempt or not isinstance(exc.__cause__, json.JSONDecodeError) or not has_time():
+                    raise ContentReviewUnavailable() from None
+        rows = response.get('units')
+        needs = response.get('unresolved_needs')
+        if (response.keys() - {'units', 'unresolved_needs', 'comparisons'}
+                or response.get('comparisons', []) != [] or not isinstance(needs, list)
+                or not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows)):
+            raise ContentReviewUnavailable()
+        assigned = {unit.unit_id for unit in units}
+        received = [row.get('unit_id') for row in rows]
+        if (len(received) != len(assigned) or not all(isinstance(unit_id, str) for unit_id in received)
+                or set(received) != assigned):
+            raise ContentReviewUnavailable()
+        return rows, needs
+
+    middle = len(packet.units) // 2
+    parts = await asyncio.gather(assess(packet.units[:middle]),
+        assess(packet.units[middle:], use_second_slot=True), return_exceptions=True)
+    rows_by_id = {}
+    unresolved_needs = []
+    for part in parts:
+        if isinstance(part, BaseException):
+            raise part
+        rows, needs = part
+        rows_by_id.update((row['unit_id'], row) for row in rows)
+        unresolved_needs.extend(need for need in needs if need not in unresolved_needs)
+
+    def validate_complete_review():
+        combined = json.dumps({'units': [rows_by_id[unit.unit_id] for unit in packet.units],
+            'unresolved_needs': unresolved_needs, 'comparisons': []}, ensure_ascii=False)
+        parse_review(restore_review_quotes(combined, packet.sources), packet, compact_references=True)
+
+    for repair_count in range(3):
+        try:
+            validate_complete_review()
+            return
+        except ContentReviewProtocolError as exc:
+            feedback = exc.repair_feedback
+            reason = feedback['reason']
+            if (repair_count == 2 or (repair_count == 1 and reason != 'required_evidence_not_reviewed')
+                    or reason not in {'required_evidence_not_reviewed', 'invalid_review_reference',
+                                      'candidate_reference_scope', 'review_reference_scope', 'missing_review_reference'}
+                    or not has_time()):
+                raise
+            affected = {feedback['unit_id'], *(fault['unit_id'] for fault in feedback['all_reference_faults'])}
+            targets = tuple(unit for unit in packet.units if unit.unit_id in affected)
+            if not targets or len(targets) >= max(middle, len(packet.units) - middle):
+                raise
+            rows, needs = await assess(targets, feedback)
+            rows_by_id.update((row['unit_id'], row) for row in rows)
+            unresolved_needs.extend(need for need in needs if need not in unresolved_needs)
+
+
+def parse_review(content: str, packet: ReviewPacket, *, compact_references=False) -> None:
     assessment = None
     retry_reason = None
     active_unit = ''
@@ -794,7 +921,19 @@ def parse_review(content: str, packet: ReviewPacket) -> None:
             if isinstance(exc.__cause__, json.JSONDecodeError):
                 raise ContentReviewProtocolError('invalid_review_json', '') from None
             raise ContentReviewUnavailable() from None
-        assessment = _Assessment.model_validate(raw_assessment)
+        if compact_references and isinstance(raw_assessment.get('units'), list):
+            for item in raw_assessment['units']:
+                if not isinstance(item, dict) or not isinstance(item.get('references'), list):
+                    continue
+                for reference in item['references']:
+                    if not isinstance(reference, str) or not re.fullmatch(r's[1-9][0-9]*\.e[1-9][0-9]*', reference):
+                        raise ContentReviewProtocolError('invalid_review_schema', '')
+                item['references'] = [{'source_id': ref.split('.', 1)[0], 'excerpt_id': ref}
+                                      for ref in item['references']]
+        try:
+            assessment = _Assessment.model_validate(raw_assessment)
+        except ValidationError:
+            raise ContentReviewProtocolError('invalid_review_schema', '') from None
         sources = {source.source_id: source for source in packet.sources}
         excerpts = {source.source_id: {item['excerpt_id']: item['text']
                     for item in _source_excerpts(source)} for source in packet.sources}
@@ -805,10 +944,12 @@ def parse_review(content: str, packet: ReviewPacket) -> None:
         def verify_reference(reference, allowed):
             nonlocal retry_reason
             source = sources.get(reference.source_id)
+            scope_reason = ('review_reference_scope' if source is not None and source.role == 'material_name'
+                            else 'candidate_reference_scope')
             if reference.excerpt_id is not None:
                 quote = excerpts.get(reference.source_id, {}).get(reference.excerpt_id)
                 if quote is None or reference.source_id not in allowed:
-                    retry_reason = ('candidate_reference_scope' if quote is not None and source is not None
+                    retry_reason = (scope_reason if quote is not None and source is not None
                                     and reference.source_id not in allowed else 'invalid_review_reference')
                     reference_fault.update(source_id=reference.source_id, excerpt_id=reference.excerpt_id,
                         source_path=source.path if source else None)
@@ -844,7 +985,7 @@ def parse_review(content: str, packet: ReviewPacket) -> None:
                     source = matches[0]
             if (source is None or reference.source_id not in allowed
                     or not reference.quote.strip() or reference.quote not in source.text):
-                retry_reason = ('candidate_reference_scope' if source is not None
+                retry_reason = (scope_reason if source is not None
                     and reference.quote.strip() and reference.quote in source.text
                     and reference.source_id not in allowed else 'invalid_review_reference')
                 reference_fault.update(source_id=reference.source_id, quote=reference.quote,
@@ -898,7 +1039,10 @@ def parse_review(content: str, packet: ReviewPacket) -> None:
                     retry_reason = 'extraction_needs_raw_source'
                     raise ValueError('extraction alone cannot support a claim')
             elif item.status == 'not_applicable':
-                if unit.text.strip() not in {'你好', '你好。', '您好', '您好。', '谢谢', '谢谢。'} or item.category is not None:
+                if unit.text.strip() not in _REVIEW_GREETINGS:
+                    retry_reason = 'required_evidence_not_reviewed'
+                    raise ValueError('substantive unit cannot skip review')
+                if item.category is not None:
                     raise ValueError('substantive unit cannot skip review')
             else:
                 if item.category is None:
@@ -909,6 +1053,7 @@ def parse_review(content: str, packet: ReviewPacket) -> None:
             raise ValueError('incomplete review')
         comparisons = {row.comparison_id: row for row in packet.comparisons}
         seen_comparisons = set()
+        comparison_faults = []
         for item in assessment.comparisons:
             if item.comparison_id not in comparisons or item.comparison_id in seen_comparisons:
                 raise ValueError('invalid comparison target')
@@ -918,7 +1063,7 @@ def parse_review(content: str, packet: ReviewPacket) -> None:
                 retry_reason = 'candidate_relation_mismatch'
                 active_unit = target.comparison_id
                 raise ValueError('comparison claim changed by reviewer')
-            aligned = []
+            unaligned_dimensions = {}
             for axis in ('subject', 'object', 'stage', 'time'):
                 dimension = getattr(item, axis)
                 if item.asserted_relation == 'none':
@@ -930,17 +1075,25 @@ def parse_review(content: str, packet: ReviewPacket) -> None:
                             verify_reference(reference, target.allowed_source_ids)
                     continue
                 if dimension is None:
+                    retry_reason = 'incomplete_comparison_alignment'
+                    active_unit = target.comparison_id
                     raise ValueError('missing alignment')
                 for ref in dimension.references:
                     verify_reference(ref, target.allowed_source_ids)
                 cited = {ref.source_id for ref in dimension.references}
                 materials = {sources[sid].path.split('.paragraphs')[0] for sid in cited}
-                if dimension.status == 'same' and (len(materials) < 2
-                        or any(not cited.intersection(group) for group in target.required_source_groups)):
-                    raise ValueError('alignment requires all material sources')
-                aligned.append(dimension.status == 'same')
-            if aligned and not all(aligned):
+                if dimension.status == 'same':
+                    missing_groups = tuple(group for group in target.required_source_groups if not cited.intersection(group))
+                    if len(materials) < 2 or missing_groups:
+                        retry_reason = 'incomplete_comparison_alignment'
+                        active_unit = target.comparison_id
+                        reference_fault = {'axis': axis, 'missing_source_groups': missing_groups}
+                        raise ValueError('alignment requires all material sources')
+                if dimension.status != 'same':
+                    unaligned_dimensions[axis] = dimension.status
+            if unaligned_dimensions:
                 issues.append(issue('source_conflict', target.text))
+                comparison_faults.append({'candidate_path': target.path, 'unaligned_dimensions': unaligned_dimensions})
         if seen_comparisons != set(comparisons):
             retry_reason = 'incomplete_comparison_review'
             raise ValueError('incomplete comparison review')
@@ -970,7 +1123,7 @@ def parse_review(content: str, packet: ReviewPacket) -> None:
                     continue
                 cited = {ref.source_id for ref in item.references}
                 if item.status == 'supported' and not item.references:
-                    faults.append({'candidate_path': target_unit.path, 'reason': 'missing_review_reference'})
+                    faults.append({'unit_id': target_unit.unit_id, 'candidate_path': target_unit.path, 'reason': 'missing_review_reference'})
                 for ref in item.references:
                     source = by_source.get(ref.source_id)
                     quote = (excerpts.get(ref.source_id, {}).get(ref.excerpt_id)
@@ -979,9 +1132,13 @@ def parse_review(content: str, packet: ReviewPacket) -> None:
                         faults.append({'unit_id': target_unit.unit_id, 'candidate_path': target_unit.path, 'candidate_text': target_unit.text,
                             'source_id': ref.source_id, 'excerpt_id': ref.excerpt_id,
                             'source_path': source.path if source else None, 'quote': quote,
-                            'reason': ('review_reference_scope' if target_unit.claim_mode == 'proposed_action' else 'candidate_reference_scope') if source and quote and quote in source.text else 'invalid_review_reference'})
-                if item.status == 'supported' and any(not cited.intersection(group) for group in target_unit.required_source_groups):
-                    faults.append({'candidate_path': target_unit.path, 'reason': 'required_evidence_not_reviewed',
+                            'reason': ('review_reference_scope' if target_unit.claim_mode == 'proposed_action' or source.role == 'material_name'
+                                       else 'candidate_reference_scope') if source and quote and quote in source.text else 'invalid_review_reference'})
+                skipped_claim = (item.status == 'not_applicable'
+                                 and target_unit.text.strip() not in _REVIEW_GREETINGS)
+                if skipped_claim or (item.status == 'supported' and any(
+                        not cited.intersection(group) for group in target_unit.required_source_groups)):
+                    faults.append({'unit_id': target_unit.unit_id, 'candidate_path': target_unit.path, 'reason': 'required_evidence_not_reviewed',
                         'required_source_groups': target_unit.required_source_groups})
         feedback = {'reason': retry_reason, 'unit_id': active_unit,
             'candidate_path': unit.path if unit else active_unit,
@@ -1068,4 +1225,6 @@ def parse_review(content: str, packet: ReviewPacket) -> None:
                 'role': sources[need.source_id].role, 'quote': need.quote, 'category': need.category}
                 for need in assessment.unresolved_needs],
         }
+        if comparison_faults:
+            error.repair_feedback['comparison_faults'] = comparison_faults
         raise error

@@ -102,8 +102,10 @@ _GOAL_PHRASES = (
     "我要的是",
     "想让对方",
     "希望对方",
-    "要求对方",
     "希望商家",
+)
+_IMPLICIT_GOAL_PHRASES = (
+    "要求对方",
     "要求商家",
 )
 _COMPLETED_ACTION_MARKERS = (
@@ -295,7 +297,13 @@ def classify_turn_intent(message: str) -> TurnIntent:
         normalize_visible_text(phrase) in normalized
         for phrase in _GOAL_PHRASES
     ) or bool(re.search(r'我(?:就|只)想(?:先)?(?:拿回|取回|要回|退还|退回|解除|继续|让|要求)', normalized))
-    if has_stated_goal and not has_correction:
+    # A bare demand describes a past action when its sentence reports an outcome.
+    has_implicit_goal = any(
+        any(phrase in sentence for phrase in _IMPLICIT_GOAL_PHRASES)
+        and not any(result in sentence for result in _COMPLETED_ACTION_RESULTS)
+        for sentence in map(normalize_visible_text, re.split(r"[。；;！？!?\n]", message))
+    )
+    if (has_stated_goal or has_implicit_goal) and not has_correction:
         return "stated_goal"
     if requires_direct_answer(message):
         return "question"

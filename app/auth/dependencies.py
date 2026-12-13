@@ -127,7 +127,8 @@ def initialize_auth_dependencies(application: FastAPI) -> AuthService:
         mailer=mailer,
         captcha=captcha,
         policy=load_privacy_policy(
-            version=settings.privacy_policy_version
+            version=settings.privacy_policy_version,
+            trial_provider=settings.trial_preset_provider_id(),
         ),
         public_base_url=public_base_url,
         rate_limit_secret=rate_limit_secret,

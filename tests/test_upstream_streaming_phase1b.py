@@ -627,6 +627,61 @@ def test_review_budget_reserve_blocks_repair_pass_after_review_rejection() -> No
     assert calls == ["compose", "review"]
 
 
+def test_reviewed_formal_plan_rewrite_can_wait_for_complete_json() -> None:
+    packet = _sample_packet(with_letter=True).model_copy(update={"review_plan": True})
+    initial = _sample_composition_payload(with_letter=True)
+    repaired = {
+        **initial,
+        "letter_body": "请书面说明未按约定交付服务的原因。请告知预计处理时间。",
+    }
+    calls: list[str] = []
+
+    def json_response(content: str) -> httpx.Response:
+        return httpx.Response(200, json={
+            "choices": [{"message": {"content": content}}],
+            "usage": {"prompt_tokens": 40, "completion_tokens": 20, "total_tokens": 60},
+        })
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        if len(body["messages"]) > 2:
+            calls.append("rewrite")
+            # A gateway may wait this long before returning the whole draft.
+            await asyncio.sleep(0.20)
+            assert not body.get("stream_options")
+            return json_response(json.dumps(repaired, ensure_ascii=False))
+        if body.get("stream"):
+            calls.append("compose")
+
+            async def frames() -> AsyncIterator[bytes]:
+                yield _sse_data({"choices": [{"delta": {"content": json.dumps(initial, ensure_ascii=False)}}]})
+                yield b"data: [DONE]\n\n"
+
+            return httpx.Response(200, headers={"content-type": "text/event-stream"},
+                                  stream=_TrackingAsyncByteStream(frames))
+
+        first_review = "review" not in calls
+        calls.append("review")
+        review = json.loads(_approve_review_json(packet, initial if first_review else repaired))
+        if first_review:
+            review["units"][0].update(status="unsupported", category="unsupported_fact", explanation="请核对原文")
+        return json_response(json.dumps(review, ensure_ascii=False))
+
+    async def exercise() -> GroundedAnswerComposition:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            provider = DeepSeekProvider(
+                api_key="synthetic", client=client, content_review_enabled=True,
+                max_retries=0, timeout_seconds=3, total_timeout_seconds=6,
+                first_content_timeout_seconds=0.08, review_budget_reserve_seconds=1,
+                min_attempt_window_seconds=1,
+            )
+            return await provider.compose_grounded_answer(packet)
+
+    result = run(exercise())
+    assert calls == ["compose", "review", "rewrite", "review"]
+    assert result.letter_body == repaired["letter_body"]
+
+
 def test_failover_skips_backup_when_remaining_budget_cannot_cover_review_reserve_and_window() -> None:
     packet = _sample_packet()
     primary_calls = 0

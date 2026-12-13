@@ -1465,6 +1465,44 @@ def merge_grounded_answer(
             limitations.append(note)
 
     prose = composition.direct_reply
+    if packet.review_plan and used_statutes:
+        # Expand shorthand only when the model selected its source and the
+        # locator identifies exactly one article in the packet.
+        articles: dict[str, list[GroundingStatute]] = {}
+        for statute in packet.verified_statutes:
+            articles.setdefault(statute.article_no, []).append(statute)
+        known_names = sorted({name for statute in packet.verified_statutes
+            for name in (statute.law_name, statute.statute_id.split('.')[0])}, key=len, reverse=True)
+        named_law = re.compile(r'《([^《》]+)》|(' + '|'.join(map(re.escape, known_names)) + r')')
+        for locator, matches in articles.items():
+            if len(matches) == 1 and matches[0].statute_id in used_statutes:
+                law = matches[0]
+                prose = re.sub(r'([（(])\s*' + re.escape(locator) + r'\s*([）)])',
+                    lambda match: f'{match[1]}《{law.law_name}》{locator}{match[2]}', prose)
+                opening_clause = re.split(r'[，,。；;：:\n]', law.verified_text.strip().removeprefix(locator).strip(), maxsplit=1)[0]
+                if len(opening_clause) >= 12:
+                    # A bare locator can identify a source when it is immediately
+                    # followed by the opening clause verbatim.
+                    prose = re.sub(r'(^|[。；;\n][ \t]*)' + re.escape(locator)
+                        + r'(?=[，,][ \t]*' + re.escape(opening_clause) + r'[，,。；;])',
+                        lambda match: f'{match[1]}《{law.law_name}》{locator}', prose, flags=re.MULTILINE)
+
+                def bind_continued_reference(match, *, introduced=False):
+                    preceding = prose[:match.start()].rsplit('\n', 1)[-1]
+                    mentions = named_law.findall(preceding)
+                    aliases = {law.law_name, law.statute_id.split('.')[0]}
+                    qualifier = match[2]
+                    if ((not mentions and (not introduced or qualifier))
+                            or (mentions and (mentions[-1][0] or mentions[-1][1]) not in aliases)
+                            or (qualifier and not law.law_name.endswith(qualifier[1:]))):
+                        return match[0]
+                    return f'{match[1]}《{law.law_name}》{locator}'
+
+                prose = re.sub(r'([。；;，,][ \t]*)(该条例|该法典|该法)?' + re.escape(locator)
+                    + r'(?=规定|要求|明确|针对|涉及|限定|适用|说明)', bind_continued_reference, prose)
+                prose = re.sub(r'((?:^|[。；;，,][ \t]*)(?:依据|按照|根据|依)[ \t]*)(该条例|该法典|该法)?'
+                    + re.escape(locator) + r'(?!之)', lambda match: bind_continued_reference(match, introduced=True),
+                    prose, flags=re.MULTILINE)
     for claim in reversed(_reversed_debt_claims(prose, packet)):
         amount = re.search(r'[\d,，.]+\s*元$', claim.group()).group()
         prose = prose[:claim.start()] + '本案争议金额为' + amount + prose[claim.end():]
@@ -1521,7 +1559,7 @@ def merge_grounded_answer(
                 reference_spans.add((clause.start() + start, clause.start() + end))
                 inline_refs.append(statute.statute_id)
         pattern = re.compile(r'(?P<citation>(?:《(?:' + aliases + r')》|'
-            r'(?:^|[，,。；;：:\s（(]|根据|依据|按照|参照|依照|援引|适用|见)(?:' + aliases + r'))'
+            r'(?:^|[，,。；;：:\s（(]|根据|依据|按照|参照|依照|依|援引|适用|见)(?:' + aliases + r'))'
             r'(?:的)?\s*(?:' + locator + r'))(?!之)')
         matches = list(pattern.finditer(prose))
         if matches:
@@ -1712,6 +1750,16 @@ def _merged_letter(
             raise ValueError("沟通正文包含代对方承诺或放弃权利的表述")
     # Statutory periods do not authorize a response deadline in the user's letter.
     original = '\n'.join([*packet.review_sources, packet.current_message])
+    field_name = r'(?:合同签订日期|购买日期|订单号|订单编号)'
+    unfilled = rf'(?:\[|【)(?:(?:请补充|待填(?:写)?|请填(?:写)?)[^\]】\n]{{0,60}}|{field_name})(?:\]|】)'
+    unfilled += r'|[Xx]{2,4}年[Xx]{1,2}月[Xx]{1,2}日'
+    unfilled += rf'|[（(](?:请填写|待填写){field_name}[）)]'
+    # Also catch editor notes such as “（具体问题请补充）” in otherwise sendable letters.
+    unfilled += r'|[（(][^（）()\n]{0,30}(?:请补充|待填写|请填写)[）)]'
+    unfilled += r'|[（(]请(?:具体|详细)?(?:说明|描述|填写|补充)(?:问题|情况|细节|内容|日期)[，,：:][^（）()\n]{1,80}[）)]'
+    for marker in re.finditer(unfilled, normalized):
+        if marker.group() not in original:
+            raise ValueError('沟通正文含有待填写的占位符')
     duration = r'[一二两三四五六七八九十百\d]+(?:个)?(?:工作日|日|天|小时|周|月)(?:内|前)'
     for deadline in re.finditer(duration, normalized):
         if deadline.group() not in original:
@@ -1727,8 +1775,13 @@ def _merged_letter(
         for part in (packet.letter_draft, packet.letter_recipient)
         if part
     )
+    # In a letter to the filing court, 起诉状 names the document being requested.
+    # A separate 起诉 threat or another authority still goes through the same check.
+    authority_text = normalized
+    if packet.topic_id == 'small_claim_procedure' and '法院' in (packet.letter_recipient or ''):
+        authority_text = normalized.replace('起诉状', '诉状')
     for marker in _LETTER_AUTHORITY_MARKERS:
-        if marker in normalized and marker not in reference:
+        if marker in authority_text and marker not in reference:
             raise ValueError("沟通正文出现依据包之外的第三方机构")
     return normalized
 
