@@ -1,0 +1,400 @@
+/*
+ * 维权咨询助手 v2 设计令牌：克制纯中性墨黑品牌色、纯白阅读表面、法定衬线与纯中性炭灰暗色模式令牌。
+ * 保持 ≥90% 界面为素净白/灰，以纯墨黑承接主操作、链接、激活态与焦点环。
+ * 组件只引用语义令牌，正文对比度均满足 WCAG AA（≥ 4.5:1）。
+ */
+:root {
+  color-scheme: light;
+
+  /* 纯中性墨黑品牌阶（Minimalist Ink-Black） */
+  --brand-700: #171717;
+  --brand-600: #262626;
+  --brand-500: #404040;
+  --brand-50: #f5f5f5;
+  --brand-100: #ececec;
+  --brand-border: #d4d4d4;
+
+  /* 纯中性墨黑阶 */
+  --ink-950: #0a0a0a;
+  --ink-900: #171717;
+  --ink-800: #262626;
+  --ink-700: #3f3f46;
+  --ink-600: #525252;
+  --ink-500: #666666;
+  --ink-300: #d4d4d4;
+  --ink-200: #e5e5e5;
+  --ink-100: #f2f2f2;
+  --ink-50: #f7f7f7;
+
+  /* 警示红：仅用于紧急避险、不可逆删除与错误提示 */
+  --cinnabar-700: #991b1b;
+  --cinnabar-600: #c83232;
+  --cinnabar-50: #fef5f5;
+
+  /* 纯中性灰阶 */
+  --gray-900: #171717;
+  --gray-800: #262626;
+  --gray-700: #404040;
+  --gray-600: #525252;
+  --gray-500: #666666;
+  --gray-400: #a3a3a3;
+  --gray-300: #d4d4d4;
+  --gray-200: #e5e5e5;
+  --gray-100: #f5f5f5;
+  --gray-50: #fafafa;
+  --white: #ffffff;
+  --color-qr-background: var(--white);
+  --color-qr-modules: var(--gray-900);
+
+  /* 语义主色 */
+  --color-primary: var(--brand-700);
+  --color-primary-hover: var(--brand-600);
+  --color-primary-active: #0a0a0a;
+  --color-primary-soft: var(--brand-50);
+  --color-primary-subtle: var(--brand-50);
+  --color-primary-border: var(--brand-border);
+  --color-primary-light: var(--brand-100);
+  --color-primary-text: var(--white);
+  --color-on-danger: var(--white);
+  --color-accent: var(--cinnabar-600);
+  --color-accent-soft: var(--cinnabar-50);
+
+  --color-text: var(--gray-900);
+  --color-text-primary: var(--gray-900);
+  --color-text-strong: var(--ink-950);
+  --color-text-regular: var(--gray-700);
+  --color-text-secondary: var(--gray-600);
+  --color-text-tertiary: var(--gray-500);
+  --color-text-muted: var(--gray-500);
+  --color-text-disabled: var(--gray-400);
+  --color-text-inverse: var(--white);
+  --color-link: var(--brand-700);
+
+  /* 整体纯白底色 + 层次分明的侧栏与功能轨表面 */
+  --color-bg: var(--white);
+  --color-canvas: var(--white);
+  --color-icon-rail: #f4f4f5;
+  --color-sidebar: #f8f8f8;
+  --color-sidebar-border: #ececec;
+  --color-surface: var(--white);
+  --color-surface-elevated: var(--white);
+  --color-surface-subtle: #fafafa;
+  --color-surface-muted: #f8f8f8;
+  --color-surface-sunken: #f5f5f5;
+  --color-surface-hover: #f0f0f0;
+  --color-border: #e6e6e6;
+  --color-border-subtle: #f0f0f0;
+  --color-border-muted: #ececec;
+  --color-border-strong: #d4d4d4;
+  --color-divider: #efefef;
+  --color-overlay: rgb(10 10 10 / 0.42);
+  --color-code-bg: #f5f5f5;
+  --color-code-text: var(--ink-900);
+  --color-mark-bg: #fef3c7;
+  --color-mark-text: #78350f;
+  --color-skeleton-base: #efefef;
+  --color-skeleton-shine: #f8f8f8;
+
+  /* 语义状态色：克制低饱和，统一用于咨询、独立工具与弹窗（均满足 WCAG AA） */
+  --color-danger: var(--cinnabar-600);
+  --color-danger-text: #991b1b;
+  --color-danger-strong: #7f1d1d;
+  --color-danger-hover: #b42318;
+  --color-danger-soft: #fef5f5;
+  --color-danger-bg: #fef5f5;
+  --color-danger-border: #f0cccc;
+
+  --color-warning: #9a5b13;
+  --color-warning-text: #854d0e;
+  --color-warning-strong: #713f12;
+  --color-warning-soft: #fcf8ef;
+  --color-warning-bg: #fcf8ef;
+  --color-warning-border: #eadab8;
+
+  --color-success: #246644;
+  --color-success-text: #1f5a3b;
+  --color-success-strong: #17462d;
+  --color-success-soft: #f2f8f4;
+  --color-success-bg: #f2f8f4;
+  --color-success-border: #cce2d5;
+
+  --color-info: var(--brand-700);
+  --color-info-text: var(--brand-700);
+  --color-info-strong: #0a0a0a;
+  --color-info-soft: var(--brand-50);
+  --color-info-bg: var(--brand-50);
+  --color-info-border: var(--brand-border);
+
+  /* 差异对比语义色（文书对比 / 工作台快照比对） */
+  --color-diff-added-bg: #eef7f1;
+  --color-diff-added-text: #1f5a3b;
+  --color-diff-added-border: #cce2d5;
+  --color-diff-removed-bg: #fef3f2;
+  --color-diff-removed-text: #991b1b;
+  --color-diff-removed-border: #f0cccc;
+  --color-diff-changed-bg: #fcf8ef;
+  --color-diff-changed-text: #854d0e;
+  --color-diff-changed-border: #eadab8;
+
+  /* 咨询状态：克制低饱和 */
+  --color-status-need: var(--color-warning);
+  --color-status-need-soft: var(--color-warning-soft);
+  --color-status-need-border: var(--color-warning-border);
+  --color-status-ready: var(--color-success);
+  --color-status-ready-soft: var(--color-success-soft);
+  --color-status-ready-border: var(--color-success-border);
+  --color-status-escalate: #b42318;
+  --color-status-escalate-soft: var(--color-danger-soft);
+  --color-status-escalate-border: var(--color-danger-border);
+
+  /* 字体：系统无衬线 + 法条典籍衬线，不加载外部网络字体 */
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB",
+    "Microsoft YaHei", "Noto Sans SC", "Source Han Sans SC", "Helvetica Neue", Arial,
+    sans-serif;
+  --font-serif: "Songti SC", "STSong", "Noto Serif SC", "Source Han Serif SC", Georgia, serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+
+  /* 字号阶梯 */
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-base: 14px;
+  --text-body: 15px;
+  --text-md: 16px;
+  --text-lg: 18px;
+  --text-xl: 20px;
+  --text-2xl: 24px;
+  --text-3xl: 30px;
+  --leading-tight: 1.35;
+  --leading-normal: 1.65;
+  --leading-relaxed: 1.75;
+  --leading-body: 1.75;
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --weight-bold: 700;
+
+  /* 间距 */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+
+  /* 圆角 */
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-full: 999px;
+
+  /* 阴影：极轻克制 */
+  --shadow-1: 0 1px 2px rgb(0 0 0 / 0.04);
+  --shadow-2: 0 4px 14px rgb(0 0 0 / 0.06), 0 1px 2px rgb(0 0 0 / 0.03);
+  --shadow-3: 0 12px 28px rgb(0 0 0 / 0.1), 0 2px 6px rgb(0 0 0 / 0.04);
+  --shadow-sm: var(--shadow-1);
+  --shadow-md: var(--shadow-2);
+  --shadow-lg: var(--shadow-3);
+  --shadow-control: 0 1px 2px rgb(0 0 0 / 0.05);
+  --shadow-control-active: 0 1px 2px rgb(0 0 0 / 0.07), 0 0 0 1px rgb(0 0 0 / 0.04);
+  --shadow-composer: 0 1px 4px rgb(0 0 0 / 0.03);
+  --shadow-edge-left: -1px 0 6px rgb(0 0 0 / 0.05);
+  --shadow-modal: 0 18px 44px -10px rgb(0 0 0 / 0.14), 0 4px 14px -4px rgb(0 0 0 / 0.06);
+  --shadow-input-focus: 0 0 0 3px rgb(0 0 0 / 0.06);
+
+  /* 焦点环与输入光晕 */
+  --focus-ring: 0 0 0 2px var(--color-surface), 0 0 0 4px var(--brand-600);
+  --focus-halo: 0 0 0 3px color-mix(in srgb, var(--color-primary) 16%, transparent);
+
+  /* 动效 */
+  --duration-fast: 120ms;
+  --duration-normal: 180ms;
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+
+  /* 布局 */
+  --header-height: 52px;
+  --history-width: 264px;
+  --summary-width: 340px;
+  --content-max: 820px;
+  --touch-target: 44px;
+
+  /* 模型状态控件与 BYOK */
+  --color-model-pill-bg: transparent;
+  --color-model-pill-text: var(--gray-700);
+  --color-model-pill-border: transparent;
+  --color-model-pill-hover: var(--color-surface-hover);
+  --color-model-free-dot: #246644;
+  --desktop-header-height: 52px;
+  --desktop-sidebar-width: 264px;
+  --desktop-dossier-width: 340px;
+  --desktop-stream-max: 820px;
+
+  /* 层级 */
+  --z-header: 10;
+  --z-sticky: 20;
+  --z-drawer: 40;
+  --z-dialog: 50;
+  --z-modal: 50;
+  --z-toast: 100;
+}
+
+/* ==========================================================================
+   暗色模式令牌（纯中性曜石/炭灰单色系，零高饱和蓝，满足 WCAG AA 对比度）
+   ========================================================================== */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --brand-700: #f2f2f2;
+  --brand-600: #ffffff;
+  --brand-500: #d4d4d4;
+  --brand-50: #242424;
+  --brand-100: #2e2e2e;
+  --brand-border: #3a3a3a;
+
+  --ink-950: #ffffff;
+  --ink-900: #f2f2f2;
+  --ink-800: #d4d4d4;
+  --ink-700: #b8b8b8;
+  --ink-600: #a8a8a8;
+  --ink-500: #7c7c7c;
+  --ink-300: #3f3f46;
+  --ink-200: #2c2c2c;
+  --ink-100: #232323;
+  --ink-50: #1c1c1c;
+
+  --cinnabar-700: #fca5a5;
+  --cinnabar-600: #ef6767;
+  --cinnabar-50: #2a1717;
+
+  --gray-900: #f2f2f2;
+  --gray-800: #d4d4d4;
+  --gray-700: #b8b8b8;
+  --gray-600: #a8a8a8;
+  --gray-500: #7c7c7c;
+  --gray-400: #636363;
+  --gray-300: #3f3f46;
+  --gray-200: #2c2c2c;
+  --gray-100: #232323;
+  --gray-50: #181818;
+
+  --color-primary: #f2f2f2;
+  --color-primary-hover: #ffffff;
+  --color-primary-active: #d4d4d4;
+  --color-primary-soft: var(--brand-50);
+  --color-primary-subtle: var(--brand-50);
+  --color-primary-border: var(--brand-border);
+  --color-primary-light: var(--brand-100);
+  --color-primary-text: #121212;
+  --color-on-danger: #ffffff;
+  --color-accent: #ef6767;
+  --color-accent-soft: #2a1717;
+
+  --color-text: #f2f2f2;
+  --color-text-primary: #f2f2f2;
+  --color-text-strong: #ffffff;
+  --color-text-regular: #d4d4d4;
+  --color-text-secondary: #a8a8a8;
+  --color-text-tertiary: #7c7c7c;
+  --color-text-muted: #7c7c7c;
+  --color-text-disabled: #5c5c5c;
+  --color-text-inverse: #121212;
+  --color-link: #e5e5e5;
+
+  --color-bg: #121212;
+  --color-canvas: #121212;
+  --color-icon-rail: #141414;
+  --color-sidebar: #171717;
+  --color-sidebar-border: #262626;
+  --color-surface: #1c1c1c;
+  --color-surface-elevated: #232323;
+  --color-surface-subtle: #181818;
+  --color-surface-muted: #1a1a1a;
+  --color-surface-sunken: #181818;
+  --color-surface-hover: #262626;
+  --color-border: #2c2c2c;
+  --color-border-subtle: #242424;
+  --color-border-muted: #262626;
+  --color-border-strong: #3f3f46;
+  --color-divider: #242424;
+  --color-overlay: rgb(0 0 0 / 0.68);
+  --color-code-bg: #181818;
+  --color-code-text: #f2f2f2;
+  --color-mark-bg: #423315;
+  --color-mark-text: #fde68a;
+  --color-skeleton-base: #222222;
+  --color-skeleton-shine: #2c2c2c;
+
+  --color-danger: #dc4c4c;
+  --color-danger-text: #fca5a5;
+  --color-danger-strong: #fecaca;
+  --color-danger-hover: #ef5e5e;
+  --color-danger-soft: #2a1717;
+  --color-danger-bg: #2a1717;
+  --color-danger-border: #552828;
+
+  --color-warning: #d99b38;
+  --color-warning-text: #fcd382;
+  --color-warning-strong: #fde68a;
+  --color-warning-soft: #282115;
+  --color-warning-bg: #282115;
+  --color-warning-border: #524020;
+
+  --color-success: #46a876;
+  --color-success-text: #86efac;
+  --color-success-strong: #bbf7d0;
+  --color-success-soft: #16261d;
+  --color-success-bg: #16261d;
+  --color-success-border: #274a36;
+
+  --color-info: #d4d4d4;
+  --color-info-text: #e5e5e5;
+  --color-info-strong: #ffffff;
+  --color-info-soft: #222222;
+  --color-info-bg: #222222;
+  --color-info-border: #3a3a3a;
+
+  --color-diff-added-bg: #16261d;
+  --color-diff-added-text: #86efac;
+  --color-diff-added-border: #274a36;
+  --color-diff-removed-bg: #2a1717;
+  --color-diff-removed-text: #fca5a5;
+  --color-diff-removed-border: #552828;
+  --color-diff-changed-bg: #282115;
+  --color-diff-changed-text: #fcd382;
+  --color-diff-changed-border: #524020;
+
+  --color-status-need: var(--color-warning);
+  --color-status-need-soft: var(--color-warning-soft);
+  --color-status-need-border: var(--color-warning-border);
+  --color-status-ready: var(--color-success);
+  --color-status-ready-soft: var(--color-success-soft);
+  --color-status-ready-border: var(--color-success-border);
+  --color-status-escalate: #ef6767;
+  --color-status-escalate-soft: var(--color-danger-soft);
+  --color-status-escalate-border: var(--color-danger-border);
+
+  --shadow-1: 0 1px 2px rgb(0 0 0 / 0.28);
+  --shadow-2: 0 4px 16px rgb(0 0 0 / 0.36), 0 1px 3px rgb(0 0 0 / 0.22);
+  --shadow-3: 0 14px 32px rgb(0 0 0 / 0.5), 0 2px 8px rgb(0 0 0 / 0.3);
+  --shadow-control: 0 1px 3px rgb(0 0 0 / 0.32);
+  --shadow-control-active: 0 1px 3px rgb(0 0 0 / 0.36), 0 0 0 1px rgb(255 255 255 / 0.06);
+  --shadow-composer: 0 1px 4px rgb(0 0 0 / 0.24);
+  --shadow-edge-left: -1px 0 8px rgb(0 0 0 / 0.32);
+  --shadow-modal: 0 20px 48px -12px rgb(0 0 0 / 0.56), 0 4px 16px -4px rgb(0 0 0 / 0.36);
+  --shadow-input-focus: 0 0 0 3px rgb(255 255 255 / 0.1);
+
+  --focus-ring: 0 0 0 2px var(--color-surface), 0 0 0 4px #d4d4d4;
+  --focus-halo: 0 0 0 3px color-mix(in srgb, var(--color-primary) 20%, transparent);
+
+  --color-model-pill-text: var(--color-text-secondary);
+  --color-model-free-dot: #46a876;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --duration-fast: 0ms;
+    --duration-normal: 0ms;
+  }
+}

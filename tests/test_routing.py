@@ -62,6 +62,17 @@ def test_extraction_result_accepts_legacy_scenario_alias() -> None:
     assert "scenario_id" not in result.model_dump()
 
 
+def test_counterfeit_with_compensation_dispute_prefers_counterfeit_over_generic_return() -> None:
+    message = "网购名牌运动鞋经鉴定为假货，要求商家退一赔三但被拒绝。"
+    registry = make_registry()
+    routed = ScenarioRouter(registry, min_confidence=0.6).route(extraction("counterfeit_goods"), message=message)
+
+    assert registry.infer_from_text(message).id == "counterfeit_goods"
+    assert routed.coverage.playbook_id == "counterfeit_goods"
+    return_message = "网购商品有质量问题，要求商家退货但被拒绝。"
+    assert registry.infer_from_text(return_message).id == "return_refused"
+
+
 def test_stated_goal_can_receive_direct_answer_without_question_mark() -> None:
     result = ExtractionResult(
         candidate_topic_id="return_refused",
@@ -106,14 +117,16 @@ def test_extraction_result_rejects_provider_authority_fields(
         ExtractionResult.model_validate(payload)
 
 
-def test_topic_registry_has_nine_formal_and_sixteen_unverified_topics() -> None:
+def test_topic_registry_has_thirteen_formal_and_fourteen_unverified_topics() -> None:
     registry = make_registry()
 
     assert set(registry.formal_topic_ids) == set(FORMAL_TOPIC_IDS)
     assert set(registry.unverified_topic_ids) == set(
         UNVERIFIED_TOPIC_IDS
     )
-    assert len(registry.topic_ids) == 25
+    assert len(registry.formal_topic_ids) == 13
+    assert len(registry.unverified_topic_ids) == 14
+    assert len(registry.topic_ids) == 27
     for topic_id in FORMAL_TOPIC_IDS:
         topic = registry.get(topic_id)
         assert topic.coverage_mode == "formal"
@@ -430,6 +443,17 @@ def test_followup_without_new_topic_signal_keeps_previous_topic() -> None:
     assert routed.coverage.topic_id == "game_account_dispute"
 
 
+def test_referential_followup_rejects_unrelated_confident_formal_candidate() -> None:
+    router = ScenarioRouter(make_registry(), min_confidence=0.45)
+    routed = router.route(
+        extraction("deposit_deduction", confidence=0.99),
+        message="他把我删除了，我现在该怎么办？",
+        previous_topic_id="game_account_dispute",
+    )
+    assert routed.coverage.mode == "unverified_guidance"
+    assert routed.coverage.topic_id == "game_account_dispute"
+
+
 def test_explicit_new_topic_signal_can_switch_from_previous_topic() -> None:
     router = ScenarioRouter(make_registry(), min_confidence=0.45)
 
@@ -455,3 +479,10 @@ def test_explicit_fraud_signal_still_routes_to_payment_fraud() -> None:
     assert routed.coverage.mode == "emergency_guidance"
     assert routed.coverage.topic_id == "payment_fraud"
     assert "fraud_loss" in routed.coverage.risk_flags
+
+
+def test_unverified_notice_does_not_expose_implementation_terms() -> None:
+    router = ScenarioRouter(make_registry(), min_confidence=0.45)
+    routed = router.route(extraction("unknown", confidence=0.0), message="我有一件纠纷")
+    assert "playbook" not in routed.coverage.notice.lower()
+    assert "指导" in routed.coverage.notice

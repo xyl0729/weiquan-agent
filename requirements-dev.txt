@@ -6,4 +6,6 @@ pytest-socket>=0.7,<0.8
 pytest-timeout>=2.4.0,<3
 playwright>=1.54.0,<2
 pip-audit>=2.9.0,<3
-setuptools>=83.0.0,<84
+setuptools>=84.2.1,<85
+# pip-audit's CacheControl dependency: reject vulnerable MessagePack releases.
+msgpack>=1.2.3,<2

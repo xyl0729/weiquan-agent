@@ -1,13 +1,26 @@
 from __future__ import annotations
 
+from datetime import datetime
+from typing import Protocol
+
 from app.agent.models import UsageInfo
 from app.db.models import UsageDailyRecord
-from app.db.session import SessionStore
 from app.limits.circuit import DailySpendCircuit
 from app.limits.rate_limit import (
     DailyRateLimiter,
     hash_client_identifier,
 )
+
+
+class UsageRepository(Protocol):
+    def record_usage(
+        self,
+        *,
+        client_hash: str,
+        provider: str,
+        usage: UsageInfo,
+        now: datetime | None = None,
+    ) -> UsageDailyRecord: ...
 
 
 class UsagePricer:
@@ -46,6 +59,7 @@ class UsagePricer:
                 + usage.output_tokens * self.output_per_million
             ) / 1_000_000
         return UsageInfo(
+            accounting_complete=usage.accounting_complete,
             input_tokens=usage.input_tokens,
             output_tokens=usage.output_tokens,
             total_tokens=usage.total_tokens,
@@ -54,7 +68,7 @@ class UsagePricer:
 
 
 class UsageTracker:
-    def __init__(self, store: SessionStore) -> None:
+    def __init__(self, store: UsageRepository) -> None:
         self.store = store
 
     def record(

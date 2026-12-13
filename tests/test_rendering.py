@@ -100,6 +100,16 @@ def test_citation_can_only_be_converted_from_statute_record() -> None:
         )
 
 
+def test_deposit_guide_does_not_require_the_landlords_deduction_explanation_before_asking_for_it():
+    playbook = _playbook()
+    evaluation = evaluate_playbook(playbook, {'deposit_amount': 2000, 'withheld_amount': 2000,
+        'landlord_reason': 'no_reason', 'contract_has_deduction_term': False})
+    guide = build_communication_guide(playbook, evaluation)
+    assert '已有' in guide.when_to_send
+    assert '扣款说明后' not in guide.when_to_send
+    assert '请逐项列明' in guide.message
+
+
 def test_builder_requires_every_mandatory_reference() -> None:
     playbook = _playbook()
     draft = _draft()
@@ -176,7 +186,9 @@ def test_all_formal_playbooks_build_complete_communication_guides() -> None:
         assert guide.when_to_send
         assert guide.objective
         assert playbook.name in guide.message
-        assert evaluation.verdict_label in guide.message
+        assert "当前基于已核验规则" not in guide.message
+        assert "已确认信息：事项类型" not in guide.message
+        assert "请书面确认收到" in guide.message
         assert guide.after_sending
         assert guide.escalation
         assert guide.required_before_send == []
@@ -191,14 +203,15 @@ def test_draft_keeps_legacy_communication_text_in_sync() -> None:
     )
 
 
-def test_fixed_templates_render_evidence_first_and_escape_input() -> None:
+def test_fixed_templates_render_evidence_first_without_html_entity_corruption() -> None:
     draft = _draft()
+    plain_message = '请核对 "A & B" 押金<2000>元并确认\'原件\'。'
     injected_guide = draft.plan.communication_guide.model_copy(
-        update={"message": "<script>alert(1)</script>"}
+        update={"message": plain_message}
     )
     injected = draft.plan.model_copy(
         update={
-            "communication_text": "<script>alert(1)</script>",
+            "communication_text": plain_message,
             "communication_guide": injected_guide,
         }
     )
@@ -213,9 +226,13 @@ def test_fixed_templates_render_evidence_first_and_escape_input() -> None:
     assert documents.plan_text.index("【立即保全证据】") < (
         documents.plan_text.index("【初步判断】")
     )
-    assert "<script>" not in documents.plan_text
-    assert "&lt;script&gt;" in documents.plan_text
+    assert plain_message in documents.plan_text
+    for entity in ("&amp;", "&#34;", "&#39;", "&lt;", "&gt;"):
+        assert entity not in documents.plan_text
+        assert entity not in documents.evidence_request_text
     assert "住房租赁条例第十条" in documents.plan_text
+    assert '城镇国有土地' in documents.plan_text
+    assert '适用条件：' in documents.plan_text
     assert "【沟通指南】" in documents.plan_text
     assert "收件对象：" in documents.plan_text
     assert "建议渠道：" in documents.plan_text
@@ -223,8 +240,59 @@ def test_fixed_templates_render_evidence_first_and_escape_input() -> None:
     assert "【发送后动作】" in documents.plan_text
     assert "【升级动作】" in documents.plan_text
     assert documents.evidence_request_text.startswith(
-        "主题：关于租房押金扣减"
+        "材料核对清单：租房押金扣减"
     )
+
+
+@pytest.mark.parametrize(
+    ("raw_status", "expected_label"),
+    [
+        ("active", "在期限内"),
+        ("due_today", "今日到期"),
+        ("expired", "已超过期限"),
+        ("unknown", "待核对"),
+    ],
+)
+def test_consultation_plan_template_localizes_time_limit_status(
+    raw_status: str,
+    expected_label: str,
+) -> None:
+    from datetime import date
+    from app.jurisdiction.schema import TimeLimitResult
+
+    draft = _draft()
+    time_limit = TimeLimitResult(
+        label="劳动争议仲裁申请时效",
+        status=raw_status,  # type: ignore[arg-type]
+        start_date=date(2026, 1, 1) if raw_status != "unknown" else None,
+        deadline=date(2027, 1, 1) if raw_status != "unknown" else None,
+        remaining_days=10 if raw_status == "active" else (0 if raw_status == "due_today" else (-5 if raw_status == "expired" else None)),
+        legal_ref="劳动争议调解仲裁法.第二十七条",
+        reminder="请尽快核对起算日并保留凭证。",
+    )
+    updated = draft.model_copy(
+        update={"plan": draft.plan.model_copy(update={"time_limit": time_limit})}
+    )
+    renderer = PlanRenderer(PROJECT_ROOT / "app" / "rendering" / "templates")
+
+    text = renderer.render(updated).plan_text
+
+    assert f"状态：{expected_label}" in text
+    assert f"状态：{raw_status}" not in text
+
+
+def test_evidence_checklist_is_not_addressed_to_the_counterparty() -> None:
+    from app.rendering.models import EvidenceItem
+    draft = _draft()
+    reminder = '整理已发送的消息；没有的向机构索取，未发出的不要补写为已发。'
+    draft = draft.model_copy(update={'plan': draft.plan.model_copy(update={
+        'evidence_now': [EvidenceItem(order=1, text=reminder)]})})
+    text = PlanRenderer(PROJECT_ROOT / 'app/rendering/templates').render(draft).evidence_request_text
+    assert reminder in text
+    assert '供本人整理和核对' in text
+    assert '您好' not in text
+    assert '请就以下事项提供' not in text
+    assert '对无争议部分先行处理' not in text
 
 
 def test_renderer_rejects_non_whitelisted_template_name() -> None:
@@ -310,3 +378,9 @@ def test_polishing_updates_both_communication_message_fields_only() -> None:
     ) == draft.plan.model_dump(
         exclude={"communication_text", "communication_guide"}
     )
+
+
+def test_all_playbook_limitations_use_public_language() -> None:
+    registry = PlaybookRegistry.from_directory(PROJECT_ROOT / "app" / "playbooks")
+    for playbook in registry.playbooks:
+        assert "playbook" not in " ".join(playbook.limitations).lower()

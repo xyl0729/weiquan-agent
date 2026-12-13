@@ -1,0 +1,46 @@
+{
+ "target": {
+  "law_name": "中华人民共和国保险法",
+  "law_short": "保险法",
+  "document_type": "law",
+  "priority": "P1",
+  "expected_id": null
+ },
+ "result": {
+  "bbbs": "2c909fdd678bf17901678bf7c4060811",
+  "title": "中华人民共和国保险法",
+  "detail": {},
+  "detailFailed": "code 500",
+  "legacyDoc": false,
+  "files": {
+   "docx": {
+    "file": "中华人民共和国保险法_2c909fdd678bf17901678bf7c4060811.docx",
+    "sha256": "7b60ed67835b8072f0d817c0768814dd8c7d7087045582962975cf17c6b9586b",
+    "size": 48666,
+    "detected_format": "docx"
+   },
+   "pdf": {
+    "file": "中华人民共和国保险法_2c909fdd678bf17901678bf7c4060811.pdf",
+    "sha256": "67a994797c8d63b78da6c5faf903927d2a30ba31d62fbbc503939c44a0264b5c",
+    "size": 14080049,
+    "detected_format": "pdf"
+   }
+  },
+  "formats": {
+   "docx": "中华人民共和国保险法_2c909fdd678bf17901678bf7c4060811.docx",
+   "pdf": "中华人民共和国保险法_2c909fdd678bf17901678bf7c4060811.pdf"
+  },
+  "rowsSeen": {
+   "中华人民共和国保险法": 60
+  },
+  "chosen": {
+   "bbbs": "2c909fdd678bf17901678bf7c4060811",
+   "title": "中华人民共和国保险法",
+   "gbrq": "2015-04-24",
+   "sxrq": "2015-04-24",
+   "sxx": 3,
+   "zdjgName": "全国人民代表大会常务委员会"
+  },
+  "other_versions_seen": []
+ }
+}

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from typing import Literal
 from uuid import UUID, uuid4
 
 from app.agent.models import UsageInfo
@@ -74,9 +75,30 @@ class ProviderHealthService:
         current = _utc(now or self._now())
         state = self._calculate(provider, now=current)
         persisted = self.store.get_state(provider)
-        if persisted != state:
-            self.store.save_state(state)
+        if persisted is not None and persisted == state.model_copy(update={"updated_at": persisted.updated_at}):
+            return persisted
+        self.store.save_state(state)
         return state
+
+    def circuit_state(
+        self,
+        provider: str,
+        *,
+        half_open_seconds: int = 60,
+        now: datetime | None = None,
+    ) -> Literal["closed", "open", "half_open"]:
+        if half_open_seconds <= 0:
+            raise ValueError("熔断半开窗口必须大于零")
+        current = _utc(now or self._now())
+        state = self.status(provider, now=current)
+        if state.status != "degraded":
+            return "closed"
+        if state.consecutive_successes > 0 and state.consecutive_failures == 0:
+            return "half_open"
+        reference_time = state.last_result_at or state.updated_at
+        if current - reference_time >= timedelta(seconds=half_open_seconds):
+            return "half_open"
+        return "open"
 
     def _calculate(
         self,

@@ -11,27 +11,32 @@ services:
     read_only: true
     restart: unless-stopped
     init: true
+    stop_grace_period: 45s
     env_file:
-      - /etc/weiquan/weiquan.env
+      - /etc/weiquan/app.env
     environment:
       ATTACHMENT_TEMP_DIR: /app/.runtime/attachments
       BACKUP_STAGING_DIR: /srv/weiquan/backup-staging
       LOG_DIR: /srv/weiquan/logs
       STATUTES_DB_PATH: /app/data/statutes.db
+      LAW_LIBRARY_DB_PATH: /app/data/law-library.db
     command:
       - python
       - -m
       - uvicorn
-      - app.main:app
+      - app.vue_main:app
       - --host
       - 0.0.0.0
       - --port
       - "8001"
       - --workers
       - "1"
+      - --no-access-log
       - --proxy-headers
       - --forwarded-allow-ips
-      - "*"
+      - "127.0.0.1,::1"
+      - --timeout-graceful-shutdown
+      - "30"
     ports:
       - "127.0.0.1:8001:8001"
     volumes:
@@ -72,11 +77,11 @@ services:
       - backend
 
   postgres:
-    image: postgres:16.4-alpine
+    image: postgres:16.15-alpine@sha256:f4610795587492cd4fb887c2dc3de301b813278bb6f616992061141b5f15ac36
     container_name: weiquan-postgres
     restart: unless-stopped
     env_file:
-      - /etc/weiquan/weiquan.env
+      - /etc/weiquan/postgres.env
     command:
       - postgres
       - -c
@@ -102,6 +107,40 @@ services:
       timeout: 3s
       retries: 20
       start_period: 20s
+    networks:
+      - backend
+
+  backup:
+    image: ${IMAGE_REF:-weiquan-agent:0.0.0-local}
+    profiles:
+      - backup
+    container_name: weiquan-backup
+    user: "10001:10001"
+    read_only: true
+    restart: "no"
+    init: true
+    env_file:
+      - /etc/weiquan/backup.env
+    environment:
+      BACKUP_STAGING_DIR: /srv/weiquan/backup-staging
+    command:
+      - /app/deploy/backup/backup-postgres.sh
+    volumes:
+      - type: bind
+        source: /srv/weiquan/backup-staging
+        target: /srv/weiquan/backup-staging
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    shm_size: 256m
+    mem_limit: 512m
+    pids_limit: 128
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    depends_on:
+      postgres:
+        condition: service_healthy
     networks:
       - backend
 

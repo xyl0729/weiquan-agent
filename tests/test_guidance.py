@@ -52,6 +52,32 @@ def test_communication_guide_is_strict_and_actionable() -> None:
         )
 
 
+def test_generic_service_request_does_not_add_property_collection_warning():
+    result = GuidanceBuilder().build(coverage('service_contract'),
+        facts={'request': '请解释损坏赔偿依据'}, message='服务中物品受损，请解释赔偿依据。')
+    assert '强行取物' not in result.model_dump_json()
+
+
+def test_friend_reporting_a_service_dispute_does_not_replace_the_service_counterparty():
+    facts = {'counterparty': '婚礼摄像工作室', 'request': '只要素材目录和保存期限说明'}
+    builder = GuidanceBuilder()
+    direct = builder.build(coverage('service_contract'), facts=facts,
+        message='工作室说视频太大，只要素材目录和保存期限说明。')
+    reported = builder.build(coverage('service_contract'), facts=facts,
+        message='朋友转述工作室说视频太大，只要素材目录和保存期限说明。')
+    assert reported.evidence_now == direct.evidence_now
+
+
+def test_information_request_preserves_service_evidence_purposes():
+    result = GuidanceBuilder().build(coverage('service_contract'),
+        facts={'request':'只想索取作业记录与处理说明'},
+        message='服务后发现物品有划痕，只想索取作业记录与处理说明。写两句，也告诉我应保留什么。')
+    evidence = '；'.join(result.evidence_now)
+    assert '服务提供方' in evidence and '实际履行' in evidence
+    assert '现状' in evidence and '不补造' in evidence
+    assert not any('赔偿' in text or '退费' in text for text in result.actions)
+
+
 @pytest.mark.parametrize("topic_id", UNVERIFIED_TOPIC_IDS)
 def test_each_unverified_topic_builds_bounded_neutral_guidance(
     topic_id: str,
@@ -200,3 +226,21 @@ def test_unverified_followup_rejects_out_of_range_stage(stage: int) -> None:
             coverage("unknown"),
             stage=stage,
         )
+
+
+@pytest.mark.parametrize("mode", ["unverified_guidance", "emergency_guidance"])
+def test_unknown_topic_letter_does_not_quote_fallback_label(mode: str) -> None:
+    result = GuidanceBuilder().build(
+        coverage(
+            "unknown", mode=mode,
+            risk_flags=["immediate_danger"] if mode == "emergency_guidance" else [],
+        ).model_copy(
+            update={"topic_label": "你描述的这件事"}
+        ),
+        facts={},
+    )
+    message = result.communication_guide.message
+    assert "你描述的这件事" not in message
+    assert message.startswith("您好，我")
+    if mode == "emergency_guidance":
+        assert "紧急情况" in message

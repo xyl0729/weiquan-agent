@@ -1,5 +1,5 @@
 placeholder_data: false
-warning: 法条数据已由用户依据 docs/legal-data-verification-checklist.md 逐条核验；法规更新后需重新核对并重建数据库。
+warning: 原有97条记录沿用用户核验；2026-11-01新增民法典第七百八十三、七百八十四条，由代码修复过程对照中央网信办公布的民法典原文核对。2026-11-13新增第四百六十九、第四百九十条，对照最高人民法院公布原文核对，专业法律复核未完成。法规更新后需重新核对并重建数据库。
 statutes:
 - law_name: 中华人民共和国产品质量法
   law_short: 产品质量法
@@ -347,6 +347,28 @@ statutes:
   source_url: https://flk.npc.gov.cn/detail?id=ff808081729d1efe01729d50b5c500bf
 - law_name: 中华人民共和国民法典
   law_short: 民法典
+  article_no: 第四百六十九条
+  article_num: 469
+  content: '第四百六十九条　当事人订立合同，可以采用书面形式、口头形式或者其他形式。
+
+    书面形式是合同书、信件、电报、电传、传真等可以有形地表现所载内容的形式。
+
+    以电子数据交换、电子邮件等方式能够有形地表现所载内容，并可以随时调取查用的数据电文，视为书面形式。'
+  chapter: 第二章　合同的订立
+  effective_date: '2021-01-01'
+  source_url: https://www.court.gov.cn/zixun/xiangqing/233181.html
+- law_name: 中华人民共和国民法典
+  law_short: 民法典
+  article_no: 第四百九十条
+  article_num: 490
+  content: '第四百九十条　当事人采用合同书形式订立合同的，自当事人均签名、盖章或者按指印时合同成立。在签名、盖章或者按指印之前，当事人一方已经履行主要义务，对方接受时，该合同成立。
+
+    法律、行政法规规定或者当事人约定合同应当采用书面形式订立，当事人未采用书面形式但是一方已经履行主要义务，对方接受时，该合同成立。'
+  chapter: 第二章　合同的订立
+  effective_date: '2021-01-01'
+  source_url: https://www.court.gov.cn/zixun/xiangqing/233181.html
+- law_name: 中华人民共和国民法典
+  law_short: 民法典
   article_no: 第四百九十六条
   article_num: 496
   content: '第四百九十六条　格式条款是当事人为了重复使用而预先拟定，并在订立合同时未与对方协商的条款。
@@ -565,7 +587,9 @@ statutes:
   law_short: 民法典
   article_no: 第七百三十四条
   article_num: 734
-  content: 第七百三十四条　租赁期限届满，承租人继续使用租赁物，出租人没有提出异议的，原租赁合同继续有效，但是租赁期限为不定期。
+  content: '第七百三十四条　租赁期限届满，承租人继续使用租赁物，出租人没有提出异议的，原租赁合同继续有效，但是租赁期限为不定期。
+
+    租赁期限届满，房屋承租人享有以同等条件优先承租的权利。'
   chapter: 第十四章　租赁合同
   effective_date: '2021-01-01'
   source_url: https://flk.npc.gov.cn/detail?id=ff808081729d1efe01729d50b5c500bf
@@ -587,6 +611,22 @@ statutes:
   chapter: 第十七章　承揽合同
   effective_date: '2021-01-01'
   source_url: https://flk.npc.gov.cn/detail?id=ff808081729d1efe01729d50b5c500bf
+- law_name: 中华人民共和国民法典
+  law_short: 民法典
+  article_no: 第七百八十三条
+  article_num: 783
+  content: 第七百八十三条　定作人未向承揽人支付报酬或者材料费等价款的，承揽人对完成的工作成果享有留置权或者有权拒绝交付，但是当事人另有约定的除外。
+  chapter: 第十七章　承揽合同
+  effective_date: '2021-01-01'
+  source_url: https://www.cac.gov.cn/2020-06/01/c_15925617772683192.htm
+- law_name: 中华人民共和国民法典
+  law_short: 民法典
+  article_no: 第七百八十四条
+  article_num: 784
+  content: 第七百八十四条　承揽人应当妥善保管定作人提供的材料以及完成的工作成果，因保管不善造成毁损、灭失的，应当承担赔偿责任。
+  chapter: 第十七章　承揽合同
+  effective_date: '2021-01-01'
+  source_url: https://www.cac.gov.cn/2020-06/01/c_15925617772683192.htm
 - law_name: 中华人民共和国民法典
   law_short: 民法典
   article_no: 第七百八十七条
@@ -1041,3 +1081,187 @@ statutes:
   chapter: 第九章　法律责任
   effective_date: '2025-12-01'
   source_url: https://flk.npc.gov.cn/detail?id=7b5a76d0461745a08d3f964916b87ef3
+
+- law_name: 中华人民共和国民法典
+  law_short: 民法典
+  article_no: 第五百九十二条
+  article_num: 592
+  content: '第五百九十二条　当事人都违反合同的，应当各自承担相应的责任。
+
+    当事人一方违约造成对方损失，对方对损失的发生有过错的，可以减少相应的损失赔偿额。'
+  effective_date: '2021-01-01'
+  source_url: https://www.court.gov.cn/zixun/xiangqing/233181.html
+- law_name: 中华人民共和国民法典
+  law_short: 民法典
+  article_no: 第八百三十二条
+  article_num: 832
+  content: 第八百三十二条　承运人对运输过程中货物的毁损、灭失承担赔偿责任。但是，承运人证明货物的毁损、灭失是因不可抗力、货物本身的自然性质或者合理损耗以及托运人、收货人的过错造成的，不承担赔偿责任。
+  effective_date: '2021-01-01'
+  source_url: https://www.court.gov.cn/zixun/xiangqing/233181.html
+- law_name: 中华人民共和国民法典
+  law_short: 民法典
+  article_no: 第八百三十三条
+  article_num: 833
+  content: 第八百三十三条　货物的毁损、灭失的赔偿额，当事人有约定的，按照其约定；没有约定或者约定不明确，依据本法第五百一十条的规定仍不能确定的，按照交付或者应当交付时货物到达地的市场价格计算。法律、行政法规对赔偿额的计算方法和赔偿限额另有规定的，依照其规定。
+  effective_date: '2021-01-01'
+  source_url: https://www.court.gov.cn/zixun/xiangqing/233181.html
+- law_name: 最高人民法院关于适用《中华人民共和国民法典》合同编通则若干问题的解释
+  law_short: 民法典合同编通则解释
+  article_no: 第六十四条
+  article_num: 64
+  content: '第六十四条 当事人一方通过反诉或者抗辩的方式，请求调整违约金的，人民法院依法予以支持。
+
+    违约方主张约定的违约金过分高于违约造成的损失，请求予以适当减少的，应当承担举证责任。非违约方主张约定的违约金合理的，也应当提供相应的证据。
+
+    当事人仅以合同约定不得对违约金进行调整为由主张不予调整违约金的，人民法院不予支持。'
+  effective_date: '2023-12-05'
+  source_url: https://www.court.gov.cn/zixun/xiangqing/419382.html
+- law_name: 最高人民法院关于适用《中华人民共和国民法典》合同编通则若干问题的解释
+  law_short: 民法典合同编通则解释
+  article_no: 第六十五条
+  article_num: 65
+  content: '第六十五条 当事人主张约定的违约金过分高于违约造成的损失，请求予以适当减少的，人民法院应当以民法典第五百八十四条规定的损失为基础，兼顾合同主体、交易类型、合同的履行情况、当事人的过错程度、履约背景等因素，遵循公平原则和诚信原则进行衡量，并作出裁判。
+
+    约定的违约金超过造成损失的百分之三十的，人民法院一般可以认定为过分高于造成的损失。
+
+    恶意违约的当事人一方请求减少违约金的，人民法院一般不予支持。'
+  effective_date: '2023-12-05'
+  source_url: https://www.court.gov.cn/zixun/xiangqing/419382.html
+- law_name: 最高人民法院关于适用《中华人民共和国民法典》合同编通则若干问题的解释
+  law_short: 民法典合同编通则解释
+  article_no: 第六十六条
+  article_num: 66
+  content: '第六十六条 当事人一方请求对方支付违约金，对方以合同不成立、无效、被撤销、确定不发生效力、不构成违约或者非违约方不存在损失等为由抗辩，未主张调整过高的违约金的，人民法院应当就若不支持该抗辩，当事人是否请求调整违约金进行释明。第一审人民法院认为抗辩成立且未予释明，第二审人民法院认为应当判决支付违约金的，可以直接释明，并根据当事人的请求，在当事人就是否应当调整违约金充分举证、质证、辩论后，依法判决适当减少违约金。
+
+    被告因客观原因在第一审程序中未到庭参加诉讼，但是在第二审程序中到庭参加诉讼并请求减少违约金的，第二审人民法院可以在当事人就是否应当调整违约金充分举证、质证、辩论后，依法判决适当减少违约金。'
+  effective_date: '2023-12-05'
+  source_url: https://www.court.gov.cn/zixun/xiangqing/419382.html
+- law_name: 最高人民法院关于审理预付式消费民事纠纷案件适用法律若干问题的解释
+  law_short: 预付式消费司法解释
+  article_no: 第一条
+  article_num: 1
+  content: 第一条在零售、住宿、餐饮、健身、出行、理发、美容、培训、养老、旅游等生活消费领域，经营者收取预付款后多次或者持续向消费者兑付商品或者提供服务产生的纠纷适用本解释。
+  effective_date: '2025-05-01'
+  source_url: https://www.court.gov.cn/zixun/xiangqing/459321.html
+- law_name: 最高人民法院关于审理预付式消费民事纠纷案件适用法律若干问题的解释
+  law_short: 预付式消费司法解释
+  article_no: 第十五条
+  article_num: 15
+  content: '第十五条预付式消费合同解除、无效、被撤销或者确定不发生效力，消费者请求经营者返还剩余预付款并支付利息的，人民法院应予支持。返还预付款本金应为预付款扣减已兑付商品或者提供服务的价款后的余额。
+
+    预付式消费合同解除、无效、被撤销或者确定不发生效力，当事人依照民法典第一百五十七条、第五百六十六条等规定请求赔偿其支付的合理费用等损失的，人民法院应予支持，但当事人因不可抗力或者情势变更解除合同的除外。
+
+    经营者支付给员工等人员的预付款提成不属于前款规定的合理费用。'
+  effective_date: '2025-05-01'
+  source_url: https://www.court.gov.cn/zixun/xiangqing/459321.html
+- law_name: 最高人民法院关于审理预付式消费民事纠纷案件适用法律若干问题的解释
+  law_short: 预付式消费司法解释
+  article_no: 第十八条
+  article_num: 18
+  content: '第十八条非因消费者原因返还预付款的，人民法院按下列方式计算已兑付商品或者提供服务的价款：
+
+    （一）经营者向消费者提供折扣商品或者服务的，按折扣价计算已兑付商品或者提供服务的价款；
+
+    （二）经营者向消费者赠送消费金额的，根据消费者实付金额与实付金额加赠送金额之比计算优惠比例，按优惠比例计算已兑付商品或者提供服务的价款。
+
+    当事人就已兑付商品或者提供服务折价作出对消费者更有利的约定的，按照约定处理。'
+  effective_date: '2025-05-01'
+  source_url: https://www.court.gov.cn/zixun/xiangqing/459321.html
+- law_name: 最高人民法院关于审理预付式消费民事纠纷案件适用法律若干问题的解释
+  law_short: 预付式消费司法解释
+  article_no: 第十九条
+  article_num: 19
+  content: '第十九条因消费者原因返还预付款，经营者向消费者提供折扣商品、服务或者向消费者赠送消费金额的，人民法院应当按商品或者服务打折前的价格计算已兑付商品或者提供服务的价款。
+
+    消费者主张打折前的价格明显不合理，经营者不能提供打折前价格交易记录的，人民法院可以按照订立合同时履行地同类商品或者服务的市场价格计算已兑付商品或者提供服务的价款。
+
+    当事人就已兑付商品或者提供服务折价作出对消费者更有利的约定的，按照约定处理。'
+  effective_date: '2025-05-01'
+  source_url: https://www.court.gov.cn/zixun/xiangqing/459321.html
+- law_name: 最高人民法院关于审理预付式消费民事纠纷案件适用法律若干问题的解释
+  law_short: 预付式消费司法解释
+  article_no: 第二十五条
+  article_num: 25
+  content: 第二十五条经营者控制合同文本或者记录消费内容、消费次数、消费金额、预付款余额等信息的证据，无正当理由拒不提交，消费者主张该证据的内容不利于经营者的，人民法院可以根据消费者的主张认定争议事实。
+  effective_date: '2025-05-01'
+  source_url: https://www.court.gov.cn/zixun/xiangqing/459321.html
+- law_name: 中华人民共和国民法典
+  law_short: 民法典
+  article_no: 第五百一十条
+  article_num: 510
+  content: 第五百一十条 合同生效后，当事人就质量、价款或者报酬、履行地点等内容没有约定或者约定不明确的，可以协议补充；不能达成补充协议的，按照合同相关条款或者交易习惯确定。
+  effective_date: '2021-01-01'
+  source_url: https://www.court.gov.cn/zixun/xiangqing/233181.html
+- law_name: 住房租赁条例
+  law_short: 住房租赁条例
+  article_no: 第二条
+  article_num: 2
+  content: 第二条　城镇国有土地上住房租赁活动及其监督管理，适用本条例。
+  chapter: null
+  effective_date: '2025-09-15'
+  source_url: https://www.gov.cn/zhengce/content/202507/content_7032955.htm
+- law_name: 住房租赁条例
+  law_short: 住房租赁条例
+  article_no: 第五十条
+  article_num: 50
+  content: 第五十条　本条例自2025年9月15日起施行。
+  chapter: null
+  effective_date: '2025-09-15'
+  source_url: https://www.gov.cn/zhengce/content/202507/content_7032955.htm
+- law_name: 中华人民共和国民法典
+  law_short: 民法典
+  article_no: 第十九条
+  article_num: 19
+  content: 第十九条　八周岁以上的未成年人为限制民事行为能力人，实施民事法律行为由其法定代理人代理或者经其法定代理人同意、追认；但是，可以独立实施纯获利益的民事法律行为或者与其年龄、智力相适应的民事法律行为。
+  chapter: null
+  effective_date: '2021-01-01'
+  source_url: https://www.court.gov.cn/zixun/xiangqing/233181.html
+- law_name: 中华人民共和国民法典
+  law_short: 民法典
+  article_no: 第二十条
+  article_num: 20
+  content: 第二十条　不满八周岁的未成年人为无民事行为能力人，由其法定代理人代理实施民事法律行为。
+  chapter: null
+  effective_date: '2021-01-01'
+  source_url: https://www.court.gov.cn/zixun/xiangqing/233181.html
+- law_name: 中华人民共和国民法典
+  law_short: 民法典
+  article_no: 第二十一条
+  article_num: 21
+  content: '第二十一条　不能辨认自己行为的成年人为无民事行为能力人，由其法定代理人代理实施民事法律行为。
+
+    八周岁以上的未成年人不能辨认自己行为的，适用前款规定。'
+  chapter: null
+  effective_date: '2021-01-01'
+  source_url: https://www.court.gov.cn/zixun/xiangqing/233181.html
+
+- law_name: 最高人民法院关于适用《中华人民共和国民事诉讼法》的解释
+  law_short: 民事诉讼法解释
+  article_no: 第九十条
+  article_num: 90
+  content: '第九十条  当事人对自己提出的诉讼请求所依据的事实或者反驳对方诉讼请求所依据的事实，应当提供证据加以证明，但法律另有规定的除外。
+
+    在作出判决前，当事人未能提供证据或者证据不足以证明其事实主张的，由负有举证证明责任的当事人承担不利的后果。'
+  chapter: 四、证据
+  effective_date: '2022-04-10'
+  source_url: https://www.court.gov.cn/fabu/xiangqing/353651.html
+- law_name: 最高人民法院关于适用《中华人民共和国民事诉讼法》的解释
+  law_short: 民事诉讼法解释
+  article_no: 第九十一条
+  article_num: 91
+  content: '第九十一条  人民法院应当依照下列原则确定举证证明责任的承担，但法律另有规定的除外：
+
+    (一)主张法律关系存在的当事人，应当对产生该法律关系的基本事实承担举证证明责任；
+
+    (二)主张法律关系变更、消灭或者权利受到妨害的当事人，应当对该法律关系变更、消灭或者权利受到妨害的基本事实承担举证证明责任。'
+  chapter: 四、证据
+  effective_date: '2022-04-10'
+  source_url: https://www.court.gov.cn/fabu/xiangqing/353651.html
+- law_name: 最高人民法院关于民事诉讼证据的若干规定
+  law_short: 民事诉讼证据规定
+  article_no: 第九十五条
+  article_num: 95
+  content: 第九十五条  一方当事人控制证据无正当理由拒不提交，对待证事实负有举证责任的当事人主张该证据的内容不利于控制人的，人民法院可以认定该主张成立。
+  chapter: 五、证据的审核认定
+  effective_date: '2020-05-01'
+  source_url: https://www.court.gov.cn/fabu/xiangqing/212721.html

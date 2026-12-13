@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import hashlib
+import hmac
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from threading import RLock
 from typing import Protocol
 from uuid import UUID, uuid4
@@ -80,6 +82,8 @@ class AuthStore(Protocol):
         *,
         token_digest: str,
         now: datetime,
+        email: str | None = None,
+        max_failed_attempts: int = 5,
     ) -> UserRecord | None: ...
 
     def consume_password_reset(
@@ -191,6 +195,7 @@ class _TokenState:
     expires_at: datetime
     consumed_at: datetime | None = None
     invalidated_at: datetime | None = None
+    failed_attempts: int = 0
 
 
 class InMemoryAuthStore:
@@ -224,9 +229,33 @@ class InMemoryAuthStore:
             self._expire_pending(now=now, pending_ttl=pending_ttl)
             existing_id = self._email_index.get(email)
             if existing_id is not None:
+                existing = self._users[existing_id]
+                if existing.status == "pending_verification":
+                    for state in self._tokens.values():
+                        if (
+                            state.user_id == existing.id
+                            and state.purpose == "email_verification"
+                            and state.consumed_at is None
+                            and state.invalidated_at is None
+                        ):
+                            state.invalidated_at = now
+                    updated = replace(
+                        existing,
+                        password_hash=password_hash,
+                        created_at=now,
+                        updated_at=now,
+                    )
+                    self._users[existing_id] = updated
+                    self._privacy.add(
+                        (existing.id, "registration", policy_version)
+                    )
+                    return RegistrationDecision(
+                        status="duplicate",
+                        user=updated,
+                    )
                 return RegistrationDecision(
                     status="duplicate",
-                    user=self._users[existing_id],
+                    user=existing,
                 )
             if (
                 self.capacity_used(now=now, pending_ttl=pending_ttl)
@@ -382,18 +411,48 @@ class InMemoryAuthStore:
         *,
         token_digest: str,
         now: datetime,
+        email: str | None = None,
+        max_failed_attempts: int = 5,
     ) -> UserRecord | None:
         with self._lock:
-            state = self._active_token(
-                token_digest,
-                purpose="email_verification",
-                now=now,
-            )
-            if state is None:
-                return None
-            user = self._users.get(state.user_id)
-            if user is None or user.status != "pending_verification":
-                return None
+            if email is not None:
+                user_id = self._email_index.get(email)
+                if user_id is None:
+                    return None
+                user = self._users.get(user_id)
+                if user is None or user.status != "pending_verification":
+                    return None
+                active_tokens = [
+                    candidate
+                    for candidate in self._tokens.values()
+                    if (
+                        candidate.user_id == user_id
+                        and candidate.purpose == "email_verification"
+                        and candidate.consumed_at is None
+                        and candidate.invalidated_at is None
+                        and candidate.expires_at > now
+                    )
+                ]
+                if not active_tokens:
+                    return None
+                state = max(active_tokens, key=lambda item: item.created_at)
+                if not hmac.compare_digest(state.digest, token_digest):
+                    if max_failed_attempts >= 1:
+                        state.failed_attempts += 1
+                        if state.failed_attempts >= max_failed_attempts:
+                            state.invalidated_at = now
+                    return None
+            else:
+                state = self._active_token(
+                    token_digest,
+                    purpose="email_verification",
+                    now=now,
+                )
+                if state is None:
+                    return None
+                user = self._users.get(state.user_id)
+                if user is None or user.status != "pending_verification":
+                    return None
             state.consumed_at = now
             activated = replace(
                 user,
@@ -686,8 +745,45 @@ class InMemoryAuthStore:
 
 
 class PostgresAuthStore:
-    def __init__(self, engine: Engine) -> None:
+    def __init__(
+        self,
+        engine: Engine,
+        *,
+        capacity_limit: int | None = None,
+    ) -> None:
+        if capacity_limit is not None and capacity_limit < 1:
+            raise ValueError("注册容量必须大于 0")
         self.engine = engine
+        self.capacity_limit = capacity_limit
+
+    def sync_registration_capacity(
+        self,
+        capacity_limit: int,
+        *,
+        now: datetime | None = None,
+    ) -> int:
+        normalized = int(capacity_limit)
+        if normalized < 1:
+            raise ValueError("注册容量必须大于 0")
+        current = (now or datetime.now(UTC)).astimezone(UTC)
+        with self.engine.begin() as connection:
+            connection.execute(
+                postgresql_insert(registration_capacity)
+                .values(
+                    id=1,
+                    capacity_limit=normalized,
+                    updated_at=current,
+                )
+                .on_conflict_do_update(
+                    index_elements=[registration_capacity.c.id],
+                    set_={
+                        "capacity_limit": normalized,
+                        "updated_at": current,
+                    },
+                )
+            )
+        self.capacity_limit = normalized
+        return normalized
 
     def register_pending(
         self,
@@ -707,8 +803,22 @@ class PostgresAuthStore:
                 .where(registration_capacity.c.id == 1)
                 .with_for_update()
             ).mappings().one()
+            stored_limit = int(capacity["capacity_limit"])
+            if (
+                self.capacity_limit is not None
+                and stored_limit != self.capacity_limit
+            ):
+                connection.execute(
+                    update(registration_capacity)
+                    .where(registration_capacity.c.id == 1)
+                    .values(
+                        capacity_limit=self.capacity_limit,
+                        updated_at=now,
+                    )
+                )
+                stored_limit = self.capacity_limit
             effective_limit = _effective_capacity_limit(
-                int(capacity["capacity_limit"]),
+                stored_limit,
                 capacity_limit,
             )
             connection.execute(
@@ -732,6 +842,54 @@ class PostgresAuthStore:
                 )
             ).mappings().one_or_none()
             if existing is not None:
+                if existing["status"] == "pending_verification":
+                    connection.execute(
+                        update(auth_tokens)
+                        .where(
+                            auth_tokens.c.user_id == existing["id"],
+                            auth_tokens.c.purpose == "email_verification",
+                            auth_tokens.c.consumed_at.is_(None),
+                            auth_tokens.c.invalidated_at.is_(None),
+                        )
+                        .values(invalidated_at=now)
+                    )
+                    updated_result = connection.execute(
+                        update(users)
+                        .where(
+                            users.c.id == existing["id"],
+                            users.c.status == "pending_verification",
+                        )
+                        .values(
+                            password_hash=password_hash,
+                            created_at=now,
+                            updated_at=now,
+                        )
+                    )
+                    if updated_result.rowcount == 1:
+                        connection.execute(
+                            postgresql_insert(privacy_acceptances)
+                            .values(
+                                id=str(uuid4()),
+                                user_id=existing["id"],
+                                context="registration",
+                                policy_version=policy_version,
+                                accepted_at=now,
+                            )
+                            .on_conflict_do_nothing(
+                                index_elements=[
+                                    privacy_acceptances.c.user_id,
+                                    privacy_acceptances.c.context,
+                                    privacy_acceptances.c.policy_version,
+                                ]
+                            )
+                        )
+                    refreshed = connection.execute(
+                        select(users).where(users.c.id == existing["id"])
+                    ).mappings().one()
+                    return RegistrationDecision(
+                        status="duplicate",
+                        user=_user_from_row(refreshed),
+                    )
                 return RegistrationDecision(
                     status="duplicate",
                     user=_user_from_row(existing),
@@ -797,6 +955,20 @@ class PostgresAuthStore:
                 .where(registration_capacity.c.id == 1)
                 .with_for_update()
             ).mappings().one()
+            stored_limit = int(capacity["capacity_limit"])
+            if (
+                self.capacity_limit is not None
+                and stored_limit != self.capacity_limit
+            ):
+                connection.execute(
+                    update(registration_capacity)
+                    .where(registration_capacity.c.id == 1)
+                    .values(
+                        capacity_limit=self.capacity_limit,
+                        updated_at=now,
+                    )
+                )
+                stored_limit = self.capacity_limit
             connection.execute(
                 update(users)
                 .where(
@@ -835,7 +1007,7 @@ class PostgresAuthStore:
                     )
                 )
             ).scalar_one()
-            if used >= capacity["capacity_limit"]:
+            if used >= stored_limit:
                 return RegistrationDecision(status="capacity_full")
             connection.execute(
                 insert(users).values(
@@ -946,11 +1118,17 @@ class PostgresAuthStore:
         now: datetime,
         expires_at: datetime,
     ) -> None:
+        normalized_user_id = _uuid(user_id)
         with self.engine.begin() as connection:
+            connection.execute(
+                select(users.c.id)
+                .where(users.c.id == normalized_user_id)
+                .with_for_update()
+            ).scalar_one_or_none()
             connection.execute(
                 update(auth_tokens)
                 .where(
-                    auth_tokens.c.user_id == _uuid(user_id),
+                    auth_tokens.c.user_id == normalized_user_id,
                     auth_tokens.c.purpose == purpose,
                     auth_tokens.c.consumed_at.is_(None),
                     auth_tokens.c.invalidated_at.is_(None),
@@ -960,7 +1138,7 @@ class PostgresAuthStore:
             connection.execute(
                 insert(auth_tokens).values(
                     id=str(uuid4()),
-                    user_id=_uuid(user_id),
+                    user_id=normalized_user_id,
                     purpose=purpose,
                     token_digest=token_digest,
                     created_at=now,
@@ -973,16 +1151,87 @@ class PostgresAuthStore:
         *,
         token_digest: str,
         now: datetime,
+        email: str | None = None,
+        max_failed_attempts: int = 5,
     ) -> UserRecord | None:
         with self.engine.begin() as connection:
-            token = self._lock_active_token(
-                connection,
-                token_digest=token_digest,
-                purpose="email_verification",
-                now=now,
-            )
-            if token is None:
-                return None
+            if email is not None:
+                pending_user_id = connection.execute(
+                    select(users.c.id).where(
+                        users.c.email_normalized == email,
+                        users.c.status == "pending_verification",
+                    )
+                ).scalar_one_or_none()
+                if pending_user_id is None:
+                    return None
+                token = connection.execute(
+                    select(auth_tokens)
+                    .where(
+                        auth_tokens.c.user_id == pending_user_id,
+                        auth_tokens.c.purpose == "email_verification",
+                        auth_tokens.c.consumed_at.is_(None),
+                        auth_tokens.c.invalidated_at.is_(None),
+                        auth_tokens.c.expires_at > now,
+                    )
+                    .order_by(
+                        auth_tokens.c.created_at.desc(),
+                        auth_tokens.c.id.desc(),
+                    )
+                    .limit(1)
+                    .with_for_update()
+                ).mappings().one_or_none()
+                if token is None:
+                    return None
+                if not hmac.compare_digest(
+                    str(token["token_digest"]),
+                    token_digest,
+                ):
+                    if max_failed_attempts >= 1:
+                        fail_digest = hashlib.sha256(
+                            f"verify-code-fail:{token['id']}".encode("utf-8")
+                        ).hexdigest()
+                        fail_count = connection.execute(
+                            postgresql_insert(security_rate_limits)
+                            .values(
+                                id=str(uuid4()),
+                                action="verify_code_failures",
+                                key_digest=fail_digest,
+                                window_started_at=token["created_at"],
+                                request_count=1,
+                                expires_at=token["expires_at"],
+                            )
+                            .on_conflict_do_update(
+                                index_elements=[
+                                    security_rate_limits.c.action,
+                                    security_rate_limits.c.key_digest,
+                                    security_rate_limits.c.window_started_at,
+                                ],
+                                set_={
+                                    "request_count": (
+                                        security_rate_limits.c.request_count
+                                        + 1
+                                    ),
+                                    "expires_at": token["expires_at"],
+                                },
+                            )
+                            .returning(security_rate_limits.c.request_count)
+                        ).scalar_one()
+                        if int(fail_count) >= max_failed_attempts:
+                            connection.execute(
+                                update(auth_tokens)
+                                .where(auth_tokens.c.id == token["id"])
+                                .values(invalidated_at=now)
+                            )
+                    return None
+            else:
+                token = self._lock_active_token(
+                    connection,
+                    token_digest=token_digest,
+                    purpose="email_verification",
+                    now=now,
+                )
+                if token is None:
+                    return None
             user = connection.execute(
                 select(users)
                 .where(
@@ -1211,7 +1460,7 @@ class PostgresAuthStore:
         normalized_user_id = _uuid(user_id)
         session_id = str(uuid4())
         with self.engine.begin() as connection:
-            connection.execute(
+            updated = connection.execute(
                 update(users)
                 .where(
                     users.c.id == normalized_user_id,
@@ -1219,6 +1468,8 @@ class PostgresAuthStore:
                 )
                 .values(password_hash=password_hash, updated_at=now)
             )
+            if updated.rowcount != 1:
+                raise ValueError("用户不存在或未激活")
             connection.execute(
                 update(auth_sessions)
                 .where(

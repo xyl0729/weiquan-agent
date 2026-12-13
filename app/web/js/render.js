@@ -96,6 +96,11 @@ function collectRefs() {
     accountButton: requiredElement("account-button"),
     accountSummary: requiredElement("account-summary"),
     quotaSummary: requiredElement("quota-summary"),
+    trialStrip: requiredElement("trial-strip"),
+    trialStripTitle: requiredElement("trial-strip-title"),
+    trialStripDescription: requiredElement("trial-strip-description"),
+    trialStripBenefit: requiredElement("trial-strip-benefit"),
+    trialAgain: requiredElement("trial-again"),
     newScreen: requiredElement("new-screen"),
     newForm: requiredElement("new-form"),
     newMessage: requiredElement("new-message"),
@@ -164,12 +169,32 @@ function renderIdentity(refs, state) {
   const identity = state.identity;
   const status = identity.status;
   const quota = identity.quota;
+  const anonymousTrialEnabled = state.anonymousTrialEnabled !== false;
   refs.app.dataset.identity = status;
+  refs.app.dataset.anonymousTrial = String(anonymousTrialEnabled);
   refs.accountButton.disabled = ["loading", "local"].includes(status);
+  refs.trialAgain.hidden = !anonymousTrialEnabled;
+  refs.trialAgain.disabled = !anonymousTrialEnabled;
   refs.quotaSummary.dataset.exhausted = String(
     identityQuotaExhausted(identity),
   );
   refs.quotaSummary.removeAttribute("title");
+
+  if (anonymousTrialEnabled) {
+    refs.trialStrip.setAttribute("aria-label", "匿名试用说明");
+    refs.trialStripTitle.textContent = "无需注册即可试用";
+    refs.trialStripDescription.textContent =
+      "累计 5 次纯文字咨询，当前页面内可连续追问";
+    refs.trialStripBenefit.textContent =
+      "登录后可保存历史、上传材料并使用独立额度";
+  } else {
+    refs.trialStrip.setAttribute("aria-label", "登录引导");
+    refs.trialStripTitle.textContent = "当前仅限受邀/已注册账户登录使用";
+    refs.trialStripDescription.textContent =
+      "暂未开放匿名试用，请先登录或注册账号后再开始咨询。";
+    refs.trialStripBenefit.textContent =
+      "登录后可保存历史、上传材料并使用独立额度";
+  }
 
   if (status === "local") {
     refs.accountSummary.textContent = "本地完整测试";
@@ -182,12 +207,12 @@ function renderIdentity(refs, state) {
     refs.accountSummary.textContent =
       identity.user?.email || "已登录";
     refs.quotaSummary.textContent = quota
-      ? `今日 ${quota.remaining_daily} · 本月 ${quota.remaining_monthly}`
+      ? `今日剩余 ${quota.remaining_tokens} / ${quota.daily_token_limit} token · 已用 ${quota.used_tokens} · 预留/待结算 ${quota.reserved_tokens}`
       : "正在读取额度";
     if (quota) {
       refs.quotaSummary.title = [
         `日额度重置：${formatQuotaReset(quota.day_resets_at)}`,
-        `月额度重置：${formatQuotaReset(quota.month_resets_at)}`,
+        "北京时间零点重置；生成、审核和修稿均计入",
       ].join("；");
     }
     return;
@@ -208,6 +233,8 @@ function renderIdentity(refs, state) {
     refs.quotaSummary.textContent = "正在读取额度";
   } else if (status === "disabled") {
     refs.quotaSummary.textContent = "咨询暂不可用";
+  } else if (!anonymousTrialEnabled) {
+    refs.quotaSummary.textContent = "仅限受邀/已注册账户登录";
   } else if (quota) {
     refs.quotaSummary.textContent =
       `试用剩余 ${quota.remaining_total} 次`;
@@ -218,6 +245,11 @@ function renderIdentity(refs, state) {
 
 function renderNewComposer(refs, state) {
   const workspaceAccess = hasWorkspaceAccess(state.identity);
+  const anonymousTrialEnabled = state.anonymousTrialEnabled !== false;
+  const canConsult = identityCanConsult(
+    state.identity,
+    anonymousTrialEnabled,
+  );
   const limit = workspaceAccess ? 4000 : 3000;
   refs.newMessage.maxLength = limit;
   setInputValue(refs.newMessage, state.draftNew);
@@ -226,7 +258,7 @@ function renderNewComposer(refs, state) {
   refs.newMessageError.textContent = state.inputErrors.new;
   setLoadingButton(refs.newSend, state.busy.consult);
   const identityBlocked =
-    !identityCanConsult(state.identity) ||
+    !canConsult ||
     identityQuotaExhausted(state.identity);
   refs.newSend.disabled =
     state.busy.consult ||
@@ -237,7 +269,11 @@ function renderNewComposer(refs, state) {
     );
   refs.newMessage.disabled =
     state.busy.consult ||
-    !identityCanConsult(state.identity);
+    !canConsult;
+  refs.newMessage.placeholder =
+    !anonymousTrialEnabled && !workspaceAccess
+      ? "当前仅限受邀/已注册账户登录使用，请先登录账号。"
+      : "例如：商家发错货，但拒绝退款，我已经联系过平台客服……";
   refs.newForm.setAttribute("aria-busy", String(state.busy.consult));
   for (const starter of document.querySelectorAll(".starter")) {
     starter.disabled = state.busy.consult || identityBlocked;
@@ -246,6 +282,7 @@ function renderNewComposer(refs, state) {
 
 function renderCaseComposer(refs, state) {
   const workspaceAccess = hasWorkspaceAccess(state.identity);
+  const anonymousTrialEnabled = state.anonymousTrialEnabled !== false;
   const limit = workspaceAccess ? 4000 : 3000;
   refs.caseMessage.maxLength = limit;
   setInputValue(refs.caseMessage, state.draftCase);
@@ -253,7 +290,7 @@ function renderCaseComposer(refs, state) {
     `${characterLength(state.draftCase)} / ${limit}`;
   refs.caseMessageError.textContent = state.inputErrors.case;
   const readOnly =
-    !identityCanConsult(state.identity) ||
+    !identityCanConsult(state.identity, anonymousTrialEnabled) ||
     !state.currentSessionId ||
     state.sessionExpired ||
     state.busy.session;
@@ -1762,13 +1799,17 @@ function latestResponse(turns) {
   return turns.length > 0 ? turns[turns.length - 1].response : null;
 }
 
-function identityCanConsult(identity) {
+function identityCanConsult(identity, anonymousTrialEnabled = true) {
+  if (["local", "authenticated"].includes(identity.status)) {
+    return true;
+  }
+  if (!anonymousTrialEnabled) {
+    return false;
+  }
   return [
-    "local",
     "trial",
     "pending_verification",
     "capacity_full",
-    "authenticated",
   ].includes(identity.status);
 }
 
@@ -1778,8 +1819,7 @@ function identityQuotaExhausted(identity) {
   }
   if (hasRegisteredAccount(identity)) {
     return (
-      identity.quota.remaining_daily <= 0 ||
-      identity.quota.remaining_monthly <= 0
+      identity.quota.remaining_tokens <= 0
     );
   }
   return identity.quota.remaining_total <= 0;

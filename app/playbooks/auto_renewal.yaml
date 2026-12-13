@@ -16,6 +16,11 @@ slots:
         - default_option
         - hidden_term
         - other
+      value_labels:
+        no_reminder: [未提前提醒]
+        default_option: [默认勾选]
+        hidden_term: [隐藏条款]
+        other: [其他]
       ask: 争议主要是续费前未显著提醒、默认勾选搭售服务，还是自动续费条款被隐藏？
   optional:
     - name: charge_amount

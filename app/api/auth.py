@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import base64
+import hashlib
+import hmac
+
 from fastapi import APIRouter, Depends, Request, Response, status
 
 from app.api.schemas import (
@@ -7,6 +11,7 @@ from app.api.schemas import (
     AuthCsrfResponse,
     AuthUserResponse,
     CaptchaConfigResponse,
+    ChangePasswordRequest,
     ForgotPasswordRequest,
     LoginRequest,
     RegisteredQuotaResponse,
@@ -22,8 +27,10 @@ from app.auth.dependencies import (
     require_csrf_context,
     require_same_origin,
 )
+from app.auth.errors import AuthenticationFailedError
 from app.auth.models import AuthContext, UserRecord
 from app.auth.service import AuthService
+from app.auth.tokens import token_digest
 from app.config import Settings
 from app.deps import (
     get_active_settings,
@@ -136,6 +143,9 @@ def login(
         password=payload.password.get_secret_value(),
         client_key=request_client_ip(request),
     )
+    prior_token = request.cookies.get(settings.cookie_name, "").strip()
+    if prior_token and prior_token != result.session_token:
+        service.logout(prior_token)
     response.set_cookie(
         key=settings.cookie_name,
         value=result.session_token,
@@ -171,10 +181,49 @@ def csrf(
     context: AuthContext = Depends(require_auth_context),
     service: AuthService = Depends(get_auth_service),
 ) -> AuthCsrfResponse:
-    del context
+    secret = getattr(service, "_rate_limit_secret", None)
+    store = getattr(service, "store", None)
+    clock = getattr(service, "_clock", None)
+    if (
+        isinstance(secret, (bytes, bytearray))
+        and store is not None
+        and callable(clock)
+    ):
+        derived_token = _derive_session_csrf_token(
+            secret=bytes(secret),
+            session_id=context.session.id,
+            session_token_digest=context.session.token_digest,
+        )
+        derived_digest = token_digest(derived_token)
+        if context.session.csrf_digest != derived_digest:
+            stored = store.set_csrf_digest(
+                token_digest=context.session.token_digest,
+                csrf_digest=derived_digest,
+                now=clock(),
+            )
+            if not stored:
+                raise AuthenticationFailedError()
+        return AuthCsrfResponse(csrf_token=derived_token)
+
     settings: Settings = request.app.state.settings
     token = request.cookies.get(settings.cookie_name, "")
     return AuthCsrfResponse(csrf_token=service.issue_csrf(token))
+
+
+def _derive_session_csrf_token(
+    *,
+    secret: bytes,
+    session_id: str,
+    session_token_digest: str,
+) -> str:
+    mac = hmac.new(
+        secret,
+        f"weiquan-session-csrf-v1:{session_id}:{session_token_digest}".encode(
+            "utf-8"
+        ),
+        hashlib.sha256,
+    ).digest()
+    return base64.urlsafe_b64encode(mac).rstrip(b"=").decode("ascii")
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
@@ -232,6 +281,41 @@ def reset_password(
         client_key=request_client_ip(request),
     )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/change-password",
+    response_model=AuthUserResponse,
+)
+def change_password(
+    payload: ChangePasswordRequest,
+    request: Request,
+    response: Response,
+    settings: Settings = Depends(get_active_settings),
+    context: AuthContext = Depends(require_csrf_context),
+    service: AuthService = Depends(get_auth_service),
+    quota: QuotaService = Depends(get_quota_service),
+) -> AuthUserResponse:
+    result = service.change_password(
+        user_id=context.user.id,
+        current_password=payload.current_password.get_secret_value(),
+        new_password=payload.new_password.get_secret_value(),
+        client_key=request_client_ip(request),
+    )
+    response.set_cookie(
+        key=settings.cookie_name,
+        value=result.session_token,
+        max_age=settings.auth_session_ttl_seconds,
+        path="/",
+        secure=settings.cookie_secure,
+        httponly=True,
+        samesite="lax",
+    )
+    return _auth_user_response(
+        result.user,
+        service=service,
+        quota=quota,
+    )
 
 
 def _auth_user_response(

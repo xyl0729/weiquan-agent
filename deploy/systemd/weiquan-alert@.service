@@ -1,0 +1,22 @@
+[Unit]
+Description=Operational failure alert for %i
+After=network-online.target
+# Prevent alert storms and recursion: never attach OnFailure to this template unit.
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/weiquan/alert.env
+ExecStart=/usr/bin/bash /srv/weiquan/current/deploy/monitoring/send-alert.sh %i
+TimeoutStartSec=30s
+UMask=0077
+DynamicUser=true
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ReadOnlyPaths=/srv/weiquan/current

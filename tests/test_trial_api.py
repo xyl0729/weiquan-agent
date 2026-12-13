@@ -372,5 +372,5 @@ def test_registered_consult_requires_current_privacy_then_returns_quota(
 
         assert accepted.status_code == 200
         assert consulted.status_code == 200
-        assert consulted.json()["quota"]["remaining_daily"] == 9
-        assert consulted.json()["quota"]["remaining_monthly"] == 49
+        assert consulted.json()["quota"]["remaining_tokens"] == 100000
+        assert consulted.json()["quota"]["used_tokens"] == 0

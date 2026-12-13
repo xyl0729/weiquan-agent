@@ -1,5 +1,10 @@
 from __future__ import annotations
 
+from app.agent.regeneration import public_response, stored_response, claim_state, finish_state, RegenerationConflict
+from app.db.case_progress import SQLiteCaseProgressMixin, SQLITE_ACTION_SCHEMA
+from app.db.letter_drafts import SQLiteLetterDraftMixin,SQLITE_LETTER_SCHEMA
+from app.db.workbench import SQLiteWorkbenchMixin, SQLITE_WORKBENCH_SCHEMA
+
 import json
 import re
 import sqlite3
@@ -13,10 +18,13 @@ from uuid import UUID, uuid4
 from app.agent.errors import (
     CaseNoProgressError,
     ConsultationConflictError,
+    ConsultationSessionDeletedError,
     SessionNotFoundError,
 )
 from app.agent.models import UsageInfo
 from app.attachments.errors import AttachmentStateConflictError
+from app.billing.schema import sqlite_schema as case_billing_sqlite_schema
+from app.billing.schema import upgrade_sqlite_checkout, upgrade_sqlite_checkout_evidence, upgrade_sqlite_reconciliation
 from app.db.contracts import (
     LOCAL_DEVELOPMENT_OWNER_ID,
     AttachmentBindingCommand,
@@ -25,6 +33,7 @@ from app.db.contracts import (
 from app.db.models import (
     AttachmentRecord,
     AuditRecord,
+    ConsultationIdempotencyClaim,
     RateLimitDailyRecord,
     SessionHistoryRecord,
     SessionHistoryTurnRecord,
@@ -36,7 +45,8 @@ from app.db.models import (
 )
 
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 12
+DEFAULT_ATTACHMENT_RESERVATION_LEASE_SECONDS = 300.0
 _UNSET = object()
 _PURGE_LIMIT = 100
 _SECRET_PATTERN = re.compile(
@@ -335,23 +345,67 @@ CREATE INDEX IF NOT EXISTS idx_audit_owner_session
 ON audit_records(owner_id, session_id, created_at);
 """
 
+S02_SCHEMA_SQL = """
+CREATE INDEX IF NOT EXISTS idx_attachments_reserved_until
+ON attachments(reserved_until)
+WHERE reservation_id IS NOT NULL;
 
-class SessionStore:
+CREATE TABLE IF NOT EXISTS deleted_sessions (
+    session_id TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL,
+    deleted_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_deleted_sessions_owner_deleted
+ON deleted_sessions(owner_id, deleted_at);
+
+CREATE TABLE IF NOT EXISTS consultation_idempotency_claims (
+    owner_id TEXT NOT NULL,
+    idempotency_key TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    turn_id TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (
+        status IN ('in_flight', 'completed', 'deleted')
+    ),
+    claim_token TEXT NOT NULL,
+    lease_expires_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    CHECK (
+        (status = 'in_flight' AND lease_expires_at IS NOT NULL)
+        OR (status IN ('completed', 'deleted') AND lease_expires_at IS NULL)
+    ),
+    PRIMARY KEY (owner_id, idempotency_key)
+);
+
+CREATE INDEX IF NOT EXISTS idx_consultation_idempotency_claims_session
+ON consultation_idempotency_claims(session_id);
+
+CREATE INDEX IF NOT EXISTS idx_consultation_idempotency_claims_status_lease
+ON consultation_idempotency_claims(status, lease_expires_at);
+"""
+
+
+class SessionStore(SQLiteWorkbenchMixin,SQLiteLetterDraftMixin,SQLiteCaseProgressMixin):
     def __init__(
         self,
         path: Path,
         *,
         ttl_hours: int = 72,
+        retain_expired: bool = False,
         now: Callable[[], datetime] | None = None,
     ) -> None:
         if ttl_hours <= 0:
             raise ValueError("ttl_hours 必须大于 0")
-        self.path = path.resolve()
+        self._is_memory = str(path) == ":memory:"
+        self.path = path if self._is_memory else path.resolve()
         self.ttl = timedelta(hours=ttl_hours)
+        self.retain_expired = retain_expired
         self._now = now or (lambda: datetime.now(UTC))
 
     def initialize(self) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+        if not self._is_memory:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
         connection = sqlite3.connect(self.path, timeout=5)
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
@@ -362,11 +416,25 @@ class SessionStore:
             )
             if version > SCHEMA_VERSION:
                 raise RuntimeError("数据库 schema 版本高于当前程序")
+            if not self._is_memory:
+                connection.execute("PRAGMA journal_mode = WAL")
             if version == SCHEMA_VERSION:
+                return
+            if version in {9, 10, 11}:
+                connection.execute("BEGIN IMMEDIATE")
+                version = connection.execute("PRAGMA user_version").fetchone()[0]
+                if version == 9:
+                    upgrade_sqlite_checkout(connection)
+                if version in {9, 10}:
+                    upgrade_sqlite_reconciliation(connection)
+                if version in {9, 10, 11}:
+                    upgrade_sqlite_checkout_evidence(connection)
+                    connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+                connection.commit()
                 return
             if version == 0 and self._has_user_tables(connection):
                 raise RuntimeError("未识别的数据库 schema 版本")
-            if version not in {0, 1, 2}:
+            if version not in {0, 1, 2, 3, 4, 5, 6, 7, 8}:
                 raise RuntimeError("不支持的数据库 schema 版本")
 
             schema = BASE_SCHEMA_SQL if version == 0 else ""
@@ -374,12 +442,35 @@ class SessionStore:
                 ATTACHMENT_SCHEMA_SQL if version < 2 else ""
             )
             owner_schema = OWNER_SCHEMA_SQL if version < 3 else ""
+            existing_attachment_columns = {
+                str(row[1])
+                for row in connection.execute(
+                    "PRAGMA table_info(attachments)"
+                ).fetchall()
+            }
+            s02_column_alters: list[str] = []
+            if version < 8:
+                if "reservation_owner" not in existing_attachment_columns:
+                    s02_column_alters.append(
+                        "ALTER TABLE attachments ADD COLUMN reservation_owner TEXT;"
+                    )
+                if "reserved_until" not in existing_attachment_columns:
+                    s02_column_alters.append(
+                        "ALTER TABLE attachments ADD COLUMN reserved_until TEXT;"
+                    )
+            s02_schema = "\n".join((*s02_column_alters, S02_SCHEMA_SQL)) if version < 8 else ""
             script = "\n".join(
                 (
                     "BEGIN IMMEDIATE;",
                     schema,
                     attachment_schema,
                     owner_schema,
+                    "ALTER TABLE sessions ADD COLUMN case_metadata_json TEXT NOT NULL DEFAULT '{}';" if version < 4 else "",
+                    SQLITE_ACTION_SCHEMA,
+                    SQLITE_LETTER_SCHEMA,
+                    SQLITE_WORKBENCH_SCHEMA,
+                    s02_schema,
+                    case_billing_sqlite_schema(),
                     f"PRAGMA user_version = {SCHEMA_VERSION};",
                 )
             )
@@ -400,6 +491,7 @@ class SessionStore:
         jurisdiction: str | None = None,
         now: datetime | None = None,
         session_id: str | None = None,
+        reuse_existing: bool = False,
     ) -> SessionRecord:
         created_at = self._utc(now)
         normalized_owner_id = _uuid(owner_id)
@@ -407,7 +499,18 @@ class SessionStore:
         safe_facts = dict(facts or {})
         facts_json = _json(safe_facts)
         expires_at = created_at + self.ttl
-        with self._connect() as connection:
+        with self.transaction(immediate=True) as connection:
+            if session_id is not None:
+                deleted = connection.execute(
+                    """
+                    SELECT 1 FROM deleted_sessions
+                    WHERE session_id = ?
+                    LIMIT 1
+                    """,
+                    (normalized_id,),
+                ).fetchone()
+                if deleted is not None:
+                    raise ConsultationSessionDeletedError()
             connection.execute(
                 """
                 INSERT INTO sessions (
@@ -415,7 +518,7 @@ class SessionStore:
                     followup_round, status, jurisdiction, created_at,
                     updated_at, expires_at
                 ) VALUES (?, ?, ?, ?, 0, 'collecting', ?, ?, ?, ?)
-                """,
+                """ + (" ON CONFLICT(id) DO NOTHING" if reuse_existing else ""),
                 (
                     normalized_id,
                     normalized_owner_id,
@@ -434,6 +537,8 @@ class SessionStore:
                 """,
                 (normalized_id, normalized_owner_id),
             ).fetchone()
+            if reuse_existing:
+                self._require_active(connection, normalized_id, normalized_owner_id, created_at)
         return _session_from_row(_required_row(row))
 
     def get_session(
@@ -445,15 +550,11 @@ class SessionStore:
     ) -> SessionRecord | None:
         normalized_id = _uuid(session_id)
         normalized_owner_id = _uuid(owner_id)
-        current = self._utc(now)
         with self._connect() as connection:
-            self._purge(connection, current)
             row = connection.execute(
-                """
-                SELECT * FROM sessions
-                WHERE id = ? AND owner_id = ?
-                """,
-                (normalized_id, normalized_owner_id),
+                "SELECT * FROM sessions WHERE id = ? AND owner_id = ?"
+                " AND (? OR expires_at > ?)",
+                (normalized_id, normalized_owner_id, self.retain_expired, _iso(self._utc(now))),
             ).fetchone()
         return _session_from_row(row) if row is not None else None
 
@@ -480,9 +581,7 @@ class SessionStore:
         now: datetime | None = None,
     ) -> list[SessionListRecord]:
         normalized_owner_id = _uuid(owner_id)
-        current = self._utc(now)
         with self._connect() as connection:
-            self._purge(connection, current)
             rows = connection.execute(
                 """
                 SELECT
@@ -490,6 +589,7 @@ class SessionStore:
                     sessions.owner_id,
                     sessions.scenario_id,
                     sessions.status,
+                    sessions.case_metadata_json,
                     sessions.created_at,
                     sessions.updated_at,
                     sessions.expires_at,
@@ -503,6 +603,7 @@ class SessionStore:
                     ) AS first_user_message
                 FROM sessions
                 WHERE sessions.owner_id = ?
+                  AND (? OR sessions.expires_at > ?)
                   AND EXISTS (
                     SELECT 1
                     FROM turns
@@ -511,9 +612,50 @@ class SessionStore:
                 )
                 ORDER BY sessions.updated_at DESC, sessions.id
                 """,
-                (normalized_owner_id,),
+                (normalized_owner_id, self.retain_expired, _iso(self._utc(now))),
             ).fetchall()
         return [_session_list_from_row(row) for row in rows]
+
+    def find_session_ids_matching_turn_text(
+        self,
+        *,
+        owner_id: str = LOCAL_DEVELOPMENT_OWNER_ID,
+        session_ids: Sequence[str],
+        query: str,
+        now: datetime | None = None,
+    ) -> set[str]:
+        del now
+        needle = query.strip().casefold()
+        normalized_ids = tuple(_uuid(sid) for sid in session_ids)
+        if not needle or not normalized_ids:
+            return set()
+        normalized_owner_id = _uuid(owner_id)
+        placeholders = ", ".join("?" for _ in normalized_ids)
+        with self._connect() as connection:
+            rows = connection.execute(
+                f"""
+                SELECT session_id, user_message
+                FROM turns
+                WHERE owner_id = ?
+                  AND session_id IN ({placeholders})
+                """,
+                (normalized_owner_id, *normalized_ids),
+            ).fetchall()
+        return {
+            str(row["session_id"])
+            for row in rows
+            if needle in str(row["user_message"]).casefold()
+        }
+
+    def update_case_metadata(self, session_id, *, owner_id, expected_revision, changes):
+        from app.cases.metadata import changed_metadata
+        normalized_id, normalized_owner = _uuid(session_id), _uuid(owner_id)
+        with self.transaction(immediate=True) as connection:
+            self._require_active(connection, normalized_id, normalized_owner, self._utc(None))
+            row = connection.execute("SELECT case_metadata_json FROM sessions WHERE id = ? AND owner_id = ?", (normalized_id, normalized_owner)).fetchone()
+            value = changed_metadata(_load_json(row["case_metadata_json"], dict), expected_revision=expected_revision, changes=changes)
+            connection.execute("UPDATE sessions SET case_metadata_json = ? WHERE id = ? AND owner_id = ?", (_json(value), normalized_id, normalized_owner))
+        return self.require_session(normalized_id, owner_id=normalized_owner)
 
     def get_session_history(
         self,
@@ -524,15 +666,11 @@ class SessionStore:
     ) -> SessionHistoryRecord | None:
         normalized_id = _uuid(session_id)
         normalized_owner_id = _uuid(owner_id)
-        current = self._utc(now)
         with self._connect() as connection:
-            self._purge(connection, current)
             session_row = connection.execute(
-                """
-                SELECT * FROM sessions
-                WHERE id = ? AND owner_id = ?
-                """,
-                (normalized_id, normalized_owner_id),
+                "SELECT * FROM sessions WHERE id = ? AND owner_id = ?"
+                " AND (? OR expires_at > ?)",
+                (normalized_id, normalized_owner_id, self.retain_expired, _iso(self._utc(now))),
             ).fetchone()
             if session_row is None:
                 return None
@@ -618,14 +756,338 @@ class SessionStore:
         normalized_id = _uuid(session_id)
         normalized_owner_id = _uuid(owner_id)
         current = self._utc(now)
-        with self._connect() as connection:
-            self._purge(connection, current)
+        with self.transaction(immediate=True) as connection:
             cursor = connection.execute(
                 """
                 DELETE FROM sessions
                 WHERE id = ? AND owner_id = ?
                 """,
                 (normalized_id, normalized_owner_id),
+            )
+            if cursor.rowcount > 0:
+                connection.execute(
+                    """
+                    INSERT INTO deleted_sessions (session_id, owner_id, deleted_at)
+                    VALUES (?, ?, ?)
+                    ON CONFLICT(session_id) DO UPDATE SET
+                        deleted_at = excluded.deleted_at
+                    """,
+                    (normalized_id, normalized_owner_id, _iso(current)),
+                )
+                connection.execute(
+                    """
+                    UPDATE consultation_idempotency_claims
+                    SET status = 'deleted',
+                        lease_expires_at = NULL,
+                        updated_at = ?
+                    WHERE session_id = ?
+                    """,
+                    (_iso(current), normalized_id),
+                )
+        return cursor.rowcount > 0
+
+    def is_session_deleted(
+        self,
+        session_id: str,
+        *,
+        owner_id: str | None = None,
+    ) -> bool:
+        del owner_id
+        normalized_id = _uuid(session_id)
+        with self._connect() as connection:
+            row = connection.execute(
+                """
+                SELECT 1 FROM deleted_sessions
+                WHERE session_id = ?
+                LIMIT 1
+                """,
+                (normalized_id,),
+            ).fetchone()
+        return row is not None
+
+    def claim_consultation_idempotency(
+        self,
+        *,
+        owner_id: str,
+        idempotency_key: str,
+        session_id: str,
+        turn_id: str,
+        claim_token: str | None = None,
+        lease_seconds: float = 120.0,
+        now: datetime | None = None,
+    ) -> ConsultationIdempotencyClaim:
+        if lease_seconds <= 0:
+            raise ValueError("lease_seconds 必须大于 0")
+        normalized_owner = _uuid(owner_id)
+        normalized_key = _uuid(idempotency_key)
+        normalized_session = _uuid(session_id)
+        normalized_turn = _uuid(turn_id)
+        token = _required_text(claim_token or str(uuid4()), 64)
+        current = self._utc(now)
+        lease_until = current + timedelta(seconds=float(lease_seconds))
+
+        with self.transaction(immediate=True) as connection:
+            deleted = connection.execute(
+                """
+                SELECT 1 FROM deleted_sessions
+                WHERE session_id = ?
+                LIMIT 1
+                """,
+                (normalized_session,),
+            ).fetchone()
+            if deleted is not None:
+                connection.execute(
+                    """
+                    UPDATE consultation_idempotency_claims
+                    SET status = 'deleted', lease_expires_at = NULL, updated_at = ?
+                    WHERE owner_id = ? AND idempotency_key = ?
+                    """,
+                    (_iso(current), normalized_owner, normalized_key),
+                )
+                return ConsultationIdempotencyClaim(
+                    outcome="deleted",
+                    owner_id=normalized_owner,
+                    idempotency_key=normalized_key,
+                    session_id=normalized_session,
+                    turn_id=normalized_turn,
+                )
+
+            existing = connection.execute(
+                """
+                SELECT * FROM consultation_idempotency_claims
+                WHERE owner_id = ? AND idempotency_key = ?
+                """,
+                (normalized_owner, normalized_key),
+            ).fetchone()
+            if existing is not None:
+                existing_status = str(existing["status"])
+                existing_session = str(existing["session_id"])
+                existing_turn = str(existing["turn_id"])
+                if existing_status == "deleted":
+                    return ConsultationIdempotencyClaim(
+                        outcome="deleted",
+                        owner_id=normalized_owner,
+                        idempotency_key=normalized_key,
+                        session_id=existing_session,
+                        turn_id=existing_turn,
+                    )
+                existing_deleted = connection.execute(
+                    """
+                    SELECT 1 FROM deleted_sessions
+                    WHERE session_id = ?
+                    LIMIT 1
+                    """,
+                    (existing_session,),
+                ).fetchone()
+                if existing_deleted is not None:
+                    connection.execute(
+                        """
+                        UPDATE consultation_idempotency_claims
+                        SET status = 'deleted', lease_expires_at = NULL, updated_at = ?
+                        WHERE owner_id = ? AND idempotency_key = ?
+                        """,
+                        (_iso(current), normalized_owner, normalized_key),
+                    )
+                    return ConsultationIdempotencyClaim(
+                        outcome="deleted",
+                        owner_id=normalized_owner,
+                        idempotency_key=normalized_key,
+                        session_id=existing_session,
+                        turn_id=existing_turn,
+                    )
+                if existing_status == "completed":
+                    return ConsultationIdempotencyClaim(
+                        outcome="completed",
+                        owner_id=normalized_owner,
+                        idempotency_key=normalized_key,
+                        session_id=existing_session,
+                        turn_id=existing_turn,
+                    )
+
+            existing_turn_row = connection.execute(
+                """
+                SELECT 1 FROM turns
+                WHERE id = ? AND session_id = ? AND owner_id = ?
+                LIMIT 1
+                """,
+                (normalized_turn, normalized_session, normalized_owner),
+            ).fetchone()
+            if existing_turn_row is not None:
+                connection.execute(
+                    """
+                    INSERT INTO consultation_idempotency_claims (
+                        owner_id, idempotency_key, session_id, turn_id,
+                        status, claim_token, lease_expires_at, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, 'completed', ?, NULL, ?, ?)
+                    ON CONFLICT(owner_id, idempotency_key) DO UPDATE SET
+                        status = 'completed',
+                        lease_expires_at = NULL,
+                        updated_at = excluded.updated_at
+                    """,
+                    (
+                        normalized_owner,
+                        normalized_key,
+                        normalized_session,
+                        normalized_turn,
+                        token,
+                        _iso(current),
+                        _iso(current),
+                    ),
+                )
+                return ConsultationIdempotencyClaim(
+                    outcome="completed",
+                    owner_id=normalized_owner,
+                    idempotency_key=normalized_key,
+                    session_id=normalized_session,
+                    turn_id=normalized_turn,
+                )
+
+            if existing is not None:
+                raw_lease = existing["lease_expires_at"]
+                lease_dt = (
+                    datetime.fromisoformat(raw_lease).astimezone(UTC)
+                    if isinstance(raw_lease, str) and raw_lease
+                    else None
+                )
+                if lease_dt is not None and lease_dt > current:
+                    return ConsultationIdempotencyClaim(
+                        outcome="in_flight",
+                        owner_id=normalized_owner,
+                        idempotency_key=normalized_key,
+                        session_id=str(existing["session_id"]),
+                        turn_id=str(existing["turn_id"]),
+                        claim_token=str(existing["claim_token"]),
+                        lease_expires_at=lease_dt,
+                    )
+                cursor = connection.execute(
+                    """
+                    UPDATE consultation_idempotency_claims
+                    SET session_id = ?, turn_id = ?, status = 'in_flight',
+                        claim_token = ?, lease_expires_at = ?, updated_at = ?
+                    WHERE owner_id = ?
+                      AND idempotency_key = ?
+                      AND status = 'in_flight'
+                      AND (lease_expires_at IS NULL OR lease_expires_at <= ?)
+                    """,
+                    (
+                        normalized_session,
+                        normalized_turn,
+                        token,
+                        _iso(lease_until),
+                        _iso(current),
+                        normalized_owner,
+                        normalized_key,
+                        _iso(current),
+                    ),
+                )
+                if cursor.rowcount == 1:
+                    return ConsultationIdempotencyClaim(
+                        outcome="claimed",
+                        owner_id=normalized_owner,
+                        idempotency_key=normalized_key,
+                        session_id=normalized_session,
+                        turn_id=normalized_turn,
+                        claim_token=token,
+                        lease_expires_at=lease_until,
+                    )
+                return ConsultationIdempotencyClaim(
+                    outcome="in_flight",
+                    owner_id=normalized_owner,
+                    idempotency_key=normalized_key,
+                    session_id=normalized_session,
+                    turn_id=normalized_turn,
+                )
+
+            connection.execute(
+                """
+                INSERT INTO consultation_idempotency_claims (
+                    owner_id, idempotency_key, session_id, turn_id,
+                    status, claim_token, lease_expires_at, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, 'in_flight', ?, ?, ?, ?)
+                """,
+                (
+                    normalized_owner,
+                    normalized_key,
+                    normalized_session,
+                    normalized_turn,
+                    token,
+                    _iso(lease_until),
+                    _iso(current),
+                    _iso(current),
+                ),
+            )
+            return ConsultationIdempotencyClaim(
+                outcome="claimed",
+                owner_id=normalized_owner,
+                idempotency_key=normalized_key,
+                session_id=normalized_session,
+                turn_id=normalized_turn,
+                claim_token=token,
+                lease_expires_at=lease_until,
+            )
+
+    def complete_consultation_idempotency(
+        self,
+        *,
+        owner_id: str,
+        idempotency_key: str,
+        claim_token: str | None = None,
+        now: datetime | None = None,
+    ) -> bool:
+        normalized_owner = _uuid(owner_id)
+        normalized_key = _uuid(idempotency_key)
+        current = self._utc(now)
+        with self.transaction(immediate=True) as connection:
+            if claim_token is not None:
+                cursor = connection.execute(
+                    """
+                    UPDATE consultation_idempotency_claims
+                    SET status = 'completed', lease_expires_at = NULL, updated_at = ?
+                    WHERE owner_id = ?
+                      AND idempotency_key = ?
+                      AND claim_token = ?
+                      AND status = 'in_flight'
+                    """,
+                    (
+                        _iso(current),
+                        normalized_owner,
+                        normalized_key,
+                        _required_text(claim_token, 64),
+                    ),
+                )
+            else:
+                cursor = connection.execute(
+                    """
+                    UPDATE consultation_idempotency_claims
+                    SET status = 'completed', lease_expires_at = NULL, updated_at = ?
+                    WHERE owner_id = ?
+                      AND idempotency_key = ?
+                      AND status = 'in_flight'
+                    """,
+                    (_iso(current), normalized_owner, normalized_key),
+                )
+        return cursor.rowcount > 0
+
+    def release_consultation_idempotency(
+        self,
+        *,
+        owner_id: str,
+        idempotency_key: str,
+        claim_token: str,
+    ) -> bool:
+        normalized_owner = _uuid(owner_id)
+        normalized_key = _uuid(idempotency_key)
+        normalized_token = _required_text(claim_token, 64)
+        with self.transaction(immediate=True) as connection:
+            cursor = connection.execute(
+                """
+                DELETE FROM consultation_idempotency_claims
+                WHERE owner_id = ?
+                  AND idempotency_key = ?
+                  AND claim_token = ?
+                  AND status = 'in_flight'
+                """,
+                (normalized_owner, normalized_key, normalized_token),
             )
         return cursor.rowcount > 0
 
@@ -644,14 +1106,13 @@ class SessionStore:
         normalized_id = _uuid(session_id)
         normalized_owner_id = _uuid(owner_id)
         current = self._utc(now)
-        with self._connect() as connection:
-            self._purge(connection, current)
+        with self.transaction(immediate=True) as connection:
             row = connection.execute(
                 """
                 SELECT * FROM sessions
-                WHERE id = ? AND owner_id = ?
+                WHERE id = ? AND owner_id = ? AND (? OR expires_at > ?)
                 """,
-                (normalized_id, normalized_owner_id),
+                (normalized_id, normalized_owner_id, self.retain_expired, _iso(current)),
             ).fetchone()
             if row is None:
                 raise SessionNotFoundError()
@@ -737,7 +1198,7 @@ class SessionStore:
         facts_json = _json(dict(facts))
         matches_json = _json([dict(item) for item in rule_matches])
         response_json = _json(dict(response))
-        with self._connect() as connection:
+        with self.transaction(immediate=True) as connection:
             self._require_active(
                 connection,
                 normalized_session_id,
@@ -813,7 +1274,7 @@ class SessionStore:
         matches_json = _json(
             [dict(item) for item in command.turn.rule_matches]
         )
-        response_json = _json(dict(command.turn.response))
+        response_json = _json(stored_response(command.turn.response, command.turn.regeneration_snapshot))
         safe_message = _redact_text(command.turn.user_message.strip())
         if not safe_message:
             raise ValueError("user_message 不能为空")
@@ -899,6 +1360,37 @@ class SessionStore:
                     turn_id=normalized_turn_id,
                     now=current,
                 )
+            if command.idempotency_key is not None:
+                normalized_key = _uuid(command.idempotency_key)
+                claim_token = (
+                    _required_text(command.idempotency_claim_token, 64)
+                    if command.idempotency_claim_token is not None
+                    else str(uuid4())
+                )
+                connection.execute(
+                    """
+                    INSERT INTO consultation_idempotency_claims (
+                        owner_id, idempotency_key, session_id, turn_id,
+                        status, claim_token, lease_expires_at, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, 'completed', ?, NULL, ?, ?)
+                    ON CONFLICT(owner_id, idempotency_key) DO UPDATE SET
+                        session_id = excluded.session_id,
+                        turn_id = excluded.turn_id,
+                        status = 'completed',
+                        lease_expires_at = NULL,
+                        updated_at = excluded.updated_at
+                    WHERE status <> 'deleted'
+                    """,
+                    (
+                        normalized_owner_id,
+                        normalized_key,
+                        normalized_session_id,
+                        normalized_turn_id,
+                        claim_token,
+                        _iso(current),
+                        _iso(current),
+                    ),
+                )
             row = connection.execute(
                 """
                 SELECT * FROM turns
@@ -941,6 +1433,50 @@ class SessionStore:
             ).fetchall()
         return [attachment_record_from_row(row) for row in rows]
 
+    def claim_regeneration(self, session_id, turn_id, *, owner_id, token):
+        return self._write_regeneration(session_id, turn_id, owner_id=owner_id, token=token)
+
+    def finish_regeneration(self, session_id, turn_id, *, owner_id, token,
+                            expected, replacement, usage, error):
+        return self._write_regeneration(session_id, turn_id, owner_id=owner_id, token=token,
+            completion=(expected, replacement, usage, error))
+
+    def _write_regeneration(self, session_id, turn_id, *, owner_id, token, completion=None):
+        session_id, turn_id, owner_id, token = map(_uuid, (session_id, turn_id, owner_id, token))
+        current = self._utc(None)
+        conflict = False
+        with self.transaction(immediate=True) as connection:
+            self._require_active(connection, session_id, owner_id, current)
+            row = connection.execute("SELECT * FROM turns WHERE id=? AND session_id=? AND owner_id=?",
+                (turn_id, session_id, owner_id)).fetchone()
+            if row is None:
+                raise SessionNotFoundError()
+            latest = connection.execute("SELECT id FROM turns WHERE session_id=? AND owner_id=? ORDER BY created_at DESC, id DESC LIMIT 1",
+                (session_id, owner_id)).fetchone()
+            value = _load_json(row["response_json"], dict)
+            if completion is None:
+                if latest["id"] != turn_id:
+                    raise RegenerationConflict()
+                updated = claim_state(value, token=token, now=current.timestamp())
+                status, error, usage = "started", None, {}
+            else:
+                expected, replacement, usage, error = completion
+                conflict = latest["id"] != turn_id or public_response(value) != expected
+                if conflict:
+                    replacement, error = None, "regeneration_stale"
+                updated = finish_state(value, token=token, replacement=replacement, usage=usage, error=error)
+                status = "ok" if replacement is not None else "degraded"
+            # Session lock + whole-document CAS; public content is never replaced on a stale completion.
+            cursor = connection.execute("UPDATE turns SET response_json=?, input_tokens=input_tokens+?, output_tokens=output_tokens+?, total_tokens=total_tokens+?, estimated_cost_usd=CASE WHEN ? IS NULL THEN estimated_cost_usd ELSE COALESCE(estimated_cost_usd, 0) + ? END WHERE id=? AND owner_id=? AND response_json=?",
+                (_json(updated), usage.get("input_tokens", 0), usage.get("output_tokens", 0), usage.get("total_tokens", 0), usage.get("estimated_cost_usd"), usage.get("estimated_cost_usd"), turn_id, owner_id, row["response_json"]))
+            if cursor.rowcount != 1:
+                raise RegenerationConflict()
+            connection.execute("INSERT INTO audit_records (id,owner_id,audit_id,session_id,turn_id,stage,status,duration_ms,citations_json,error_category,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                (str(uuid4()), owner_id, token, session_id, turn_id, "regeneration", status, 0, "[]", error, _iso(current)))
+        if conflict:
+            raise RegenerationConflict()
+        return updated if completion is None else public_response(updated)
+
     def list_turns(
         self,
         session_id: str,
@@ -949,7 +1485,22 @@ class SessionStore:
     ) -> list[TurnRecord]:
         normalized_session_id = _uuid(session_id)
         normalized_owner_id = _uuid(owner_id)
+        current = self._utc(None)
         with self._connect() as connection:
+            active = connection.execute(
+                """
+                SELECT 1 FROM sessions
+                WHERE id = ? AND owner_id = ? AND (? OR expires_at > ?)
+                """,
+                (
+                    normalized_session_id,
+                    normalized_owner_id,
+                    self.retain_expired,
+                    _iso(current),
+                ),
+            ).fetchone()
+            if active is None:
+                return []
             rows = connection.execute(
                 """
                 SELECT * FROM turns
@@ -989,7 +1540,7 @@ class SessionStore:
             raise ValueError("duration_ms 不能小于 0")
         citations_json = _json([_required_text(ref, 200) for ref in citations])
 
-        with self._connect() as connection:
+        with self.transaction(immediate=True) as connection:
             self._require_active(
                 connection,
                 normalized_session_id,
@@ -1060,7 +1611,9 @@ class SessionStore:
                 f"""
                 SELECT * FROM audit_records
                 WHERE {field} = ? AND owner_id = ?
-                ORDER BY created_at, id
+                -- UUIDs are not chronological. SQLite serializes inserts;
+                -- rowid preserves their order when timestamps coincide.
+                ORDER BY created_at, rowid
                 """,
                 (value, normalized_owner_id),
             ).fetchall()
@@ -1079,7 +1632,7 @@ class SessionStore:
         normalized_client = _required_text(client_hash, 128)
         normalized_provider = _required_text(provider, 50)
         cost = usage.estimated_cost_usd
-        with self._connect() as connection:
+        with self.transaction(immediate=True) as connection:
             connection.execute(
                 """
                 INSERT INTO usage_daily (
@@ -1169,7 +1722,7 @@ class SessionStore:
         current = self._utc(now)
         day = current.date().isoformat()
         normalized_client = _required_text(client_hash, 128)
-        with self._connect() as connection:
+        with self.transaction(immediate=True) as connection:
             connection.execute(
                 """
                 INSERT INTO rate_limit_daily (
@@ -1207,8 +1760,9 @@ class SessionStore:
         return _rate_from_row(row) if row is not None else None
 
     def purge_expired(self, *, now: datetime | None = None) -> int:
+        # Local saved history is purged only by explicit maintenance, never reads.
         current = self._utc(now)
-        with self._connect() as connection:
+        with self.transaction(immediate=True) as connection:
             return self._purge(connection, current)
 
     @contextmanager
@@ -1280,6 +1834,9 @@ class SessionStore:
             """,
             (current, limit),
         )
+        legacy_cutoff = _iso(
+            now - timedelta(seconds=DEFAULT_ATTACHMENT_RESERVATION_LEASE_SECONDS)
+        )
         connection.execute(
             """
             DELETE FROM attachments
@@ -1288,11 +1845,20 @@ class SessionStore:
                 FROM attachments
                 WHERE session_id IS NULL
                   AND expires_at <= ?
+                  AND (
+                    reservation_id IS NULL
+                    OR (reserved_until IS NOT NULL AND reserved_until <= ?)
+                    OR (
+                        reserved_until IS NULL
+                        AND reserved_at IS NOT NULL
+                        AND reserved_at <= ?
+                    )
+                  )
                 ORDER BY expires_at, id
                 LIMIT ?
             )
             """,
-            (current, limit),
+            (current, current, legacy_cutoff, limit),
         )
         return max(cursor.rowcount, 0)
 
@@ -1303,13 +1869,12 @@ class SessionStore:
         owner_id: str,
         now: datetime,
     ) -> None:
-        self._purge(connection, now)
         row = connection.execute(
             """
             SELECT 1 FROM sessions
-            WHERE id = ? AND owner_id = ?
+            WHERE id = ? AND owner_id = ? AND (? OR expires_at > ?)
             """,
-            (session_id, owner_id),
+            (session_id, owner_id, self.retain_expired, _iso(now)),
         ).fetchone()
         if row is None:
             raise SessionNotFoundError()
@@ -1376,6 +1941,14 @@ class SessionStore:
                 "attachment_already_bound"
             )
 
+        expected_owner = (
+            _required_text(command.reservation_owner, 100)
+            if command.reservation_owner is not None
+            else None
+        )
+        legacy_cutoff = now - timedelta(
+            seconds=DEFAULT_ATTACHMENT_RESERVATION_LEASE_SECONDS
+        )
         for position, record in enumerate(records):
             if record.expires_at is not None and record.expires_at <= now:
                 raise AttachmentStateConflictError(
@@ -1388,27 +1961,66 @@ class SessionStore:
                 raise AttachmentStateConflictError(
                     "attachment_not_confirmed"
                 )
+            if (
+                expected_owner is not None
+                and record.reservation_owner != expected_owner
+            ):
+                raise AttachmentStateConflictError(
+                    "attachment_already_bound"
+                )
+            if record.reserved_until is not None:
+                if record.reserved_until <= now:
+                    raise AttachmentStateConflictError(
+                        "attachment_already_bound"
+                    )
+            elif record.reserved_at is not None and record.reserved_at <= legacy_cutoff:
+                raise AttachmentStateConflictError(
+                    "attachment_already_bound"
+                )
+            owner_clause = (
+                "AND reservation_owner = ?"
+                if expected_owner is not None
+                else ""
+            )
+            params: list[object] = [
+                session_id,
+                turn_id,
+                _iso(now),
+                record.id,
+                owner_id,
+                reservation_id,
+                position,
+                _iso(now),
+                _iso(now),
+                _iso(legacy_cutoff),
+            ]
+            if expected_owner is not None:
+                params.append(expected_owner)
             cursor = connection.execute(
-                """
+                f"""
                 UPDATE attachments
                 SET status = 'bound', session_id = ?, turn_id = ?,
-                    reservation_id = NULL, reserved_at = NULL,
+                    reservation_id = NULL, reservation_owner = NULL,
+                    reserved_at = NULL, reserved_until = NULL,
                     expires_at = NULL, updated_at = ?
                 WHERE id = ?
                   AND owner_id = ?
                   AND status = 'confirmed'
                   AND reservation_id = ?
                   AND turn_position = ?
+                  AND expires_at IS NOT NULL
+                  AND expires_at > ?
+                  AND (
+                    (reserved_until IS NOT NULL AND reserved_until > ?)
+                    OR (
+                        reserved_until IS NULL
+                        AND reserved_at IS NOT NULL
+                        AND reserved_at > ?
+                    )
+                  )
+                  {owner_clause}
                 """,
-                (
-                    session_id,
-                    turn_id,
-                    _iso(now),
-                    record.id,
-                    owner_id,
-                    reservation_id,
-                    position,
-                ),
+                tuple(params),
             )
             if cursor.rowcount != 1:
                 raise AttachmentStateConflictError(
@@ -1443,6 +2055,7 @@ def _session_from_row(row: sqlite3.Row) -> SessionRecord:
         owner_id=row["owner_id"],
         scenario_id=row["scenario_id"],
         facts=_load_json(row["facts_json"], dict),
+        case_metadata=_load_json(row["case_metadata_json"], dict),
         followup_round=row["followup_round"],
         status=row["status"],
         jurisdiction=row["jurisdiction"],
@@ -1459,6 +2072,7 @@ def _session_list_from_row(row: sqlite3.Row) -> SessionListRecord:
         scenario_id=row["scenario_id"],
         status=row["status"],
         first_user_message=row["first_user_message"],
+        case_metadata=_load_json(row["case_metadata_json"], dict),
         created_at=row["created_at"],
         updated_at=row["updated_at"],
         expires_at=row["expires_at"],
@@ -1473,7 +2087,7 @@ def _turn_from_row(row: sqlite3.Row) -> TurnRecord:
         user_message=row["user_message"],
         facts=_load_json(row["facts_json"], dict),
         rule_matches=_load_json(row["rule_matches_json"], list),
-        response=_load_json(row["response_json"], dict),
+        response=public_response(_load_json(row["response_json"], dict)),
         provider_name=row["provider_name"],
         provider_model=row["provider_model"],
         provider_request_id=row["provider_request_id"],
@@ -1639,7 +2253,7 @@ def _recheck_consultation_commit(
 ) -> None:
     from app.agent.progression import comparison_is_equivalent
 
-    guard_enabled = bool(command.comparison_units) or (
+    guard_enabled = command.check_latest_turn or bool(command.comparison_units) or (
         command.expected_latest_turn_id is not None
     )
     if not guard_enabled:

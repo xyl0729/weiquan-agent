@@ -19,6 +19,14 @@ slots:
         - unfair_term
         - dispute_channel
         - other
+      value_labels:
+        service_not_provided: [未提供服务]
+        missing_written_contract: [缺少书面合同]
+        closure: [机构停业]
+        business_risk: [经营风险]
+        unfair_term: [不公平格式条款]
+        dispute_channel: [争议解决途径]
+        other: [其他]
       ask: 争议主要是不按约定提供服务、未签书面合同、停业风险、概不退款条款，还是处理渠道问题？
   optional:
     - name: remaining_amount
@@ -126,7 +134,7 @@ evidence_now:
 
 actions:
   - 立即导出并备份合同、付款凭证、消费记录、余额页面和全部沟通记录。
-  - 按已付款、已消费和未消费三部分制作金额明细，保留计算依据。
+  - 核对付款凭证和消费记录，列明可以确认的金额、余额及计算依据。
   - 书面要求经营者在合理期限内说明履行安排、退款金额和计算方式。
   - 涉及格式条款时，单独标出概不退款、限制解除或加重消费者责任的内容。
   - 协商无果时，携带完整材料选择调解、行政投诉、仲裁或诉讼渠道。

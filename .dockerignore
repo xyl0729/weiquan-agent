@@ -17,7 +17,16 @@ htmlcov
 logs
 *.log
 data/statutes.db
+data/law-library.db
 data/app.db
+data/*.db-wal
+data/*.db-shm
 tests
 docs
-timeoff.md
+timeoff*.md
+web/
+
+frontend/node_modules
+frontend/dist
+app/web-v2
+.vite/

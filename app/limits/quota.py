@@ -9,7 +9,7 @@ from app.agent.errors import SafeApplicationError
 
 
 QuotaKind = Literal["trial", "registered"]
-ReservationStatus = Literal["reserved", "succeeded", "refunded"]
+ReservationStatus = Literal["reserved", "succeeded", "refunded", "reconcile_pending"]
 
 
 class QuotaExceededError(SafeApplicationError):
@@ -19,6 +19,8 @@ class QuotaExceededError(SafeApplicationError):
             "trial_daily_capacity_exceeded": "今日试用服务已达上限",
             "registered_daily_quota_exceeded": "今日咨询次数已用完",
             "registered_monthly_quota_exceeded": "本月咨询次数已用完",
+            "platform_token_quota_exceeded": "平台今日模型额度暂时不足，请于北京时间零点额度重置后再试",
+            "daily_token_quota_exceeded": "今日剩余 token 不足以完成下一步模型调用，请在北京时间零点额度重置后继续",
         }
         if code not in messages:
             raise ValueError("未知配额错误")
@@ -48,6 +50,9 @@ class QuotaReservation(BaseModel):
     subject_id: str = Field(min_length=1, max_length=100)
     logical_call_id: str = Field(min_length=1, max_length=100)
     status: ReservationStatus
+    unit: Literal['calls', 'tokens'] = 'calls'
+    amount: int = Field(default=1, ge=0)
+    request_sent: bool = False
     bucket_keys: tuple[tuple[str, str, str], ...]
     created_at: datetime
     updated_at: datetime
@@ -62,8 +67,9 @@ class TrialQuotaStatus(BaseModel):
 class RegisteredQuotaStatus(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    remaining_daily: int = Field(ge=0, le=10)
-    remaining_monthly: int = Field(ge=0, le=50)
+    daily_token_limit: int = Field(ge=1)
+    used_tokens: int = Field(ge=0)
+    reserved_tokens: int = Field(ge=0)
+    remaining_tokens: int = Field(ge=0)
     day_resets_at: datetime
-    month_resets_at: datetime
 

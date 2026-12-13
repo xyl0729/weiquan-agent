@@ -36,6 +36,16 @@ def has_historical_plan(turns: Sequence[TurnRecord]) -> bool:
     return any(_plan_parts(turn.response) is not None for turn in turns)
 
 
+def needs_fact_review_reanalysis(turns: Sequence[TurnRecord]) -> bool:
+    """A user review invalidates the old locked plan until rules run again."""
+    for turn in reversed(turns):
+        if _plan_parts(turn.response) is not None:
+            return False
+        if any(item.get("kind") == "user_fact_review" for item in turn.rule_matches):
+            return True
+    return False
+
+
 def build_case_continuation_context(
     *,
     playbook: Playbook,
@@ -147,6 +157,9 @@ def _historical_citation_refs(
     ]
     if len(refs) != len(value) or len(refs) != len(set(refs)):
         raise ValueError("历史方案法条引用无效")
+    # Supplemental general references are displayed alongside the formal plan,
+    # but do not enter its locked rule/case-specific continuation whitelist.
+    refs = [item['ref'] for item in value if item.get('basis_scope') != 'general']
     if not set(refs).issubset(all_refs):
         raise ValueError("历史方案包含场景外法条引用")
     return refs
@@ -156,6 +169,8 @@ def _recent_turns(turns: Sequence[TurnRecord]) -> list[RecentCaseTurn]:
     selected: list[RecentCaseTurn] = []
     remaining = 4000
     for turn in reversed(turns):
+        if turn.response.get('turn_kind') == 'new_case':
+            continue
         if len(selected) >= 4 or remaining <= 0:
             break
         user_message = turn.user_message[: min(500, remaining)].strip()

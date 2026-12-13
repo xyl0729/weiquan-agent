@@ -1,0 +1,54 @@
+{
+ "target": {
+  "law_name": "中华人民共和国城市房地产管理法",
+  "law_short": "城市房地产管理法",
+  "document_type": "law",
+  "priority": "P1",
+  "expected_id": null
+ },
+ "result": {
+  "bbbs": "ff8080816f3cbb3c016f462c6cc8280c",
+  "title": "中华人民共和国城市房地产管理法",
+  "detail": {},
+  "detailFailed": "code 500",
+  "legacyDoc": false,
+  "files": {
+   "docx": {
+    "file": "中华人民共和国城市房地产管理法_ff8080816f3cbb3c016f462c6cc8280c.docx",
+    "sha256": "9d71cd5868f4f400d96fb6e57430efff9ff285f8d8e4dcbb5c4931ed049980f0",
+    "size": 28034,
+    "detected_format": "docx"
+   },
+   "pdf": {
+    "file": "中华人民共和国城市房地产管理法_ff8080816f3cbb3c016f462c6cc8280c.pdf",
+    "sha256": "942dc0770a01476fba2a5a7f406e263d7e42d4d36aa80885a5ff08f6a9a9a8b8",
+    "size": 827168,
+    "detected_format": "pdf"
+   }
+  },
+  "formats": {
+   "docx": "中华人民共和国城市房地产管理法_ff8080816f3cbb3c016f462c6cc8280c.docx",
+   "pdf": "中华人民共和国城市房地产管理法_ff8080816f3cbb3c016f462c6cc8280c.pdf"
+  },
+  "rowsSeen": {
+   "中华人民共和国城市房地产管理法": 60
+  },
+  "chosen": {
+   "bbbs": "ff8080816f3cbb3c016f462c6cc8280c",
+   "title": "中华人民共和国城市房地产管理法",
+   "gbrq": "2019-08-26",
+   "sxrq": "2020-01-01",
+   "sxx": 3,
+   "zdjgName": "全国人民代表大会常务委员会"
+  },
+  "other_versions_seen": [
+   {
+    "bbbs": "2c909fdd678bf17901678bf699d204c9",
+    "title": "中华人民共和国城市房地产管理法",
+    "gbrq": "2009-08-27",
+    "sxrq": "2009-08-27",
+    "sxx": 2
+   }
+  ]
+ }
+}

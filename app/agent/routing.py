@@ -12,7 +12,9 @@ from app.agent.models import (
     RiskFlag,
     RoutedExtraction,
 )
+from app.agent.progression import classify_turn_intent
 from app.playbooks.registry import PlaybookRegistry
+from app.retrieval.expansion import has_non_housing_deposit
 
 
 FORMAL_TOPIC_IDS = (
@@ -25,6 +27,10 @@ FORMAL_TOPIC_IDS = (
     "auto_renewal",
     "renovation_default",
     "small_claim_procedure",
+    "labor_termination",
+    "rental_habitability",
+    "food_safety_claim",
+    "property_neighbor",
 )
 
 UNVERIFIED_TOPIC_IDS = (
@@ -32,13 +38,11 @@ UNVERIFIED_TOPIC_IDS = (
     "medical_service_dispute",
     "traffic_accident",
     "personal_injury",
-    "labor_termination",
     "wage_social_insurance",
     "workplace_harassment",
     "debt_collection",
     "payment_fraud",
     "general_rental",
-    "property_neighbor",
     "privacy_reputation",
     "family_support_property",
     "service_contract",
@@ -59,6 +63,16 @@ GENERIC_FACT_NAMES = frozenset(
         "evidence_status",
     }
 )
+
+
+def describes_only_property_damage(message: str) -> bool:
+    objects = r'(?:沙发|鞋|衣服|家具|地板|手机|电脑|门窗|桌椅)'
+    damage = r'(?:抓坏|咬坏|撞坏|损坏|抓破|咬破|撕坏|打坏)'
+    property_damage = re.search(damage+r'[^，,。；;\n]{0,8}'+objects+'|'+objects+r'[^，,。；;\n]{0,8}'+damage, message)
+    injury_cues = ('受伤','伤人','抓伤','咬伤','咬我','咬了我','抓我','抓了我',
+        '人身','就医','伤口','流血','骨折','伤情','医疗','医院','摔伤','撞伤','擦伤','缝针','伤残','死亡')
+    injury_text = re.sub(r'(?:没有人|没有|无人|没人|并未|未|没)(?:受伤|伤人|流血|抓伤|咬伤)', '', message)
+    return bool(property_damage and not any(cue in injury_text for cue in injury_cues))
 
 _UNKNOWN_FACT_MARKERS = frozenset(
     {
@@ -106,6 +120,8 @@ class TopicDefinition:
         }
 
     def match_score(self, message: str) -> int:
+        if self.id == 'deposit_deduction' and has_non_housing_deposit(message):
+            return 0
         normalized = _normalize_alias(message)
         best_score = 0
         for group in self.routing_signals:
@@ -125,6 +141,17 @@ class TopicDefinition:
                     sum(len(phrase) for phrase in phrases),
                 )
         return best_score
+
+    def explicitly_denied(self, message: str) -> bool:
+        if self.match_score(message):
+            return False
+        normalized = _normalize_alias(message)
+        phrases = {phrase for group in self.routing_signals for phrase in group}
+        return any(
+            _normalize_alias(phrase) in normalized
+            and not _contains_asserted_phrase(normalized, _normalize_alias(phrase))
+            for phrase in phrases
+        )
 
 
 _ROUTING_SIGNALS: dict[str, tuple[tuple[str, ...], ...]] = {
@@ -155,11 +182,17 @@ _ROUTING_SIGNALS: dict[str, tuple[tuple[str, ...], ...]] = {
         ("破损", "退"),
         ("拆封", "退"),
         ("发错货",),
-        ("错发",),
-        ("补发",),
+        ("错发", "商品"),
+        ("错发", "货"),
+        ("错发", "订单"),
+        ("补发", "商品"),
+        ("补发", "商家"),
+        ("补发", "订单"),
         ("重新发货",),
     ),
     "counterfeit_goods": (
+        ("假货", "退一赔三"),
+        ("以假充真", "退一赔三"),
         ("假货",),
         ("以假充真",),
         ("掺假",),
@@ -178,7 +211,13 @@ _ROUTING_SIGNALS: dict[str, tuple[tuple[str, ...], ...]] = {
         ("默认勾选", "扣款"),
     ),
     "renovation_default": (
-        ("装修",),
+        ("装修", "合同"),
+        ("装修", "停工"),
+        ("装修", "工期"),
+        ("装修", "延期"),
+        ("装修", "拖延"),
+        ("装修", "质量"),
+        ("装修", "返工"),
         ("施工", "返工"),
         ("工程", "延期"),
     ),
@@ -223,15 +262,72 @@ _ROUTING_SIGNALS: dict[str, tuple[tuple[str, ...], ...]] = {
         ("场所", "摔伤"),
         ("公共区域", "受伤"),
         ("商场", "受伤"),
+        ("商场", "摔伤"),
     ),
     "labor_termination": (
         ("辞退",),
         ("解雇",),
         ("开除",),
         ("逼迫离职",),
+        ("逼我离职",),
+        ("变相辞退",),
+        ("劝退",),
         ("解除通知",),
+        ("解除劳动合同",),
         ("未签劳动合同",),
         ("没签劳动合同",),
+        ("未签书面劳动合同",),
+        ("没签书面劳动合同",),
+        ("自愿离职", "逼"),
+        ("自愿离职", "签"),
+        ("2n", "赔偿"),
+        ("违法解除",),
+    ),
+    "rental_habitability": (
+        ("甲醛超标", "退租"),
+        ("甲醛超标", "解除"),
+        ("甲醛超标", "房东"),
+        ("甲醛超标", "检测"),
+        ("甲醛超标", "赔偿"),
+        ("甲醛超标", "退房"),
+        ("出租屋", "甲醛"),
+        ("甲醛", "检测", "超标"),
+        ("租房", "严重漏水"),
+        ("租的", "严重漏水"),
+        ("出租屋", "严重漏水"),
+        ("房东", "严重漏水"),
+        ("租房", "危及健康"),
+        ("房屋", "危及健康"),
+        ("二房东", "跑路"),
+        ("二房东", "失联"),
+        ("二房东", "卷款"),
+        ("房东", "断水断电"),
+        ("出租人", "拒不维修"),
+        ("租房", "无法居住"),
+    ),
+    "food_safety_claim": (
+        ("十倍赔偿",),
+        ("退一赔十",),
+        ("食品安全法",),
+        ("过期食品",),
+        ("变质食品",),
+        ("三无食品",),
+        ("超过保质期",),
+        ("食品", "过期"),
+        ("食品", "变质"),
+        ("食品", "发霉"),
+        ("外卖", "过期"),
+        ("外卖", "变质"),
+        ("外卖", "腐败"),
+        ("外卖", "异物", "赔偿"),
+        ("外卖", "吃出", "异物"),
+        ("外卖异物", "赔偿"),
+        ("外卖异物", "索赔"),
+        ("吃出异物", "赔偿"),
+        ("食品安全", "赔偿"),
+        ("食品安全", "索赔"),
+        ("食物中毒", "赔偿"),
+        ("食物中毒", "索赔"),
     ),
     "wage_social_insurance": (
         ("拖欠工资",),
@@ -270,20 +366,32 @@ _ROUTING_SIGNALS: dict[str, tuple[tuple[str, ...], ...]] = {
     ),
     "general_rental": (
         ("提前退租",),
-        ("房东", "维修"),
+        ("房东", "不维修"),
+        ("房东", "不修"),
         ("房东", "涨租"),
         ("租房合同",),
         ("房屋租赁",),
         ("房东", "房子"),
         ("房东", "房屋"),
+        *((housing, condition)
+          for housing in ("租房", "租的", "租住", "房东")
+          for condition in ("甲醛", "异味", "味道", "漏水", "发霉", "门锁", "不修")),
     ),
     "property_neighbor": (
         ("物业", "不修"),
         ("物业", "不处理"),
-        ("邻居噪音",),
+        ("物业", "乱收费"),
+        ("物业", "服务缩水"),
+        ("物业费", "服务"),
+        ("物业费", "纠纷"),
+        ("物业费", "争议"),
+        ("物业不作为",),
         ("楼上漏水",),
         ("停车纠纷",),
         ("公共区域", "物业"),
+        ("公共区域", "侵占"),
+        ("公共区域", "维权"),
+        ("侵占公共区域",),
     ),
     "privacy_reputation": (
         ("偷拍",),
@@ -395,18 +503,6 @@ _UNVERIFIED_DEFINITIONS: tuple[
         ),
     ),
     (
-        "labor_termination",
-        "劳动合同与解除",
-        (
-            "辞退",
-            "开除",
-            "不用来了",
-            "逼迫离职",
-            "未签劳动合同",
-            "试用期解除",
-        ),
-    ),
-    (
         "wage_social_insurance",
         "欠薪与社会保险",
         (
@@ -467,18 +563,6 @@ _UNVERIFIED_DEFINITIONS: tuple[
             "转租",
             "租房合同",
             "房屋租赁",
-        ),
-    ),
-    (
-        "property_neighbor",
-        "物业与邻里",
-        (
-            "物业不修",
-            "物业",
-            "邻居噪音",
-            "楼上漏水",
-            "停车纠纷",
-            "公共区域",
         ),
     ),
     (
@@ -692,6 +776,53 @@ class TopicRegistry:
 
 
 class SafetySignalGate:
+    _active_assault = re.compile(r"(?:正在|仍在)(?:(?:殴打|打|攻击)我(?:们)?|对我(?:们)?(?:进行)?(?:殴打|施暴|攻击))")
+    _clause_split = re.compile(r"[，,。；;！？!?\n]")
+    _hypothetical_prefix = re.compile(
+        r"如果|假如|假设|要是|万一|例如|比如|电影|小说|故事|台词"
+    )
+    _negation_prefix = re.compile(
+        r"(?:"
+        r"(?:并没有?|没有|并未|未曾|并非|不是|并不|不存在|不涉及|不属于|并无|毫无|暂无|没有人?|没人|无人)[^，,。；;！？!?\n还却又但而]{0,4}|"
+        r"(?:不|没|未|无)(?:任何|什么|发生|出现)?"
+        r")$"
+    )
+    _past_prefix = re.compile(
+        r"昨天|前天|去年|上个月|上周|当时|之前|以前|曾经|那天"
+    )
+    _present_prefix = re.compile(r"现在|今天|此刻|眼下|目前")
+    _resolved_suffix = re.compile(
+        r"^(?:已经?|早已?)?(?:解除|消除|过去|结束|不存在|没有了|没事了)"
+    )
+
+    @classmethod
+    def _matches_active_clause(
+        cls,
+        message: str,
+        pattern: re.Pattern[str],
+    ) -> bool:
+        for clause in cls._clause_split.split(message):
+            for match in pattern.finditer(clause):
+                prefix = clause[:match.start()]
+                suffix = clause[match.end():]
+                if cls._hypothetical_prefix.search(prefix):
+                    continue
+                if cls._negation_prefix.search(prefix):
+                    continue
+                if (
+                    cls._past_prefix.search(prefix)
+                    and not cls._present_prefix.search(prefix)
+                ):
+                    continue
+                if cls._resolved_suffix.match(suffix):
+                    continue
+                return True
+        return False
+
+    @classmethod
+    def _has_active_assault(cls, message: str) -> bool:
+        return cls._matches_active_clause(message, cls._active_assault)
+
     _patterns: dict[RiskFlag, tuple[str, ...]] = {
         "immediate_danger": (
             "拿刀威胁",
@@ -762,11 +893,16 @@ class SafetySignalGate:
         detected: set[RiskFlag] = set()
         normalized = "".join(message.casefold().split())
         for risk_flag, phrases in self._patterns.items():
-            if any(
-                "".join(phrase.casefold().split()) in normalized
-                for phrase in phrases
-            ):
+            pattern = re.compile(
+                "|".join(
+                    re.escape("".join(phrase.casefold().split()))
+                    for phrase in phrases
+                )
+            )
+            if self._matches_active_clause(normalized, pattern):
                 detected.add(risk_flag)
+        if self._has_active_assault(normalized):
+            detected.add("immediate_danger")
         return tuple(flag for flag in _RISK_ORDER if flag in detected)
 
 
@@ -859,22 +995,47 @@ class ScenarioRouter:
         message: str,
         previous_topic_id: str | None = None,
         contextual_formal_topic_id: str | None = None,
+        case_context: str = "",
     ) -> RoutedExtraction:
         risk_flags = self.safety_gate.detect(
             message,
             extraction.risk_flags,
         )
         candidate = self._candidate(extraction.candidate_topic_id)
+        non_housing_deposit = has_non_housing_deposit(case_context + '\n' + message)
+        if candidate is not None and candidate.id == 'deposit_deduction' and non_housing_deposit:
+            candidate = None
         explicit = self.registry.infer_from_text(message)
+        if explicit is not None and explicit.id == 'deposit_deduction' and non_housing_deposit:
+            explicit = None
+        property_only = describes_only_property_damage(message)
+        if property_only:
+            if candidate is not None and (candidate.id == 'personal_injury' or (
+                candidate.id not in {'service_contract','property_neighbor'}
+                and candidate.id != contextual_formal_topic_id and candidate.match_score(message) == 0
+            )):
+                candidate = None
+            if explicit is not None and explicit.id == 'personal_injury':
+                explicit = None
         explicitly_low = (
             extraction.confidence is not None
             and extraction.confidence < self.min_confidence
         )
         if explicitly_low:
             candidate = None
+        if candidate is not None and (
+            candidate.explicitly_denied(message)
+            or (
+                candidate.coverage_mode == "formal"
+                and _underspecified_message(message)
+            )
+        ):
+            candidate = None
         previous_unverified = self._previous_unverified(
             previous_topic_id
         )
+        if property_only and previous_unverified is not None and previous_unverified.id == 'personal_injury':
+            previous_unverified = None
         candidate_score = (
             candidate.match_score(message)
             if candidate is not None
@@ -910,6 +1071,18 @@ class ScenarioRouter:
                 previous_unverified is not None
                 and explicit is None
                 and previous_unverified.id != candidate.id
+                and not (
+                    semantic_confident
+                    and (
+                        extraction.turn_intent == "new_case"
+                        or (
+                            candidate.coverage_mode == "formal"
+                            and classify_turn_intent(message) in {
+                                "new_fact", "correction",
+                            }
+                        )
+                    )
+                )
             ):
                 candidate = previous_unverified
             elif contextual_formal_match:
@@ -964,7 +1137,7 @@ class ScenarioRouter:
             mode="unverified_guidance",
             confidence=extraction.confidence,
             risk_flags=(),
-            model_label=extraction.topic_label,
+            model_label=('物品损坏与交接争议' if property_only and candidate is None else extraction.topic_label),
         )
         return RoutedExtraction(
             coverage=coverage,
@@ -1019,13 +1192,13 @@ class ScenarioRouter:
             playbook_id = topic.playbook_id if topic is not None else None
         elif mode == "emergency_guidance":
             notice = (
-                "当前信号需要优先处理安全、就医、止损或证据保护，"
+                "你描述的情况需要先处理安全、就医、止损或证据保护，"
                 "本结果不作正式法律判断。"
             )
             playbook_id = None
         else:
             notice = (
-                "该主题尚未纳入本地正式 Playbook，"
+                "这类纠纷暂时没有经过核验的专门处理方案，"
                 "当前仅提供取证、沟通和求助指导。"
             )
             playbook_id = None
@@ -1151,6 +1324,32 @@ def _routing_signals(topic_id: str) -> tuple[tuple[str, ...], ...]:
         return _ROUTING_SIGNALS[topic_id]
     except KeyError as exc:
         raise ValueError(f"Topic 缺少路由信号配置: {topic_id}") from exc
+
+
+def topic_signal_score(topic_id: str, message: str) -> int:
+    topic = TopicDefinition(
+        id=topic_id,
+        label=topic_id,
+        aliases=(),
+        routing_signals=_routing_signals(topic_id),
+        coverage_mode="formal" if topic_id in FORMAL_TOPIC_IDS else "unverified_guidance",
+    )
+    return topic.match_score(message)
+
+
+def _underspecified_message(message: str) -> bool:
+    normalized = _normalize_alias(message).strip(_FACT_MARKER_EDGE_CHARS)
+    if normalized in {"公司", "工资", "租房", "装修", "退款"}:
+        return True
+    if re.search(r"(?:事情|经过|情况|具体).{0,4}(?:还没|尚未|没有)(?:讲|说|描述|说明)", normalized):
+        return True
+    remaining = re.sub(
+        r"你好|您好|请问|我想要|我想|我有|咨询|一下|一个|问题|法律|维权|帮忙|帮助|谢谢|可以吗|关于|有关|的",
+        "",
+        normalized,
+    )
+    remaining = remaining.strip(_FACT_MARKER_EDGE_CHARS)
+    return not remaining or re.fullmatch(r"(?:公司|工资|租房|装修|退款)+", remaining) is not None
 
 
 def _contains_asserted_phrase(text: str, phrase: str) -> bool:

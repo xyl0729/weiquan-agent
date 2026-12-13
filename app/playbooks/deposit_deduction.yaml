@@ -28,6 +28,15 @@ slots:
         - unpaid_bill
         - early_exit
         - other
+      value_labels:
+        no_reason: [无故扣减]
+        normal_wear: [正常磨损]
+        nail_holes: [墙面钉眼]
+        minor_scuff: [轻微划痕]
+        real_damage: [实质损坏]
+        unpaid_bill: [未缴费用]
+        early_exit: [提前退租]
+        other: [其他]
       ask: 房东给出的扣款理由是什么？
     - name: contract_has_deduction_term
       type: boolean
@@ -59,7 +68,7 @@ verdicts:
     label: 正常使用损耗通常不承担赔偿责任
     status: ready
   - code: deduction_lacks_stated_basis
-    label: 当前扣减理由和合同依据不足
+    label: 按用户陈述，扣减依据仍需核对
     status: ready
   - code: documented_damage_may_support_deduction
     label: 实际损坏及合理费用可能支持相应扣减
@@ -105,7 +114,7 @@ rules:
             slot: contract_has_deduction_term
             value: false
     verdict: deduction_lacks_stated_basis
-    key_point: 当前材料未显示合同约定的扣减情形，房东也未说明正当理由。
+    key_point: 你陈述合同未约定该扣减情形、房东未说明扣款理由；仍需核对合同原文和房东主张的具体依据，不能据此直接认定扣款违法。
   - id: documented_real_damage
     when:
       all:

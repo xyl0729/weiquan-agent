@@ -8,3 +8,553 @@ jurisdictions:
       - 全国
       - 中华人民共和国
     small_claim_threshold_yuan: null
+    source_note: 全国性规则基准，未指定具体省级行政区时无法适用地方小额诉讼金额标准。
+
+  - code: CN-BJ
+    name: 北京市
+    province_code: "11"
+    as_of: "2025"
+    average_annual_wage_yuan: 188413
+    small_claim_threshold_yuan: 94207
+    source_note: 参考北京市公开上年度就业人员年平均工资50%测算小额诉讼法定上限（200%以内可约定适用），具体立案时请以受理法院最新公告为准。
+    aliases:
+      - 北京
+      - 京
+      - BJ
+
+  - code: CN-TJ
+    name: 天津市
+    province_code: "12"
+    as_of: "2025"
+    average_annual_wage_yuan: 119656
+    small_claim_threshold_yuan: 59828
+    source_note: 参考天津市公开上年度就业人员年平均工资50%测算小额诉讼法定上限（200%以内可约定适用），具体立案时请以受理法院最新公告为准。
+    aliases:
+      - 天津
+      - 津
+      - TJ
+
+  - code: CN-HE
+    name: 河北省
+    province_code: "13"
+    as_of: "2025"
+    average_annual_wage_yuan: 88200
+    small_claim_threshold_yuan: 44100
+    source_note: 参考河北省公开上年度就业人员年平均工资50%测算小额诉讼法定上限（200%以内可约定适用），具体立案时请以受理法院最新公告为准。
+    aliases:
+      - 河北
+      - 冀
+      - 石家庄
+      - 石家庄市
+      - 唐山
+      - 唐山市
+      - 保定
+      - 保定市
+      - 廊坊
+      - 廊坊市
+      - 秦皇岛
+      - 沧州
+      - 邯郸
+
+  - code: CN-SX
+    name: 山西省
+    province_code: "14"
+    as_of: "2025"
+    average_annual_wage_yuan: 87200
+    small_claim_threshold_yuan: 43600
+    source_note: 参考山西省公开上年度就业人员年平均工资50%测算小额诉讼法定上限（200%以内可约定适用），具体立案时请以受理法院最新公告为准。
+    aliases:
+      - 山西
+      - 晋
+      - 太原
+      - 太原市
+      - 大同
+      - 大同市
+      - 运城
+      - 临汾
+
+  - code: CN-NM
+    name: 内蒙古自治区
+    province_code: "15"
+    as_of: "2025"
+    average_annual_wage_yuan: 96600
+    small_claim_threshold_yuan: 48300
+    source_note: 参考内蒙古自治区公开上年度就业人员年平均工资50%测算小额诉讼法定上限（200%以内可约定适用），具体立案时请以受理法院最新公告为准。
+    aliases:
+      - 内蒙古
+      - 蒙
+      - 呼和浩特
+      - 呼和浩特市
+      - 包头
+      - 包头市
+      - 鄂尔多斯
+      - 赤峰
+
+  - code: CN-LN
+    name: 辽宁省
+    province_code: "21"
+    as_of: "2025"
+    average_annual_wage_yuan: 90600
+    small_claim_threshold_yuan: 45300
+    source_note: 参考辽宁省公开上年度就业人员年平均工资50%测算小额诉讼法定上限（200%以内可约定适用），具体立案时请以受理法院最新公告为准。
+    aliases:
+      - 辽宁
+      - 辽
+      - 沈阳
+      - 沈阳市
+      - 大连
+      - 大连市
+      - 鞍山
+      - 锦州
+
+  - code: CN-JL
+    name: 吉林省
+    province_code: "22"
+    as_of: "2025"
+    average_annual_wage_yuan: 87600
+    small_claim_threshold_yuan: 43800
+    source_note: 参考吉林省公开上年度就业人员年平均工资50%测算小额诉讼法定上限（200%以内可约定适用），具体立案时请以受理法院最新公告为准。
+    aliases:
+      - 吉林
+      - 吉
+      - 长春
+      - 长春市
+      - 吉林市
+      - 延边
+
+  - code: CN-HL
+    name: 黑龙江省
+    province_code: "23"
+    as_of: "2025"
+    average_annual_wage_yuan: 83400
+    small_claim_threshold_yuan: 41700
+    source_note: 参考黑龙江省公开上年度就业人员年平均工资50%测算小额诉讼法定上限（200%以内可约定适用），具体立案时请以受理法院最新公告为准。
+    aliases:
+      - 黑龙江
+      - 黑
+      - 哈尔滨
+      - 哈尔滨市
+      - 齐齐哈尔
+      - 大庆
+      - 牡丹江
+
+  - code: CN-SH
+    name: 上海市
+    province_code: "31"
+    as_of: "2025"
+    average_annual_wage_yuan: 171884
+    small_claim_threshold_yuan: 85942
+    source_note: 参考上海市公开上年度就业人员年平均工资50%测算小额诉讼法定上限（200%以内可约定适用），具体立案时请以受理法院最新公告为准。
+    aliases:
+      - 上海
+      - 沪
+      - SH
+
+  - code: CN-JS
+    name: 江苏省
+    province_code: "32"
+    as_of: "2025"
+    average_annual_wage_yuan: 112560
+    small_claim_threshold_yuan: 56280
+    source_note: 参考江苏省公开上年度就业人员年平均工资50%测算小额诉讼法定上限（200%以内可约定适用），具体立案时请以受理法院最新公告为准。
+    aliases:
+      - 江苏
+      - 苏
+      - 南京
+      - 南京市
+      - 苏州
+      - 苏州市
+      - 无锡
+      - 无锡市
+      - 常州
+      - 常州市
+      - 南通
+      - 南通市
+      - 徐州
+      - 徐州市
+      - 扬州
+      - 盐城
+      - 泰州
+      - 镇江
+      - 连云港
+      - 淮安
+      - 宿迁
+
+  - code: CN-ZJ
+    name: 浙江省
+    province_code: "33"
+    as_of: "2025"
+    average_annual_wage_yuan: 112860
+    small_claim_threshold_yuan: 56430
+    source_note: 参考浙江省公开上年度就业人员年平均工资50%测算小额诉讼法定上限（200%以内可约定适用），具体立案时请以受理法院最新公告为准。
+    aliases:
+      - 浙江
+      - 浙
+      - 杭州
+      - 杭州市
+      - 宁波
+      - 宁波市
+      - 温州
+      - 温州市
+      - 嘉兴
+      - 嘉兴市
+      - 绍兴
+      - 绍兴市
+      - 金华
+      - 台州
+      - 湖州
+      - 义乌
+
+  - code: CN-AH
+    name: 安徽省
+    province_code: "34"
+    as_of: "2025"
+    average_annual_wage_yuan: 93800
+    small_claim_threshold_yuan: 46900
+    source_note: 参考安徽省公开上年度就业人员年平均工资50%测算小额诉讼法定上限（200%以内可约定适用），具体立案时请以受理法院最新公告为准。
+    aliases:
+      - 安徽
+      - 皖
+      - 合肥
+      - 合肥市
+      - 芜湖
+      - 芜湖市
+      - 蚌埠
+      - 阜阳
+      - 安庆
+      - 马鞍山
+
+  - code: CN-FJ
+    name: 福建省
+    province_code: "35"
+    as_of: "2025"
+    average_annual_wage_yuan: 98600
+    small_claim_threshold_yuan: 49300
+    source_note: 参考福建省公开上年度就业人员年平均工资50%测算小额诉讼法定上限（200%以内可约定适用），具体立案时请以受理法院最新公告为准。
+    aliases:
+      - 福建
+      - 闽
+      - 福州
+      - 福州市
+      - 厦门
+      - 厦门市
+      - 泉州
+      - 泉州市
+      - 漳州
+      - 莆田
+      - 宁德
+
+  - code: CN-JX
+    name: 江西省
+    province_code: "36"
+    as_of: "2025"
+    average_annual_wage_yuan: 88600
+    small_claim_threshold_yuan: 44300
+    source_note: 参考江西省公开上年度就业人员年平均工资50%测算小额诉讼法定上限（200%以内可约定适用），具体立案时请以受理法院最新公告为准。
+    aliases:
+      - 江西
+      - 赣
+      - 南昌
+      - 南昌市
+      - 赣州
+      - 九江
+      - 上饶
+      - 宜春
+
+  - code: CN-SD
+    name: 山东省
+    province_code: "37"
+    as_of: "2025"
+    average_annual_wage_yuan: 95600
+    small_claim_threshold_yuan: 47800
+    source_note: 参考山东省公开上年度就业人员年平均工资50%测算小额诉讼法定上限（200%以内可约定适用），具体立案时请以受理法院最新公告为准。
+    aliases:
+      - 山东
+      - 鲁
+      - 济南
+      - 济南市
+      - 青岛
+      - 青岛市
+      - 烟台
+      - 烟台市
+      - 潍坊
+      - 临沂
+      - 济宁
+      - 淄博
+      - 威海
+
+  - code: CN-HA
+    name: 河南省
+    province_code: "41"
+    as_of: "2025"
+    average_annual_wage_yuan: 84600
+    small_claim_threshold_yuan: 42300
+    source_note: 参考河南省公开上年度就业人员年平均工资50%测算小额诉讼法定上限（200%以内可约定适用），具体立案时请以受理法院最新公告为准。
+    aliases:
+      - 河南
+      - 豫
+      - 郑州
+      - 郑州市
+      - 洛阳
+      - 洛阳市
+      - 南阳
+      - 新乡
+      - 商丘
+      - 开封
+
+  - code: CN-HB
+    name: 湖北省
+    province_code: "42"
+    as_of: "2025"
+    average_annual_wage_yuan: 96800
+    small_claim_threshold_yuan: 48400
+    source_note: 参考湖北省公开上年度就业人员年平均工资50%测算小额诉讼法定上限（200%以内可约定适用），具体立案时请以受理法院最新公告为准。
+    aliases:
+      - 湖北
+      - 鄂
+      - 武汉
+      - 武汉市
+      - 宜昌
+      - 襄阳
+      - 荆州
+      - 黄石
+
+  - code: CN-HN
+    name: 湖南省
+    province_code: "43"
+    as_of: "2025"
+    average_annual_wage_yuan: 92400
+    small_claim_threshold_yuan: 46200
+    source_note: 参考湖南省公开上年度就业人员年平均工资50%测算小额诉讼法定上限（200%以内可约定适用），具体立案时请以受理法院最新公告为准。
+    aliases:
+      - 湖南
+      - 湘
+      - 长沙
+      - 长沙市
+      - 株洲
+      - 湘潭
+      - 衡阳
+      - 岳阳
+      - 常德
+
+  - code: CN-GD
+    name: 广东省
+    province_code: "44"
+    as_of: "2025"
+    average_annual_wage_yuan: 110800
+    small_claim_threshold_yuan: 55400
+    source_note: 参考广东省公开上年度就业人员年平均工资50%测算小额诉讼法定上限（深圳等城市社平工资口径可能高于全省均值，具体立案及3倍社平封顶请以当地人社与法院最新公告为准）。
+    aliases:
+      - 广东
+      - 粤
+      - 广州
+      - 广州市
+      - 深圳
+      - 深圳市
+      - 东莞
+      - 东莞市
+      - 佛山
+      - 佛山市
+      - 珠海
+      - 珠海市
+      - 惠州
+      - 中山
+      - 江门
+      - 汕头
+      - 湛江
+
+  - code: CN-GX
+    name: 广西壮族自治区
+    province_code: "45"
+    as_of: "2025"
+    average_annual_wage_yuan: 86800
+    small_claim_threshold_yuan: 43400
+    source_note: 参考广西壮族自治区公开上年度就业人员年平均工资50%测算小额诉讼法定上限（200%以内可约定适用），具体立案时请以受理法院最新公告为准。
+    aliases:
+      - 广西
+      - 桂
+      - 南宁
+      - 南宁市
+      - 柳州
+      - 桂林
+      - 北海
+
+  - code: CN-HI
+    name: 海南省
+    province_code: "46"
+    as_of: "2025"
+    average_annual_wage_yuan: 96200
+    small_claim_threshold_yuan: 48100
+    source_note: 参考海南省公开上年度就业人员年平均工资50%测算小额诉讼法定上限（200%以内可约定适用），具体立案时请以受理法院最新公告为准。
+    aliases:
+      - 海南
+      - 琼
+      - 海口
+      - 海口市
+      - 三亚
+      - 三亚市
+      - 儋州
+
+  - code: CN-CQ
+    name: 重庆市
+    province_code: "50"
+    as_of: "2025"
+    average_annual_wage_yuan: 95620
+    small_claim_threshold_yuan: 47810
+    source_note: 参考重庆市公开上年度就业人员年平均工资50%测算小额诉讼法定上限（200%以内可约定适用），具体立案时请以受理法院最新公告为准。
+    aliases:
+      - 重庆
+      - 渝
+      - CQ
+
+  - code: CN-SC
+    name: 四川省
+    province_code: "51"
+    as_of: "2025"
+    average_annual_wage_yuan: 96400
+    small_claim_threshold_yuan: 48200
+    source_note: 参考四川省公开上年度就业人员年平均工资50%测算小额诉讼法定上限（200%以内可约定适用），具体立案时请以受理法院最新公告为准。
+    aliases:
+      - 四川
+      - 川
+      - 蜀
+      - 成都
+      - 成都市
+      - 绵阳
+      - 德阳
+      - 宜宾
+      - 泸州
+      - 南充
+      - 乐山
+
+  - code: CN-GZ
+    name: 贵州省
+    province_code: "52"
+    as_of: "2025"
+    average_annual_wage_yuan: 91200
+    small_claim_threshold_yuan: 45600
+    source_note: 参考贵州省公开上年度就业人员年平均工资50%测算小额诉讼法定上限（200%以内可约定适用），具体立案时请以受理法院最新公告为准。
+    aliases:
+      - 贵州
+      - 贵
+      - 黔
+      - 贵阳
+      - 贵阳市
+      - 遵义
+      - 毕节
+      - 六盘水
+
+  - code: CN-YN
+    name: 云南省
+    province_code: "53"
+    as_of: "2025"
+    average_annual_wage_yuan: 91800
+    small_claim_threshold_yuan: 45900
+    source_note: 参考云南省公开上年度就业人员年平均工资50%测算小额诉讼法定上限（200%以内可约定适用），具体立案时请以受理法院最新公告为准。
+    aliases:
+      - 云南
+      - 云
+      - 滇
+      - 昆明
+      - 昆明市
+      - 曲靖
+      - 大理
+      - 丽江
+      - 玉溪
+
+  - code: CN-XZ
+    name: 西藏自治区
+    province_code: "54"
+    as_of: "2025"
+    average_annual_wage_yuan: 136400
+    small_claim_threshold_yuan: 68200
+    source_note: 参考西藏自治区公开上年度就业人员年平均工资50%测算小额诉讼法定上限（200%以内可约定适用），具体立案时请以受理法院最新公告为准。
+    aliases:
+      - 西藏
+      - 藏
+      - 拉萨
+      - 拉萨市
+      - 日喀则
+      - 林芝
+
+  - code: CN-SN
+    name: 陕西省
+    province_code: "61"
+    as_of: "2025"
+    average_annual_wage_yuan: 95200
+    small_claim_threshold_yuan: 47600
+    source_note: 参考陕西省公开上年度就业人员年平均工资50%测算小额诉讼法定上限（200%以内可约定适用），具体立案时请以受理法院最新公告为准。
+    aliases:
+      - 陕西
+      - 陕
+      - 秦
+      - 西安
+      - 西安市
+      - 咸阳
+      - 宝鸡
+      - 榆林
+      - 延安
+
+  - code: CN-GS
+    name: 甘肃省
+    province_code: "62"
+    as_of: "2025"
+    average_annual_wage_yuan: 89400
+    small_claim_threshold_yuan: 44700
+    source_note: 参考甘肃省公开上年度就业人员年平均工资50%测算小额诉讼法定上限（200%以内可约定适用），具体立案时请以受理法院最新公告为准。
+    aliases:
+      - 甘肃
+      - 甘
+      - 陇
+      - 兰州
+      - 兰州市
+      - 天水
+      - 酒泉
+      - 庆阳
+
+  - code: CN-QH
+    name: 青海省
+    province_code: "63"
+    as_of: "2025"
+    average_annual_wage_yuan: 104200
+    small_claim_threshold_yuan: 52100
+    source_note: 参考青海省公开上年度就业人员年平均工资50%测算小额诉讼法定上限（200%以内可约定适用），具体立案时请以受理法院最新公告为准。
+    aliases:
+      - 青海
+      - 青
+      - 西宁
+      - 西宁市
+      - 海东
+      - 格尔木
+
+  - code: CN-NX
+    name: 宁夏回族自治区
+    province_code: "64"
+    as_of: "2025"
+    average_annual_wage_yuan: 97400
+    small_claim_threshold_yuan: 48700
+    source_note: 参考宁夏回族自治区公开上年度就业人员年平均工资50%测算小额诉讼法定上限（200%以内可约定适用），具体立案时请以受理法院最新公告为准。
+    aliases:
+      - 宁夏
+      - 宁
+      - 银川
+      - 银川市
+      - 石嘴山
+      - 吴忠
+
+  - code: CN-XJ
+    name: 新疆维吾尔自治区
+    province_code: "65"
+    as_of: "2025"
+    average_annual_wage_yuan: 96000
+    small_claim_threshold_yuan: 48000
+    source_note: 参考新疆维吾尔自治区公开上年度就业人员年平均工资50%测算小额诉讼法定上限（200%以内可约定适用），具体立案时请以受理法院最新公告为准。
+    aliases:
+      - 新疆
+      - 新
+      - 乌鲁木齐
+      - 乌鲁木齐市
+      - 克拉玛依
+      - 喀什
+      - 伊犁
+      - 库尔勒

@@ -20,6 +20,15 @@ slots:
         - damages
         - penalty_adjustment
         - other
+      value_labels:
+        contract_nature: [合同性质]
+        quality_problem: [质量问题]
+        owner_termination: [定作人解除]
+        full_performance: [全面履行]
+        delayed_termination: [迟延履行解除]
+        damages: [损失赔偿]
+        penalty_adjustment: [违约金调整]
+        other: [其他]
       ask: 争议主要是合同性质、装修质量、完工前解除、未全面履行、严重延期、损失赔偿，还是违约金调整？
   optional:
     - name: contract_amount
@@ -156,7 +165,7 @@ actions:
 
 limitations:
   - 装修合同可能同时包含承揽、买卖、设计等内容，具体规则需结合主要义务和合同全文判断。
-  - 质量缺陷、工程量和修复费用可能需要有资质的检测、鉴定或造价材料，本 playbook 不替代专业技术判断。
+  - 质量缺陷、工程量和修复费用可能需要有资质的检测、鉴定或造价材料，这些建议不能替代专业技术判断。
   - 可得利益、违约金调整和解除损失均需证据支持，不能仅按合同总价或主观估算确定。
 
 escalation:

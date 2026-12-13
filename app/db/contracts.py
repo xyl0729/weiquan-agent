@@ -42,12 +42,14 @@ class TurnWriteCommand:
     provider_model: str | None = None
     provider_request_id: str | None = None
     usage: UsageInfo = field(default_factory=UsageInfo)
+    regeneration_snapshot: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class AttachmentBindingCommand:
     reservation_id: str
     attachment_ids: tuple[str, ...]
+    reservation_owner: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,6 +62,10 @@ class ConsultationCommitCommand:
     occurred_at: datetime | None = None
     expected_latest_turn_id: str | None = None
     comparison_units: tuple[str, ...] = ()
+    # An explicit None snapshot means the session must still have no turns.
+    check_latest_turn: bool = False
+    idempotency_key: str | None = None
+    idempotency_claim_token: str | None = None
 
 
 @runtime_checkable
@@ -82,6 +88,7 @@ class ConversationRepository(ConsultationUnitOfWork, Protocol):
         jurisdiction: str | None = None,
         now: datetime | None = None,
         session_id: str | None = None,
+        reuse_existing: bool = False,
     ) -> SessionRecord: ...
 
     def require_session(
@@ -209,6 +216,9 @@ class AttachmentRepository(Protocol):
         *,
         owner_id: str,
         reservation_id: str | None = None,
+        reservation_owner: str | None = None,
+        lease_seconds: float | None = None,
+        reserved_until: datetime | None = None,
         now: datetime | None = None,
     ) -> str: ...
 
@@ -217,6 +227,7 @@ class AttachmentRepository(Protocol):
         reservation_id: str,
         *,
         owner_id: str,
+        reservation_owner: str | None = None,
         now: datetime | None = None,
     ) -> int: ...
 
@@ -228,6 +239,7 @@ class AttachmentRepository(Protocol):
         session_id: str,
         turn_id: str,
         expected_ids: Sequence[str],
+        reservation_owner: str | None = None,
         now: datetime | None = None,
     ) -> list[AttachmentRecord]: ...
 
@@ -243,6 +255,7 @@ class AttachmentRepository(Protocol):
         attachment_id: str,
         *,
         owner_id: str,
+        now: datetime | None = None,
     ) -> None: ...
 
     def purge_expired(
@@ -256,7 +269,15 @@ class AttachmentRepository(Protocol):
     def fail_stale_processing(
         self,
         *,
-        owner_id: str,
+        owner_id: str | None = None,
+        now: datetime | None = None,
+        limit: int = 100,
+    ) -> int: ...
+
+    def release_expired_reservations(
+        self,
+        *,
+        owner_id: str | None = None,
         now: datetime | None = None,
         limit: int = 100,
     ) -> int: ...
@@ -278,3 +299,31 @@ class ApplicationStore(
     Protocol,
 ):
     pass
+
+
+@runtime_checkable
+class RegenerationRepository(Protocol):
+    def claim_regeneration(self, session_id: str, turn_id: str, *, owner_id: str,
+                           token: str) -> dict[str, Any]:
+        """Claim the active owner's latest eligible turn atomically.
+
+        Returns PRIVATE snapshot state for the service, never an API projection.
+        Competing claims must not both succeed.
+        """
+        ...
+
+    def finish_regeneration(self, session_id: str, turn_id: str, *, owner_id: str,
+                            token: str, expected: dict[str, Any],
+                            replacement: dict[str, Any] | None, usage: dict[str, Any],
+                            error: str | None) -> dict[str, Any]:
+        """CAS by owner, claim token and expected public response; return public data.
+
+        Usage is this attempt's delta, not a cumulative replacement. Add tokens
+        and known estimated cost exactly once, including failed/stale attempts.
+        Preserve unknown cost (None) unless a priced delta exists.
+        Public response.usage remains the service-supplied response projection.
+        A stale latest/public response commits accounting + audit, then conflicts;
+        wrong owner/token, inactive session or failed writes must not mutate data.
+        No consultation quota is reserved or consumed by this repository.
+        """
+        ...

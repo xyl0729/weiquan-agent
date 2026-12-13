@@ -10,6 +10,7 @@ from urllib.parse import urlencode
 from email_validator import EmailNotValidError, validate_email
 
 from app.auth.errors import (
+    AuthError,
     AuthenticationFailedError,
     AuthRateLimitError,
     CaptchaFailedError,
@@ -50,7 +51,27 @@ DEFAULT_RATE_LIMITS: dict[str, int] = {
     "login": 20,
     "forgot_password": 5,
     "reset_password": 10,
+    "change_password": 10,
 }
+DEFAULT_EMAIL_RATE_LIMITS: dict[str, int] = {
+    "register": 5,
+    "resend_verification": 5,
+    "verify_email": 10,
+    "login": 20,
+    "forgot_password": 5,
+    "change_password": 10,
+}
+DEFAULT_MAX_VERIFICATION_CODE_ATTEMPTS = 5
+
+
+class PasswordUnchangedError(PasswordInvalidError):
+    def __init__(self) -> None:
+        AuthError.__init__(
+            self,
+            "password_unchanged",
+            "新密码不能与当前密码相同",
+            status_code=422,
+        )
 
 
 def normalize_email(value: str) -> str:
@@ -87,6 +108,11 @@ class AuthService:
         pending_ttl: timedelta = timedelta(hours=24),
         rate_limit_window: timedelta = timedelta(hours=1),
         rate_limits: Mapping[str, int] | None = None,
+        email_rate_limits: Mapping[str, int] | None = None,
+        email_cooldown_window: timedelta = timedelta(seconds=60),
+        max_verification_code_attempts: int = (
+            DEFAULT_MAX_VERIFICATION_CODE_ATTEMPTS
+        ),
         rollout_stage: Literal[
             "internal",
             "invited",
@@ -109,14 +135,17 @@ class AuthService:
             raise ValueError("邮箱验证码密钥不能短于 32 字节")
         if rollout_stage not in {"internal", "invited", "public"}:
             raise ValueError("发布阶段无效")
-        if not 1 <= invited_user_limit <= 10:
-            raise ValueError("观察期账号上限必须在 1 至 10 之间")
+        if not 1 <= invited_user_limit <= 1001:
+            raise ValueError("观察期账号上限必须在 1 至 1001 之间（含管理员）")
+        if max_verification_code_attempts < 1:
+            raise ValueError("验证码最大失败次数必须大于 0")
         for name, duration in {
             "session_ttl": session_ttl,
             "token_ttl": token_ttl,
             "verification_code_ttl": verification_code_ttl,
             "pending_ttl": pending_ttl,
             "rate_limit_window": rate_limit_window,
+            "email_cooldown_window": email_cooldown_window,
         }.items():
             if duration <= timedelta(0):
                 raise ValueError(f"{name} 必须大于 0")
@@ -137,8 +166,17 @@ class AuthService:
         self._verification_code_ttl = verification_code_ttl
         self._pending_ttl = pending_ttl
         self._rate_limit_window = rate_limit_window
+        self._email_cooldown_window = email_cooldown_window
         self._rate_limits = dict(
             rate_limits if rate_limits is not None else DEFAULT_RATE_LIMITS
+        )
+        self._email_rate_limits = dict(
+            email_rate_limits
+            if email_rate_limits is not None
+            else DEFAULT_EMAIL_RATE_LIMITS
+        )
+        self._max_verification_code_attempts = int(
+            max_verification_code_attempts
         )
         self.rollout_stage = rollout_stage
         self.invited_user_limit = invited_user_limit
@@ -171,6 +209,11 @@ class AuthService:
             client_key=client_key,
         )
         normalized_email = normalize_email(email)
+        self._consume_email_rate_limit(
+            action="register",
+            email=normalized_email,
+            now=now,
+        )
         password_hash = self._hash_password(password)
         decision = self.store.register_pending(
             email=normalized_email,
@@ -216,6 +259,16 @@ class AuthService:
             normalized_email = normalize_email(email)
         except EmailInvalidError:
             return
+        self._consume_email_rate_limit(
+            action="resend_verification",
+            email=normalized_email,
+            now=now,
+        )
+        self._consume_email_cooldown(
+            action="resend_verification",
+            email=normalized_email,
+            now=now,
+        )
         user = self.store.get_user_by_email(normalized_email)
         if user is None or user.status != "pending_verification":
             return
@@ -312,6 +365,11 @@ class AuthService:
             normalized_email = normalize_email(email)
         except EmailInvalidError as exc:
             raise VerificationCodeInvalidError() from exc
+        self._consume_email_rate_limit(
+            action="verify_email",
+            email=normalized_email,
+            now=now,
+        )
         normalized_code = code.strip()
         if len(normalized_code) != 6 or not normalized_code.isascii():
             raise VerificationCodeInvalidError()
@@ -325,6 +383,8 @@ class AuthService:
         user = self.store.consume_email_verification(
             token_digest=digest,
             now=now,
+            email=normalized_email,
+            max_failed_attempts=self._max_verification_code_attempts,
         )
         if user is None:
             raise VerificationCodeInvalidError()
@@ -347,6 +407,11 @@ class AuthService:
             normalized_email = normalize_email(email)
         except EmailInvalidError as exc:
             raise AuthenticationFailedError() from exc
+        self._consume_email_rate_limit(
+            action="login",
+            email=normalized_email,
+            now=now,
+        )
         user = self.store.get_user_by_email(normalized_email)
         if user is None or user.status != "active":
             raise AuthenticationFailedError()
@@ -423,6 +488,16 @@ class AuthService:
             normalized_email = normalize_email(email)
         except EmailInvalidError:
             return
+        self._consume_email_rate_limit(
+            action="forgot_password",
+            email=normalized_email,
+            now=now,
+        )
+        self._consume_email_cooldown(
+            action="forgot_password",
+            email=normalized_email,
+            now=now,
+        )
         user = self.store.get_user_by_email(normalized_email)
         if user is None or user.status != "active":
             return
@@ -469,6 +544,61 @@ class AuthService:
         if user is None:
             raise TokenInvalidError()
         return user
+
+    def change_password(
+        self,
+        *,
+        user_id: str,
+        current_password: str,
+        new_password: str,
+        client_key: str,
+    ) -> LoginResult:
+        now = self._clock()
+        self._consume_rate_limit(
+            action="change_password",
+            client_key=client_key,
+            now=now,
+        )
+        user = self.store.get_user_by_id(user_id)
+        if user is None or user.status != "active":
+            raise AuthenticationFailedError()
+        self._consume_email_rate_limit(
+            action="change_password",
+            email=user.email,
+            now=now,
+        )
+        verification = self.passwords.verify(
+            current_password,
+            user.password_hash,
+        )
+        if not verification.valid:
+            raise AuthenticationFailedError()
+        try:
+            self.passwords.validate(new_password)
+        except PasswordPolicyError as exc:
+            raise PasswordInvalidError() from exc
+        if hmac.compare_digest(current_password, new_password):
+            raise PasswordUnchangedError()
+
+        password_hash = self._hash_password(new_password)
+        issued = issue_opaque_token()
+        expires_at = now + self._session_ttl
+        try:
+            self.store.change_password_and_create_session(
+                user_id=user.id,
+                password_hash=password_hash,
+                token_digest=issued.digest,
+                now=now,
+                expires_at=expires_at,
+            )
+        except (KeyError, ValueError) as exc:
+            raise AuthenticationFailedError() from exc
+        updated_user = self.store.get_user_by_id(user.id) or user
+        return LoginResult(
+            user=updated_user,
+            session_token=issued.value,
+            expires_at=expires_at,
+        )
 
     def issue_csrf(self, session_token: str) -> str:
         self.authenticate(session_token)
@@ -594,9 +724,59 @@ class AuthService:
         limit = self._rate_limits.get(action)
         if limit is None:
             return
+        self._consume_rate_limit_bucket(
+            action=action,
+            key=client_key,
+            limit=limit,
+            window=self._rate_limit_window,
+            now=now,
+        )
+
+    def _consume_email_rate_limit(
+        self,
+        *,
+        action: str,
+        email: str,
+        now: datetime,
+    ) -> None:
+        limit = self._email_rate_limits.get(action)
+        if limit is None:
+            return
+        self._consume_rate_limit_bucket(
+            action=f"{action}:email",
+            key=email,
+            limit=limit,
+            window=self._rate_limit_window,
+            now=now,
+        )
+
+    def _consume_email_cooldown(
+        self,
+        *,
+        action: str,
+        email: str,
+        now: datetime,
+    ) -> None:
+        self._consume_rate_limit_bucket(
+            action=f"{action}:cooldown",
+            key=email,
+            limit=1,
+            window=self._email_cooldown_window,
+            now=now,
+        )
+
+    def _consume_rate_limit_bucket(
+        self,
+        *,
+        action: str,
+        key: str,
+        limit: int,
+        window: timedelta,
+        now: datetime,
+    ) -> None:
         if limit < 1:
             raise AuthRateLimitError()
-        window_seconds = int(self._rate_limit_window.total_seconds())
+        window_seconds = int(window.total_seconds())
         timestamp = int(now.timestamp())
         window_started_at = datetime.fromtimestamp(
             timestamp - (timestamp % window_seconds),
@@ -604,14 +784,14 @@ class AuthService:
         )
         key_digest = hmac.new(
             self._rate_limit_secret,
-            f"{action}\0{client_key}".encode("utf-8"),
+            f"{action}\0{key}".encode("utf-8"),
             hashlib.sha256,
         ).hexdigest()
         accepted = self.store.consume_rate_limit(
             action=action,
             key_digest=key_digest,
             window_started_at=window_started_at,
-            expires_at=window_started_at + self._rate_limit_window,
+            expires_at=window_started_at + window,
             limit=limit,
         )
         if not accepted:

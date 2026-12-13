@@ -1,0 +1,211 @@
+{
+ "format_version": 1,
+ "batch_id": "2026-10-25-batch-01",
+ "collected_at": "2026-10-25T02:52:39Z",
+ "collector_version": "collect_flk.py v1 (flk.npc.gov.cn 公开接口, 官方 docx 原文拆分)",
+ "source_endpoints": [
+  "https://flk.npc.gov.cn/law-search/search/list",
+  "https://flk.npc.gov.cn/law-search/search/flfgDetails",
+  "https://flk.npc.gov.cn/law-search/download/pc"
+ ],
+ "rate_limit": {
+  "concurrency": 1,
+  "interval_seconds": 1.5,
+  "retries": 3,
+  "retry_backoff_seconds": [
+   2,
+   4,
+   8
+  ]
+ },
+ "notes": "manifest 由 5 次采集运行合并；version_id/article_id 已按完整官方 bbbs 重建并去重（同版本保留最后一次）",
+ "runs": [
+  {
+   "collected_at": "2026-10-25T02:16:29Z",
+   "documents": 16,
+   "articles": 2536,
+   "failures": [
+    {
+     "law_name": "最高人民法院关于审理民间借贷案件适用法律若干问题的规定",
+     "error": "File is not a zip file"
+    },
+    {
+     "law_name": "最高人民法院关于审理城镇房屋租赁合同纠纷案件适用法律若干问题的解释",
+     "error": "搜索无精确标题匹配"
+    }
+   ]
+  },
+  {
+   "collected_at": "2026-10-25T02:25:02Z",
+   "documents": 11,
+   "articles": 428,
+   "failures": [
+    {
+     "law_name": "最高人民法院关于审理建设工程施工合同纠纷案件适用法律若干问题的解释（一）",
+     "error": "搜索无精确标题匹配"
+    },
+    {
+     "law_name": "中华人民共和国广告法",
+     "error": "请求失败 https://flk.npc.gov.cn/law-search/search/flfgDetails?id=ff8081817ab231eb017abd6bd860052d&bbbs=ff8081817ab231eb017abd6bd860052d: The read operation timed out"
+    },
+    {
+     "law_name": "中华人民共和国价格法",
+     "error": "请求失败 https://flk.npc.gov.cn/law-search/search/flfgDetails?id=2c909fdd678bf17901678bf5e05801ef&bbbs=2c909fdd678bf17901678bf5e05801ef: The read operation timed out"
+    }
+   ]
+  },
+  {
+   "collected_at": "2026-10-25T02:34:32Z",
+   "documents": 1,
+   "articles": 0,
+   "failures": []
+  },
+  {
+   "collected_at": "2026-10-25T02:44:09Z",
+   "documents": 2,
+   "articles": 1329,
+   "failures": []
+  },
+  {
+   "collected_at": "2026-10-25T02:52:39Z",
+   "documents": 1,
+   "articles": 45,
+   "failures": []
+  }
+ ],
+ "documents": 32,
+ "versions": 32,
+ "articles": 3131,
+ "source_files": 86,
+ "failures": [],
+ "targets_status": [
+  {
+   "law_name": "中华人民共和国民法典",
+   "status": "collected"
+  },
+  {
+   "law_name": "中华人民共和国消费者权益保护法",
+   "status": "collected"
+  },
+  {
+   "law_name": "中华人民共和国消费者权益保护法实施条例",
+   "status": "collected"
+  },
+  {
+   "law_name": "中华人民共和国电子商务法",
+   "status": "collected"
+  },
+  {
+   "law_name": "中华人民共和国产品质量法",
+   "status": "collected"
+  },
+  {
+   "law_name": "中华人民共和国食品安全法",
+   "status": "collected"
+  },
+  {
+   "law_name": "中华人民共和国劳动法",
+   "status": "collected"
+  },
+  {
+   "law_name": "中华人民共和国劳动合同法",
+   "status": "collected"
+  },
+  {
+   "law_name": "中华人民共和国劳动争议调解仲裁法",
+   "status": "collected"
+  },
+  {
+   "law_name": "中华人民共和国民事诉讼法",
+   "status": "collected"
+  },
+  {
+   "law_name": "住房租赁条例",
+   "status": "collected"
+  },
+  {
+   "law_name": "最高人民法院关于审理劳动争议案件适用法律问题的解释（一）",
+   "status": "collected"
+  },
+  {
+   "law_name": "最高人民法院关于审理民间借贷案件适用法律若干问题的规定",
+   "status": "collected"
+  },
+  {
+   "law_name": "最高人民法院关于审理城镇房屋租赁合同纠纷案件适用法律若干问题的解释",
+   "status": "collected"
+  },
+  {
+   "law_name": "最高人民法院关于审理网络消费纠纷案件适用法律若干问题的规定（一）",
+   "status": "collected"
+  },
+  {
+   "law_name": "最高人民法院关于审理劳动争议案件适用法律问题的解释（二）",
+   "status": "collected"
+  },
+  {
+   "law_name": "最高人民法院关于适用《中华人民共和国民法典》合同编通则若干问题的解释",
+   "status": "collected"
+  },
+  {
+   "law_name": "保障农民工工资支付条例",
+   "status": "collected"
+  },
+  {
+   "law_name": "最高人民法院关于审理预付式消费民事纠纷案件适用法律若干问题的解释",
+   "status": "collected"
+  },
+  {
+   "law_name": "最高人民法院关于审理食品安全民事纠纷案件适用法律若干问题的解释（一）",
+   "status": "collected"
+  },
+  {
+   "law_name": "最高人民法院关于审理食品药品惩罚性赔偿纠纷案件适用法律若干问题的解释",
+   "status": "collected"
+  },
+  {
+   "law_name": "最高人民法院关于审理人身损害赔偿案件适用法律若干问题的解释",
+   "status": "collected"
+  },
+  {
+   "law_name": "最高人民法院关于确定民事侵权精神损害赔偿责任若干问题的解释",
+   "status": "collected"
+  },
+  {
+   "law_name": "最高人民法院关于审理建设工程施工合同纠纷案件适用法律若干问题的解释（一）",
+   "status": "collected"
+  },
+  {
+   "law_name": "最高人民法院关于审理商品房买卖合同纠纷案件适用法律若干问题的解释",
+   "status": "collected"
+  },
+  {
+   "law_name": "物业管理条例",
+   "status": "collected"
+  },
+  {
+   "law_name": "工伤保险条例",
+   "status": "collected"
+  },
+  {
+   "law_name": "中华人民共和国个人信息保护法",
+   "status": "collected"
+  },
+  {
+   "law_name": "中华人民共和国广告法",
+   "status": "collected"
+  },
+  {
+   "law_name": "中华人民共和国价格法",
+   "status": "collected"
+  },
+  {
+   "law_name": "最高人民法院关于适用《中华人民共和国民法典》婚姻家庭编的解释（一）",
+   "status": "collected"
+  },
+  {
+   "law_name": "最高人民法院关于适用《中华人民共和国民法典》继承编的解释（一）",
+   "status": "collected"
+  }
+ ]
+}

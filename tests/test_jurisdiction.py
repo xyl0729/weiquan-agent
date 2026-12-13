@@ -125,3 +125,79 @@ def test_time_limit_is_unknown_without_valid_start_date() -> None:
     assert missing.status == "unknown"
     assert invalid.status == "unknown"
     assert missing.deadline is None
+
+
+def test_all_31_provinces_and_major_city_aliases_resolve() -> None:
+    reg = registry()
+    provincial = reg.list_provincial_jurisdictions()
+    assert len(provincial) == 31
+
+    codes = {item["code"] for item in provincial}
+    assert "CN" not in codes
+    assert len(codes) == 31
+    for item in provincial:
+        assert item["province_code"]
+        assert item["as_of"] == "2025"
+        assert item["average_annual_wage_yuan"] > 0
+        assert item["average_monthly_wage_yuan"] > 0
+        assert item["small_claim_threshold_yuan"] > 0
+        assert item["agreed_small_claim_max_yuan"] == round(
+            item["average_annual_wage_yuan"] * 2.0, 2
+        )
+        assert item["source_note"]
+
+    city_expectations = {
+        "北京": "CN-BJ",
+        "上海": "CN-SH",
+        "广州": "CN-GD",
+        "深圳": "CN-GD",
+        "杭州": "CN-ZJ",
+        "南京": "CN-JS",
+        "苏州": "CN-JS",
+        "成都": "CN-SC",
+        "重庆": "CN-CQ",
+        "武汉": "CN-HB",
+        "西安": "CN-SN",
+        "天津": "CN-TJ",
+        "长沙": "CN-HN",
+        "郑州": "CN-HA",
+        "青岛": "CN-SD",
+        "厦门": "CN-FJ",
+        "拉萨": "CN-XZ",
+        "乌鲁木齐": "CN-XJ",
+    }
+    for alias, expected_code in city_expectations.items():
+        resolved = reg.resolve(alias)
+        assert resolved is not None, f"Failed to resolve {alias}"
+        assert resolved.code == expected_code
+        assert resolved.small_claim_threshold_yuan is not None
+        assert resolved.small_claim_threshold_yuan > 0
+
+
+def test_small_claim_procedure_unlocks_with_provincial_or_city_jurisdiction() -> None:
+    path = PROJECT_ROOT / "app" / "playbooks" / "small_claim_procedure.yaml"
+    playbook = Playbook.model_validate(
+        yaml.safe_load(path.read_text(encoding="utf-8"))
+    )
+    reg = registry()
+
+    # National default still escalates with local_data_missing
+    national = evaluate_jurisdiction(
+        playbook, reg, jurisdiction="CN", facts={}
+    )
+    assert national.status == "escalate"
+    assert national.jurisdiction.status == "local_data_missing"
+    assert national.jurisdiction.small_claim_threshold_yuan is None
+
+    # Concrete province or city unlocks ok status with threshold
+    for city, expected_code in (("北京", "CN-BJ"), ("上海", "CN-SH"), ("深圳", "CN-GD"), ("成都", "CN-SC")):
+        outcome = evaluate_jurisdiction(
+            playbook, reg, jurisdiction=city, facts={}
+        )
+        assert outcome.status == "ok"
+        assert outcome.jurisdiction.code == expected_code
+        assert outcome.jurisdiction.status == "supported"
+        assert outcome.jurisdiction.small_claim_threshold_yuan is not None
+        assert outcome.jurisdiction.small_claim_threshold_yuan > 40000
+        assert not outcome.limitations
+        assert any("小额诉讼参考标准" in msg for msg in outcome.jurisdiction.messages)

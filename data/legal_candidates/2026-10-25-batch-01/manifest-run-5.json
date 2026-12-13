@@ -1,0 +1,59 @@
+{
+ "format_version": 1,
+ "batch_id": "2026-10-25-batch-01",
+ "collected_at": "2026-10-25T02:52:39Z",
+ "collector_version": "collect_flk.py v1 (flk.npc.gov.cn 公开接口, 官方 docx 原文拆分)",
+ "source_endpoints": [
+  "https://flk.npc.gov.cn/law-search/search/list",
+  "https://flk.npc.gov.cn/law-search/search/flfgDetails",
+  "https://flk.npc.gov.cn/law-search/download/pc"
+ ],
+ "rate_limit": {
+  "concurrency": 1,
+  "interval_seconds": 1.5,
+  "retries": 3,
+  "retry_backoff_seconds": [
+   2,
+   4,
+   8
+  ]
+ },
+ "documents": 1,
+ "versions": 1,
+ "articles": 45,
+ "source_files": 1,
+ "failures": [],
+ "targets_status": [
+  {
+   "law_name": "最高人民法院关于审理建设工程施工合同纠纷案件适用法律若干问题的解释（一）",
+   "status": "collected",
+   "stats": {
+    "bbbs": "ff80808177e757ac0178006f0efe1b55",
+    "title": "最高人民法院关于审理建设工程施工合同纠纷案件适用法律问题的解释（一）",
+    "issuer": "最高人民法院",
+    "gbrq": "2020-12-29",
+    "sxrq": "2021-01-01",
+    "sxx": 3,
+    "document_number": "法释〔2020〕25号",
+    "articles_docx": 45,
+    "articles_tree": 0,
+    "tree_only": [],
+    "docx_only": [],
+    "issues": [],
+    "files": {
+     "docx": {
+      "file": "最高人民法院关于审理建设工程施工合同纠纷案件适用法律若干问题的解释（一）_ff80808177e757ac0178006f0efe1b55.docx",
+      "sha256": "f61aaec874aeccb708625243b3a05041c931d13e6c01a1360ab11569604bae93",
+      "size": 25251,
+      "origin_url": "https://flkoss.obs-bj2.cucloud.cn/prod/20201229/03fa83f3da554aa0bc78415859f82074.docx",
+      "detected_format": "docx"
+     }
+    },
+    "search_rows_seen": {
+     "最高人民法院关于审理建设工程施工合同纠纷案件适用法律若干问题的解释（一）": 60,
+     "download_error_pdf": "下载接口未返回地址(pdf)"
+    }
+   }
+  }
+ ]
+}

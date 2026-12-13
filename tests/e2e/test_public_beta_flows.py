@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import socket
 import sqlite3
 import threading
 import time
@@ -29,8 +30,7 @@ from tests.test_pipeline import make_pipeline
 
 
 HOST = "127.0.0.1"
-PORT = 8765
-BASE_URL = f"http://{HOST}:{PORT}"
+BASE_URL = ""
 PASSWORD = "browser-password-12345"
 NEW_PASSWORD = "browser-password-67890"
 LONG_EMAIL = (
@@ -40,7 +40,14 @@ LONG_EMAIL = (
 
 
 @pytest.fixture
-def public_beta_server(tmp_path: Path) -> Iterator[tuple[object, Path]]:
+def public_beta_server(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest,
+) -> Iterator[tuple[object, Path]]:
+    listener = socket.socket()
+    request.addfinalizer(listener.close)
+    listener.bind((HOST, 0))
+    port = listener.getsockname()[1]
+    monkeypatch.setitem(globals(), "BASE_URL", f"http://{HOST}:{port}")
     pipeline, store = make_pipeline(tmp_path)
     settings = Settings(
         _env_file=None,
@@ -60,7 +67,7 @@ def public_beta_server(tmp_path: Path) -> Iterator[tuple[object, Path]]:
         uvicorn.Config(
             application,
             host=HOST,
-            port=PORT,
+            port=port,
             log_level="error",
             access_log=False,
         )
@@ -68,12 +75,13 @@ def public_beta_server(tmp_path: Path) -> Iterator[tuple[object, Path]]:
     server.install_signal_handlers = lambda: None
     thread = threading.Thread(
         target=server.run,
+        kwargs={"sockets": [listener]},
         name="public-beta-e2e-server",
         daemon=True,
     )
     thread.start()
-    _wait_until_ready(thread)
     try:
+        _wait_until_ready(thread)
         yield application, store.path
     finally:
         server.should_exit = True
@@ -255,7 +263,7 @@ def test_public_beta_browser_workflows(
     page.locator("#auth-submit").click()
     expect(page.locator("#account-summary")).to_have_text(LONG_EMAIL)
     expect(page.locator("#quota-summary")).to_have_text(
-        "今日 10 · 本月 50"
+        "今日剩余 100000 / 100000 token · 已用 0 · 预留/待结算 0"
     )
 
     page.locator("#new-message").fill("房东无理由扣除了两千元押金")
@@ -266,7 +274,7 @@ def test_public_beta_browser_workflows(
     page.locator("#privacy-submit").click()
     expect(page.locator("#case-screen")).to_be_visible()
     expect(page.locator("#quota-summary")).to_have_text(
-        "今日 9 · 本月 49"
+        "今日剩余 100000 / 100000 token · 已用 0 · 预留/待结算 0"
     )
     expect(page.locator("#history-list")).to_contain_text(
         "房东无理由扣除了两千元押金"

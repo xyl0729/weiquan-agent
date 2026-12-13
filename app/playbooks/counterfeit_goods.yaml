@@ -19,6 +19,14 @@ slots:
         - seller_identity
         - administrative_penalty
         - other
+      value_labels:
+        counterfeit: [假冒伪劣]
+        quality_remedy: [质量问题处理]
+        consumer_fraud: [消费欺诈]
+        platform_responsibility: [平台责任]
+        seller_identity: [卖家主体信息]
+        administrative_penalty: [行政处罚]
+        other: [其他]
       ask: 争议主要涉及假货事实、退换修、消费欺诈、平台责任、卖家身份还是行政处罚？
   optional:
     - name: purchase_amount

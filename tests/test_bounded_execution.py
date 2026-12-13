@@ -129,6 +129,40 @@ def test_operation_timeout_error_is_not_reclassified() -> None:
         )
 
 
+def test_request_cancellation_releases_capacity_during_transport_cleanup() -> None:
+    async def exercise() -> None:
+        executor = BoundedExecutor(name="provider", max_concurrency=1, max_waiting=0)
+        started = asyncio.Event()
+        cleanup_started = asyncio.Event()
+        cleanup_finished = asyncio.Event()
+        cleanup_gate = asyncio.Event()
+
+        async def request() -> None:
+            try:
+                started.set()
+                await asyncio.Event().wait()
+            finally:
+                cleanup_started.set()
+                await cleanup_gate.wait()
+                cleanup_finished.set()
+
+        task = asyncio.create_task(executor.run(request, release_on_cancel=True))
+        await started.wait()
+        task.cancel()
+        try:
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            await cleanup_started.wait()
+            assert not cleanup_finished.is_set()
+            assert executor.snapshot().running == 0
+            assert await executor.run(lambda: asyncio.sleep(0, result=1)) == 1
+        finally:
+            cleanup_gate.set()
+            await cleanup_finished.wait()
+
+    run(asyncio.wait_for(exercise(), 2))
+
+
 def test_cancelling_waiter_releases_waiting_capacity() -> None:
     async def exercise() -> None:
         executor = BoundedExecutor(

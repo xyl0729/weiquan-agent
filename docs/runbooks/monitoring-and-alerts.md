@@ -18,7 +18,7 @@ systemd、阿里云云监控或外部通知规则接收。
 - CAPTCHA：仅在 `CAPTCHA_ENABLED=true` 时处理最近 30 分钟服务失败告警；用户
   正常拒绝单独计数。
 - 临时附件：目录不可读、扫描截断或最老文件超过 1 小时时告警。
-- 备份：`last-success.json` 缺失、无效或超过 36 小时时告警。
+- 备份：`last-success.json` 缺失、无效或超过 25 小时（匹配每日 24 小时 RPO 与 1 小时执行窗口）时告警。
 
 ## 默认阈值
 
@@ -32,7 +32,7 @@ systemd、阿里云云监控或外部通知规则接收。
 | DirectMail | 30 分钟失败 3 次 | 关闭注册邮件入口，保留登录和删除 |
 | CAPTCHA（启用时） | 30 分钟服务失败 5 次 | 关闭新试用和注册，不绕过验证 |
 | 临时附件 | 最老文件超过 1 小时 | 手工运行有界 cleanup 并检查权限 |
-| 备份 | 超过 36 小时无成功 | 立即执行受控备份并排查 OSS |
+| 备份 | 超过 25 小时无成功（24 小时 RPO + 1 小时窗口） | 立即执行受控备份并排查 OSS |
 
 单次 CPU 或 swap 告警可观察；连续三次、指标持续恶化或同时出现 5xx 时按事故处理。
 
@@ -62,3 +62,11 @@ docker inspect --format '{{.State.Status}} {{.RestartCount}}' \
 5. DirectMail 或已启用的 CAPTCHA 故障：只关闭依赖该集成的新注册/试用路径，
    不影响既有账号；验证码关闭时不依赖 CAPTCHA 服务。
 每次处置记录时间、请求 ID、聚合错误类别、版本和动作，不记录用户内容。
+
+### 咨询进度流
+
+`/internal/metrics` 中的 `consult_stream` 统计最近 30 分钟内的终止结果。
+`CONSULT_STREAM_FAILURE_MAX` 默认 10，监控单独检查 SSE 业务失败。
+应用日志里的 `consult_stream.result` 按模型记录交付或降级，
+`consult_stream.error` 保留请求 ID 和错误类别。上游正文为空可通过
+`provider.response` 的 `content_status` 区分。

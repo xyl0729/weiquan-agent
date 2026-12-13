@@ -1,0 +1,104 @@
+{
+ "target": {
+  "law_name": "最高人民法院关于审理消费民事公益诉讼案件适用法律若干问题的解释",
+  "law_short": "消费公益诉讼司法解释",
+  "document_type": "judicial_interpretation",
+  "priority": "P2",
+  "expected_id": null
+ },
+ "result": {
+  "bbbs": "ff808181799df6140179b1a8446c2f23",
+  "title": "最高人民法院关于审理消费民事公益诉讼案件适用法律若干问题的解释",
+  "detail": {
+   "bbbs": "ff808181799df6140179b1a8446c2f23",
+   "ossFile": {
+    "ossWordPath": "prod/20201229/f17a7f6f186a438ea3648cf40a00f8f8.doc",
+    "ossWordOfdPath": "prod/20201229/f17a7f6f186a438ea3648cf40a00f8f8.ofd",
+    "ossWordOfdSize": 79279,
+    "ossPdfPath": null,
+    "ossPdfOfdPath": null,
+    "ossPdfOfdSize": null
+   },
+   "xgwj": [
+    {
+     "bbbs": "ff8081818a21e6c3018bf5e4fd726c0a",
+     "title": "最高人民法院关于修改《最高人民法院关于人民法院民事调解工作若干问题的规定》等十九件民事诉讼类司法解释的决定"
+    }
+   ],
+   "lsyg": [
+    {
+     "bbbs": "ff808181799df6140179b1a8446c2f23",
+     "title": "最高人民法院关于审理消费民事公益诉讼案件适用法律若干问题的解释",
+     "gbrq": "2020-12-29",
+     "highLight": true
+    },
+    {
+     "bbbs": "402881e45ffbbe41015ffbc89d820035",
+     "title": "最高人民法院关于审理消费民事公益诉讼案件适用法律若干问题的解释",
+     "gbrq": "2016-04-24",
+     "highLight": false
+    }
+   ],
+   "xgzl": [
+    {
+     "fileId": "ff80818179a8c0a40179b7ba7faf1957",
+     "title": "法释〔2020〕20号修改决定",
+     "titleHighLight": null,
+     "busiType": "修改决定",
+     "fileType": "doc",
+     "titleHightLightList": null
+    },
+    {
+     "fileId": "ff80818179a8b4320179b7ba82a319ef",
+     "title": "法释〔2020〕20号公告",
+     "titleHighLight": null,
+     "busiType": "其他",
+     "fileType": "docx",
+     "titleHightLightList": null
+    }
+   ],
+   "flfg": null,
+   "flxz": "司法解释",
+   "zdjgName": "最高人民法院",
+   "gbrq": "2020-12-29",
+   "sxrq": "2021-01-01",
+   "title": "最高人民法院关于审理消费民事公益诉讼案件适用法律若干问题的解释",
+   "sxx": 3,
+   "content": null,
+   "xfFlag": 0
+  },
+  "detailFailed": null,
+  "legacyDoc": true,
+  "files": {
+   "docx": {
+    "file": "最高人民法院关于审理消费民事公益诉讼案件适用法律若干问题的解释_ff808181799df6140179b1a8446c2f23.doc",
+    "sha256": "d3145999677cc480c7bd167de2ac91dae2ee28bf4896b0aa46a9bf6e57331e0e",
+    "size": 24576,
+    "detected_format": "doc"
+   }
+  },
+  "formats": {
+   "docx": "最高人民法院关于审理消费民事公益诉讼案件适用法律若干问题的解释_ff808181799df6140179b1a8446c2f23.doc"
+  },
+  "rowsSeen": {
+   "最高人民法院关于审理消费民事公益诉讼案件适用法律若干问题的解释": 60
+  },
+  "chosen": {
+   "bbbs": "ff808181799df6140179b1a8446c2f23",
+   "title": "最高人民法院关于审理消费民事公益诉讼案件适用法律若干问题的解释",
+   "gbrq": "2020-12-29",
+   "sxrq": "2021-01-01",
+   "sxx": 3,
+   "zdjgName": "最高人民法院"
+  },
+  "other_versions_seen": [
+   {
+    "bbbs": "402881e45ffbbe41015ffbc89d820035",
+    "title": "最高人民法院关于审理消费民事公益诉讼案件适用法律若干问题的解释",
+    "gbrq": "2016-04-24",
+    "sxrq": "2016-05-01",
+    "sxx": 2
+   }
+  ]
+ }
+}

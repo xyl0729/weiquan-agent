@@ -146,7 +146,7 @@ def test_session_rejects_invalid_followup_round(
         )
 
 
-def test_expired_session_is_rejected_and_cascades_sensitive_rows(
+def test_explicit_expiry_cleanup_cascades_sensitive_rows(
     tmp_path: Path,
 ) -> None:
     path = tmp_path / "app.db"
@@ -167,6 +167,7 @@ def test_expired_session_is_rejected_and_cascades_sensitive_rows(
     )
 
     after_expiry = NOW + timedelta(hours=1)
+    assert store.purge_expired(now=after_expiry) == 1
     assert store.get_session(session.id, now=after_expiry) is None
     with pytest.raises(SessionNotFoundError):
         store.require_session(session.id, now=after_expiry)
@@ -453,6 +454,7 @@ def test_session_delete_and_expiry_only_cascade_owned_attachments(
         second_turn.id
     ]
 
+    assert store.purge_expired(now=NOW + timedelta(hours=1)) == 1
     assert store.get_session_history(
         second_session.id,
         now=NOW + timedelta(hours=1),
@@ -475,8 +477,9 @@ def test_session_delete_and_expiry_only_cascade_owned_attachments(
     assert second_turn.id not in remaining_turns
 
 
-def test_list_sessions_purges_expired_records(tmp_path: Path) -> None:
-    store = make_store(tmp_path / "app.db", ttl_hours=1)
+def test_saved_history_reads_do_not_purge_expired_records(tmp_path: Path) -> None:
+    store = SessionStore(tmp_path / "app.db", ttl_hours=1, retain_expired=True, now=lambda: NOW)
+    store.initialize()
     session = store.create_session()
     store.update_session(session.id, status="need_more_facts")
     store.add_turn(
@@ -487,9 +490,31 @@ def test_list_sessions_purges_expired_records(tmp_path: Path) -> None:
         response={"status": "need_more_facts"},
     )
 
-    assert store.list_sessions(
-        now=NOW + timedelta(hours=1)
-    ) == []
+    after_expiry = NOW + timedelta(days=30)
+    before = (tmp_path / 'app.db').read_bytes()
+    assert [item.id for item in store.list_sessions(now=after_expiry)] == [session.id]
+    assert store.get_session(session.id, now=after_expiry) is not None
+    assert store.get_session_history(session.id, now=after_expiry) is not None
+    assert (tmp_path / 'app.db').read_bytes() == before
+    store.update_session(session.id, facts={'request': '保留当前诉求'}, now=after_expiry)
+    assert store.require_session(session.id, now=after_expiry).facts['request'] == '保留当前诉求'
+
+
+def test_other_owner_access_does_not_purge_expired_saved_history(tmp_path: Path) -> None:
+    from uuid import uuid4
+    store = SessionStore(tmp_path / 'app.db', ttl_hours=1, retain_expired=True, now=lambda: NOW)
+    store.initialize()
+    owner, other = str(uuid4()), str(uuid4())
+    session = store.create_session(owner_id=owner)
+    store.add_turn(session.id, owner_id=owner, user_message='保存的咨询', facts={},
+        rule_matches=[], response={'status': 'need_more_facts'})
+    later = NOW + timedelta(days=30)
+    assert store.list_sessions(owner_id=other, now=later) == []
+    assert store.get_session(session.id, owner_id=other, now=later) is None
+    assert store.get_session_history(session.id, owner_id=other, now=later) is None
+    assert store.delete_session(session.id, owner_id=other, now=later) is False
+    assert store.require_session(session.id, owner_id=owner, now=later).id == session.id
+    assert len(store.get_session_history(session.id, owner_id=owner, now=later).turns) == 1
 
 
 def test_real_v1_database_migrates_without_rewriting_history(
@@ -659,3 +684,16 @@ def test_database_from_future_version_fails_closed(
         ).fetchone()[0]
     assert version == SCHEMA_VERSION + 1
     assert marker == "keep-me"
+
+def test_expired_account_history_is_hidden_without_deleting_rows(tmp_path: Path) -> None:
+    path = tmp_path / "app.db"
+    store = make_store(path, ttl_hours=1)
+    session = store.create_session()
+    store.add_turn(session.id, user_message="已保存咨询", facts={}, rule_matches=[], response={"status": "need_more_facts"})
+    expired_at = NOW + timedelta(hours=1)
+    before = path.read_bytes()
+    assert store.get_session(session.id, now=expired_at) is None
+    assert store.get_session_history(session.id, now=expired_at) is None
+    assert store.list_sessions(now=expired_at) == []
+    assert path.read_bytes() == before
+    assert store.purge_expired(now=expired_at) == 1

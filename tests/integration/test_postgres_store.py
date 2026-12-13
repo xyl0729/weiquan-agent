@@ -236,7 +236,8 @@ def test_postgres_attachment_reservation_is_atomic_and_owner_scoped() -> None:
         engine.dispose()
 
 
-def test_postgres_consultation_commit_rechecks_concurrent_progress() -> None:
+@pytest.mark.parametrize("compare_progress", [True, False])
+def test_postgres_consultation_commit_rechecks_concurrent_progress(compare_progress) -> None:
     database_url = os.getenv("TEST_POSTGRES_URL")
     if not database_url:
         pytest.skip("TEST_POSTGRES_URL is not configured")
@@ -300,9 +301,10 @@ def test_postgres_consultation_commit_rechecks_concurrent_progress() -> None:
                 attachment_binding=binding,
                 occurred_at=NOW,
                 expected_latest_turn_id=expected_latest_turn_id,
+                check_latest_turn=not compare_progress,
                 comparison_units=comparison_units(
                     project_response(candidate_response)
-                ),
+                ) if compare_progress else (),
             )
         )
 
@@ -322,6 +324,8 @@ def test_postgres_consultation_commit_rechecks_concurrent_progress() -> None:
                 return "committed"
             except CaseNoProgressError:
                 return "no_progress"
+            except ConsultationConflictError:
+                return "conflict"
 
         with ThreadPoolExecutor(max_workers=2) as executor:
             outcomes = list(
@@ -331,7 +335,7 @@ def test_postgres_consultation_commit_rechecks_concurrent_progress() -> None:
                 )
             )
 
-        assert sorted(outcomes) == ["committed", "no_progress"]
+        assert sorted(outcomes) == ["committed", "no_progress" if compare_progress else "conflict"]
         turns = store.list_turns(session.id, owner_id=owner_id)
         assert len(turns) == 1
         assert comparison_units(project_response(turns[0].response)) == encoded

@@ -1,0 +1,24 @@
+{
+  "batch_id": "2026-10-25-batch-01",
+  "description": "P0: 现有12部法规现行官方全文；P1: 高频维权领域扩充（司法解释与行政法规）",
+  "targets": [
+    {"law_name": "中华人民共和国民法典", "law_short": "民法典", "document_type": "law", "priority": "P0", "expected_id": "ff808081729d1efe01729d50b5c500bf"},
+    {"law_name": "中华人民共和国消费者权益保护法", "law_short": "消费者权益保护法", "document_type": "law", "priority": "P0", "expected_id": "2c909fdd678bf17901678bf7670606ef"},
+    {"law_name": "中华人民共和国消费者权益保护法实施条例", "law_short": "消费者权益保护法实施条例", "document_type": "administrative_regulation", "priority": "P0", "expected_id": "ff808181927f09310192c2f4cd777281"},
+    {"law_name": "中华人民共和国电子商务法", "law_short": "电子商务法", "document_type": "law", "priority": "P0", "expected_id": "2c909fdd678bf17901678bf8af050b81"},
+    {"law_name": "中华人民共和国产品质量法", "law_short": "产品质量法", "document_type": "law", "priority": "P0", "expected_id": "ff8080816f135f46016f1d6dfd7614d3"},
+    {"law_name": "中华人民共和国食品安全法", "law_short": "食品安全法", "document_type": "law", "priority": "P0", "expected_id": "7b5a76d0461745a08d3f964916b87ef3"},
+    {"law_name": "中华人民共和国劳动法", "law_short": "劳动法", "document_type": "law", "priority": "P0", "expected_id": "ff8080816f135f46016f20f16ee11737"},
+    {"law_name": "中华人民共和国劳动合同法", "law_short": "劳动合同法", "document_type": "law", "priority": "P0", "expected_id": "2c909fdd678bf17901678bf74d7106b3"},
+    {"law_name": "中华人民共和国劳动争议调解仲裁法", "law_short": "劳动争议调解仲裁法", "document_type": "law", "priority": "P0", "expected_id": "2c909fdd678bf17901678bf64f28039d"},
+    {"law_name": "中华人民共和国民事诉讼法", "law_short": "民事诉讼法", "document_type": "law", "priority": "P0", "expected_id": "ff8081818a21dc13018b425303b7086d"},
+    {"law_name": "住房租赁条例", "law_short": "住房租赁条例", "document_type": "administrative_regulation", "priority": "P0", "expected_id": "ff808181983198da01983f9ff1be5b2c"},
+    {"law_name": "最高人民法院关于审理劳动争议案件适用法律问题的解释（一）", "law_short": "劳动争议司法解释（一）", "document_type": "judicial_interpretation", "priority": "P0", "expected_id": "ff80808177e75f88017800739d621b12"},
+    {"law_name": "最高人民法院关于审理民间借贷案件适用法律若干问题的规定", "law_short": "民间借贷司法解释", "document_type": "judicial_interpretation", "priority": "P1", "expected_id": null},
+    {"law_name": "最高人民法院关于审理城镇房屋租赁合同纠纷案件适用法律若干问题的解释", "law_short": "城镇房屋租赁司法解释", "document_type": "judicial_interpretation", "priority": "P1", "expected_id": null, "alt_names": ["最高人民法院关于审理城镇房屋租赁合同纠纷案件具体应用法律若干问题的解释"]},
+    {"law_name": "最高人民法院关于审理网络消费纠纷案件适用法律若干问题的规定（一）", "law_short": "网络消费司法解释（一）", "document_type": "judicial_interpretation", "priority": "P1", "expected_id": null},
+    {"law_name": "最高人民法院关于审理劳动争议案件适用法律问题的解释（二）", "law_short": "劳动争议司法解释（二）", "document_type": "judicial_interpretation", "priority": "P1", "expected_id": null},
+    {"law_name": "最高人民法院关于适用《中华人民共和国民法典》合同编通则若干问题的解释", "law_short": "合同编通则司法解释", "document_type": "judicial_interpretation", "priority": "P1", "expected_id": null},
+    {"law_name": "保障农民工工资支付条例", "law_short": "保障农民工工资支付条例", "document_type": "administrative_regulation", "priority": "P1", "expected_id": null}
+  ]
+}

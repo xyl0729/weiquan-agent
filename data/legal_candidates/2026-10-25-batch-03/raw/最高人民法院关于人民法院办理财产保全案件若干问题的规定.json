@@ -1,0 +1,99 @@
+{
+ "target": {
+  "law_name": "最高人民法院关于人民法院办理财产保全案件若干问题的规定",
+  "law_short": "财产保全司法解释",
+  "document_type": "judicial_interpretation",
+  "priority": "P1",
+  "expected_id": null
+ },
+ "result": {
+  "bbbs": "ff80818179f5d3e70179fa38437303ef",
+  "title": "最高人民法院关于人民法院办理财产保全案件若干问题的规定",
+  "detail": {
+   "bbbs": "ff80818179f5d3e70179fa38437303ef",
+   "ossFile": {
+    "ossWordPath": "prod/20201229/6aad1d2fc14045f19e7721a4b4ea4f01.docx",
+    "ossWordOfdPath": "prod/20201229/6aad1d2fc14045f19e7721a4b4ea4f01.ofd",
+    "ossWordOfdSize": 105507,
+    "ossPdfPath": null,
+    "ossPdfOfdPath": null,
+    "ossPdfOfdSize": null
+   },
+   "xgwj": [],
+   "lsyg": [
+    {
+     "bbbs": "ff80818179f5d3e70179fa38437303ef",
+     "title": "最高人民法院关于人民法院办理财产保全案件若干问题的规定",
+     "gbrq": "2020-12-29",
+     "highLight": true
+    },
+    {
+     "bbbs": "402881e45ffbbe41015ffbd970610106",
+     "title": "最高人民法院关于人民法院办理财产保全案件若干问题的规定",
+     "gbrq": "2016-11-07",
+     "highLight": false
+    }
+   ],
+   "xgzl": [
+    {
+     "fileId": "ff80818179f5dd9f017a0dc90d9e0fc7",
+     "title": "法释〔2020〕21号修改决定",
+     "titleHighLight": null,
+     "busiType": "修改决定",
+     "fileType": "docx",
+     "titleHightLightList": null
+    },
+    {
+     "fileId": "ff80818179f5dd9f017a0dc9102b0fcb",
+     "title": "法释〔2020〕21号公告",
+     "titleHighLight": null,
+     "busiType": "其他",
+     "fileType": "docx",
+     "titleHightLightList": null
+    }
+   ],
+   "flfg": null,
+   "flxz": "司法解释",
+   "zdjgName": "最高人民法院",
+   "gbrq": "2020-12-29",
+   "sxrq": "2021-01-01",
+   "title": "最高人民法院关于人民法院办理财产保全案件若干问题的规定",
+   "sxx": 3,
+   "content": null,
+   "xfFlag": 0
+  },
+  "detailFailed": null,
+  "legacyDoc": false,
+  "files": {
+   "docx": {
+    "file": "最高人民法院关于人民法院办理财产保全案件若干问题的规定_ff80818179f5d3e70179fa38437303ef.docx",
+    "sha256": "11f5c970f7e1eb7840fedbd50f8b1b8d6c40545383850cbe163185b5d45a9b60",
+    "size": 25712,
+    "detected_format": "docx"
+   }
+  },
+  "formats": {
+   "docx": "最高人民法院关于人民法院办理财产保全案件若干问题的规定_ff80818179f5d3e70179fa38437303ef.docx"
+  },
+  "rowsSeen": {
+   "最高人民法院关于人民法院办理财产保全案件若干问题的规定": 60
+  },
+  "chosen": {
+   "bbbs": "ff80818179f5d3e70179fa38437303ef",
+   "title": "最高人民法院关于人民法院办理财产保全案件若干问题的规定",
+   "gbrq": "2020-12-29",
+   "sxrq": "2021-01-01",
+   "sxx": 3,
+   "zdjgName": "最高人民法院"
+  },
+  "other_versions_seen": [
+   {
+    "bbbs": "402881e45ffbbe41015ffbd970610106",
+    "title": "最高人民法院关于人民法院办理财产保全案件若干问题的规定",
+    "gbrq": "2016-11-07",
+    "sxrq": "2016-12-01",
+    "sxx": 2
+   }
+  ]
+ }
+}

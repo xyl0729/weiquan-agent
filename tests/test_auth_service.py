@@ -10,12 +10,13 @@ from argon2.low_level import Type
 from app.auth.errors import (
     AuthenticationFailedError,
     MailUnavailableError,
+    PasswordInvalidError,
     RegistrationCapacityError,
     TokenInvalidError,
     VerificationCodeInvalidError,
 )
 from app.auth.passwords import PasswordManager
-from app.auth.service import AuthService
+from app.auth.service import AuthService, PasswordUnchangedError
 from app.auth.store import InMemoryAuthStore
 from app.privacy.policy import PrivacyPolicy
 
@@ -360,3 +361,75 @@ def test_disabling_user_atomically_revokes_all_sessions() -> None:
     for token in (first.session_token, second.session_token):
         with pytest.raises(AuthenticationFailedError):
             service.authenticate(token)
+
+
+def test_change_password_verifies_current_rotates_session_and_revokes_siblings() -> None:
+    service, store, mailer, _, _ = _service()
+    user_id = _activate(service, mailer)
+    session_a = service.login(
+        email="user@example.com",
+        password="password-12345",
+        client_key="198.51.100.70",
+    )
+    session_b = service.login(
+        email="user@example.com",
+        password="password-12345",
+        client_key="198.51.100.71",
+    )
+
+    with pytest.raises(AuthenticationFailedError):
+        service.change_password(
+            user_id=user_id,
+            current_password="wrong-password",
+            new_password="brand-new-password-1",
+            client_key="198.51.100.70",
+        )
+
+    with pytest.raises(PasswordInvalidError):
+        service.change_password(
+            user_id=user_id,
+            current_password="password-12345",
+            new_password="short",
+            client_key="198.51.100.70",
+        )
+
+    with pytest.raises(PasswordUnchangedError):
+        service.change_password(
+            user_id=user_id,
+            current_password="password-12345",
+            new_password="password-12345",
+            client_key="198.51.100.70",
+        )
+
+    old_hash = store.get_user_by_id(user_id).password_hash
+    rotated = service.change_password(
+        user_id=user_id,
+        current_password="password-12345",
+        new_password="brand-new-password-1",
+        client_key="198.51.100.70",
+    )
+
+    assert rotated.user.id == user_id
+    assert rotated.session_token not in {
+        session_a.session_token,
+        session_b.session_token,
+    }
+    assert store.get_user_by_id(user_id).password_hash != old_hash
+    assert service.authenticate(rotated.session_token).user.id == user_id
+    for old_token in (session_a.session_token, session_b.session_token):
+        with pytest.raises(AuthenticationFailedError):
+            service.authenticate(old_token)
+    with pytest.raises(AuthenticationFailedError):
+        service.login(
+            email="user@example.com",
+            password="password-12345",
+            client_key="198.51.100.72",
+        )
+    assert (
+        service.login(
+            email="user@example.com",
+            password="brand-new-password-1",
+            client_key="198.51.100.72",
+        ).user.id
+        == user_id
+    )

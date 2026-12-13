@@ -4,7 +4,7 @@ umask 077
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 RESTORE_RTO_SECONDS="${RESTORE_RTO_SECONDS:-14400}"
-EXPECTED_MIGRATION="${EXPECTED_MIGRATION:-20260810_0006}"
+EXPECTED_MIGRATION="${EXPECTED_MIGRATION:-20261113_0012}"
 STARTED_AT="$(date +%s)"
 WORK_DIR=""
 
@@ -49,8 +49,12 @@ done
    "$OBJECT_KEY" == backups/weekly/weiquan-*.dump.age ]] \
     || fail "invalid_backup_key"
 
-if [[ "$OBJECT_KEY" =~ weiquan-([0-9]{8}T[0-9]{6}Z)\.dump\.age$ ]]; then
-    BACKUP_EPOCH="$(date -u -d "${BASH_REMATCH[1]}" +%s)"
+if [[ "$OBJECT_KEY" =~ ^backups/(daily|weekly)/weiquan-([0-9]{4})([0-9]{2})([0-9]{2})T([0-9]{2})([0-9]{2})([0-9]{2})Z\.dump\.age$ ]]; then
+    BACKUP_TIMESTAMP="${BASH_REMATCH[2]}-${BASH_REMATCH[3]}-${BASH_REMATCH[4]}T${BASH_REMATCH[5]}:${BASH_REMATCH[6]}:${BASH_REMATCH[7]}Z"
+    if ! BACKUP_EPOCH="$(date -u -d "$BACKUP_TIMESTAMP" +%s 2>/dev/null)" \
+        || [[ "$(date -u -d "@$BACKUP_EPOCH" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || true)" != "$BACKUP_TIMESTAMP" ]]; then
+        fail "backup_timestamp_invalid"
+    fi
     AGE_SECONDS="$((STARTED_AT - BACKUP_EPOCH))"
     if ((AGE_SECONDS > 86400)) && [[ "${RESTORE_ALLOW_STALE:-}" != "1" ]]; then
         fail "rpo_exceeded"

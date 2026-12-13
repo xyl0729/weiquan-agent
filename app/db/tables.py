@@ -1,10 +1,12 @@
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     CheckConstraint,
     Column,
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
+    Identity,
     Index,
     Integer,
     MetaData,
@@ -17,6 +19,8 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
+
+from app.billing.schema import metadata as billing_metadata
 
 
 NAMING_CONVENTION = {
@@ -336,7 +340,7 @@ quota_buckets = Table(
         name="limit_count_positive",
     ),
     CheckConstraint(
-        "used_count <= limit_count",
+        "bucket_type = 'registered_token_day' OR used_count <= limit_count",
         name="used_not_above_limit",
     ),
     UniqueConstraint(
@@ -360,6 +364,9 @@ quota_reservations = Table(
     Column("subject_id", String(100), nullable=False),
     Column("logical_call_id", String(100), nullable=False),
     Column("status", String(20), nullable=False),
+    Column("unit", String(10), nullable=False, server_default=text("'calls'")),
+    Column("amount", Integer, nullable=False, server_default=text("1")),
+    Column("request_sent", Boolean, nullable=False, server_default=text("false")),
     Column("created_at", DateTime(timezone=True), nullable=False),
     Column("updated_at", DateTime(timezone=True), nullable=False),
     CheckConstraint(
@@ -367,7 +374,7 @@ quota_reservations = Table(
         name="kind_allowed",
     ),
     CheckConstraint(
-        "status IN ('reserved', 'succeeded', 'refunded')",
+        "status IN ('reserved', 'succeeded', 'refunded', 'reconcile_pending')",
         name="status_allowed",
     ),
     UniqueConstraint(
@@ -534,6 +541,7 @@ consultation_sessions = Table(
         nullable=False,
     ),
     Column("scenario_id", String(100)),
+    Column("case_metadata", JSONB, nullable=False, server_default=_EMPTY_OBJECT),
     Column(
         "facts",
         JSONB,
@@ -616,6 +624,44 @@ Index(
     "ix_consultation_deletion_outbox_completed",
     consultation_deletion_outbox.c.completed_at,
     consultation_deletion_outbox.c.deleted_at,
+)
+
+
+consultation_idempotency_claims = Table(
+    "consultation_idempotency_claims",
+    metadata,
+    Column(
+        "owner_id",
+        _UUID,
+        ForeignKey("users.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    Column("idempotency_key", _UUID, primary_key=True),
+    Column("session_id", _UUID, nullable=False),
+    Column("turn_id", _UUID, nullable=False),
+    Column("status", String(20), nullable=False),
+    Column("claim_token", String(64), nullable=False),
+    Column("lease_expires_at", DateTime(timezone=True)),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+    CheckConstraint(
+        "status IN ('in_flight', 'completed', 'deleted')",
+        name="status_allowed",
+    ),
+    CheckConstraint(
+        "(status = 'in_flight' AND lease_expires_at IS NOT NULL) OR "
+        "(status IN ('completed', 'deleted') AND lease_expires_at IS NULL)",
+        name="lease_state",
+    ),
+)
+Index(
+    "ix_consultation_idempotency_claims_session",
+    consultation_idempotency_claims.c.session_id,
+)
+Index(
+    "ix_consultation_idempotency_claims_status_lease",
+    consultation_idempotency_claims.c.status,
+    consultation_idempotency_claims.c.lease_expires_at,
 )
 
 
@@ -728,7 +774,9 @@ consultation_attachments = Table(
     ),
     Column("error_code", String(100)),
     Column("reservation_id", _UUID),
+    Column("reservation_owner", String(100)),
     Column("reserved_at", DateTime(timezone=True)),
+    Column("reserved_until", DateTime(timezone=True)),
     Column("created_at", DateTime(timezone=True), nullable=False),
     Column("updated_at", DateTime(timezone=True), nullable=False),
     Column("expires_at", DateTime(timezone=True)),
@@ -770,7 +818,8 @@ consultation_attachments = Table(
     CheckConstraint(
         "(status = 'bound' AND session_id IS NOT NULL "
         "AND turn_id IS NOT NULL AND turn_position IS NOT NULL "
-        "AND reservation_id IS NULL AND reserved_at IS NULL "
+        "AND reservation_id IS NULL AND reservation_owner IS NULL "
+        "AND reserved_at IS NULL AND reserved_until IS NULL "
         "AND expires_at IS NULL) OR "
         "(status <> 'bound' AND session_id IS NULL AND turn_id IS NULL "
         "AND expires_at IS NOT NULL)",
@@ -802,6 +851,13 @@ Index(
     consultation_attachments.c.turn_position,
 )
 Index(
+    "ix_consultation_attachments_reserved_until",
+    consultation_attachments.c.reserved_until,
+    postgresql_where=(
+        consultation_attachments.c.reservation_id.is_not(None)
+    ),
+)
+Index(
     "uq_consultation_attachments_owner_reservation_position",
     consultation_attachments.c.owner_id,
     consultation_attachments.c.reservation_id,
@@ -825,6 +881,7 @@ content_audit_records = Table(
     "content_audit_records",
     metadata,
     Column("id", _UUID, primary_key=True),
+    Column("event_sequence", BigInteger, Identity(), nullable=False),
     Column("owner_id", _UUID, nullable=False),
     Column("audit_id", _UUID, nullable=False),
     Column("session_id", _UUID, nullable=False),
@@ -885,3 +942,55 @@ Index(
     content_audit_records.c.audit_id,
     content_audit_records.c.created_at,
 )
+
+
+case_action_progress = Table(
+    'case_action_progress', metadata,
+    Column('owner_id', _UUID, primary_key=True),
+    Column('session_id', _UUID, primary_key=True),
+    Column('plan_turn_id', _UUID, primary_key=True),
+    Column('action_order', Integer, primary_key=True),
+    Column('status', String(20), nullable=False),
+    Column('notes', Text, nullable=False, server_default=text("''")),
+    Column('revision', Integer, nullable=False),
+    Column('updated_at', DateTime(timezone=True), nullable=False),
+    Column('completed_at', DateTime(timezone=True)),
+    ForeignKeyConstraint(['owner_id','session_id'],
+                         ['consultation_sessions.owner_id','consultation_sessions.id'], ondelete='CASCADE'),
+    ForeignKeyConstraint(['owner_id','session_id','plan_turn_id'],
+                         ['consultation_turns.owner_id','consultation_turns.session_id','consultation_turns.id'], ondelete='CASCADE'),
+    CheckConstraint('action_order BETWEEN 1 AND 100', name='order_range'),
+    CheckConstraint("status IN ('pending','in_progress','done')", name='status_allowed'),
+    CheckConstraint('char_length(notes) <= 1000', name='notes_length'),
+    CheckConstraint('revision >= 1', name='revision_positive'),
+    CheckConstraint("(status = 'done') = (completed_at IS NOT NULL)", name='completion_consistent'),
+)
+
+case_letter_drafts = Table(
+    'case_letter_drafts', metadata,
+    Column('owner_id',_UUID,primary_key=True),
+    Column('session_id',_UUID,primary_key=True),
+    Column('plan_turn_id',_UUID,primary_key=True),
+    Column('title',Text,nullable=False),Column('body',Text,nullable=False),
+    Column('revision',Integer,nullable=False),Column('updated_at',DateTime(timezone=True),nullable=False),
+    ForeignKeyConstraint(['owner_id','session_id'],['consultation_sessions.owner_id','consultation_sessions.id'],ondelete='CASCADE'),
+    ForeignKeyConstraint(['owner_id','session_id','plan_turn_id'],['consultation_turns.owner_id','consultation_turns.session_id','consultation_turns.id'],ondelete='CASCADE'),
+    CheckConstraint('char_length(title) BETWEEN 1 AND 80',name='title_length'),
+    CheckConstraint('char_length(body) BETWEEN 1 AND 12000',name='body_length'),
+    CheckConstraint('revision >= 1',name='revision_positive'),
+)
+
+case_workbench = Table(
+    'case_workbench', metadata,
+    Column('owner_id', _UUID, primary_key=True),
+    Column('session_id', _UUID, primary_key=True),
+    Column('data_json', Text, nullable=False),
+    Column('revision', Integer, nullable=False),
+    Column('updated_at', DateTime(timezone=True), nullable=False),
+    ForeignKeyConstraint(['owner_id','session_id'], ['consultation_sessions.owner_id','consultation_sessions.id'], ondelete='CASCADE'),
+    CheckConstraint('char_length(data_json) <= 400000', name='data_length'),
+    CheckConstraint('revision >= 1', name='revision_positive'),
+)
+
+for billing_table in billing_metadata.sorted_tables:
+    billing_table.to_metadata(metadata)

@@ -13,6 +13,11 @@ from app.agent.errors import StorageUnavailableError
 from app.config import Settings
 
 
+DEFAULT_CONNECT_TIMEOUT_SECONDS = 10
+DEFAULT_STATEMENT_TIMEOUT_MS = 30_000
+SUPPORTED_DATABASE_REVISIONS: frozenset[str] = frozenset({"20261204_0017"})
+
+
 class MigrationVersionError(RuntimeError):
     """The database schema is newer than this application supports."""
 
@@ -29,7 +34,13 @@ def create_database_engine(settings: Settings) -> Engine:
             pool_pre_ping=True,
             pool_timeout=30,
             pool_recycle=1800,
-            connect_args={"options": "-c timezone=UTC"},
+            connect_args={
+                "connect_timeout": DEFAULT_CONNECT_TIMEOUT_SECONDS,
+                "options": (
+                    f"-c timezone=UTC "
+                    f"-c statement_timeout={DEFAULT_STATEMENT_TIMEOUT_MS}"
+                ),
+            },
         )
     except (ImportError, SQLAlchemyError) as exc:
         raise StorageUnavailableError() from exc

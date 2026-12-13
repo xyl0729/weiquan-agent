@@ -1,0 +1,102 @@
+{
+ "format_version": 1,
+ "batch_id": "2026-10-25-batch-01",
+ "collected_at": "2026-10-25T02:44:09Z",
+ "collector_version": "collect_flk.py v1 (flk.npc.gov.cn 公开接口, 官方 docx 原文拆分)",
+ "source_endpoints": [
+  "https://flk.npc.gov.cn/law-search/search/list",
+  "https://flk.npc.gov.cn/law-search/search/flfgDetails",
+  "https://flk.npc.gov.cn/law-search/download/pc"
+ ],
+ "rate_limit": {
+  "concurrency": 1,
+  "interval_seconds": 1.5,
+  "retries": 3,
+  "retry_backoff_seconds": [
+   2,
+   4,
+   8
+  ]
+ },
+ "documents": 2,
+ "versions": 2,
+ "articles": 1329,
+ "source_files": 4,
+ "failures": [],
+ "targets_status": [
+  {
+   "law_name": "中华人民共和国民法典",
+   "status": "collected",
+   "stats": {
+    "bbbs": "ff808081729d1efe01729d50b5c500bf",
+    "title": "中华人民共和国民法典",
+    "issuer": "全国人民代表大会",
+    "gbrq": "2020-05-28",
+    "sxrq": "2021-01-01",
+    "sxx": 3,
+    "document_number": null,
+    "articles_docx": 1260,
+    "articles_tree": 1260,
+    "tree_only": [],
+    "docx_only": [],
+    "issues": [],
+    "files": {
+     "docx": {
+      "file": "中华人民共和国民法典_ff808081729d1efe01729d50b5c500bf.docx",
+      "sha256": "6926a597a66c5aad4803591ce9a51a8eebe847260f5ba2805210b608ded78353",
+      "size": 197879,
+      "origin_url": "https://flkoss.obs-bj2.cucloud.cn/prod/20200528/827f65fcb68f40cb941eed996c5212b0.docx",
+      "detected_format": "docx"
+     },
+     "pdf": {
+      "file": "中华人民共和国民法典_ff808081729d1efe01729d50b5c500bf.pdf",
+      "sha256": "27d3e78e67d3dca4bee729fd20d4ec5aad959b561d3c4d9e5efde721916fb93b",
+      "size": 1205952,
+      "origin_url": "https://flkoss.obs-bj2.cucloud.cn/prod/20200528/bd53dd912c1048f2aecbaa229238334b.pdf",
+      "detected_format": "pdf"
+     }
+    },
+    "search_rows_seen": {
+     "中华人民共和国民法典": 60
+    }
+   }
+  },
+  {
+   "law_name": "最高人民法院关于适用《中华人民共和国民法典》合同编通则若干问题的解释",
+   "status": "collected",
+   "stats": {
+    "bbbs": "ff8081818c24e05b018c814e6de45ab5",
+    "title": "最高人民法院关于适用《中华人民共和国民法典》合同编通则若干问题的解释",
+    "issuer": "最高人民法院",
+    "gbrq": "2023-12-04",
+    "sxrq": "2023-12-05",
+    "sxx": 3,
+    "document_number": "法释〔2023〕13号",
+    "articles_docx": 69,
+    "articles_tree": 0,
+    "tree_only": [],
+    "docx_only": [],
+    "issues": [],
+    "files": {
+     "docx": {
+      "file": "最高人民法院关于适用《中华人民共和国民法典》合同编通则若干问题的解释_ff8081818c24e05b018c814e6de45ab5.docx",
+      "sha256": "d0ca784f5f3178633d6e3ffd91acf1e88f068f672acc3fc22ac4ef928b377bd4",
+      "size": 34241,
+      "origin_url": "https://flkoss.obs-bj2.cucloud.cn/prod/20231204/997b37a11e814043907968d74f198040.docx",
+      "detected_format": "docx"
+     },
+     "pdf": {
+      "file": "最高人民法院关于适用《中华人民共和国民法典》合同编通则若干问题的解释_ff8081818c24e05b018c814e6de45ab5.pdf",
+      "sha256": "57e4a70daa8d0ab59df90c10a0cdcd511c090bfef3360fff87570673db32cf91",
+      "size": 464586,
+      "origin_url": "https://flkoss.obs-bj2.cucloud.cn/prod/20231204/9e73524c143943bab6cc78716bbc4cba.pdf",
+      "detected_format": "pdf"
+     }
+    },
+    "search_rows_seen": {
+     "最高人民法院关于适用《中华人民共和国民法典》合同编通则若干问题的解释": 60
+    }
+   }
+  }
+ ]
+}

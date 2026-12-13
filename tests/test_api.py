@@ -24,6 +24,32 @@ from app.main import create_app
 from tests.test_pipeline import make_pipeline
 
 
+@pytest.mark.parametrize('stream', [False, True])
+def test_content_review_error_returns_issues_without_new_body(tmp_path, stream):
+    import json
+    from app.providers.content_review import ContentReviewRequired
+    from app.providers.fake import FakeProvider
+    class RejectedProvider(FakeProvider):
+        content_review_enabled = True
+        async def compose_grounded_answer(self, packet, **kwargs):
+            raise ContentReviewRequired([{'category': 'unsupported_fact',
+                'excerpt': '用户没有确认的事实', 'question': '请核对原始材料。'}])
+    pipeline, _ = make_pipeline(tmp_path, provider=RejectedProvider())
+    with TestClient(create_app(pipeline.settings, pipeline=pipeline)) as client:
+        response = client.post('/api/consult/stream' if stream else '/api/consult',
+            json={'message':'培训授课质量不符，退费被扣70%违约金。'})
+        if stream:
+            assert 'event: result' not in response.text
+            body = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith('data: ')][-1]
+            assert body['status'] == 422
+        else:
+            assert response.status_code == 422
+            body = response.json()
+        assert body['detail']['code'] == 'content_review_required'
+        assert body['detail']['review_issues'][0]['category'] == 'unsupported_fact'
+        assert 'plan' not in body
+
+
 class ApiExtractionWorker:
     def __init__(
         self,
@@ -128,7 +154,8 @@ def test_consult_api_followup_and_ready_response(tmp_path: Path) -> None:
     assert first.json()["status"] == "need_more_facts"
     assert first.json()["turn_kind"] == "fact_collection"
     assert first.json()["reply"] is not None
-    assert "房东不退押金" in first.json()["reply"]["text"]
+    # 兜底开场不再复述用户原话，而是点明问题类型。
+    assert "租房押金扣减" in first.json()["reply"]["text"]
     assert first.json()["reply"]["citation_refs"] == []
     assert first.json()["attachments"] == []
 
@@ -216,7 +243,7 @@ def test_consult_progression_conflicts_use_stable_409_errors(
     }
 
 
-def test_consult_api_rejects_public_provider_selection(
+def test_consult_api_accepts_explicit_available_local_provider(
     tmp_path: Path,
 ) -> None:
     pipeline, _ = make_pipeline(tmp_path)
@@ -235,13 +262,9 @@ def test_consult_api_rejects_public_provider_selection(
         },
     )
 
-    assert response.status_code == 422
-    assert response.json() == {
-        "detail": {
-            "code": "request_validation",
-            "message": "请求字段无效",
-        }
-    }
+    assert response.status_code == 200
+    assert response.json()["usage"]["provider"] == "fake"
+
 
 
 def test_provider_catalog_api_exposes_only_safe_status(
@@ -256,19 +279,15 @@ def test_provider_catalog_api_exposes_only_safe_status(
     response = client.get("/api/providers")
 
     assert response.status_code == 200
-    assert response.json() == {
-        "providers": [
-            {
-                "id": "deepseek",
-                "display_name": "DeepSeek",
-                "model": settings.deepseek_model,
-                "available": True,
-                "unavailable_reason": None,
-                "offline": False,
-                "is_default": True,
-            },
-        ]
+    items = response.json()["providers"]
+    assert [item["id"] for item in items] == ["fake", "deepseek", "qwen"]
+    assert [item["id"] for item in items if item["is_default"]] == ["fake"]
+    assert items[1] == {
+        "id": "deepseek", "display_name": "DeepSeek", "model": settings.deepseek_model,
+        "available": True, "unavailable_reason": None, "offline": False, "is_default": False,
     }
+    assert not items[2]["available"] and items[2]["unavailable_reason"]
+    assert all(set(item) == {"id", "display_name", "model", "available", "unavailable_reason", "offline", "is_default"} for item in items)
     assert "do-not-expose" not in response.text
 
 
@@ -1287,6 +1306,25 @@ def test_session_history_list_detail_and_delete(
     assert deleted.content == b""
     assert deleted_again.status_code == 204
     assert client.get("/api/sessions").json() == {"sessions": []}
+
+
+def test_history_api_retains_saved_turn_after_local_ttl(tmp_path: Path) -> None:
+    pipeline, store = make_pipeline(tmp_path)
+    with TestClient(create_app(pipeline.settings)) as client:
+        response = client.post('/api/consult', json={'message': '房东不退押金，押金2000元。'})
+        assert response.status_code == 200
+        session_id = response.json()['session_id']
+        with sqlite3.connect(store.path) as connection:
+            connection.execute('UPDATE sessions SET expires_at=? WHERE id=?',
+                ('2020-01-01T00:00:00+00:00', session_id))
+        before = store.path.read_bytes()
+        for _ in range(2):
+            listed = client.get('/api/sessions')
+            detail = client.get(f'/api/sessions/{session_id}')
+            assert listed.status_code == detail.status_code == 200
+            assert listed.json()['sessions'][0]['session_id'] == session_id
+            assert detail.json()['turns'][0]['response'] == response.json()
+        assert store.path.read_bytes() == before
 
 
 def test_unknown_history_session_uses_safe_error(

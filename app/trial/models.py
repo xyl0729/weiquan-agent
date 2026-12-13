@@ -25,6 +25,24 @@ class TrialIdentityRequiredError(AuthError):
         )
 
 
+class TrialUnavailableError(AuthError):
+    def __init__(self) -> None:
+        super().__init__(
+            "trial_unavailable",
+            "当前仅限受邀或已注册账户登录使用，暂未开放匿名试用",
+            status_code=403,
+        )
+
+
+class TrialModelSelectionForbiddenError(AuthError):
+    def __init__(self) -> None:
+        super().__init__(
+            "trial_model_selection_forbidden",
+            "匿名试用仅支持平台预设模型，不支持自定义或切换模型",
+            status_code=403,
+        )
+
+
 class TrialIdentity(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 

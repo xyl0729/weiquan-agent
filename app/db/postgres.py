@@ -1,18 +1,26 @@
 from __future__ import annotations
 
+from app.agent.regeneration import public_response, stored_response, claim_state, finish_state, RegenerationConflict
+from app.db.case_progress import PostgresCaseProgressMixin
+from app.db.letter_drafts import PostgresLetterDraftMixin
+from app.db.workbench import PostgresWorkbenchMixin
+
+import hashlib
 import re
 from collections.abc import Callable, Mapping, Sequence
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import and_, delete, insert, or_, select, update
+from sqlalchemy import BigInteger, and_, cast, delete, func, insert, or_, select, update
+from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.engine import Engine, RowMapping
 
 from app.agent.errors import (
     CaseNoProgressError,
     ConsultationConflictError,
+    ConsultationSessionDeletedError,
     SessionNotFoundError,
 )
 from app.agent.models import UsageInfo
@@ -35,18 +43,24 @@ from app.db.contracts import (
 from app.db.models import (
     AttachmentRecord,
     AuditRecord,
+    ConsultationIdempotencyClaim,
+    RateLimitDailyRecord,
     SessionHistoryRecord,
     SessionHistoryTurnRecord,
     SessionListRecord,
     SessionRecord,
     TurnRecord,
+    UsageDailyRecord,
 )
 from app.db.tables import (
     consultation_attachments,
     consultation_deletion_outbox,
+    consultation_idempotency_claims,
     consultation_sessions,
     consultation_turns,
     content_audit_records,
+    registration_capacity,
+    security_rate_limits,
 )
 from app.deletion.service import DeletionIntent
 
@@ -85,27 +99,85 @@ _PROCESSING_FAILURE_CODES = frozenset(
         "attachment_service_unavailable",
     }
 )
+_MAX_PG_INT32 = 2_147_483_647
+_COST_MICRO_USD_SCALE = 1_000_000
+_DAILY_RATE_LIMIT_ACTION = "daily_rate_limit"
+_USAGE_REQUESTS_ACTION = "usage_daily:requests"
+_USAGE_INPUT_TOKENS_ACTION = "usage_daily:input_tokens"
+_USAGE_OUTPUT_TOKENS_ACTION = "usage_daily:output_tokens"
+_USAGE_TOTAL_TOKENS_ACTION = "usage_daily:total_tokens"
+_USAGE_PRICED_REQUESTS_ACTION = "usage_daily:priced_requests"
+_USAGE_COST_ACTION_PREFIX = "usage_daily:cost:"
+DEFAULT_ATTACHMENT_RESERVATION_LEASE_SECONDS = 300.0
 
 
-class PostgresApplicationStore:
+class PostgresApplicationStore(PostgresWorkbenchMixin,PostgresLetterDraftMixin,PostgresCaseProgressMixin):
     def __init__(
         self,
         engine: Engine,
         *,
         retention_days: int = 30,
         attachment_draft_ttl_seconds: int = 3600,
+        attachment_reservation_lease_seconds: float = DEFAULT_ATTACHMENT_RESERVATION_LEASE_SECONDS,
+        registration_capacity_limit: int | None = None,
         now: Callable[[], datetime] | None = None,
     ) -> None:
         if retention_days <= 0:
             raise ValueError("retention_days 必须大于 0")
         if attachment_draft_ttl_seconds <= 0:
             raise ValueError("attachment_draft_ttl_seconds 必须大于 0")
+        if attachment_reservation_lease_seconds <= 0:
+            raise ValueError("attachment_reservation_lease_seconds 必须大于 0")
+        if (
+            registration_capacity_limit is not None
+            and registration_capacity_limit < 1
+        ):
+            raise ValueError("registration_capacity_limit 必须大于 0")
         self.engine = engine
         self.retention = timedelta(days=retention_days)
         self.attachment_draft_ttl = timedelta(
             seconds=attachment_draft_ttl_seconds
         )
+        self.attachment_reservation_lease_seconds = float(
+            attachment_reservation_lease_seconds
+        )
+        self.registration_capacity_limit = registration_capacity_limit
         self._now = now or (lambda: datetime.now(UTC))
+
+    def sync_registration_capacity(
+        self,
+        capacity_limit: int | None = None,
+        *,
+        now: datetime | None = None,
+    ) -> int | None:
+        effective = (
+            self.registration_capacity_limit
+            if capacity_limit is None
+            else int(capacity_limit)
+        )
+        if effective is None:
+            return None
+        if effective < 1:
+            raise ValueError("registration_capacity_limit 必须大于 0")
+        current = self._utc(now)
+        with self.engine.begin() as connection:
+            connection.execute(
+                postgresql_insert(registration_capacity)
+                .values(
+                    id=1,
+                    capacity_limit=effective,
+                    updated_at=current,
+                )
+                .on_conflict_do_update(
+                    index_elements=[registration_capacity.c.id],
+                    set_={
+                        "capacity_limit": effective,
+                        "updated_at": current,
+                    },
+                )
+            )
+        self.registration_capacity_limit = effective
+        return effective
 
     def create_session(
         self,
@@ -116,6 +188,7 @@ class PostgresApplicationStore:
         jurisdiction: str | None = None,
         now: datetime | None = None,
         session_id: str | None = None,
+        reuse_existing: bool = False,
     ) -> SessionRecord:
         current = self._utc(now)
         normalized_owner_id = _uuid(owner_id)
@@ -134,14 +207,26 @@ class PostgresApplicationStore:
             "expires_at": current + self.retention,
         }
         with self.engine.begin() as connection:
-            connection.execute(insert(consultation_sessions).values(**values))
+            if session_id is not None and self._is_session_deleted_in_tx(
+                connection,
+                normalized_session_id,
+            ):
+                raise ConsultationSessionDeletedError()
+            statement = postgresql_insert(consultation_sessions).values(**values)
+            if reuse_existing:
+                statement = statement.on_conflict_do_nothing(index_elements=[consultation_sessions.c.id])
+            connection.execute(statement)
             row = connection.execute(
                 select(consultation_sessions).where(
                     consultation_sessions.c.id == normalized_session_id,
                     consultation_sessions.c.owner_id
                     == normalized_owner_id,
+                    consultation_sessions.c.expires_at > current,
+                    consultation_sessions.c.deleted_at.is_(None),
                 )
-            ).mappings().one()
+            ).mappings().one_or_none()
+            if row is None:
+                raise SessionNotFoundError()
         return _session_from_row(row)
 
     def get_session(
@@ -154,7 +239,7 @@ class PostgresApplicationStore:
         normalized_session_id = _uuid(session_id)
         normalized_owner_id = _uuid(owner_id)
         current = self._utc(now)
-        with self.engine.begin() as connection:
+        with self.engine.connect() as connection:
             row = connection.execute(
                 select(consultation_sessions).where(
                     consultation_sessions.c.id == normalized_session_id,
@@ -181,6 +266,23 @@ class PostgresApplicationStore:
         if session is None:
             raise SessionNotFoundError()
         return session
+
+    def update_case_metadata(self, session_id, *, owner_id, expected_revision, changes):
+        from app.cases.metadata import changed_metadata
+        normalized_id, normalized_owner = _uuid(session_id), _uuid(owner_id)
+        with self.engine.begin() as connection:
+            row = connection.execute(select(consultation_sessions).where(
+                consultation_sessions.c.id == normalized_id,
+                consultation_sessions.c.owner_id == normalized_owner,
+                consultation_sessions.c.expires_at > self._utc(None),
+                consultation_sessions.c.deleted_at.is_(None),
+            ).with_for_update()).mappings().one_or_none()
+            if row is None:
+                raise SessionNotFoundError()
+            value = changed_metadata(dict(row["case_metadata"]), expected_revision=expected_revision, changes=changes)
+            connection.execute(update(consultation_sessions).where(consultation_sessions.c.id == normalized_id,
+                consultation_sessions.c.owner_id == normalized_owner).values(case_metadata=value))
+        return self.require_session(normalized_id, owner_id=normalized_owner)
 
     def list_sessions(
         self,
@@ -211,6 +313,7 @@ class PostgresApplicationStore:
                 consultation_sessions.c.owner_id,
                 consultation_sessions.c.scenario_id,
                 consultation_sessions.c.status,
+                consultation_sessions.c.case_metadata,
                 consultation_sessions.c.created_at,
                 consultation_sessions.c.updated_at,
                 consultation_sessions.c.expires_at,
@@ -231,14 +334,46 @@ class PostgresApplicationStore:
             rows = connection.execute(statement).mappings().all()
         return [_session_list_from_row(row) for row in rows]
 
+    def find_session_ids_matching_turn_text(
+        self,
+        *,
+        owner_id: str,
+        session_ids: Sequence[str],
+        query: str,
+        now: datetime | None = None,
+    ) -> set[str]:
+        del now
+        needle = query.strip().casefold()
+        normalized_ids = tuple(_uuid(sid) for sid in session_ids)
+        if not needle or not normalized_ids:
+            return set()
+        normalized_owner_id = _uuid(owner_id)
+        with self.engine.connect() as connection:
+            rows = connection.execute(
+                select(
+                    consultation_turns.c.session_id,
+                    consultation_turns.c.user_message,
+                ).where(
+                    consultation_turns.c.owner_id == normalized_owner_id,
+                    consultation_turns.c.session_id.in_(normalized_ids),
+                )
+            ).mappings().all()
+        return {
+            str(row["session_id"])
+            for row in rows
+            if needle in str(row["user_message"]).casefold()
+        }
+
     def delete_session(
         self,
         session_id: str,
         *,
         owner_id: str,
+        now: datetime | None = None,
     ) -> bool:
         normalized_session_id = _uuid(session_id)
         normalized_owner_id = _uuid(owner_id)
+        current = self._utc(now)
         with self.engine.begin() as connection:
             result = connection.execute(
                 delete(consultation_sessions).where(
@@ -246,6 +381,367 @@ class PostgresApplicationStore:
                     consultation_sessions.c.owner_id
                     == normalized_owner_id,
                     consultation_sessions.c.deleted_at.is_(None),
+                )
+            )
+            if result.rowcount:
+                connection.execute(
+                    update(consultation_idempotency_claims)
+                    .where(
+                        consultation_idempotency_claims.c.session_id
+                        == normalized_session_id,
+                    )
+                    .values(
+                        status="deleted",
+                        lease_expires_at=None,
+                        updated_at=current,
+                    )
+                )
+        return bool(result.rowcount)
+
+    def is_session_deleted(
+        self,
+        session_id: str,
+        *,
+        owner_id: str | None = None,
+    ) -> bool:
+        del owner_id
+        normalized_session_id = _uuid(session_id)
+        with self.engine.connect() as connection:
+            return self._is_session_deleted_in_tx(
+                connection,
+                normalized_session_id,
+            )
+
+    @staticmethod
+    def _is_session_deleted_in_tx(
+        connection: Any,
+        session_id: str,
+    ) -> bool:
+        outbox = connection.execute(
+            select(consultation_deletion_outbox.c.session_id)
+            .where(consultation_deletion_outbox.c.session_id == session_id)
+            .limit(1)
+        ).first()
+        if outbox is not None:
+            return True
+        soft_deleted = connection.execute(
+            select(consultation_sessions.c.id)
+            .where(
+                consultation_sessions.c.id == session_id,
+                consultation_sessions.c.deleted_at.is_not(None),
+            )
+            .limit(1)
+        ).first()
+        return soft_deleted is not None
+
+    def claim_consultation_idempotency(
+        self,
+        *,
+        owner_id: str,
+        idempotency_key: str,
+        session_id: str,
+        turn_id: str,
+        claim_token: str | None = None,
+        lease_seconds: float = 120.0,
+        now: datetime | None = None,
+    ) -> ConsultationIdempotencyClaim:
+        if lease_seconds <= 0:
+            raise ValueError("lease_seconds 必须大于 0")
+        normalized_owner = _uuid(owner_id)
+        normalized_key = _uuid(idempotency_key)
+        normalized_session = _uuid(session_id)
+        normalized_turn = _uuid(turn_id)
+        token = _required_text(claim_token or str(uuid4()), 64)
+        current = self._utc(now)
+        lease_until = current + timedelta(seconds=float(lease_seconds))
+
+        with self.engine.begin() as connection:
+            if self._is_session_deleted_in_tx(connection, normalized_session):
+                connection.execute(
+                    update(consultation_idempotency_claims)
+                    .where(
+                        consultation_idempotency_claims.c.owner_id
+                        == normalized_owner,
+                        consultation_idempotency_claims.c.idempotency_key
+                        == normalized_key,
+                    )
+                    .values(
+                        status="deleted",
+                        lease_expires_at=None,
+                        updated_at=current,
+                    )
+                )
+                return ConsultationIdempotencyClaim(
+                    outcome="deleted",
+                    owner_id=normalized_owner,
+                    idempotency_key=normalized_key,
+                    session_id=normalized_session,
+                    turn_id=normalized_turn,
+                )
+
+            existing = connection.execute(
+                select(consultation_idempotency_claims)
+                .where(
+                    consultation_idempotency_claims.c.owner_id
+                    == normalized_owner,
+                    consultation_idempotency_claims.c.idempotency_key
+                    == normalized_key,
+                )
+                .with_for_update()
+            ).mappings().one_or_none()
+            if existing is not None:
+                existing_status = str(existing["status"])
+                existing_session = str(existing["session_id"])
+                existing_turn = str(existing["turn_id"])
+                if existing_status == "deleted":
+                    return ConsultationIdempotencyClaim(
+                        outcome="deleted",
+                        owner_id=normalized_owner,
+                        idempotency_key=normalized_key,
+                        session_id=existing_session,
+                        turn_id=existing_turn,
+                    )
+                if self._is_session_deleted_in_tx(connection, existing_session):
+                    connection.execute(
+                        update(consultation_idempotency_claims)
+                        .where(
+                            consultation_idempotency_claims.c.owner_id
+                            == normalized_owner,
+                            consultation_idempotency_claims.c.idempotency_key
+                            == normalized_key,
+                        )
+                        .values(
+                            status="deleted",
+                            lease_expires_at=None,
+                            updated_at=current,
+                        )
+                    )
+                    return ConsultationIdempotencyClaim(
+                        outcome="deleted",
+                        owner_id=normalized_owner,
+                        idempotency_key=normalized_key,
+                        session_id=existing_session,
+                        turn_id=existing_turn,
+                    )
+                if existing_status == "completed":
+                    return ConsultationIdempotencyClaim(
+                        outcome="completed",
+                        owner_id=normalized_owner,
+                        idempotency_key=normalized_key,
+                        session_id=existing_session,
+                        turn_id=existing_turn,
+                    )
+
+            existing_turn_row = connection.execute(
+                select(consultation_turns.c.id)
+                .where(
+                    consultation_turns.c.id == normalized_turn,
+                    consultation_turns.c.session_id == normalized_session,
+                    consultation_turns.c.owner_id == normalized_owner,
+                )
+                .limit(1)
+            ).first()
+            if existing_turn_row is not None:
+                connection.execute(
+                    postgresql_insert(consultation_idempotency_claims)
+                    .values(
+                        owner_id=normalized_owner,
+                        idempotency_key=normalized_key,
+                        session_id=normalized_session,
+                        turn_id=normalized_turn,
+                        status="completed",
+                        claim_token=token,
+                        lease_expires_at=None,
+                        created_at=current,
+                        updated_at=current,
+                    )
+                    .on_conflict_do_update(
+                        index_elements=[
+                            consultation_idempotency_claims.c.owner_id,
+                            consultation_idempotency_claims.c.idempotency_key,
+                        ],
+                        set_={
+                            "status": "completed",
+                            "lease_expires_at": None,
+                            "updated_at": current,
+                        },
+                    )
+                )
+                return ConsultationIdempotencyClaim(
+                    outcome="completed",
+                    owner_id=normalized_owner,
+                    idempotency_key=normalized_key,
+                    session_id=normalized_session,
+                    turn_id=normalized_turn,
+                )
+
+            if existing is None:
+                inserted = connection.execute(
+                    postgresql_insert(consultation_idempotency_claims)
+                    .values(
+                        owner_id=normalized_owner,
+                        idempotency_key=normalized_key,
+                        session_id=normalized_session,
+                        turn_id=normalized_turn,
+                        status="in_flight",
+                        claim_token=token,
+                        lease_expires_at=lease_until,
+                        created_at=current,
+                        updated_at=current,
+                    )
+                    .on_conflict_do_nothing(
+                        index_elements=[
+                            consultation_idempotency_claims.c.owner_id,
+                            consultation_idempotency_claims.c.idempotency_key,
+                        ]
+                    )
+                    .returning(consultation_idempotency_claims.c.claim_token)
+                ).scalar_one_or_none()
+                if inserted is not None:
+                    return ConsultationIdempotencyClaim(
+                        outcome="claimed",
+                        owner_id=normalized_owner,
+                        idempotency_key=normalized_key,
+                        session_id=normalized_session,
+                        turn_id=normalized_turn,
+                        claim_token=token,
+                        lease_expires_at=lease_until,
+                    )
+                existing = connection.execute(
+                    select(consultation_idempotency_claims)
+                    .where(
+                        consultation_idempotency_claims.c.owner_id
+                        == normalized_owner,
+                        consultation_idempotency_claims.c.idempotency_key
+                        == normalized_key,
+                    )
+                    .with_for_update()
+                ).mappings().one()
+                if str(existing["status"]) == "deleted":
+                    return ConsultationIdempotencyClaim(
+                        outcome="deleted",
+                        owner_id=normalized_owner,
+                        idempotency_key=normalized_key,
+                        session_id=str(existing["session_id"]),
+                        turn_id=str(existing["turn_id"]),
+                    )
+                if str(existing["status"]) == "completed":
+                    return ConsultationIdempotencyClaim(
+                        outcome="completed",
+                        owner_id=normalized_owner,
+                        idempotency_key=normalized_key,
+                        session_id=str(existing["session_id"]),
+                        turn_id=str(existing["turn_id"]),
+                    )
+
+            lease_dt = existing["lease_expires_at"]
+            if lease_dt is not None and lease_dt > current:
+                return ConsultationIdempotencyClaim(
+                    outcome="in_flight",
+                    owner_id=normalized_owner,
+                    idempotency_key=normalized_key,
+                    session_id=str(existing["session_id"]),
+                    turn_id=str(existing["turn_id"]),
+                    claim_token=str(existing["claim_token"]),
+                    lease_expires_at=lease_dt,
+                )
+            reclaimed = connection.execute(
+                update(consultation_idempotency_claims)
+                .where(
+                    consultation_idempotency_claims.c.owner_id
+                    == normalized_owner,
+                    consultation_idempotency_claims.c.idempotency_key
+                    == normalized_key,
+                    consultation_idempotency_claims.c.status == "in_flight",
+                    or_(
+                        consultation_idempotency_claims.c.lease_expires_at.is_(
+                            None
+                        ),
+                        consultation_idempotency_claims.c.lease_expires_at
+                        <= current,
+                    ),
+                )
+                .values(
+                    session_id=normalized_session,
+                    turn_id=normalized_turn,
+                    status="in_flight",
+                    claim_token=token,
+                    lease_expires_at=lease_until,
+                    updated_at=current,
+                )
+            )
+            if reclaimed.rowcount == 1:
+                return ConsultationIdempotencyClaim(
+                    outcome="claimed",
+                    owner_id=normalized_owner,
+                    idempotency_key=normalized_key,
+                    session_id=normalized_session,
+                    turn_id=normalized_turn,
+                    claim_token=token,
+                    lease_expires_at=lease_until,
+                )
+            return ConsultationIdempotencyClaim(
+                outcome="in_flight",
+                owner_id=normalized_owner,
+                idempotency_key=normalized_key,
+                session_id=normalized_session,
+                turn_id=normalized_turn,
+            )
+
+    def complete_consultation_idempotency(
+        self,
+        *,
+        owner_id: str,
+        idempotency_key: str,
+        claim_token: str | None = None,
+        now: datetime | None = None,
+    ) -> bool:
+        normalized_owner = _uuid(owner_id)
+        normalized_key = _uuid(idempotency_key)
+        current = self._utc(now)
+        conditions = [
+            consultation_idempotency_claims.c.owner_id == normalized_owner,
+            consultation_idempotency_claims.c.idempotency_key
+            == normalized_key,
+            consultation_idempotency_claims.c.status == "in_flight",
+        ]
+        if claim_token is not None:
+            conditions.append(
+                consultation_idempotency_claims.c.claim_token
+                == _required_text(claim_token, 64)
+            )
+        with self.engine.begin() as connection:
+            result = connection.execute(
+                update(consultation_idempotency_claims)
+                .where(*conditions)
+                .values(
+                    status="completed",
+                    lease_expires_at=None,
+                    updated_at=current,
+                )
+            )
+        return bool(result.rowcount)
+
+    def release_consultation_idempotency(
+        self,
+        *,
+        owner_id: str,
+        idempotency_key: str,
+        claim_token: str,
+    ) -> bool:
+        normalized_owner = _uuid(owner_id)
+        normalized_key = _uuid(idempotency_key)
+        normalized_token = _required_text(claim_token, 64)
+        with self.engine.begin() as connection:
+            result = connection.execute(
+                delete(consultation_idempotency_claims).where(
+                    consultation_idempotency_claims.c.owner_id
+                    == normalized_owner,
+                    consultation_idempotency_claims.c.idempotency_key
+                    == normalized_key,
+                    consultation_idempotency_claims.c.claim_token
+                    == normalized_token,
+                    consultation_idempotency_claims.c.status == "in_flight",
                 )
             )
         return bool(result.rowcount)
@@ -299,6 +795,18 @@ class PostgresApplicationStore:
                         completed_at=None,
                         last_attempted_at=current,
                         last_error_category=None,
+                    )
+                )
+                connection.execute(
+                    update(consultation_idempotency_claims)
+                    .where(
+                        consultation_idempotency_claims.c.session_id
+                        == normalized_session_id,
+                    )
+                    .values(
+                        status="deleted",
+                        lease_expires_at=None,
+                        updated_at=current,
                     )
                 )
             outbox_row = connection.execute(
@@ -472,7 +980,7 @@ class PostgresApplicationStore:
         normalized_session_id = _uuid(session_id)
         normalized_owner_id = _uuid(owner_id)
         current = self._utc(now)
-        with self.engine.begin() as connection:
+        with self.engine.connect() as connection:
             session_row = connection.execute(
                 select(consultation_sessions)
                 .where(
@@ -483,7 +991,6 @@ class PostgresApplicationStore:
                     consultation_sessions.c.expires_at > current,
                     consultation_sessions.c.deleted_at.is_(None),
                 )
-                .with_for_update()
             ).mappings().one_or_none()
             if session_row is None:
                 return None
@@ -572,7 +1079,7 @@ class PostgresApplicationStore:
             _safe_mapping(item)
             for item in command.turn.rule_matches
         ]
-        response = _safe_mapping(command.turn.response)
+        response = _safe_mapping(stored_response(command.turn.response, command.turn.regeneration_snapshot))
         message = _SECRET_PATTERN.sub(
             "[REDACTED]",
             command.turn.user_message.strip(),
@@ -675,6 +1182,44 @@ class PostgresApplicationStore:
                     turn_id=turn_id,
                     now=current,
                 )
+            if command.idempotency_key is not None:
+                normalized_key = _uuid(command.idempotency_key)
+                claim_token = (
+                    _required_text(command.idempotency_claim_token, 64)
+                    if command.idempotency_claim_token is not None
+                    else str(uuid4())
+                )
+                connection.execute(
+                    postgresql_insert(consultation_idempotency_claims)
+                    .values(
+                        owner_id=owner_id,
+                        idempotency_key=normalized_key,
+                        session_id=session_id,
+                        turn_id=turn_id,
+                        status="completed",
+                        claim_token=claim_token,
+                        lease_expires_at=None,
+                        created_at=current,
+                        updated_at=current,
+                    )
+                    .on_conflict_do_update(
+                        index_elements=[
+                            consultation_idempotency_claims.c.owner_id,
+                            consultation_idempotency_claims.c.idempotency_key,
+                        ],
+                        set_={
+                            "session_id": session_id,
+                            "turn_id": turn_id,
+                            "status": "completed",
+                            "lease_expires_at": None,
+                            "updated_at": current,
+                        },
+                        where=(
+                            consultation_idempotency_claims.c.status
+                            != "deleted"
+                        ),
+                    )
+                )
             row = connection.execute(
                 select(consultation_turns).where(
                     consultation_turns.c.id == turn_id,
@@ -682,6 +1227,68 @@ class PostgresApplicationStore:
                 )
             ).mappings().one()
         return _turn_from_row(row)
+
+    def claim_regeneration(self, session_id, turn_id, *, owner_id, token):
+        return self._write_regeneration(session_id, turn_id, owner_id=owner_id, token=token)
+
+    def finish_regeneration(self, session_id, turn_id, *, owner_id, token,
+                            expected, replacement, usage, error):
+        return self._write_regeneration(session_id, turn_id, owner_id=owner_id, token=token,
+            completion=(expected, replacement, usage, error))
+
+    def _write_regeneration(self, session_id, turn_id, *, owner_id, token, completion=None):
+        session_id, turn_id, owner_id, token = map(_uuid, (session_id, turn_id, owner_id, token))
+        current = self._utc(None)
+        conflict = False
+        with self.engine.begin() as connection:
+            active = connection.execute(select(consultation_sessions.c.id).where(
+                consultation_sessions.c.id == session_id, consultation_sessions.c.owner_id == owner_id,
+                consultation_sessions.c.expires_at > current, consultation_sessions.c.deleted_at.is_(None)
+            ).with_for_update()).scalar_one_or_none()
+            if active is None:
+                raise SessionNotFoundError()
+            row = connection.execute(select(consultation_turns).where(
+                consultation_turns.c.id == turn_id, consultation_turns.c.session_id == session_id,
+                consultation_turns.c.owner_id == owner_id)).mappings().one_or_none()
+            if row is None:
+                raise SessionNotFoundError()
+            latest = connection.execute(select(consultation_turns.c.id).where(
+                consultation_turns.c.session_id == session_id, consultation_turns.c.owner_id == owner_id
+            ).order_by(consultation_turns.c.created_at.desc(), consultation_turns.c.id.desc()).limit(1)).scalar_one()
+            value = dict(row["response"])
+            if completion is None:
+                if latest != turn_id:
+                    raise RegenerationConflict()
+                updated = claim_state(value, token=token, now=current.timestamp())
+                status, error, usage = "started", None, {}
+            else:
+                expected, replacement, usage, error = completion
+                conflict = latest != turn_id or public_response(value) != expected
+                if conflict:
+                    replacement, error = None, "regeneration_stale"
+                updated = finish_state(value, token=token, replacement=replacement, usage=usage, error=error)
+                status = "ok" if replacement is not None else "degraded"
+            result = connection.execute(update(consultation_turns).where(
+                consultation_turns.c.id == turn_id, consultation_turns.c.owner_id == owner_id,
+                consultation_turns.c.response == value
+            ).values(response=updated,
+                input_tokens=consultation_turns.c.input_tokens + usage.get("input_tokens", 0),
+                output_tokens=consultation_turns.c.output_tokens + usage.get("output_tokens", 0),
+                total_tokens=consultation_turns.c.total_tokens + usage.get("total_tokens", 0),
+                estimated_cost_usd=(
+                    consultation_turns.c.estimated_cost_usd
+                    if usage.get("estimated_cost_usd") is None
+                    else func.coalesce(consultation_turns.c.estimated_cost_usd, 0)
+                    + usage["estimated_cost_usd"]
+                )))
+            if result.rowcount != 1:
+                raise RegenerationConflict()
+            connection.execute(insert(content_audit_records).values(id=str(uuid4()), owner_id=owner_id,
+                audit_id=token, session_id=session_id, turn_id=turn_id, stage="regeneration", status=status,
+                duration_ms=0, citations=[], error_category=error, created_at=current))
+        if conflict:
+            raise RegenerationConflict()
+        return updated if completion is None else public_response(updated)
 
     def list_turns(
         self,
@@ -692,7 +1299,7 @@ class PostgresApplicationStore:
         normalized_session_id = _uuid(session_id)
         normalized_owner_id = _uuid(owner_id)
         current = self._utc(None)
-        with self.engine.begin() as connection:
+        with self.engine.connect() as connection:
             active = connection.execute(
                 select(consultation_sessions.c.id)
                 .where(
@@ -703,7 +1310,6 @@ class PostgresApplicationStore:
                     consultation_sessions.c.expires_at > current,
                     consultation_sessions.c.deleted_at.is_(None),
                 )
-                .with_for_update()
             ).scalar_one_or_none()
             if active is None:
                 return []
@@ -765,7 +1371,9 @@ class PostgresApplicationStore:
                     warnings=[],
                     error_code=None,
                     reservation_id=None,
+                    reservation_owner=None,
                     reserved_at=None,
+                    reserved_until=None,
                     created_at=record.created_at,
                     updated_at=record.updated_at,
                     expires_at=record.expires_at,
@@ -904,7 +1512,7 @@ class PostgresApplicationStore:
                 for_update=True,
             )
             self._require_unexpired(record, current)
-            if record.status == "bound" or record.reservation_id is not None:
+            if record.status == "bound" or self._reservation_is_active(record, current):
                 raise AttachmentStateConflictError(
                     "attachment_already_bound"
                 )
@@ -922,6 +1530,11 @@ class PostgresApplicationStore:
                 .values(
                     status="confirmed",
                     confirmed_text=normalized_text,
+                    reservation_id=None,
+                    reservation_owner=None,
+                    reserved_at=None,
+                    reserved_until=None,
+                    turn_position=None,
                     updated_at=current,
                 )
             )
@@ -982,12 +1595,34 @@ class PostgresApplicationStore:
         *,
         owner_id: str,
         reservation_id: str | None = None,
+        reservation_owner: str | None = None,
+        lease_seconds: float | None = None,
+        reserved_until: datetime | None = None,
         now: datetime | None = None,
     ) -> str:
         normalized_ids = _attachment_ids(attachment_ids)
         normalized_owner_id = _uuid(owner_id)
         normalized_reservation_id = _uuid(reservation_id)
         current = self._utc(now)
+        lease_owner = (
+            _required_text(reservation_owner, 100)
+            if reservation_owner is not None
+            else normalized_reservation_id
+        )
+        if reserved_until is not None:
+            lease_expires_at = self._utc(reserved_until)
+            if lease_expires_at <= current:
+                raise ValueError("reserved_until 必须晚于当前时间")
+        else:
+            effective_lease = (
+                self.attachment_reservation_lease_seconds
+                if lease_seconds is None
+                else float(lease_seconds)
+            )
+            if effective_lease <= 0:
+                raise ValueError("lease_seconds 必须大于 0")
+            lease_expires_at = current + timedelta(seconds=effective_lease)
+        legacy_cutoff = self._legacy_lease_cutoff(current)
         with self.engine.begin() as connection:
             existing = connection.execute(
                 select(consultation_attachments.c.id)
@@ -1027,7 +1662,7 @@ class PostgresApplicationStore:
                 self._require_unexpired(record, current)
                 if (
                     record.status == "bound"
-                    or record.reservation_id is not None
+                    or self._reservation_is_active(record, current)
                 ):
                     raise AttachmentStateConflictError(
                         "attachment_already_bound"
@@ -1044,13 +1679,15 @@ class PostgresApplicationStore:
                         consultation_attachments.c.owner_id
                         == normalized_owner_id,
                         consultation_attachments.c.status == "confirmed",
-                        consultation_attachments.c.reservation_id.is_(None),
                         consultation_attachments.c.session_id.is_(None),
                         consultation_attachments.c.turn_id.is_(None),
+                        _reservation_reclaimable_expr(current, legacy_cutoff),
                     )
                     .values(
                         reservation_id=normalized_reservation_id,
+                        reservation_owner=lease_owner,
                         reserved_at=current,
+                        reserved_until=lease_expires_at,
                         turn_position=position,
                         updated_at=current,
                     )
@@ -1066,26 +1703,83 @@ class PostgresApplicationStore:
         reservation_id: str,
         *,
         owner_id: str,
+        reservation_owner: str | None = None,
         now: datetime | None = None,
     ) -> int:
         normalized_reservation_id = _uuid(reservation_id)
         normalized_owner_id = _uuid(owner_id)
         current = self._utc(now)
+        conditions = [
+            consultation_attachments.c.reservation_id
+            == normalized_reservation_id,
+            consultation_attachments.c.owner_id == normalized_owner_id,
+            consultation_attachments.c.status == "confirmed",
+            consultation_attachments.c.session_id.is_(None),
+            consultation_attachments.c.turn_id.is_(None),
+        ]
+        if reservation_owner is not None:
+            conditions.append(
+                consultation_attachments.c.reservation_owner
+                == _required_text(reservation_owner, 100)
+            )
         with self.engine.begin() as connection:
             result = connection.execute(
                 update(consultation_attachments)
-                .where(
-                    consultation_attachments.c.reservation_id
-                    == normalized_reservation_id,
-                    consultation_attachments.c.owner_id
-                    == normalized_owner_id,
-                    consultation_attachments.c.status == "confirmed",
-                    consultation_attachments.c.session_id.is_(None),
-                    consultation_attachments.c.turn_id.is_(None),
-                )
+                .where(*conditions)
                 .values(
                     reservation_id=None,
+                    reservation_owner=None,
                     reserved_at=None,
+                    reserved_until=None,
+                    turn_position=None,
+                    updated_at=current,
+                )
+            )
+        return max(result.rowcount or 0, 0)
+
+    def release_expired_reservations(
+        self,
+        *,
+        owner_id: str | None = None,
+        now: datetime | None = None,
+        limit: int = 100,
+    ) -> int:
+        if limit <= 0:
+            raise ValueError("limit 必须大于 0")
+        current = self._utc(now)
+        legacy_cutoff = self._legacy_lease_cutoff(current)
+        conditions = [
+            consultation_attachments.c.status == "confirmed",
+            consultation_attachments.c.session_id.is_(None),
+            consultation_attachments.c.turn_id.is_(None),
+            consultation_attachments.c.reservation_id.is_not(None),
+            _reservation_expired_expr(current, legacy_cutoff),
+        ]
+        if owner_id is not None:
+            conditions.append(
+                consultation_attachments.c.owner_id == _uuid(owner_id)
+            )
+        targets = (
+            select(consultation_attachments.c.id)
+            .where(*conditions)
+            .order_by(
+                func.coalesce(
+                    consultation_attachments.c.reserved_until,
+                    consultation_attachments.c.reserved_at,
+                ),
+                consultation_attachments.c.id,
+            )
+            .limit(int(limit))
+        )
+        with self.engine.begin() as connection:
+            result = connection.execute(
+                update(consultation_attachments)
+                .where(consultation_attachments.c.id.in_(targets))
+                .values(
+                    reservation_id=None,
+                    reservation_owner=None,
+                    reserved_at=None,
+                    reserved_until=None,
                     turn_position=None,
                     updated_at=current,
                 )
@@ -1100,6 +1794,7 @@ class PostgresApplicationStore:
         session_id: str,
         turn_id: str,
         expected_ids: Sequence[str],
+        reservation_owner: str | None = None,
         now: datetime | None = None,
     ) -> list[AttachmentRecord]:
         normalized_owner_id = _uuid(owner_id)
@@ -1113,6 +1808,7 @@ class PostgresApplicationStore:
                 AttachmentBindingCommand(
                     reservation_id=_uuid(reservation_id),
                     attachment_ids=normalized_ids,
+                    reservation_owner=reservation_owner,
                 ),
                 owner_id=normalized_owner_id,
                 session_id=normalized_session_id,
@@ -1176,9 +1872,12 @@ class PostgresApplicationStore:
         attachment_id: str,
         *,
         owner_id: str,
+        now: datetime | None = None,
     ) -> None:
         normalized_id = _uuid(attachment_id)
         normalized_owner_id = _uuid(owner_id)
+        current = self._utc(now)
+        legacy_cutoff = self._legacy_lease_cutoff(current)
         with self.engine.begin() as connection:
             record = self._require_attachment(
                 connection,
@@ -1186,17 +1885,23 @@ class PostgresApplicationStore:
                 normalized_owner_id,
                 for_update=True,
             )
-            if record.status == "bound" or record.reservation_id is not None:
+            if record.status == "bound" or self._reservation_is_active(record, current):
                 raise AttachmentStateConflictError(
                     "attachment_already_bound"
                 )
-            connection.execute(
+            result = connection.execute(
                 delete(consultation_attachments).where(
                     consultation_attachments.c.id == normalized_id,
                     consultation_attachments.c.owner_id
                     == normalized_owner_id,
+                    consultation_attachments.c.status != "bound",
+                    _reservation_reclaimable_expr(current, legacy_cutoff),
                 )
             )
+            if result.rowcount != 1:
+                raise AttachmentStateConflictError(
+                    "attachment_already_bound"
+                )
 
     def purge_expired(
         self,
@@ -1209,12 +1914,35 @@ class PostgresApplicationStore:
             raise ValueError("limit 必须大于 0")
         normalized_owner_id = _uuid(owner_id)
         current = self._utc(now)
+        legacy_cutoff = self._legacy_lease_cutoff(current)
+        expired_lease_targets = (
+            select(consultation_attachments.c.id)
+            .where(
+                consultation_attachments.c.owner_id
+                == normalized_owner_id,
+                consultation_attachments.c.status == "confirmed",
+                consultation_attachments.c.session_id.is_(None),
+                consultation_attachments.c.turn_id.is_(None),
+                consultation_attachments.c.reservation_id.is_not(None),
+                consultation_attachments.c.expires_at > current,
+                _reservation_expired_expr(current, legacy_cutoff),
+            )
+            .order_by(
+                func.coalesce(
+                    consultation_attachments.c.reserved_until,
+                    consultation_attachments.c.reserved_at,
+                ),
+                consultation_attachments.c.id,
+            )
+            .limit(int(limit))
+        )
         targets = (
             select(consultation_attachments.c.id)
             .where(
                 consultation_attachments.c.owner_id
                 == normalized_owner_id,
                 consultation_attachments.c.session_id.is_(None),
+                _reservation_reclaimable_expr(current, legacy_cutoff),
                 consultation_attachments.c.expires_at <= current,
             )
             .order_by(
@@ -1224,6 +1952,22 @@ class PostgresApplicationStore:
             .limit(int(limit))
         )
         with self.engine.begin() as connection:
+            connection.execute(
+                update(consultation_attachments)
+                .where(
+                    consultation_attachments.c.owner_id
+                    == normalized_owner_id,
+                    consultation_attachments.c.id.in_(expired_lease_targets),
+                )
+                .values(
+                    reservation_id=None,
+                    reservation_owner=None,
+                    reserved_at=None,
+                    reserved_until=None,
+                    turn_position=None,
+                    updated_at=current,
+                )
+            )
             result = connection.execute(
                 delete(consultation_attachments).where(
                     consultation_attachments.c.owner_id
@@ -1236,37 +1980,41 @@ class PostgresApplicationStore:
     def fail_stale_processing(
         self,
         *,
-        owner_id: str,
+        owner_id: str | None = None,
         now: datetime | None = None,
         limit: int = 100,
     ) -> int:
         if limit <= 0:
             raise ValueError("limit 必须大于 0")
-        normalized_owner_id = _uuid(owner_id)
         current = self._utc(now)
+        target_conditions: list[object] = [
+            consultation_attachments.c.status.in_(
+                ("processing", "review_required")
+            ),
+        ]
+        update_conditions: list[object] = []
+        if owner_id is not None:
+            normalized_owner_id = _uuid(owner_id)
+            target_conditions.append(
+                consultation_attachments.c.owner_id == normalized_owner_id
+            )
+            update_conditions.append(
+                consultation_attachments.c.owner_id == normalized_owner_id
+            )
         targets = (
             select(consultation_attachments.c.id)
-            .where(
-                consultation_attachments.c.owner_id
-                == normalized_owner_id,
-                consultation_attachments.c.status.in_(
-                    ("processing", "review_required")
-                ),
-            )
+            .where(*target_conditions)
             .order_by(
                 consultation_attachments.c.created_at,
                 consultation_attachments.c.id,
             )
             .limit(int(limit))
         )
+        update_conditions.append(consultation_attachments.c.id.in_(targets))
         with self.engine.begin() as connection:
             result = connection.execute(
                 update(consultation_attachments)
-                .where(
-                    consultation_attachments.c.owner_id
-                    == normalized_owner_id,
-                    consultation_attachments.c.id.in_(targets),
-                )
+                .where(*update_conditions)
                 .values(
                     status="failed",
                     page_count=None,
@@ -1343,6 +2091,25 @@ class PostgresApplicationStore:
             ).mappings().one()
         return _audit_from_row(row)
 
+    def list_audit_records(
+        self,
+        *,
+        owner_id: str,
+        audit_id: str | None = None,
+        session_id: str | None = None,
+    ) -> list[AuditRecord]:
+        if (audit_id is None) == (session_id is None):
+            raise ValueError("Provide exactly one audit_id or session_id")
+        field = content_audit_records.c.audit_id if audit_id is not None else content_audit_records.c.session_id
+        statement = (
+            select(content_audit_records)
+            .where(field == _uuid(audit_id or session_id), content_audit_records.c.owner_id == _uuid(owner_id))
+            .order_by(content_audit_records.c.created_at, content_audit_records.c.event_sequence)
+        )
+        with self.engine.connect() as connection:
+            rows = connection.execute(statement).mappings().all()
+        return [_audit_from_row(row) for row in rows]
+
     def _bind_reserved_attachments(
         self,
         connection: Any,
@@ -1403,8 +2170,16 @@ class PostgresApplicationStore:
             raise AttachmentStateConflictError(
                 "attachment_already_bound"
             )
+        expected_owner = (
+            _required_text(command.reservation_owner, 100)
+            if command.reservation_owner is not None
+            else None
+        )
+        legacy_cutoff = self._legacy_lease_cutoff(now)
         for position, row in enumerate(rows):
             expires_at = row["expires_at"]
+            reserved_until = row.get("reserved_until")
+            reserved_at = row.get("reserved_at")
             if (
                 row["status"] != "confirmed"
                 or row["turn_position"] != position
@@ -1414,22 +2189,58 @@ class PostgresApplicationStore:
                 raise AttachmentStateConflictError(
                     "attachment_not_confirmed"
                 )
+            if (
+                expected_owner is not None
+                and row.get("reservation_owner") != expected_owner
+            ):
+                raise AttachmentStateConflictError(
+                    "attachment_already_bound"
+                )
+            if reserved_until is not None:
+                if reserved_until <= now:
+                    raise AttachmentStateConflictError(
+                        "attachment_already_bound"
+                    )
+            elif reserved_at is not None and reserved_at <= legacy_cutoff:
+                raise AttachmentStateConflictError(
+                    "attachment_already_bound"
+                )
+            conditions = [
+                consultation_attachments.c.id == row["id"],
+                consultation_attachments.c.owner_id == owner_id,
+                consultation_attachments.c.status == "confirmed",
+                consultation_attachments.c.reservation_id == reservation_id,
+                consultation_attachments.c.turn_position == position,
+                consultation_attachments.c.expires_at.is_not(None),
+                consultation_attachments.c.expires_at > now,
+                or_(
+                    and_(
+                        consultation_attachments.c.reserved_until.is_not(None),
+                        consultation_attachments.c.reserved_until > now,
+                    ),
+                    and_(
+                        consultation_attachments.c.reserved_until.is_(None),
+                        consultation_attachments.c.reserved_at.is_not(None),
+                        consultation_attachments.c.reserved_at > legacy_cutoff,
+                    ),
+                ),
+            ]
+            if expected_owner is not None:
+                conditions.append(
+                    consultation_attachments.c.reservation_owner
+                    == expected_owner
+                )
             result = connection.execute(
                 update(consultation_attachments)
-                .where(
-                    consultation_attachments.c.id == row["id"],
-                    consultation_attachments.c.owner_id == owner_id,
-                    consultation_attachments.c.status == "confirmed",
-                    consultation_attachments.c.reservation_id
-                    == reservation_id,
-                    consultation_attachments.c.turn_position == position,
-                )
+                .where(*conditions)
                 .values(
                     status="bound",
                     session_id=session_id,
                     turn_id=turn_id,
                     reservation_id=None,
+                    reservation_owner=None,
                     reserved_at=None,
+                    reserved_until=None,
                     expires_at=None,
                     updated_at=now,
                 )
@@ -1467,6 +2278,333 @@ class PostgresApplicationStore:
         if record.expires_at is not None and record.expires_at <= now:
             raise AttachmentNotFoundError()
 
+    def increment_rate_limit(
+        self,
+        *,
+        client_hash: str,
+        now: datetime | None = None,
+    ) -> RateLimitDailyRecord:
+        current = self._utc(now)
+        day = current.date()
+        window_started_at = _day_start_utc(day)
+        expires_at = window_started_at + timedelta(days=1)
+        normalized_client = _required_text(client_hash, 128)
+        key_digest = _daily_rate_limit_key_digest(normalized_client)
+        with self.engine.begin() as connection:
+            count = self._increment_counter(
+                connection,
+                action=_DAILY_RATE_LIMIT_ACTION,
+                key_digest=key_digest,
+                window_started_at=window_started_at,
+                expires_at=expires_at,
+                delta=1,
+            )
+        return RateLimitDailyRecord(
+            day=day,
+            client_hash=normalized_client,
+            request_count=count,
+            updated_at=current,
+        )
+
+    def get_rate_limit(
+        self,
+        *,
+        day: date,
+        client_hash: str,
+    ) -> RateLimitDailyRecord | None:
+        normalized_client = _required_text(client_hash, 128)
+        key_digest = _daily_rate_limit_key_digest(normalized_client)
+        window_started_at = _day_start_utc(day)
+        with self.engine.connect() as connection:
+            row = connection.execute(
+                select(
+                    security_rate_limits.c.request_count,
+                    security_rate_limits.c.window_started_at,
+                ).where(
+                    security_rate_limits.c.action == _DAILY_RATE_LIMIT_ACTION,
+                    security_rate_limits.c.key_digest == key_digest,
+                    security_rate_limits.c.window_started_at
+                    == window_started_at,
+                )
+            ).mappings().one_or_none()
+        if row is None:
+            return None
+        return RateLimitDailyRecord(
+            day=day,
+            client_hash=normalized_client,
+            request_count=int(row["request_count"]),
+            updated_at=row["window_started_at"],
+        )
+
+    def record_usage(
+        self,
+        *,
+        client_hash: str,
+        provider: str,
+        usage: UsageInfo,
+        now: datetime | None = None,
+    ) -> UsageDailyRecord:
+        current = self._utc(now)
+        day = current.date()
+        window_started_at = _day_start_utc(day)
+        expires_at = window_started_at + self.retention
+        normalized_client = _required_text(client_hash, 128)
+        normalized_provider = _required_text(provider, 50)
+        key_digest = _usage_key_digest(normalized_client, normalized_provider)
+        cost_action = _usage_cost_action(normalized_provider)
+        cost = usage.estimated_cost_usd
+
+        with self.engine.begin() as connection:
+            request_count = self._increment_counter(
+                connection,
+                action=_USAGE_REQUESTS_ACTION,
+                key_digest=key_digest,
+                window_started_at=window_started_at,
+                expires_at=expires_at,
+                delta=1,
+            )
+            input_tokens = self._increment_counter(
+                connection,
+                action=_USAGE_INPUT_TOKENS_ACTION,
+                key_digest=key_digest,
+                window_started_at=window_started_at,
+                expires_at=expires_at,
+                delta=usage.input_tokens,
+            )
+            output_tokens = self._increment_counter(
+                connection,
+                action=_USAGE_OUTPUT_TOKENS_ACTION,
+                key_digest=key_digest,
+                window_started_at=window_started_at,
+                expires_at=expires_at,
+                delta=usage.output_tokens,
+            )
+            total_tokens = self._increment_counter(
+                connection,
+                action=_USAGE_TOTAL_TOKENS_ACTION,
+                key_digest=key_digest,
+                window_started_at=window_started_at,
+                expires_at=expires_at,
+                delta=usage.total_tokens,
+            )
+            if cost is not None:
+                priced_request_count = self._increment_counter(
+                    connection,
+                    action=_USAGE_PRICED_REQUESTS_ACTION,
+                    key_digest=key_digest,
+                    window_started_at=window_started_at,
+                    expires_at=expires_at,
+                    delta=1,
+                )
+                cost_micro_usd = self._increment_counter(
+                    connection,
+                    action=cost_action,
+                    key_digest=key_digest,
+                    window_started_at=window_started_at,
+                    expires_at=expires_at,
+                    delta=max(0, int(round(cost * _COST_MICRO_USD_SCALE))),
+                )
+            else:
+                rows = connection.execute(
+                    select(
+                        security_rate_limits.c.action,
+                        security_rate_limits.c.request_count,
+                    ).where(
+                        security_rate_limits.c.action.in_(
+                            (_USAGE_PRICED_REQUESTS_ACTION, cost_action)
+                        ),
+                        security_rate_limits.c.key_digest == key_digest,
+                        security_rate_limits.c.window_started_at
+                        == window_started_at,
+                    )
+                ).mappings().all()
+                counts = {
+                    str(row["action"]): int(row["request_count"])
+                    for row in rows
+                }
+                priced_request_count = counts.get(
+                    _USAGE_PRICED_REQUESTS_ACTION,
+                    0,
+                )
+                cost_micro_usd = counts.get(cost_action, 0)
+
+        return UsageDailyRecord(
+            day=day,
+            client_hash=normalized_client,
+            provider=normalized_provider,
+            request_count=request_count,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            total_tokens=total_tokens,
+            priced_request_count=priced_request_count,
+            estimated_cost_usd=(
+                cost_micro_usd / _COST_MICRO_USD_SCALE
+                if priced_request_count > 0
+                else None
+            ),
+            updated_at=current,
+        )
+
+    def get_usage(
+        self,
+        *,
+        day: date,
+        client_hash: str,
+        provider: str,
+    ) -> UsageDailyRecord | None:
+        normalized_client = _required_text(client_hash, 128)
+        normalized_provider = _required_text(provider, 50)
+        key_digest = _usage_key_digest(normalized_client, normalized_provider)
+        cost_action = _usage_cost_action(normalized_provider)
+        window_started_at = _day_start_utc(day)
+        actions = (
+            _USAGE_REQUESTS_ACTION,
+            _USAGE_INPUT_TOKENS_ACTION,
+            _USAGE_OUTPUT_TOKENS_ACTION,
+            _USAGE_TOTAL_TOKENS_ACTION,
+            _USAGE_PRICED_REQUESTS_ACTION,
+            cost_action,
+        )
+        with self.engine.connect() as connection:
+            rows = connection.execute(
+                select(
+                    security_rate_limits.c.action,
+                    security_rate_limits.c.request_count,
+                ).where(
+                    security_rate_limits.c.action.in_(actions),
+                    security_rate_limits.c.key_digest == key_digest,
+                    security_rate_limits.c.window_started_at
+                    == window_started_at,
+                )
+            ).mappings().all()
+        if not rows:
+            return None
+        counts = {
+            str(row["action"]): int(row["request_count"])
+            for row in rows
+        }
+        if _USAGE_REQUESTS_ACTION not in counts:
+            return None
+        priced_request_count = counts.get(_USAGE_PRICED_REQUESTS_ACTION, 0)
+        cost_micro_usd = counts.get(cost_action, 0)
+        return UsageDailyRecord(
+            day=day,
+            client_hash=normalized_client,
+            provider=normalized_provider,
+            request_count=counts[_USAGE_REQUESTS_ACTION],
+            input_tokens=counts.get(_USAGE_INPUT_TOKENS_ACTION, 0),
+            output_tokens=counts.get(_USAGE_OUTPUT_TOKENS_ACTION, 0),
+            total_tokens=counts.get(_USAGE_TOTAL_TOKENS_ACTION, 0),
+            priced_request_count=priced_request_count,
+            estimated_cost_usd=(
+                cost_micro_usd / _COST_MICRO_USD_SCALE
+                if priced_request_count > 0
+                else None
+            ),
+            updated_at=window_started_at,
+        )
+
+    def daily_estimated_cost(
+        self,
+        day: date,
+        *,
+        provider: str | None = None,
+    ) -> float:
+        window_started_at = _day_start_utc(day)
+        conditions = [
+            security_rate_limits.c.window_started_at == window_started_at,
+        ]
+        if provider is not None:
+            conditions.append(
+                security_rate_limits.c.action
+                == _usage_cost_action(_required_text(provider, 50))
+            )
+        else:
+            conditions.append(
+                security_rate_limits.c.action.like(
+                    f"{_USAGE_COST_ACTION_PREFIX}%"
+                )
+            )
+        with self.engine.connect() as connection:
+            total_micro_usd = connection.execute(
+                select(
+                    func.coalesce(
+                        func.sum(
+                            cast(
+                                security_rate_limits.c.request_count,
+                                BigInteger,
+                            )
+                        ),
+                        0,
+                    )
+                ).where(*conditions)
+            ).scalar_one()
+        return float(total_micro_usd) / _COST_MICRO_USD_SCALE
+
+    @staticmethod
+    def _increment_counter(
+        connection: Any,
+        *,
+        action: str,
+        key_digest: str,
+        window_started_at: datetime,
+        expires_at: datetime,
+        delta: int,
+    ) -> int:
+        bounded_delta = min(max(int(delta), 0), _MAX_PG_INT32)
+        statement = (
+            postgresql_insert(security_rate_limits)
+            .values(
+                id=str(uuid4()),
+                action=action,
+                key_digest=key_digest,
+                window_started_at=window_started_at,
+                request_count=bounded_delta,
+                expires_at=expires_at,
+            )
+            .on_conflict_do_update(
+                index_elements=[
+                    security_rate_limits.c.action,
+                    security_rate_limits.c.key_digest,
+                    security_rate_limits.c.window_started_at,
+                ],
+                set_={
+                    "request_count": func.least(
+                        cast(
+                            security_rate_limits.c.request_count,
+                            BigInteger,
+                        )
+                        + bounded_delta,
+                        _MAX_PG_INT32,
+                    ),
+                    "expires_at": func.greatest(
+                        security_rate_limits.c.expires_at,
+                        expires_at,
+                    ),
+                },
+            )
+            .returning(security_rate_limits.c.request_count)
+        )
+        return int(connection.execute(statement).scalar_one())
+
+    def _legacy_lease_cutoff(self, now: datetime) -> datetime:
+        return now - timedelta(
+            seconds=self.attachment_reservation_lease_seconds
+        )
+
+    def _reservation_is_active(
+        self,
+        record: AttachmentRecord,
+        now: datetime,
+    ) -> bool:
+        if record.reservation_id is None:
+            return False
+        if record.reserved_until is not None:
+            return record.reserved_until > now
+        if record.reserved_at is not None:
+            return record.reserved_at > self._legacy_lease_cutoff(now)
+        return False
+
     def _utc(self, value: datetime | None) -> datetime:
         current = value or self._now()
         if current.tzinfo is None:
@@ -1480,6 +2618,7 @@ def _session_from_row(row: RowMapping) -> SessionRecord:
         owner_id=str(row["owner_id"]),
         scenario_id=row["scenario_id"],
         facts=dict(row["facts"]),
+        case_metadata=dict(row["case_metadata"]),
         followup_round=row["followup_round"],
         status=row["status"],
         jurisdiction=row["jurisdiction"],
@@ -1496,6 +2635,7 @@ def _session_list_from_row(row: RowMapping) -> SessionListRecord:
         scenario_id=row["scenario_id"],
         status=row["status"],
         first_user_message=row["first_user_message"],
+        case_metadata=dict(row["case_metadata"]),
         created_at=row["created_at"],
         updated_at=row["updated_at"],
         expires_at=row["expires_at"],
@@ -1511,7 +2651,7 @@ def _turn_from_row(row: RowMapping) -> TurnRecord:
         user_message=row["user_message"],
         facts=dict(row["facts"]),
         rule_matches=list(row["rule_matches"]),
-        response=dict(row["response"]),
+        response=public_response(dict(row["response"])),
         provider_name=row["provider_name"],
         provider_model=row["provider_model"],
         provider_request_id=row["provider_request_id"],
@@ -1572,10 +2712,39 @@ def _attachment_from_row(row: RowMapping) -> AttachmentRecord:
             if row["reservation_id"]
             else None
         ),
+        reservation_owner=row.get("reservation_owner"),
         reserved_at=row["reserved_at"],
+        reserved_until=row.get("reserved_until"),
         created_at=row["created_at"],
         updated_at=row["updated_at"],
         expires_at=row["expires_at"],
+    )
+
+
+def _reservation_expired_expr(
+    now: datetime,
+    legacy_cutoff: datetime,
+) -> object:
+    return or_(
+        and_(
+            consultation_attachments.c.reserved_until.is_not(None),
+            consultation_attachments.c.reserved_until <= now,
+        ),
+        and_(
+            consultation_attachments.c.reserved_until.is_(None),
+            consultation_attachments.c.reserved_at.is_not(None),
+            consultation_attachments.c.reserved_at <= legacy_cutoff,
+        ),
+    )
+
+
+def _reservation_reclaimable_expr(
+    now: datetime,
+    legacy_cutoff: datetime,
+) -> object:
+    return or_(
+        consultation_attachments.c.reservation_id.is_(None),
+        _reservation_expired_expr(now, legacy_cutoff),
     )
 
 
@@ -1634,7 +2803,7 @@ def _recheck_consultation_commit(
 ) -> None:
     from app.agent.progression import comparison_is_equivalent
 
-    guard_enabled = bool(command.comparison_units) or (
+    guard_enabled = command.check_latest_turn or bool(command.comparison_units) or (
         command.expected_latest_turn_id is not None
     )
     if not guard_enabled:
@@ -1725,3 +2894,26 @@ def _audit_status(value: object) -> str:
     if normalized not in {"started", "ok", "error", "degraded"}:
         raise ValueError("未知审计状态")
     return normalized
+
+
+def _day_start_utc(day: date) -> datetime:
+    return datetime(day.year, day.month, day.day, tzinfo=UTC)
+
+
+def _daily_rate_limit_key_digest(client_hash: str) -> str:
+    return hashlib.sha256(
+        f"daily-rate-limit:{client_hash}".encode("utf-8")
+    ).hexdigest()
+
+
+def _usage_key_digest(client_hash: str, provider: str) -> str:
+    return hashlib.sha256(
+        f"usage-daily:{provider}\0{client_hash}".encode("utf-8")
+    ).hexdigest()
+
+
+def _usage_cost_action(provider: str) -> str:
+    if len(provider) <= 50 - len(_USAGE_COST_ACTION_PREFIX):
+        return f"{_USAGE_COST_ACTION_PREFIX}{provider}"
+    digest = hashlib.sha256(provider.encode("utf-8")).hexdigest()[:33]
+    return f"{_USAGE_COST_ACTION_PREFIX}{digest}"

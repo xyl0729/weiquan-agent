@@ -209,6 +209,29 @@ def test_internal_attachment_can_omit_unconfirmed_ocr_blocks() -> None:
         )
 
 
+@pytest.mark.parametrize("status", ["confirmed", "bound"])
+def test_confirmed_and_bound_review_public_allow_empty_blocks_after_sidecar_cleanup(
+    status: str,
+) -> None:
+    review = _review(
+        status=status,
+        blocks=(),
+        confirmed_text="已核对的正文内容",
+    )
+
+    assert review.status == status
+    assert review.blocks == ()
+    assert review.confirmed_text == "已核对的正文内容"
+
+    with pytest.raises(ValidationError):
+        _review(
+            status=status,
+            blocks=(),
+            extraction_method=None,
+            confirmed_text="缺少提取元数据仍需拒绝",
+        )
+
+
 def test_confirmed_text_is_trimmed_without_truncation() -> None:
     text = "证" * 12_001
     review = _review(status="confirmed", confirmed_text=f"  {text}\n")

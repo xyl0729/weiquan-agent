@@ -15,6 +15,8 @@ from pydantic import (
 )
 
 from app.attachments.models import AttachmentTurnPublic
+from app.agent.errors import PublicProviderErrorCode
+from app.agent.grounding import MAX_GROUNDING_STATUTES
 from app.jurisdiction.schema import TimeLimitResult
 
 
@@ -22,6 +24,9 @@ class RuntimeConfigResponse(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     identity_mode: Literal["local_full_test", "account"]
+    anonymous_trial_enabled: bool = False
+    max_message_length: int | None = Field(default=None, ge=100, le=20000)
+    trial_max_message_length: int | None = Field(default=None, ge=100, le=3000)
 
 
 class AttachmentConfirmRequest(BaseModel):
@@ -38,12 +43,64 @@ class AttachmentConfirmRequest(BaseModel):
         return normalized
 
 
+class CustomProviderRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    base_url: str = Field(min_length=1, max_length=2048)
+    model: str = Field(min_length=1, max_length=200, pattern=r"^[A-Za-z0-9][A-Za-z0-9._:/-]*$")
+    api_key: SecretStr = Field(exclude=True, repr=False)
+    data_processing_accepted: Literal[True]
+    reasoning_enabled: bool = False
+
+    @field_validator("api_key")
+    @classmethod
+    def api_key_is_safe_header_value(cls, value: SecretStr) -> SecretStr:
+        key = value.get_secret_value().strip()
+        if not key or len(key) > 4096 or any(ord(char) < 33 or ord(char) > 126 for char in key):
+            raise ValueError("API Key格式无效")
+        return SecretStr(key)
+
+    @model_validator(mode="after")
+    def secret_is_not_used_as_public_configuration(self):
+        secret = self.api_key.get_secret_value()
+        if secret in self.model or secret in self.base_url:
+            raise ValueError("请将密钥仅填写在API Key字段")
+        return self
+
+
+class CustomProviderTestResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    connected: Literal[True]
+    provider: Literal["custom"] = "custom"
+    model: str
+
+
+class RegenerateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    custom_provider: CustomProviderRequest | None = None
+    provider_id: Literal["deepseek", "qwen", "qwen_flash", "qwen_glm", "qwen_kimi", "zhipu", "fake"] | None = None
+
+    @model_validator(mode="after")
+    def model_sources_are_exclusive(self):
+        if self.custom_provider is not None and self.provider_id is not None:
+            raise ValueError("平台模型和自有API不能同时选择")
+        return self
+
+
 class ConsultRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     session_id: UUID | None = None
     message: str = Field(min_length=1, max_length=20000)
     jurisdiction: str | None = Field(default=None, max_length=100)
+    custom_provider: CustomProviderRequest | None = None
+    provider_id: Literal["deepseek", "qwen", "qwen_flash", "qwen_glm", "qwen_kimi", "zhipu", "fake"] | None = None
+
+    @model_validator(mode="after")
+    def model_sources_are_exclusive(self):
+        if self.custom_provider is not None and self.provider_id is not None:
+            raise ValueError("平台模型和自有API不能同时选择")
+        return self
     attachment_ids: list[UUID] = Field(
         default_factory=list,
         max_length=3,
@@ -100,6 +157,9 @@ class TrialConsultRequest(BaseModel):
     session_id: UUID | None = None
     message: str = Field(min_length=1, max_length=3000)
     jurisdiction: str | None = Field(default=None, max_length=100)
+    provider_id: Literal[
+        "deepseek", "qwen_flash", "qwen", "openrouter_free", "siliconflow_free", "kado_free", "fake",
+    ] | None = None
 
     @field_validator("message")
     @classmethod
@@ -127,10 +187,11 @@ class TrialQuotaResponse(BaseModel):
 class RegisteredQuotaResponse(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    remaining_daily: int = Field(ge=0, le=10)
-    remaining_monthly: int = Field(ge=0, le=50)
+    daily_token_limit: int = Field(ge=1)
+    used_tokens: int = Field(ge=0)
+    reserved_tokens: int = Field(ge=0)
+    remaining_tokens: int = Field(ge=0)
     day_resets_at: datetime
-    month_resets_at: datetime
 
 
 class TrialStartResponse(BaseModel):
@@ -228,6 +289,7 @@ class PlanResponse(BaseModel):
 
 class UsageResponse(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
+    accounting_complete: bool = True
 
     provider: str
     model: str
@@ -350,7 +412,9 @@ class ReplyResponse(BaseModel):
     )
     citation_refs: list[str] = Field(
         default_factory=list,
-        max_length=3,
+        # A grounded reply can use core and expanded-library articles.
+        # Keep this in step with GroundingPacket.verified_statutes.
+        max_length=MAX_GROUNDING_STATUTES,
     )
     new_case: NewCaseResponse | None = None
 
@@ -371,6 +435,13 @@ class ReplyResponse(BaseModel):
         if len(normalized) != len(set(normalized)):
             raise ValueError("回复列表项不得重复")
         return normalized
+
+
+class CaseFactResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    key: str = Field(min_length=1, max_length=100, pattern=r"^[a-z][a-z0-9_]*$")
+    label: str = Field(min_length=1, max_length=100)
+    value: str = Field(min_length=1, max_length=300)
 
 
 class ConsultResponse(BaseModel):
@@ -395,6 +466,12 @@ class ConsultResponse(BaseModel):
         default_factory=list,
         max_length=3,
     )
+    # 模型本轮未参与成文时为 true；旧记录没有该字段，按 false 读取。
+    degraded: bool = False
+    provider_error_code: PublicProviderErrorCode | None = None
+    # Old stored records omit this; current runs advertise frozen composition only.
+    regeneration_available: bool | None = None
+    case_facts: list[CaseFactResponse] = Field(default_factory=list, max_length=20)
     usage: UsageResponse
     quota: TrialQuotaResponse | RegisteredQuotaResponse | None = None
 
@@ -447,30 +524,27 @@ class ConsultResponse(BaseModel):
             self.coverage is not None
             and self.coverage.mode != "formal"
             and not (
-                self.turn_kind == "fact_collection"
+                self.turn_kind in {"fact_collection", "new_case"}
                 and self.coverage.mode == "unverified_guidance"
             )
         ):
             raise ValueError(
                 "非指导轮次只能包含正式覆盖结果，"
-                "安全澄清可保留未核验主题"
+                "安全澄清或新咨询提示可保留未核验主题"
             )
 
         if self.turn_kind == "fact_collection":
             if (
                 self.plan is not None
                 or self.verdict is not None
-                or self.citations
+                or any(c.basis_scope != 'general' for c in self.citations)
                 or (
                     self.reply is not None
-                    and (
-                        self.reply.new_case is not None
-                        or self.reply.citation_refs
-                    )
+                    and self.reply.new_case is not None
                 )
             ):
                 raise ValueError(
-                    "事实收集轮次不得包含方案、判断、新纠纷或法条"
+                    "事实收集轮次不得包含方案、判断、新纠纷或本案确定适用的法条"
                 )
             if not self.questions and not self.limitations:
                 raise ValueError("事实收集轮次必须包含问题或限制说明")
@@ -572,12 +646,15 @@ class SessionSummaryResponse(BaseModel):
     )
 
     session_id: UUID
-    title: str = Field(min_length=1, max_length=25)
+    title: str = Field(min_length=1, max_length=80)
     scenario_id: str | None = Field(default=None, max_length=100)
     status: HistoryStatus
     created_at: datetime
     updated_at: datetime
     expires_at: datetime
+    pinned: bool = False
+    archived: bool = False
+    metadata_revision: int = Field(default=0, ge=0)
 
 
 class SessionListResponse(BaseModel):
@@ -658,7 +735,7 @@ class LoginRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     email: str = Field(min_length=3, max_length=320)
-    password: SecretStr
+    password: SecretStr = Field(max_length=128)
 
 
 class ForgotPasswordRequest(BaseModel):
@@ -670,7 +747,14 @@ class ForgotPasswordRequest(BaseModel):
 class ResetPasswordRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    token: SecretStr
+    token: SecretStr = Field(max_length=256)
+    new_password: SecretStr = Field(min_length=8, max_length=128)
+
+
+class ChangePasswordRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    current_password: SecretStr = Field(max_length=128)
     new_password: SecretStr = Field(min_length=8, max_length=128)
 
 
@@ -727,3 +811,42 @@ class PrivacyPolicyResponse(BaseModel):
 
     version: str = Field(min_length=1, max_length=100)
     text: str = Field(min_length=1)
+
+
+class PreviewStatuteResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    ref: str = Field(min_length=1, max_length=120)
+    law_name: str = Field(min_length=1, max_length=120)
+    article_no: str = Field(min_length=1, max_length=60)
+    summary: str = Field(min_length=1, max_length=120)
+    basis_scope: Literal["case_specific", "general"]
+
+
+class ConsultPreviewResponse(BaseModel):
+    """Deterministic waiting-period SSE preview payload (zero unreviewed AI text)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    kind: Literal["deterministic_preview"] = "deterministic_preview"
+    topic_label: str | None = Field(default=None, min_length=1, max_length=60)
+    coverage_mode: CoverageModeResponse
+    statutes: list[PreviewStatuteResponse] = Field(default_factory=list, max_length=4)
+    evidence_directions: list[str] = Field(default_factory=list, max_length=5)
+    notice: str = Field(min_length=1, max_length=120)
+
+    @field_validator("evidence_directions")
+    @classmethod
+    def evidence_directions_are_clean(cls, values: list[str]) -> list[str]:
+        normalized = [value.strip() for value in values]
+        if any(not value or len(value) > 120 for value in normalized):
+            raise ValueError("预览证据准备方向条目长度无效")
+        if len(normalized) != len(set(normalized)):
+            raise ValueError("预览证据准备方向条目不得重复")
+        return normalized
+
+    @model_validator(mode="after")
+    def has_deterministic_preview_content(self) -> "ConsultPreviewResponse":
+        if not self.statutes and not self.evidence_directions:
+            raise ValueError("等待期预览至少需要包含已核法条或证据准备方向")
+        return self

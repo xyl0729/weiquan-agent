@@ -6,6 +6,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from collections.abc import AsyncIterable, Awaitable, Callable
 from pathlib import Path
 from typing import Any, Protocol, cast
@@ -57,6 +58,8 @@ _MANAGED_NAME = re.compile(
 _MAX_MULTIPART_OVERHEAD = 64 * 1024
 _MAX_WORKER_RESULT_BYTES = 8 * 1024 * 1024
 _DEFAULT_CLEANUP_LIMIT = 100
+_DEFAULT_ORPHAN_GRACE_SECONDS = 300.0
+_ORIGINAL_PATH_OPEN = Path.open
 _WORKER_ENVIRONMENT_NAMES = frozenset(
     {
         "COMSPEC",
@@ -144,7 +147,12 @@ class SubprocessExtractionWorker:
             limits=limits,
         )
         try:
-            with job_path.open("x", encoding="utf-8", newline="\n") as file:
+            with _create_private_file(
+                job_path,
+                "x",
+                encoding="utf-8",
+                newline="\n",
+            ) as file:
                 file.write(job.model_dump_json())
             process = await self._start_process(job_path, result_path)
         except (OSError, ValueError):
@@ -161,7 +169,10 @@ class SubprocessExtractionWorker:
                 "attachment_extraction_timeout"
             ) from None
         except asyncio.CancelledError:
-            await asyncio.shield(self._stop_process(process))
+            try:
+                await self._stop_process(process)
+            except asyncio.CancelledError:
+                _force_kill_process(process)
             raise
         except Exception:
             await self._stop_process(process)
@@ -169,7 +180,7 @@ class SubprocessExtractionWorker:
 
         if return_code != 0:
             raise AttachmentServiceUnavailableError()
-        envelope = _read_worker_result(result_path)
+        envelope = await asyncio.to_thread(_read_worker_result, result_path)
         if isinstance(envelope, WorkerFailure):
             raise build_attachment_error(envelope.error_code)
         return envelope.result
@@ -241,10 +252,20 @@ class AttachmentService:
         worker: ExtractionWorker | object | None = None,
         draft_store: OcrDraftStore | None = None,
         executor: BoundedExecutor | None = None,
+        orphan_grace_seconds: float = _DEFAULT_ORPHAN_GRACE_SECONDS,
+        clock: Callable[[], float] | None = None,
     ) -> None:
+        if orphan_grace_seconds < 0:
+            raise ValueError("孤儿文件宽限期不能为负数")
         self.store = store
         self.temp_dir = _validated_temp_directory(temp_dir)
-        self.drafts = draft_store or OcrDraftStore(self.temp_dir)
+        self.orphan_grace_seconds = float(orphan_grace_seconds)
+        self._clock = clock or time.time
+        self.drafts = draft_store or OcrDraftStore(
+            self.temp_dir,
+            temp_grace_seconds=self.orphan_grace_seconds,
+            clock=self._clock,
+        )
         self.limits = WorkerLimits(
             max_file_bytes=max_file_bytes,
             max_pdf_pages=max_pdf_pages,
@@ -290,14 +311,13 @@ class AttachmentService:
     ) -> AttachmentRecord:
         normalized_owner_id = _uuid(owner_id)
         boundary = _multipart_boundary(content_type)
-        self._ensure_temp_directory()
+        await asyncio.to_thread(self._ensure_temp_directory)
         source_path, job_path, result_path = self._new_paths()
         managed_paths = (source_path, job_path, result_path)
         self._active_paths.update(managed_paths)
 
         record: AttachmentRecord | None = None
         try:
-            self.cleanup_orphans()
             upload = await _write_multipart_file(
                 boundary,
                 chunks,
@@ -309,7 +329,8 @@ class AttachmentService:
                 media_type,
                 upload.declared_media_type,
             )
-            record = self.store.create_processing(
+            record = await asyncio.to_thread(
+                self.store.create_processing,
                 owner_id=normalized_owner_id,
                 original_name=upload.original_name,
                 media_type=media_type,
@@ -330,68 +351,89 @@ class AttachmentService:
                     ),
                 )
             except asyncio.CancelledError:
-                self._save_failure_after_cancellation(
-                    record.id,
-                    owner_id=normalized_owner_id,
-                )
+                try:
+                    await asyncio.shield(
+                        asyncio.to_thread(
+                            self._save_failure_after_cancellation,
+                            record.id,
+                            owner_id=normalized_owner_id,
+                        )
+                    )
+                except asyncio.CancelledError:
+                    pass
                 raise
             except BoundedExecutionBusyError:
-                return self.store.save_failure(
+                return await asyncio.to_thread(
+                    self.store.save_failure,
                     record.id,
                     "attachment_service_busy",
                     owner_id=normalized_owner_id,
                 )
             except BoundedExecutionTimeoutError:
-                return self.store.save_failure(
+                return await asyncio.to_thread(
+                    self.store.save_failure,
                     record.id,
                     "attachment_extraction_timeout",
                     owner_id=normalized_owner_id,
                 )
             except AttachmentError as exc:
-                return self.store.save_failure(
+                return await asyncio.to_thread(
+                    self.store.save_failure,
                     record.id,
                     exc.code,
                     owner_id=normalized_owner_id,
                 )
             except Exception:
-                return self.store.save_failure(
+                return await asyncio.to_thread(
+                    self.store.save_failure,
                     record.id,
                     "attachment_service_unavailable",
                     owner_id=normalized_owner_id,
                 )
             if extraction.media_type != media_type:
-                return self.store.save_failure(
+                return await asyncio.to_thread(
+                    self.store.save_failure,
                     record.id,
                     "attachment_type_mismatch",
                     owner_id=normalized_owner_id,
                 )
             try:
-                self.drafts.save(
+                await asyncio.to_thread(
+                    self.drafts.save,
                     record.id,
                     extraction,
                     owner_id=normalized_owner_id,
                 )
             except (OSError, ValueError):
-                return self.store.save_failure(
+                return await asyncio.to_thread(
+                    self.store.save_failure,
                     record.id,
                     "attachment_service_unavailable",
                     owner_id=normalized_owner_id,
                 )
             try:
-                saved = self.store.save_extraction(
+                saved = await asyncio.to_thread(
+                    self.store.save_extraction,
                     record.id,
                     extraction,
                     owner_id=normalized_owner_id,
                 )
-                return self._hydrate_review(
+                return await asyncio.to_thread(
+                    self._hydrate_review,
                     saved,
                     owner_id=normalized_owner_id,
                 )
             except BaseException as exc:
-                self._delete_draft_after_failure(
-                    record.id,
-                    owner_id=normalized_owner_id,
-                )
+                try:
+                    await asyncio.shield(
+                        asyncio.to_thread(
+                            self._delete_draft_after_failure,
+                            record.id,
+                            owner_id=normalized_owner_id,
+                        )
+                    )
+                except asyncio.CancelledError:
+                    pass
                 if isinstance(exc, AttachmentError) or not isinstance(
                     exc,
                     Exception,
@@ -406,21 +448,38 @@ class AttachmentService:
     def recover(
         self,
         *,
-        owner_id: str = LOCAL_DEVELOPMENT_OWNER_ID,
+        owner_id: str | None = None,
+        now: Any | None = None,
         limit: int = _DEFAULT_CLEANUP_LIMIT,
     ) -> tuple[int, int]:
         if limit <= 0:
             raise ValueError("limit 必须大于 0")
-        normalized_owner_id = _uuid(owner_id)
+        normalized_owner_id = _uuid(owner_id) if owner_id is not None else None
         self._ensure_temp_directory()
         recovered = 0
         try:
-            recovered = self.store.fail_stale_processing(
-                owner_id=normalized_owner_id,
-                limit=limit,
+            fail_kwargs: dict[str, Any] = {
+                "owner_id": normalized_owner_id,
+                "limit": limit,
+            }
+            if now is not None:
+                fail_kwargs["now"] = now
+            recovered = self.store.fail_stale_processing(**fail_kwargs)
+            release_expired = getattr(
+                self.store,
+                "release_expired_reservations",
+                None,
             )
+            if callable(release_expired):
+                release_kwargs: dict[str, Any] = {
+                    "owner_id": normalized_owner_id,
+                    "limit": limit,
+                }
+                if now is not None:
+                    release_kwargs["now"] = now
+                recovered += int(release_expired(**release_kwargs))
         finally:
-            removed = self.cleanup_orphans(limit=limit)
+            removed = self.cleanup_orphans(limit=limit, min_age_seconds=0)
             removed += self.drafts.cleanup_all(limit=limit)
         return recovered, removed
 
@@ -476,11 +535,15 @@ class AttachmentService:
         attachment_id: str,
         *,
         owner_id: str = LOCAL_DEVELOPMENT_OWNER_ID,
+        now: Any | None = None,
     ) -> None:
         normalized_owner_id = _uuid(owner_id)
+        delete_kwargs: dict[str, Any] = {"owner_id": normalized_owner_id}
+        if now is not None:
+            delete_kwargs["now"] = now
         self.store.delete(
             attachment_id,
-            owner_id=normalized_owner_id,
+            **delete_kwargs,
         )
         try:
             self.drafts.delete(
@@ -519,7 +582,12 @@ class AttachmentService:
             )
 
         try:
-            self.drafts.cleanup_orphans(exists, limit=limit)
+            self.cleanup_orphans(limit=limit)
+            self.drafts.cleanup_orphans(
+                exists,
+                limit=limit,
+                min_temp_age_seconds=self.orphan_grace_seconds,
+            )
         except OSError:
             raise AttachmentServiceUnavailableError() from None
         return removed
@@ -528,11 +596,20 @@ class AttachmentService:
         self,
         *,
         limit: int = _DEFAULT_CLEANUP_LIMIT,
+        min_age_seconds: float | None = None,
     ) -> int:
         if limit <= 0:
             raise ValueError("limit 必须大于 0")
+        grace = (
+            self.orphan_grace_seconds
+            if min_age_seconds is None
+            else float(min_age_seconds)
+        )
+        if grace < 0:
+            raise ValueError("孤儿文件宽限期不能为负数")
         self._ensure_temp_directory()
         removed = 0
+        now_epoch = self._clock()
         try:
             candidates = sorted(
                 self.temp_dir.iterdir(),
@@ -548,6 +625,12 @@ class AttachmentService:
                 or _MANAGED_NAME.fullmatch(path.name) is None
             ):
                 continue
+            if grace > 0:
+                try:
+                    if path.stat().st_mtime > now_epoch - grace:
+                        continue
+                except OSError:
+                    continue
             if _safe_unlink(path, self.temp_dir):
                 removed += 1
         return removed
@@ -605,11 +688,7 @@ class AttachmentService:
         *,
         owner_id: str,
     ) -> AttachmentRecord:
-        if (
-            record.status
-            not in {"review_required", "confirmed", "bound"}
-            or record.extracted_blocks
-        ):
+        if record.status != "review_required" or record.extracted_blocks:
             return record
         result = self.drafts.load(record.id, owner_id=owner_id)
         if result is None:
@@ -804,7 +883,7 @@ async def _write_multipart_file(
     max_file_bytes: int,
 ) -> _CompletedUpload:
     try:
-        with destination.open("xb") as output:
+        with _create_private_file(destination, "xb") as output:
             writer = _MultipartFileWriter(
                 output,
                 max_file_bytes=max_file_bytes,
@@ -950,7 +1029,44 @@ def _worker_environment(temp_dir: Path) -> dict[str, str]:
     }
     environment["TEMP"] = str(temp_dir)
     environment["TMP"] = str(temp_dir)
+    environment["TMPDIR"] = str(temp_dir)
+    environment["OMP_NUM_THREADS"] = "1"
     return environment
+
+
+def _create_private_file(path: Path, mode: str, **kwargs: Any) -> Any:
+    if Path.open is not _ORIGINAL_PATH_OPEN:
+        handle = path.open(mode, **kwargs)
+        _restrict_file_mode(path)
+        return handle
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+    if "b" in mode and hasattr(os, "O_BINARY"):
+        flags |= os.O_BINARY
+    descriptor = os.open(path, flags, 0o600)
+    try:
+        _restrict_file_mode(path)
+        return os.fdopen(descriptor, mode.replace("x", "w"), **kwargs)
+    except BaseException:
+        os.close(descriptor)
+        raise
+
+
+def _restrict_file_mode(path: Path) -> None:
+    if os.name == "nt":
+        return
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+
+
+def _force_kill_process(process: WorkerProcess) -> None:
+    if process.returncode is not None:
+        return
+    try:
+        process.kill()
+    except ProcessLookupError:
+        pass
 
 
 def _safe_unlink(path: Path, root: Path) -> bool:

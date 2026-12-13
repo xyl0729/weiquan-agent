@@ -2,12 +2,16 @@
 .env
 .env.*
 !.env.example
+!.env.production.example
 *.pem
 *.key
 
 # Generated databases and sensitive user data
 data/statutes.db
+data/law-library.db
 data/app.db
+data/*.db-wal
+data/*.db-shm
 logs/
 *.log
 
@@ -30,3 +34,9 @@ htmlcov/
 
 # Local scratch notes (contain server addresses and personal worklogs)
 timeoff*.md
+
+# Vue build artifacts
+frontend/node_modules/
+frontend/dist/
+app/web-v2/
+.vite/

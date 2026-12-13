@@ -2,54 +2,58 @@ from contextlib import asynccontextmanager
 from collections.abc import Awaitable, Callable
 import hashlib
 import hmac
+import importlib.util
 import logging
+import os
+import re
+import signal
+import threading
 from pathlib import Path
-from typing import AsyncIterator
+from typing import Any, AsyncIterator
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
+import httpx
 
-from app.agent.errors import (
-    CaseNoProgressError,
-    CircuitTrippedError,
-    ConsultationConflictError,
-    DataIntegrityError,
-    InvalidProviderError,
-    NewWorkPausedError,
-    ProviderError,
-    RateLimitError,
-    RequestInputError,
-    SafeApplicationError,
-    SessionNotFoundError,
-    StorageUnavailableError,
-)
-from app.attachments.errors import (
-    AttachmentError,
-    AttachmentServiceUnavailableError,
-)
-from app.attachments.extractors import RapidOcrEngine
+from app.agent.errors import SafeApplicationError, ServiceDrainingError
+from app.attachments.errors import AttachmentServiceUnavailableError
 from app.api.admin import router as admin_router
 from app.api.attachments import router as attachments_router
 from app.api.auth import router as auth_router
+from app.api.document_generation import router as document_generation_router
+from app.api.material_analysis import router as material_analysis_router
+from app.api.material_crosscheck import router as material_crosscheck_router
+from app.api.skills import router as skills_router
+from app.api.practical_skills import router as practical_skills_router
+from app.api.document_comparison import router as document_comparison_router
 from app.api.consult import router as consult_router
+from app.api.regeneration import router as regeneration_router
+from app.api.errors import safe_error_detail, safe_error_status
 from app.api.health import router as health_router
 from app.api.privacy import router as privacy_router
 from app.api.providers import router as providers_router
 from app.api.runtime import router as runtime_router
 from app.api.sessions import router as sessions_router
+from app.api.streaming import drain_background_consults
 from app.api.trial import router as trial_router
-from app.auth.errors import AuthError
+from app.api.tools import router as tools_router
+from app.api.calculators import router as calculators_router
+from app.api.channels import router as channels_router
 from app.auth.dependencies import initialize_auth_dependencies
 from app.config import Settings, get_settings
-from app.deletion.service import DeletionUnavailableError
 from app.deps import (
     initialize_attachment_dependencies,
+    initialize_llm_http_client,
     initialize_trial_dependencies,
 )
-from app.limits.quota import QuotaExceededError
+from app.health.drain import (
+    begin_drain,
+    initialize_drain_controller,
+    reset_drain,
+)
 from app.observability.logging import configure_safe_json_logging
 from app.observability.metrics import OperationalMetrics
 from app.observability.request_context import RequestContextMiddleware
@@ -110,26 +114,59 @@ def _security_headers(settings: Settings) -> dict[str, str]:
 
 
 def probe_ocr_readiness() -> bool:
+    """Verify OCR runtime dependencies exist without loading ONNX models in the web process.
+
+    Actual OCR runs inside the isolated attachment worker subprocess, so
+    constructing and discarding RapidOcrEngine() here would waste startup
+    latency and memory on an unused inference session.
+    """
     try:
-        RapidOcrEngine()
+        return all(
+            importlib.util.find_spec(module) is not None
+            for module in ("rapidocr_onnxruntime", "onnxruntime", "numpy")
+        )
     except Exception:
         return False
-    return True
 
 
 @asynccontextmanager
 async def _lifespan(application: FastAPI) -> AsyncIterator[None]:
     settings: Settings = application.state.settings
-    if settings.deployment_mode == "production":
+    drain = initialize_drain_controller(
+        application,
+        retry_after_seconds=settings.shutdown_retry_after_seconds,
+    )
+    reset_drain(application)
+    previous_sigterm: Any = None
+    installed_sigterm = False
+    if (
+        hasattr(signal, "SIGTERM")
+        and threading.current_thread() is threading.main_thread()
+    ):
+        previous_sigterm = signal.getsignal(signal.SIGTERM)
+
+        def _handle_sigterm(signum: int, frame: Any) -> None:
+            drain.mark_draining_signal_safe(reason="sigterm")
+            application.state.draining = True
+            if callable(previous_sigterm):
+                previous_sigterm(signum, frame)
+            elif previous_sigterm == signal.SIG_DFL:
+                signal.signal(signal.SIGTERM, signal.SIG_DFL)
+                os.kill(os.getpid(), signal.SIGTERM)
+
+        signal.signal(signal.SIGTERM, _handle_sigterm)
+        installed_sigterm = True
+    if settings.deployment_mode in {"production", "local"}:
         configure_safe_json_logging(settings.logs_path)
     initialize_auth_dependencies(application)
     _, quota = initialize_trial_dependencies(application)
     quota.recover_stale(limit=100)
+    initialize_llm_http_client(application)
     try:
         _, service = initialize_attachment_dependencies(application)
         recovery_ready = True
         try:
-            service.recover(limit=100)
+            service.recover(owner_id=None, limit=100)
             service.purge_expired(limit=100)
         except AttachmentServiceUnavailableError:
             recovery_ready = False
@@ -138,16 +175,32 @@ async def _lifespan(application: FastAPI) -> AsyncIterator[None]:
         )
         yield
     finally:
-        engine = getattr(application.state, "database_engine", None)
-        if engine is not None:
-            engine.dispose()
+        begin_drain(application, reason="shutdown")
+        try:
+            await drain_background_consults(
+                timeout=settings.shutdown_drain_timeout_seconds,
+            )
+        finally:
+            if installed_sigterm:
+                signal.signal(signal.SIGTERM, previous_sigterm)
+            for attr in ("llm_http_client", "custom_llm_http_client"):
+                http_client = getattr(application.state, attr, None)
+                if isinstance(http_client, httpx.AsyncClient) and not http_client.is_closed:
+                    await http_client.aclose()
+            engine = getattr(application.state, "database_engine", None)
+            if engine is not None:
+                engine.dispose()
 
 
 def create_app(
     settings: Settings | None = None,
     *,
     pipeline: object | None = None,
+    web_root: Path | None = None,
 ) -> FastAPI:
+    selected_web_root = web_root.resolve() if web_root is not None else WEB_ROOT
+    if web_root is not None and not (selected_web_root / "index.html").is_file():
+        raise RuntimeError("Vue build is missing; run npm ci and npm run build in frontend/")
     active_settings = settings or get_settings()
     application = FastAPI(
         title="维权作战 Agent",
@@ -159,8 +212,8 @@ def create_app(
         CORSMiddleware,
         allow_origins=active_settings.allowed_origins,
         allow_credentials=True,
-        allow_methods=["GET", "POST", "PATCH", "DELETE"],
-        allow_headers=["Content-Type", "X-CSRF-Token"],
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+        allow_headers=["Content-Type", "X-CSRF-Token", "Idempotency-Key"],
     )
     application.add_middleware(
         RequestContextMiddleware,
@@ -176,7 +229,16 @@ def create_app(
     ) -> Response:
         response = await call_next(request)
         response.headers.update(security_headers)
-        if request.url.path == "/" or request.url.path.startswith("/static/"):
+        if request.url.path.startswith("/api/"):
+            existing_cache_control = response.headers.get("Cache-Control")
+            response.headers["Cache-Control"] = "no-store" + (
+                f", {existing_cache_control}" if existing_cache_control else ""
+            )
+        elif response.status_code in {200, 206, 304} and re.fullmatch(
+            r"/static/assets/[\w.-]+-[\w-]{8,}\.(?:js|css)", request.url.path, flags=re.ASCII,
+        ):
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        elif request.url.path == "/" or request.url.path.startswith("/static/"):
             response.headers["Cache-Control"] = (
                 "no-cache, max-age=0, must-revalidate"
             )
@@ -185,6 +247,10 @@ def create_app(
     application.state.settings = active_settings
     application.state.ocr_ready = False
     application.state.operational_metrics = OperationalMetrics()
+    initialize_drain_controller(
+        application,
+        retry_after_seconds=active_settings.shutdown_retry_after_seconds,
+    )
     if pipeline is not None:
         application.state.consultation_pipeline = pipeline
         pipeline_store = getattr(pipeline, "store", None)
@@ -205,18 +271,38 @@ def create_app(
     application.include_router(trial_router)
     application.include_router(attachments_router)
     application.include_router(consult_router)
+    application.include_router(regeneration_router)
     application.include_router(providers_router)
     application.include_router(sessions_router)
+    from app.api.workbench import router as workbench_router
+    application.include_router(workbench_router)
+    from app.api.battle_pack import router as battle_pack_router
+    from app.billing.api import admin_router as billing_admin_router, router as case_entitlement_router, webhook_router
+    from app.billing.gateway import PaymentGatewayRegistry
+    application.state.payment_gateways = PaymentGatewayRegistry(active_settings)
+    application.include_router(battle_pack_router)
+    application.include_router(case_entitlement_router)
+    application.include_router(webhook_router)
+    application.include_router(billing_admin_router)
     application.include_router(admin_router)
+    application.include_router(tools_router)
+    application.include_router(calculators_router)
+    application.include_router(channels_router)
+    application.include_router(document_generation_router)
+    application.include_router(material_analysis_router)
+    application.include_router(material_crosscheck_router)
+    application.include_router(skills_router)
+    application.include_router(practical_skills_router)
+    application.include_router(document_comparison_router)
     application.mount(
         "/static",
-        StaticFiles(directory=WEB_ROOT),
+        StaticFiles(directory=selected_web_root),
         name="static",
     )
 
     @application.get("/", include_in_schema=False)
     def web_index() -> FileResponse:
-        return FileResponse(WEB_ROOT / "index.html")
+        return FileResponse(selected_web_root / "index.html")
 
     return application
 
@@ -238,41 +324,17 @@ async def _safe_error_handler(
     exc: SafeApplicationError,
 ) -> JSONResponse:
     del request
-    if isinstance(exc, AuthError):
-        status_code = exc.status_code
-    elif isinstance(exc, AttachmentError):
-        status_code = exc.status_code
-    elif isinstance(
-        exc,
-        (InvalidProviderError, RequestInputError, SessionNotFoundError),
-    ):
-        status_code = 422
-    elif isinstance(exc, (RateLimitError, QuotaExceededError)):
-        status_code = 429
-    elif isinstance(
-        exc,
-        (CaseNoProgressError, ConsultationConflictError),
-    ):
-        status_code = 409
-    elif isinstance(
-        exc,
-        (
-            ProviderError,
-            CircuitTrippedError,
-            StorageUnavailableError,
-            NewWorkPausedError,
-            DeletionUnavailableError,
-        ),
-    ):
-        status_code = 503
-    elif isinstance(exc, DataIntegrityError):
-        status_code = 500
-    else:
-        status_code = 500
+    headers = (
+        {"Retry-After": str(exc.retry_after_seconds)}
+        if isinstance(exc, ServiceDrainingError)
+        else None
+    )
     return _error_response(
-        status_code,
+        safe_error_status(exc),
         exc.code,
         exc.safe_message,
+        review_issues=getattr(exc, 'review_issues', None),
+        headers=headers,
     )
 
 
@@ -280,15 +342,13 @@ def _error_response(
     status_code: int,
     code: str,
     message: str,
+    review_issues=None,
+    headers: dict[str, str] | None = None,
 ) -> JSONResponse:
     return JSONResponse(
         status_code=status_code,
-        content={
-            "detail": {
-                "code": code,
-                "message": message,
-            }
-        },
+        content=safe_error_detail(code, message, review_issues),
+        headers=headers,
     )
 
 

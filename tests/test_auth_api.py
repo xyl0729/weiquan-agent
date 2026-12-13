@@ -199,10 +199,10 @@ def test_auth_user_projection_includes_quota_and_privacy_state() -> None:
         "privacy_version",
         "privacy_acceptance_required",
     }
-    assert body["quota"]["remaining_daily"] == 10
-    assert body["quota"]["remaining_monthly"] == 50
+    assert body["quota"]["remaining_tokens"] == 100000
+    assert body["quota"]["daily_token_limit"] == 100000
     assert body["quota"]["day_resets_at"].endswith("Z")
-    assert body["quota"]["month_resets_at"].endswith("Z")
+    assert body["quota"]["used_tokens"] == body["quota"]["reserved_tokens"] == 0
     assert body["privacy_version"] == "2026-08-10"
     assert body["privacy_acceptance_required"] is True
 
@@ -538,4 +538,127 @@ def test_disabled_production_never_builds_aliyun_captcha(
     assert isinstance(
         application.state.auth_captcha,
         DisabledCaptchaVerifier,
+    )
+
+
+def test_change_password_endpoint_enforces_csrf_rotates_cookie_and_revokes_siblings() -> None:
+    client, mailer = _client()
+    _register_and_verify(client, mailer)
+
+    sibling_client = TestClient(client.app)
+    sibling_login = sibling_client.post(
+        "/api/auth/login",
+        headers={"Origin": ORIGIN},
+        json={
+            "email": "user@example.com",
+            "password": "password-12345",
+        },
+    )
+    assert sibling_login.status_code == 200
+    assert sibling_client.get("/api/auth/me").status_code == 200
+
+    primary_login = client.post(
+        "/api/auth/login",
+        headers={"Origin": ORIGIN},
+        json={
+            "email": "user@example.com",
+            "password": "password-12345",
+        },
+    )
+    assert primary_login.status_code == 200
+    old_cookie_value = client.cookies.get("weiquan_session")
+    csrf = client.get("/api/auth/csrf").json()["csrf_token"]
+
+    no_csrf = client.post(
+        "/api/auth/change-password",
+        headers={"Origin": ORIGIN},
+        json={
+            "current_password": "password-12345",
+            "new_password": "new-password-67890",
+        },
+    )
+    assert no_csrf.status_code == 403
+    assert no_csrf.json()["detail"]["code"] == "csrf_invalid"
+
+    wrong_current = client.post(
+        "/api/auth/change-password",
+        headers={"Origin": ORIGIN, "X-CSRF-Token": csrf},
+        json={
+            "current_password": "wrong-password",
+            "new_password": "new-password-67890",
+        },
+    )
+    assert wrong_current.status_code == 401
+    assert wrong_current.json()["detail"]["code"] == "invalid_credentials"
+
+    same_password = client.post(
+        "/api/auth/change-password",
+        headers={"Origin": ORIGIN, "X-CSRF-Token": csrf},
+        json={
+            "current_password": "password-12345",
+            "new_password": "password-12345",
+        },
+    )
+    assert same_password.status_code == 422
+    assert same_password.json()["detail"]["code"] == "password_unchanged"
+
+    short_new = client.post(
+        "/api/auth/change-password",
+        headers={"Origin": ORIGIN, "X-CSRF-Token": csrf},
+        json={
+            "current_password": "password-12345",
+            "new_password": "short",
+        },
+    )
+    assert short_new.status_code == 422
+    assert short_new.json()["detail"]["code"] == "request_validation"
+
+    changed = client.post(
+        "/api/auth/change-password",
+        headers={"Origin": ORIGIN, "X-CSRF-Token": csrf},
+        json={
+            "current_password": "password-12345",
+            "new_password": "new-password-67890",
+        },
+    )
+    assert changed.status_code == 200
+    assert changed.json()["user"]["email"] == "user@example.com"
+    cookie_header = changed.headers["set-cookie"]
+    assert "HttpOnly" in cookie_header
+    assert "SameSite=lax" in cookie_header
+    new_cookie_value = client.cookies.get("weiquan_session")
+    assert new_cookie_value and new_cookie_value != old_cookie_value
+
+    # Current client remains authenticated on the rotated session.
+    assert client.get("/api/auth/me").status_code == 200
+    # Sibling session is revoked immediately.
+    assert sibling_client.get("/api/auth/me").status_code == 401
+
+    # Old session token itself is revoked.
+    stale_client = TestClient(client.app)
+    stale_client.cookies.set("weiquan_session", old_cookie_value)
+    assert stale_client.get("/api/auth/me").status_code == 401
+
+    # Old password no longer works; new password works.
+    assert (
+        sibling_client.post(
+            "/api/auth/login",
+            headers={"Origin": ORIGIN},
+            json={
+                "email": "user@example.com",
+                "password": "password-12345",
+            },
+        ).status_code
+        == 401
+    )
+    assert (
+        sibling_client.post(
+            "/api/auth/login",
+            headers={"Origin": ORIGIN},
+            json={
+                "email": "user@example.com",
+                "password": "new-password-67890",
+            },
+        ).status_code
+        == 200
     )

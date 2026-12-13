@@ -43,6 +43,14 @@ def run_migrations_offline() -> None:
 
 
 def run_migrations_online() -> None:
+    # Tests and maintenance callers may provide an explicitly scoped connection.
+    # Its transaction/lifetime belong to the caller; production still uses DSN.
+    supplied_connection = config.attributes.get("connection")
+    if supplied_connection is not None:
+        context.configure(connection=supplied_connection, target_metadata=target_metadata, compare_type=True)
+        with context.begin_transaction():
+            context.run_migrations()
+        return
     section = config.get_section(config.config_ini_section) or {}
     section["sqlalchemy.url"] = database_url()
     connectable = engine_from_config(

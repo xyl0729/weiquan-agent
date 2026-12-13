@@ -1,0 +1,63 @@
+{
+  "user_message": "我应该先发短信还是直接去法院起诉？",
+  "response": {
+    "session_id": "7a4b8202-72f9-4d1c-9756-9da7944ce3b5",
+    "turn_id": "bffe2de7-7bbc-47a6-89b7-d27e6c2c2384",
+    "audit_id": "c55a3704-d5e7-4986-a240-2a13d4a83bac",
+    "followup_round": 1,
+    "can_ask_more": false,
+    "status": "ready",
+    "turn_kind": "followup_answer",
+    "coverage": {
+      "mode": "formal",
+      "topic_id": "deposit_deduction",
+      "topic_label": "租房押金扣减",
+      "confidence": null,
+      "playbook_id": "deposit_deduction",
+      "notice": "已进入本地核验的正式处理流程。",
+      "risk_flags": []
+    },
+    "guidance": null,
+    "verdict": null,
+    "plan": null,
+    "reply": {
+      "text": "建议先发书面消息，不要直接起诉。先让房东在合理期限内（例如 7 天）逐项说明扣款理由，这样既给了协商机会，对方的回复或拒不回复也会成为后续调解、仲裁或诉讼的证据。\n\n发送时用能导出记录的渠道，比如微信或电子邮件，发完截图保存。可以直接使用方案里“沟通与发送指南”中的正文。",
+      "suggested_actions": [
+        "先备份合同、支付凭证、退房影像和全部沟通记录，并保留原始文件。",
+        "书面要求房东逐项说明扣减依据、金额计算方式和对应凭证。"
+      ],
+      "citation_refs": [
+        "住房租赁条例.第十条"
+      ],
+      "new_case": null
+    },
+    "questions": [],
+    "limitations": [],
+    "citations": [
+      {
+        "ref": "住房租赁条例.第十条",
+        "law_name": "住房租赁条例",
+        "article_no": "第十条",
+        "content": "第十条　出租人收取押金的，应当在住房租赁合同中约定押金的数额、返还时间以及扣减押金的情形等事项。除住房租赁合同约定的情形以外，出租人无正当理由不得扣减押金。",
+        "effective_date": "2025-09-15",
+        "source_url": "https://flk.npc.gov.cn/detail?id=ff808181983198da01983f9ff1be5b2c",
+        "basis_scope": "case_specific",
+        "applicability_notice": "这是当前正式方案选用的本案依据，仍应按方案列明的事实条件和限制理解。"
+      }
+    ],
+    "attachments": [],
+    "degraded": false,
+    "usage": {
+      "provider": "fake",
+      "model": "fake-deterministic-v1",
+      "request_id": "fake-40421896-7e54-4b5b-9a14-5c3f83db0580",
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "total_tokens": 0,
+      "estimated_cost_usd": null
+    },
+    "quota": {
+      "remaining_total": 3
+    }
+  }
+}

@@ -1,5 +1,15 @@
 from __future__ import annotations
 
+from typing import Literal, get_args
+
+# Public diagnostics are codes only. Never return arbitrary upstream messages.
+PublicProviderErrorCode = Literal[
+    "provider_rate_limited", "provider_rejected", "provider_timeout",
+    "provider_unavailable", "provider_busy", "provider_invalid_output",
+    "provider_configuration", "provider_network",
+]
+PUBLIC_PROVIDER_ERROR_CODES = frozenset(get_args(PublicProviderErrorCode))
+
 
 class SafeApplicationError(RuntimeError):
     def __init__(self, code: str, safe_message: str) -> None:
@@ -31,8 +41,9 @@ class ProviderConfigurationError(ProviderError):
 
 
 class ProviderOutputError(ProviderError):
-    def __init__(self, safe_message: str = "模型返回格式无效") -> None:
+    def __init__(self, safe_message: str = "模型返回格式无效", *, retry_hint: str = "") -> None:
         super().__init__("provider_invalid_output", safe_message)
+        self.retry_hint = retry_hint
 
 
 class ProviderUnavailableError(ProviderError):
@@ -86,6 +97,17 @@ class NewWorkPausedError(SafeApplicationError):
         )
 
 
+class ServiceDrainingError(SafeApplicationError):
+    def __init__(
+        self,
+        *,
+        retry_after_seconds: int = 15,
+        safe_message: str = "服务正在维护更新，请稍后重试",
+    ) -> None:
+        super().__init__("service_draining", safe_message)
+        self.retry_after_seconds = max(1, int(retry_after_seconds))
+
+
 class RateLimitError(SafeApplicationError):
     def __init__(self, safe_message: str = "今日调用次数已达上限") -> None:
         super().__init__("rate_limit_exceeded", safe_message)
@@ -113,3 +135,19 @@ class ConsultationConflictError(SafeApplicationError):
         safe_message: str = "会话刚刚发生更新，请重新提交本次追问",
     ) -> None:
         super().__init__("consultation_conflict", safe_message)
+
+
+class ConsultationInProgressError(SafeApplicationError):
+    def __init__(
+        self,
+        safe_message: str = "相同的咨询请求正在处理中，请稍后重试",
+    ) -> None:
+        super().__init__("consultation_in_progress", safe_message)
+
+
+class ConsultationSessionDeletedError(SafeApplicationError):
+    def __init__(
+        self,
+        safe_message: str = "该请求标识对应的咨询记录已删除，请使用新的请求标识重新发起咨询",
+    ) -> None:
+        super().__init__("consultation_session_deleted", safe_message)

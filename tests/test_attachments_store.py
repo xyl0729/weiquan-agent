@@ -294,6 +294,7 @@ def test_session_delete_and_expiry_cascade_bound_attachments(
         expected_ids=[first.id],
     )
 
+    assert sessions.purge_expired(now=NOW + timedelta(hours=1)) == 1
     assert sessions.get_session(
         first_session.id,
         now=NOW + timedelta(hours=1),

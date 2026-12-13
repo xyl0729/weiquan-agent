@@ -196,7 +196,7 @@ class InMemoryTrialConversationStore:
         command: ConsultationCommitCommand,
         latest: TurnRecord | None,
     ) -> None:
-        guard_enabled = bool(command.comparison_units) or (
+        guard_enabled = command.check_latest_turn or bool(command.comparison_units) or (
             command.expected_latest_turn_id is not None
         )
         if not guard_enabled:

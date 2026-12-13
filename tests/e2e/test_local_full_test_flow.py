@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 import json
+import socket
 import threading
 import time
 from collections.abc import Iterator
@@ -29,8 +30,7 @@ from tests.test_pipeline import make_pipeline
 
 
 HOST = "127.0.0.1"
-PORT = 8766
-BASE_URL = f"http://{HOST}:{PORT}"
+BASE_URL = ""
 FIRST_MESSAGE = "房东不退押金"
 FOLLOWUP_MESSAGE = (
     "押金2000元，房东扣2000元，没理由，而且合同没写可以扣。"
@@ -54,7 +54,13 @@ ATTACHMENT_PATH = (
 def local_full_test_server(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    request: pytest.FixtureRequest,
 ) -> Iterator[object]:
+    listener = socket.socket()
+    request.addfinalizer(listener.close)
+    listener.bind((HOST, 0))
+    port = listener.getsockname()[1]
+    monkeypatch.setitem(globals(), "BASE_URL", f"http://{HOST}:{port}")
     pipeline, store = make_pipeline(tmp_path)
     settings = Settings(
         _env_file=None,
@@ -91,7 +97,7 @@ def local_full_test_server(
         uvicorn.Config(
             application,
             host=HOST,
-            port=PORT,
+            port=port,
             log_level="error",
             access_log=False,
         )
@@ -99,12 +105,13 @@ def local_full_test_server(
     server.install_signal_handlers = lambda: None
     thread = threading.Thread(
         target=server.run,
+        kwargs={"sockets": [listener]},
         name="local-full-test-e2e-server",
         daemon=True,
     )
     thread.start()
-    _wait_until_ready(thread)
     try:
+        _wait_until_ready(thread)
         yield application
     finally:
         server.should_exit = True

@@ -4,10 +4,20 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from time import monotonic
-from typing import TypeVar
+from typing import Any, TypeVar
 
 
 T = TypeVar("T")
+
+
+async def _cancel_and_await(task: asyncio.Future[Any]) -> None:
+    task.cancel()
+    while not task.done():
+        try:
+            await asyncio.shield(task)
+        except BaseException:
+            if not task.done():
+                task.cancel()
 
 
 class BoundedExecutionBusyError(RuntimeError):
@@ -59,7 +69,9 @@ class BoundedExecutor:
         self.wait_timeout_seconds = wait_timeout_seconds
         self._condition = asyncio.Condition()
         self._running = 0
+        self._running_long = 0
         self._waiting = 0
+        self._cancelled_operations: set[asyncio.Future[Any]] = set()
 
     def snapshot(self) -> BoundedExecutorSnapshot:
         return BoundedExecutorSnapshot(
@@ -76,16 +88,29 @@ class BoundedExecutor:
         *,
         wait_timeout_seconds: float | None = None,
         total_timeout_seconds: float | None = None,
+        long_request: bool = False,
+        release_on_cancel: bool = False,
     ) -> T:
         if total_timeout_seconds is not None and total_timeout_seconds <= 0:
             raise ValueError("总执行预算必须大于零")
         started = monotonic()
         acquired = False
         queued = False
+        # A single-slot executor must still run long requests.
+        long_limit = max(1, self.max_concurrency - 1)
+
+        def slot_available() -> bool:
+            return self._running < self.max_concurrency and (
+                not long_request or self._running_long < long_limit
+            )
+
+        def acquire_slot() -> None:
+            self._running += 1
+            self._running_long += int(long_request)
 
         async with self._condition:
-            if self._running < self.max_concurrency:
-                self._running += 1
+            if slot_available():
+                acquire_slot()
                 acquired = True
             elif self._waiting >= self.max_waiting:
                 raise BoundedExecutionBusyError("queue_full")
@@ -114,13 +139,13 @@ class BoundedExecutor:
                         else min(timeout, remaining)
                     )
                 async def wait_for_slot() -> None:
+                    nonlocal acquired, queued
                     async with self._condition:
-                        await self._condition.wait_for(
-                            lambda: self._running
-                            < self.max_concurrency
-                        )
+                        await self._condition.wait_for(slot_available)
                         self._waiting -= 1
-                        self._running += 1
+                        acquire_slot()
+                        queued = False
+                        acquired = True
 
                 waiter = asyncio.create_task(wait_for_slot())
                 try:
@@ -129,18 +154,10 @@ class BoundedExecutor:
                         timeout=timeout,
                     )
                 except BaseException:
-                    waiter.cancel()
-                    await asyncio.gather(
-                        waiter,
-                        return_exceptions=True,
-                    )
+                    await _cancel_and_await(waiter)
                     raise
                 if not done:
-                    waiter.cancel()
-                    await asyncio.gather(
-                        waiter,
-                        return_exceptions=True,
-                    )
+                    await _cancel_and_await(waiter)
                     if (
                         total_timeout_seconds is not None
                         and monotonic() - started
@@ -153,8 +170,6 @@ class BoundedExecutor:
                         "queue_timeout"
                     ) from None
                 await waiter
-                acquired = True
-                queued = False
 
             remaining_budget: float | None = None
             if total_timeout_seconds is not None:
@@ -164,25 +179,66 @@ class BoundedExecutor:
                 if remaining_budget <= 0:
                     raise BoundedExecutionTimeoutError("total_timeout")
             pending = operation()
-            if remaining_budget is None:
+            if remaining_budget is None and not release_on_cancel:
                 return await pending
-            task = asyncio.create_task(pending)
-            done, _ = await asyncio.wait(
-                {task},
-                timeout=remaining_budget,
-            )
+            task = asyncio.ensure_future(pending)
+            try:
+                done, _ = await asyncio.wait(
+                    {task},
+                    timeout=remaining_budget,
+                )
+            except BaseException:
+                await self._cancel_operation(task, release_on_cancel)
+                raise
             if not done:
-                task.cancel()
-                await asyncio.gather(task, return_exceptions=True)
+                await self._cancel_operation(task, release_on_cancel)
                 raise BoundedExecutionTimeoutError(
                     "total_timeout"
                 ) from None
             return await task
         finally:
-            if queued:
-                async with self._condition:
+            if queued or acquired:
+                await self._release_slot(
+                    queued=queued,
+                    acquired=acquired,
+                    long_request=long_request,
+                )
+
+    async def _cancel_operation(
+        self, task: asyncio.Future[Any], release_on_cancel: bool,
+    ) -> None:
+        if not release_on_cancel:
+            await _cancel_and_await(task)
+            return
+        # The transport has been cancelled. Keep a reference until its
+        # asynchronous cleanup finishes without retaining admission capacity.
+        task.cancel()
+        self._cancelled_operations.add(task)
+        task.add_done_callback(self._cancelled_operations.discard)
+        task.add_done_callback(lambda done: None if done.cancelled() else done.exception())
+
+    async def _release_slot(
+        self,
+        *,
+        queued: bool,
+        acquired: bool,
+        long_request: bool,
+    ) -> None:
+        async def release() -> None:
+            async with self._condition:
+                if queued:
                     self._waiting -= 1
-            if acquired:
-                async with self._condition:
+                if acquired:
                     self._running -= 1
-                    self._condition.notify(1)
+                    self._running_long -= int(long_request)
+                    self._condition.notify_all()
+
+        release_task = asyncio.ensure_future(release())
+        cancelled = False
+        while not release_task.done():
+            try:
+                await asyncio.shield(release_task)
+            except asyncio.CancelledError:
+                cancelled = True
+        if cancelled:
+            raise asyncio.CancelledError()

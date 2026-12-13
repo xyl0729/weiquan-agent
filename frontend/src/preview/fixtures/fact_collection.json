@@ -1,0 +1,53 @@
+{
+  "user_message": "房东不退押金",
+  "response": {
+    "session_id": "7a4b8202-72f9-4d1c-9756-9da7944ce3b5",
+    "turn_id": "30c8bff0-d30e-4efb-9a2d-67dc42d48ff6",
+    "audit_id": "a9ec29d8-cac8-4b33-8ac0-d80769b6d952",
+    "followup_round": 1,
+    "can_ask_more": true,
+    "status": "need_more_facts",
+    "turn_kind": "fact_collection",
+    "coverage": {
+      "mode": "formal",
+      "topic_id": "deposit_deduction",
+      "topic_label": "租房押金扣减",
+      "confidence": 0.99,
+      "playbook_id": "deposit_deduction",
+      "notice": "已进入本地核验的正式处理流程。",
+      "risk_flags": []
+    },
+    "guidance": null,
+    "verdict": null,
+    "plan": null,
+    "reply": {
+      "text": "押金被扣光这类情况，关键看两点：合同有没有约定可以扣的情形，房东有没有说明正当理由。在你补充金额之前，先把合同、转账记录、退房时的照片视频和聊天记录都备份好，原件不要交给对方。",
+      "suggested_actions": [
+        "先备份合同、支付凭证、退房影像和全部沟通记录，并保留原始文件。",
+        "书面要求房东逐项说明扣减依据、金额计算方式和对应凭证。",
+        "对照合同约定区分正常使用损耗、实际损坏、欠费和提前退租责任。"
+      ],
+      "citation_refs": [],
+      "new_case": null
+    },
+    "questions": [
+      "押金总额是多少元？"
+    ],
+    "limitations": [],
+    "citations": [],
+    "attachments": [],
+    "degraded": false,
+    "usage": {
+      "provider": "fake",
+      "model": "fake-deterministic-v1",
+      "request_id": "fake-f1c50515-05e2-43c5-9d67-7adec1bcbf2b",
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "total_tokens": 0,
+      "estimated_cost_usd": null
+    },
+    "quota": {
+      "remaining_total": 3
+    }
+  }
+}

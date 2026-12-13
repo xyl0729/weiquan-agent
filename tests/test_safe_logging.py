@@ -6,6 +6,8 @@ import logging
 import re
 from pathlib import Path
 
+import httpx
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -22,6 +24,103 @@ from app.observability.request_context import (
 
 
 SECRET_MARKER = "SENSITIVE-LOG-MARKER-9f4a"
+
+
+@pytest.mark.parametrize('content,reason,details,status', [
+    ('', 'length', {'reasoning_tokens':32}, 'empty'),
+    ('{"ok":true}', 'stop', {'reasoning_tokens':0, 'text_tokens':8}, 'nonempty'),
+    (None, 'content_filter', {}, 'missing'),
+    ('{"ok":true}', SECRET_MARKER, {'reasoning_tokens':SECRET_MARKER}, 'nonempty'),
+])
+def test_provider_response_log_records_termination_without_content(tmp_path, content, reason, details, status):
+    from app.agent.errors import ProviderOutputError
+    from app.providers.qwen import QwenProvider
+    logger = configure_safe_json_logging(tmp_path, filename='provider.jsonl')
+    application = FastAPI()
+    application.add_middleware(RequestContextMiddleware, identity_secret=b'logging-test-secret-at-least-16', logger=logger)
+    calls = []
+    def upstream(request):
+        calls.append(request)
+        return httpx.Response(200,json={'id':SECRET_MARKER,
+            'choices':[{'finish_reason':reason,'message':{'content':content,'reasoning_content':SECRET_MARKER}}],
+            'usage':{'prompt_tokens':12,'completion_tokens':32,'total_tokens':44,'completion_tokens_details':details}})
+    @application.post('/probe')
+    async def probe():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(upstream)) as client:
+            provider = QwenProvider(api_key='test-credential',model='kimi-k3.1-pro',client=client,
+                base_url='https://maas.qianwenaiapi.com/compatible-mode/v1')
+            try:
+                await provider._request({'model':provider.model,'max_tokens':64,'messages':[{'role':'user','content':SECRET_MARKER}]})
+            except ProviderOutputError:
+                return {'usable':False}
+        return {'usable':True}
+    response = TestClient(application).post('/probe')
+    for handler in logging.getLogger('weiquan').handlers:
+        handler.flush()
+    encoded = (tmp_path/'provider.jsonl').read_text(encoding='utf8')
+    events = [json.loads(line) for line in encoded.splitlines()]
+    records = [row for row in events if row['event']=='provider.response']
+    assert len(records)==1 and len(calls)==1
+    record = records[0]
+    assert record['request_id']==response.headers['x-request-id']
+    assert record['max_output_tokens']==64
+    assert record['content_status']==status
+    assert record['finish_reason']==(None if reason==SECRET_MARKER else reason)
+    assert record['reasoning_tokens']==(None if reason==SECRET_MARKER else details.get('reasoning_tokens'))
+    assert record['text_tokens']==details.get('text_tokens')
+    assert record['input_tokens']==12 and record['output_tokens']==32 and record['total_tokens']==44
+    assert SECRET_MARKER not in encoded and 'test-credential' not in encoded
+    assert 'reasoning_content' not in encoded and '{"ok":true}' not in encoded
+
+
+@pytest.mark.parametrize('body', ['{"choices":[{"message":{"content":"ok"}}]}', 'not JSON', '[]'])
+def test_missing_response_metrics_remain_unknown_instead_of_zero(body, caplog):
+    from app.agent.errors import ProviderOutputError
+    from app.providers.deepseek import DeepSeekProvider
+    with caplog.at_level(logging.INFO, logger='weiquan.provider'):
+        provider = DeepSeekProvider(api_key='fixture')
+        try:
+            provider._parse_response(httpx.Response(200,content=body))
+        except ProviderOutputError:
+            pass
+    record = next(r for r in caplog.records if r.msg=='provider.response')
+    event = json.loads(SafeJsonFormatter().format(record))
+    for field in ('input_tokens','output_tokens','total_tokens','reasoning_tokens','text_tokens','finish_reason','max_output_tokens'):
+        assert field in event and event[field] is None
+
+
+def test_normal_local_application_enables_private_diagnostic_log(tmp_path):
+    from app.main import create_app
+    from tests.test_pipeline import make_pipeline
+    pipeline, _ = make_pipeline(tmp_path)
+    pipeline.settings = pipeline.settings.model_copy(update={'log_dir':tmp_path/'logs'})
+    with TestClient(create_app(pipeline.settings, pipeline=pipeline)) as client:
+        response = client.get('/api/providers')
+        assert response.status_code == 200
+    log = tmp_path/'logs/app.jsonl'
+    assert log.is_file()
+    records = [json.loads(line) for line in log.read_text(encoding='utf8').splitlines()]
+    assert any(row.get('request_id') == response.headers['x-request-id'] for row in records)
+
+
+def test_stream_error_log_matches_browser_request_id(tmp_path):
+    from app.api.streaming import consult_event_stream
+    from app.agent.errors import ProviderError
+    logger = configure_safe_json_logging(tmp_path, filename='stream.jsonl')
+    application = FastAPI()
+    application.add_middleware(RequestContextMiddleware, identity_secret=b'logging-test-secret-at-least-16', logger=logger)
+    @application.post('/stream')
+    async def stream():
+        async def run(progress):
+            raise ProviderError('provider_network')
+        return consult_event_stream(run)
+    response = TestClient(application).post('/stream')
+    for handler in logging.getLogger('weiquan').handlers:
+        handler.flush()
+    events = [json.loads(line) for line in (tmp_path/'stream.jsonl').read_text(encoding='utf8').splitlines()]
+    error = next(row for row in events if row['event']=='consult_stream.error')
+    assert error.get('request_id')==response.headers['x-request-id']
+    assert error['category']=='provider_network'
 
 
 def _logger(stream: io.StringIO) -> logging.Logger:

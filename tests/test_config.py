@@ -4,6 +4,20 @@ from pydantic import ValidationError
 from app.config import PROJECT_ROOT, Settings
 
 
+@pytest.mark.parametrize(
+    "configured_model",
+    ["deepseek-v4-flash", "deepseek-v4-flash-vision-exp", "DeepSeek-V4.1-Flash-1017"],
+)
+def test_runtime_flash_aliases_use_current_official_api_name(monkeypatch, configured_model):
+    monkeypatch.setenv("DEEPSEEK_MODEL", configured_model)
+    assert Settings(_env_file=None).deepseek_model == "deepseek-flash"
+
+
+@pytest.mark.parametrize("model", ["deepseek-flash", "deepseek-v4-pro", "private-model"])
+def test_model_migration_preserves_other_explicit_choices(model):
+    assert Settings(_env_file=None, deepseek_model=model).deepseek_model == model
+
+
 def production_values(tmp_path: object) -> dict[str, object]:
     root = tmp_path
     statutes = root / "statutes.db"
@@ -134,12 +148,13 @@ def test_local_and_test_modes_keep_safe_development_defaults() -> None:
     assert local.deployment_mode == "local"
     assert local.database_dsn is None
     assert local.cookie_secure is False
-    assert local.llm_total_timeout_seconds == 30
+    assert local.llm_total_timeout_seconds == 60
+    assert local.deepseek_model == "deepseek-flash"
     assert test.deployment_mode == "test"
     assert test.database_dsn is None
 
 
-@pytest.mark.parametrize("value", [0, -1, 30.01])
+@pytest.mark.parametrize("value", [0, -1, 240.01])
 def test_llm_total_timeout_rejects_values_outside_budget(
     value: float,
 ) -> None:
@@ -148,6 +163,12 @@ def test_llm_total_timeout_rejects_values_outside_budget(
             _env_file=None,
             llm_total_timeout_seconds=value,
         )
+
+
+def test_local_review_chain_can_use_bounded_longer_budget():
+    assert Settings(_env_file=None, llm_total_timeout_seconds=240).llm_total_timeout_seconds == 240
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, deployment_mode='production', llm_total_timeout_seconds=91)
 
 
 @pytest.mark.parametrize("value", [4, 61])
@@ -184,6 +205,30 @@ def test_complete_production_settings_are_accepted(tmp_path) -> None:
     assert settings.captcha_scene_id == ""
     assert settings.captcha_prefix == ""
     assert settings.attachment_temp_path.is_absolute()
+
+
+@pytest.mark.parametrize("field,endpoint", [
+    ("deepseek_base_url", "http://api.deepseek.com"),
+    ("deepseek_base_url", "https://test-user:transport-secret@api.deepseek.com"),
+    ("oss_endpoint", "http://oss-cn-hangzhou.aliyuncs.com"),
+    ("oss_endpoint", "oss-cn-hangzhou.aliyuncs.com"),
+    ("oss_endpoint", "https://test-user:transport-secret@oss-cn-hangzhou.aliyuncs.com"),
+    ("oss_endpoint", "https://oss-cn-hangzhou.aliyuncs.com?signature=transport-secret"),
+    ("oss_endpoint", "https://oss-cn-hangzhou.aliyuncs.com#transport-secret"),
+])
+def test_production_external_credentials_require_clean_https_endpoints(tmp_path, field, endpoint):
+    values = production_values(tmp_path)
+    values[field] = endpoint
+    with pytest.raises(ValidationError) as caught:
+        Settings(**values)
+    error = str(caught.value)
+    assert field.upper() in error.upper()
+    assert "transport-secret" not in error
+
+
+def test_local_provider_can_use_http_for_isolated_test_server():
+    settings = Settings(_env_file=None, deepseek_base_url="http://127.0.0.1:9876/v1")
+    assert settings.deepseek_base_url == "http://127.0.0.1:9876/v1"
 
 
 def test_production_missing_fields_fail_without_exposing_secrets(
@@ -315,3 +360,52 @@ def test_production_requires_existing_statutes_database(tmp_path) -> None:
         Settings(**values)
 
     assert "STATUTES_DB_PATH" in str(caught.value)
+
+
+def test_failover_and_content_review_provider_settings_validation(tmp_path) -> None:
+    default_settings = Settings(_env_file=None)
+    assert default_settings.llm_fallback_providers == ""
+    assert default_settings.fallback_provider_ids == ()
+    assert default_settings.provider_circuit_half_open_seconds == 60
+    assert default_settings.content_review_provider is None
+
+    configured = Settings(
+        _env_file=None,
+        llm_fallback_providers=" deepseek , qwen, deepseek , zhipu ",
+        provider_circuit_half_open_seconds=30,
+        content_review_provider=" qwen ",
+    )
+    assert configured.llm_fallback_providers == "deepseek,qwen,zhipu"
+    assert configured.fallback_provider_ids == ("deepseek", "qwen", "zhipu")
+    assert configured.provider_circuit_half_open_seconds == 30
+    assert configured.content_review_provider == "qwen"
+
+    blank_review = Settings(_env_file=None, content_review_provider="   ")
+    assert blank_review.content_review_provider is None
+
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, llm_fallback_providers="deepseek,fake")
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, llm_fallback_providers="unknown_provider")
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, provider_circuit_half_open_seconds=4)
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, content_review_provider="fake")
+
+    prod_values = production_values(tmp_path)
+    prod_values["content_review_provider"] = "qwen"
+    with pytest.raises(ValidationError) as caught:
+        Settings(**prod_values)
+    assert "QWEN_API_KEY" in str(caught.value)
+
+    prod_values["qwen_api_key"] = "qwen-secret-value"
+    prod_ok = Settings(**prod_values)
+    assert prod_ok.content_review_provider == "qwen"
+
+
+def test_kado_trial_stream_budget_is_opt_in_and_provider_specific():
+    settings = Settings(_env_file=None, llm_total_timeout_seconds=90)
+    assert settings.trial_stream_budget('kado_free') == 90
+    configured = settings.model_copy(update={'kado_trial_stream_budget_seconds': 150})
+    assert configured.trial_stream_budget('kado_free') == 150
+    assert configured.trial_stream_budget('deepseek') == 90
