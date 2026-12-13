@@ -2062,7 +2062,7 @@ actions/evidence可在allowed_actions/evidence_targets批准范围内，结合�
                 try:
                     done, _ = await asyncio.wait(
                         {task},
-                        timeout=total_timeout,
+                        timeout=max(0.0, deadline - monotonic()),
                     )
                 except BaseException:
                     task.cancel()

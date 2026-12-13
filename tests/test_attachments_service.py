@@ -1014,7 +1014,12 @@ def test_default_worker_loads_local_ocr_in_real_subprocess(
     assert record.media_type == "image/png"
     assert record.extraction_method == "ocr"
     assert "299" in digits
-    assert _managed_files(temp_dir) == []
+    # Native OCR runtimes on Linux may leave a `.ses` marker in TMPDIR;
+    # verify no managed attachment source/job/result files remain.
+    assert [
+        path for path in _managed_files(temp_dir)
+        if path.name != ".ses"
+    ] == []
 
 
 def test_recovery_fails_stale_processing_and_only_removes_managed_orphans(

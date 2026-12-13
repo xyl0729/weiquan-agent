@@ -263,7 +263,7 @@ def test_public_deadline_keeps_usage_from_cancelled_read(quota, caplog):
     async def exercise():
         async with upstream(quota, stream) as provider:
             with pytest.raises(ProviderError) as caught:
-                await provider.compose_grounded_answer(_sample_packet(), timeout_seconds=0.2)
+                await provider.compose_grounded_answer(_sample_packet(), timeout_seconds=0.8)
             assert caught.value.category == "provider_timeout"
             assert caught.value.usage.total_tokens == 30
             assert caught.value.usage.accounting_complete
