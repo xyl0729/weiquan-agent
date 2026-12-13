@@ -46,7 +46,7 @@ async function getFreePort() {
 }
 
 async function getWsUrl(port) {
-  for (let i = 0; i < 50; i++) {
+  for (let i = 0; i < 150; i++) {
     try {
       const res = await fetch(`http://127.0.0.1:${port}/json/version`);
       const data = await res.json();
@@ -125,6 +125,9 @@ test('Headless browser: verify real rendering of direct_answer and short followu
     '--remote-debugging-address=127.0.0.1',
     '--headless=new',
     '--disable-gpu',
+    '--disable-extensions',
+    '--disable-background-networking',
+    '--disable-sync',
     ...(process.platform === 'linux' ? ['--no-sandbox', '--disable-dev-shm-usage'] : []),
     '--no-first-run',
     '--no-default-browser-check',
