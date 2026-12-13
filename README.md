@@ -2,7 +2,7 @@
 
 把日常纠纷整理为证据固定清单、时效提示和逐步行动方案。
 
-> 当前为 **Vue 3 v2** 主干版本，接入 **DeepSeek + 千问（Qwen）双平台模型目录（5 个平台模型）** 与 **121 条核心人工核验法条 + 5,563 条扩充机器核验法库**。自动化测试基线覆盖 2,200+ 项 Python 后端/集成/安全/E2E 测试与 680 项 Node 前端测试。生产容器已采用 3 文件最小权限密钥隔离（见 `.env.production.example` 与 `deploy/compose.production.yml`）。本地演示默认离线运行，不发起外部模型请求。
+> 当前为 **Vue 3 v2** 主干版本，接入 **DeepSeek + 千问（Qwen）双平台模型目录（5 个平台模型）** 与 **121 条核心人工核验法条 + 5,563 条扩充机器核验法库**。自动化测试基线覆盖 2,200+ 项 Python 后端/集成/安全/E2E 测试与 802 项 Node 前端测试。生产容器已采用 3 文件最小权限密钥隔离（见 `.env.production.example` 与 `deploy/compose.production.yml`）。本地演示默认离线运行，不发起外部模型请求。
 
 <p>
   <a href="https://github.com/xyl0729/weiquan-agent/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/xyl0729/weiquan-agent/actions/workflows/ci.yml/badge.svg"></a>
@@ -37,7 +37,7 @@
 | 办理记录 | 逐条保存当前方案的办理进度和结果，刷新后恢复 | 个人记录不代表系统执行；新方案不继承旧完成状态 |
 | 案件摘要 | 预览并下载含事实、当前方案、办理记录与法律来源的Markdown摘要 | 更正事实后排除待重新分析的旧结论；不包含未发送材料或原件 |
 | 协商文书 | 编辑并保存当前方案草稿，预览、复制与TXT下载，查看历史已保存稿 | 旧案情稿只读；冲突刷新保留编辑；不改写原分析、不自动发送 |
-| 功能切换 | 最左窄图标栏切换咨询、法规、材料、文书，旁边保留咨询记录 | 工具切换保护未保存内容，咨询草稿与工具材料独立 |
+| 功能切换 | 最左窄图标栏切换咨询、材料、沟通、文书、法规、技能，旁边保留咨询记录 | 工具切换保护未保存内容，咨询草稿与工具材料独立 |
 | 法规查询 | 基于 121 条核心法条 + 5,563 条扩充法库按条号、关键词与法规名检索 | 不是全国完整实时检索；需核对官方现行文本 |
 | 材料审阅 | 粘贴文字或独立上传核对材料，定位日期、金额、条款与原文段落，下载证据目录 | 本地规则整理线索，不判断条款效力或案件胜负，不伪造PDF页码 |
 | 个人文书 | 退款申请、催款通知、情况说明，缺项标记、编辑与TXT下载 | 不保存独立工具草稿；不是律师函或司法文书，不自动发送 |
@@ -234,7 +234,7 @@ flowchart TB
   </tr>
   <tr>
     <td><img src="docs/assets/verified-legal-source.png" alt="展开法条并查看全国人大权威来源"></td>
-    <td><img src="docs/assets/attachment-ocr-review.png" alt="核对图片材料的 OCR 提取文字"></td>
+    <td><img src="docs/assets/attachment-ocr-review.png" alt="核对上传材料的逐页提取文字"></td>
   </tr>
 </table>
 
@@ -384,7 +384,7 @@ Pop-Location
 - 核心法条库包含 121 条人工核验官方法条（`data/seed_statutes.yaml`），扩充查询法库包含 5,563 条机器核验法条（`data/legal_library/2026-10-25`），均带条号、生效日期和官方来源链接。
 - 92 条召回样本满足不少于 50 条的门槛；`Recall@5=0.989 (91/92)`，高于 `0.90` 门槛。
 - 所有正式 playbook 引用都能精确命中本地法条库。
-- 自动化测试套件包含 2,200+ 项 Python 后端/集成/安全（含 v2 HTTP IDOR 隔离）/契约/Playwright 浏览器测试（204+ 文件）与 680 项 Node 前端测试（64 文件）；默认测试不发起真实模型请求。
+- 自动化测试套件包含 2,200+ 项 Python 后端/集成/安全（含 v2 HTTP IDOR 隔离）/契约/Playwright 浏览器测试（204+ 文件）与 802 项 Node 前端测试（75 文件）；默认测试不发起真实模型请求。
 - 本地 PostgreSQL 验证可运行 `scripts/verify_local_postgres.py`；它只使用独立临时库。
   无该运行时的环境需配置专用可丢弃的 `TEST_POSTGRES_URL`，严禁指向生产库。
 - Windows 的 shell 检查需要 Git Bash；仅在本次测试进程临时加入 PATH，不改系统环境。
