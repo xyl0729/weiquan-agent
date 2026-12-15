@@ -281,16 +281,16 @@ def test_account_ai_success_updates_visible_quota_without_reloading(
     try:
         prepare_private_tool_accounts(context, application, 'ai-draft-quota')
         page.goto(public.BASE_URL)
-        expect(page.locator('.live-quota')).to_contain_text('今日剩余 100,000 / 100,000 token')
+        expect(page.locator('.live-quota')).to_contain_text('今日剩余 10,000,000 / 10,000,000 token')
         region = open_drafting_tool(page)
         region.locator('#draft-facts').fill('已经付款，商品尚未收到。')
         region.locator('#draft-request').fill('请核对订单并协商退款。')
         with page.expect_response(lambda r: r.url.endswith('/api/tools/documents/generate')) as response:
             region.get_by_role('button', name='AI 智能起草', exact=True).click()
         assert response.value.status == 200, response.value.text()
-        assert response.value.json()['quota']['remaining_tokens'] == 99980
+        assert response.value.json()['quota']['remaining_tokens'] == 9999980
         expect(region.locator('#doc-edit-body')).to_be_visible()
-        expect(page.locator('.live-quota')).to_contain_text('今日剩余 99,980 / 100,000 token')
+        expect(page.locator('.live-quota')).to_contain_text('今日剩余 9,999,980 / 10,000,000 token')
         expect(page.locator('.live-quota')).to_contain_text('已用 20')
     finally:
         context.close()
@@ -309,18 +309,18 @@ def test_account_token_quota_refreshes_at_daily_reset_without_reloading(public_b
             response = route.fetch()
             data = response.json()
             reset = '2026-11-13T16:00:00Z' if not reads else '2026-11-14T16:00:00Z'
-            remaining = 0 if not reads else 100000
-            data['quota'].update(used_tokens=100000-remaining, remaining_tokens=remaining,
+            remaining = 0 if not reads else 10000000
+            data['quota'].update(used_tokens=10000000-remaining, remaining_tokens=remaining,
                 reserved_tokens=0, day_resets_at=reset)
             reads.append(reset)
             route.fulfill(response=response, json=data)
         page.route('**/api/auth/me', account)
         page.goto(public.BASE_URL)
-        expect(page.locator('.live-quota')).to_contain_text('今日剩余 0 / 100,000 token')
+        expect(page.locator('.live-quota')).to_contain_text('今日剩余 0 / 10,000,000 token')
         page.locator('#live-message').fill('请帮我核对记录。')
         expect(page.locator('#live-composer button[type=submit]')).to_be_disabled()
         page.clock.run_for(3000)
-        expect(page.locator('.live-quota')).to_contain_text('今日剩余 100,000 / 100,000 token')
+        expect(page.locator('.live-quota')).to_contain_text('今日剩余 10,000,000 / 10,000,000 token')
         expect(page.locator('#live-composer button[type=submit]')).to_be_enabled()
         assert len(reads) == 2
     finally:

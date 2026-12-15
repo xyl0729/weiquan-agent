@@ -907,3 +907,15 @@ test('App.vue contains skills rail button and wires switchTool correctly', async
   assert.match(appVue, /switchTool\('skills'\)/);
   assert.match(appVue, /<LayoutGrid[\s\S]*?class="rail-item-name">技能<\/span>/);
 });
+
+
+test('Crosscheck API: keep multi-paragraph evidence together and enforce the server limit', () => {
+  const issue = validBaseResponse.issues[0];
+  const references = Array.from({ length: 12 }, (_, i) => ({
+    ...issue.references[i % 2], paragraph: i + 1,
+  }));
+  const report = { ...validBaseResponse, issues: [{ ...issue, references }] };
+  assert.equal(crosscheckApi.validateCrosscheckResponse(report).issues[0].references.length, 12);
+  references.push({ ...references[0], paragraph: 13 });
+  assert.throws(() => crosscheckApi.validateCrosscheckResponse(report), /1\.\.12/);
+});

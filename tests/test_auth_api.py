@@ -199,8 +199,8 @@ def test_auth_user_projection_includes_quota_and_privacy_state() -> None:
         "privacy_version",
         "privacy_acceptance_required",
     }
-    assert body["quota"]["remaining_tokens"] == 100000
-    assert body["quota"]["daily_token_limit"] == 100000
+    assert body["quota"]["remaining_tokens"] == 10000000
+    assert body["quota"]["daily_token_limit"] == 10000000
     assert body["quota"]["day_resets_at"].endswith("Z")
     assert body["quota"]["used_tokens"] == body["quota"]["reserved_tokens"] == 0
     assert body["privacy_version"] == "2026-08-10"

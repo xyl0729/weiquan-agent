@@ -208,7 +208,7 @@ def test_cleanup_job_recovers_stale_token_and_trial_reservations() -> None:
     assert report.stale_quota_reservations == 2
     assert store.get_reservation(token_res.id).status == "refunded"
     assert store.get_reservation(trial_res.id).status == "refunded"
-    assert quota.registered_status("user-stale").remaining_tokens == 100_000
+    assert quota.registered_status("user-stale").remaining_tokens == 10_000_000
     assert quota.platform_remaining_tokens() == 100_000
 
 

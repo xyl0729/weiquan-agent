@@ -90,7 +90,7 @@ def test_synthetic_document_output_does_not_invent_upstream_usage(tmp_path, outc
             assert result.status_code == (200 if outcome == 'ok' else 503)
         except BaseException:
             assert outcome == 'cancel'
-    assert quota.registered_status('fixture-user').remaining_tokens == 100000
+    assert quota.registered_status('fixture-user').remaining_tokens == 10000000
     reservations = list(quota.store._reservations.values())
     assert not reservations  # This fake provider makes no HTTP model call.
 
@@ -205,7 +205,7 @@ def test_attempt_limit_persists_across_requests_models_and_apps_and_records_fail
             response = client.post('/api/tools/documents/generate',json={'kind':'refund_request','facts':'事实','provider_id':'qwen' if index % 2 else 'deepseek'})
             assert response.status_code == (503 if index < 3 else 429)
     assert len(calls) == 3
-    assert quota.registered_status('bounded-user').remaining_tokens == 100000
+    assert quota.registered_status('bounded-user').remaining_tokens == 10000000
     usage = store.get_usage(day=datetime.now(UTC).date(), client_hash=hash_client_identifier('0.0.0.0'), provider='qwen')
     assert usage is not None and usage.total_tokens == 90
 

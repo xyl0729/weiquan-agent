@@ -65,6 +65,7 @@ def _service(
 ) -> QuotaService:
     return QuotaService(
         store or InMemoryQuotaStore(),
+        registered_daily_token_limit=100000,
         now=lambda: now,
     )
 

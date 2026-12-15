@@ -820,7 +820,7 @@ def review_payload(packet: ReviewPacket, *, repair_feedback=None, native_schema=
     max_tokens = 8000
     if native_crosscheck:
         instruction += ('\n按请求提供的JSON Schema返回。一个unit_id或comparison_id只输出一次。'
-                        '对通过的条目用一句简短说明。比较的每个same维度必须独立列出各份材料的原文片段ID，不能只在units里引用；证据不足时填unknown。')
+                        '逐个unit核查required_source_groups，每组都要选至少一条支持该项的引文，标题和建议也一样。建议引用focus时仍须引用各材料。一项中的引用不能代替其他项的引用。通过时简述理由。比较只能引用该comparison自己的allowed_source_ids，不能照搬其他比较或摘要的引用。每个same维度必须独立列出各份材料的原文片段ID，不能只在units里引用；证据不足时填unknown。')
         if repair_feedback and repair_feedback['reason'] == 'incomplete_comparison_alignment':
             instruction += ('\n依repair_feedback指定的比较编号、维度和缺失来源组重新查证，仍返回全部比较和units。'
                             '只有找到支持该维度的双方原文时才填same。')
@@ -1059,6 +1059,7 @@ def parse_review(content: str, packet: ReviewPacket, *, compact_references=False
                 raise ValueError('invalid comparison target')
             seen_comparisons.add(item.comparison_id)
             target = comparisons[item.comparison_id]
+            active_unit = target.comparison_id
             if target.declared_kind == 'support' and item.asserted_relation != 'support':
                 retry_reason = 'candidate_relation_mismatch'
                 active_unit = target.comparison_id

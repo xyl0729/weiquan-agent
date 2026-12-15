@@ -158,6 +158,7 @@ class EvidenceGapItem(ReferencedItem):
 
 
 class ReplyItem(ReferencedItem):
+    references: list[SourceReference] = Field(min_length=1, max_length=12)
     statement: str = Field(min_length=1, max_length=500)
     interpretation: str = Field(min_length=1, max_length=500)
     check_question: str = Field(min_length=1, max_length=300)
@@ -348,7 +349,10 @@ def validate_skill(content, packet, *, allow_omissions=False):
             raise ValueError('no grounded items remain')
         return SkillComposition(analysis=analysis.model_copy(update={'items': kept}), omitted_items=omitted)
     except (ValueError, TypeError, KeyError, ValidationError):
-        raise ProviderOutputError('技能分析未通过材料和引用校验，请重试；输入内容已保留') from None
+        hint = ('重新按指定对方答复的完整分句逐字摘录，引用原段。只用简短问题核查缺口，'
+                '不要引申退款范围或法律结论，不在建议中复述背景数字。'
+                if packet.skill_id == 'reply-analysis' else '')
+        raise ProviderOutputError('技能分析未通过材料和引用校验，请重试；输入内容已保留', retry_hint=hint) from None
 
 
 def assemble_skill(composition, packet):
@@ -372,7 +376,7 @@ TASK_INSTRUCTIONS = {
     'timeline': '整理事件表，不推算日期。每项 date_text(<=100字，缺失写时间不明)、event(<=600字)、certainty(只能材料记载/单方陈述/待核对)、references。最多12项，按可确认时间整理；不确定先后明确说明，不能补造时间。日期保留原文的完整程度：原文只有月日时date_text也只写月日，即使上一事件出现年份，也不能自行补全年份；不要把缺少年份的事件省略。只要原文记载了相关事件，就把事件写入items并引用原文，即使日期不明也要列出。摘要不能代替时间线条目。',
     'issues': '提炼争议焦点。每项 question(<=300字)、recorded_positions(1–3个纯文本字符串组成的数组，每条<=500字；不是对象数组，不在其中嵌套statement、interpretation或references)、to_verify(<=500字)、suggestion(<=600字)、references。recorded_positions格式示例：["用户表示尚未收到交付", "对方称已经交付，尚待核对"]。引用只放在该项的references数组中。最多8项。没有另一方说法时说明未知，不编造双方立场或责任结论。',
     'evidence-gaps': '对照用户诉求梳理证据缺口。每项 claim(<=300字)、known_clues(<=500字)、needed_materials(1–4条各<=500字)、purpose(<=500字)、collection_tip(<=600字)、references。最多8项。没有明确诉求先提示核对，不臆造请求或法律举证责任，不声称证据必被采信。',
-    'reply-analysis': '只把opponent_source_id指定来源当对方答复。逐项拆解对方理由和回应方向，每项 statement(<=500字)、interpretation(<=500字，明确单方主张)、check_question(<=300字)、response_direction(<=600字)、references。最多8项，必须引用指定答复；需要用户其他信息时再引用该材料，不自动承认扣款或编造反驳证据。',
+    'reply-analysis': '只把opponent_source_id指定来源当对方答复。先从该来源选原话及对应段落，再写每项分析；背景事实不能独立成为statement。若要求写追问，直接在check_question中给出可发送的问题，按要求控制句数。逐项拆解对方理由和回应方向，每项 statement(<=500字)、interpretation(<=500字，明确单方主张)、check_question(<=300字)、response_direction(<=600字)、references。最多8项，必须引用指定答复；需要用户其他信息时再引用该材料，不自动承认扣款或编造反驳证据。',
 }
 
 
@@ -396,6 +400,10 @@ statement必须逐字摘录引用段落中的完整句子或完整逗号/冒号�
 recorded_positions每项最多3条，涉及更多主体时按争议合并；不补热线、不自行要求限时回复，不因想提供帮助而新增任何数字。没有证据的签收只能记为系统或客服主张，不能写用户本人已签收。
 材料没有明确的全额退款/赔偿诉求或记载时，不能扩张成全额、全部、足额退赔。票据缺口只作为补证和核对问题，不写“无票据即可拒绝扣款、应全额退还”等责任结论；仍需结合交接、实际损失、维修和约定材料核对。
 ''' + TASK_INSTRUCTIONS[skill_id]
-    if skill_id == 'negotiation':
+    if skill_id in {'negotiation', 'reply-analysis'}:
         instruction = instruction.replace('references为1–4个真实定位', 'references为1–12个真实定位')
+    if skill_id == 'reply-analysis':
+        instruction += ('\n同一句答复只引用一次。每个独立观点用一项，避免先引用整句再重复各分句。'
+                        '只写对方说法、待核对事项和具体追问，不写未被提出的退款范围或责任判断，'
+                        '也不追加否定这些判断的免责声明。每项先引用指定答复，再列出该项用到的全部背景段号；提及凭证的性质、限制或合同条件也须引用对应文字。核对问题可直接询问，不要重复背景描述。')
     return instruction

@@ -29,7 +29,7 @@ def test_postgres_token_quota_is_durable_and_serializes_reservations():
     command.upgrade(config, 'head')
     engine = create_engine(database_url)
     user = str(uuid4())
-    service = QuotaService(PostgresQuotaStore(engine), now=lambda: NOW)
+    service = QuotaService(PostgresQuotaStore(engine), registered_daily_token_limit=100000, now=lambda: NOW)
     def reserve(_):
         try:
             return service.reserve_tokens(user_id=user, tokens=30000)
@@ -41,7 +41,7 @@ def test_postgres_token_quota_is_durable_and_serializes_reservations():
         assert len(calls) == 3
         service.settle_tokens(calls[0].id, 12345)
         service.settle_tokens(calls[0].id, 12345)
-        fresh = QuotaService(PostgresQuotaStore(engine), now=lambda: NOW)
+        fresh = QuotaService(PostgresQuotaStore(engine), registered_daily_token_limit=100000, now=lambda: NOW)
         status = fresh.registered_status(user)
         assert (status.used_tokens, status.reserved_tokens, status.remaining_tokens) == (12345, 60000, 27655)
         service.settle_tokens(calls[1].id, 110000)
@@ -150,5 +150,27 @@ def test_postgres_platform_budget_is_shared_by_accounts_and_trial():
         service.settle_tokens(accepted[0].id, 10)
         service.settle_tokens(accepted[0].id, 10)
         assert service.platform_remaining_tokens() == 50
+    finally:
+        engine.dispose()
+
+
+def test_postgres_personal_credit_is_atomic_and_capped():
+    from alembic import command
+    from alembic.config import Config
+    from sqlalchemy import create_engine
+    from app.limits.reservations import QuotaService, PostgresQuotaStore
+    from tests.test_account_billing import check_credit_concurrency
+
+    url = os.getenv('TEST_POSTGRES_URL')
+    if not url:
+        pytest.skip('TEST_POSTGRES_URL is not configured')
+    config = Config(str(PROJECT_ROOT / 'alembic.ini'))
+    config.set_main_option('sqlalchemy.url', url.replace('%', '%%'))
+    command.upgrade(config, 'head')
+    engine = create_engine(url)
+    try:
+        quota = QuotaService(PostgresQuotaStore(engine), platform_daily_token_limit=1000000,
+                             now=lambda: datetime(2040, 1, 14, tzinfo=UTC))
+        check_credit_concurrency(quota)
     finally:
         engine.dispose()

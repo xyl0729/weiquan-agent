@@ -150,7 +150,7 @@ def test_all_account_model_routes_meter_generation_and_review(tmp_path, operatio
         return await original(*args, **kwargs)
     setattr(provider, method, metered)
     pipeline, _ = make_pipeline(tmp_path, provider=provider)
-    quota = QuotaService(InMemoryQuotaStore(), registered_daily_token_limit=limit)
+    quota = QuotaService(InMemoryQuotaStore(), registered_daily_token_limit=limit, platform_daily_token_limit=1000000)
     application = registered_app(pipeline, quota=quota)
     from app.auth.dependencies import require_write_principal
     from app.auth.principal import RegisteredPrincipal
@@ -160,7 +160,8 @@ def test_all_account_model_routes_meter_generation_and_review(tmp_path, operatio
         result = client.post(route, json=payload)
     assert result.status_code == (200 if limit == 100000 else 429), result.text
     status = quota.registered_status(user)
-    assert status.used_tokens == 500 * len(sent)
+    assert status.used_tokens == (1000 if limit == 100000 else 0)
+    assert quota.platform_remaining_tokens() == 1000000 - 500 * len(sent)
     assert len(sent) == (2 if limit == 100000 else 1)
     assert status.reserved_tokens == 0
     if limit == 2600:

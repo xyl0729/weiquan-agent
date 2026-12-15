@@ -131,8 +131,8 @@ def asserts_full_relief(text):
         prefix = text[boundary:match.start()]
         negated = re.search(r'(?:未|没有|并未|不|不能|不得|不应|不宜|不要|不代表)'
                             r'(?:在(?:本|此|当前|这一|这个)?(?:阶段|时候))?'
-                            r'(?:明确|直接|轻易|因此|据此)?(?:认定|判断|确认|断言)?$', prefix)
-        double = re.search(r'(?:不是|并非|不能说|不代表).{0,12}(?:不|没有|未|不能)(?:明确|直接)?(?:认定|判断|确认|断言)?$', prefix)
+                            r'(?:明确|直接|轻易|因此|据此)?(?:认定|推定|判断|确认|断言)?$', prefix)
+        double = re.search(r'(?:不是|并非|不能说|不代表).{0,12}(?:不|没有|未|不能)(?:明确|直接)?(?:认定|推定|判断|确认|断言)?$', prefix)
         question = re.search(r'(?:是否|能否|尚不清楚|尚不明确)$', prefix)
         sentence_start = max(text.rfind(char, 0, match.start()) for char in '。；！？\n') + 1
         conditional_caution = re.search(r'(?:不能|不得|不应)(?:仅因|因为|因)[^，。；！？\n]{1,16}，?就$', text[sentence_start:match.start()])

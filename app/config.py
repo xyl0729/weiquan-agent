@@ -208,7 +208,7 @@ class Settings(BaseSettings):
     )
     trial_total_quota: int = Field(default=5, ge=1, le=5)
     trial_global_daily_quota: int = Field(default=50, ge=1, le=50)
-    registered_daily_token_quota: int = Field(default=100000, ge=1, le=10000000)
+    registered_daily_token_quota: int = Field(default=10000000, ge=1, le=10000000)
     platform_daily_token_quota: int = Field(default=1000000, ge=1, le=100000000)
     platform_max_usd_per_million_tokens: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     quota_reservation_stale_seconds: int = Field(

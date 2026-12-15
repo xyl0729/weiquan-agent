@@ -86,10 +86,10 @@ def test_admin_diagnostics_use_a_content_free_projection() -> None:
             "email_verified": True,
             "created_at": NOW.isoformat().replace("+00:00", "Z"),
             "quota": {
-                "daily_token_limit": 100000,
+                "daily_token_limit": 10000000,
                 "used_tokens": 0,
                 "reserved_tokens": 0,
-                "remaining_tokens": 100000,
+                "remaining_tokens": 10000000,
                 "day_resets_at": (
                     "2026-08-10T16:00:00Z"
                 ),

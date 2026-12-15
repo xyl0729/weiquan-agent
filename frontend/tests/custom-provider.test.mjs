@@ -193,6 +193,14 @@ test('createCustomModelManager manages state in memory, explicit test action, an
   };
 
   manager.formDataProcessingAccepted.value = true;
+  for (const invalid of ['https://api.kado.so/v1', 'http://openrouter.ai/api/v1', 'https://openrouter.ai:8080/v1', 'https://openrouter.ai/v2']) {
+    manager.formBaseUrl.value = invalid;
+    assert.equal(manager.saveSettings().success, false);
+    assert.equal(await manager.testConnection(fakeTestClient), false);
+    assert.match(manager.testError.value, /许可域名/);
+    assert.equal(testedPayload, null);
+  }
+  manager.formBaseUrl.value = 'https://openrouter.ai/api/v1';
   const testSuccess = await manager.testConnection(fakeTestClient);
   assert.equal(testSuccess, true);
   assert.equal(testedPayload.api_key, 'sk-custom-secret');
@@ -373,6 +381,7 @@ test('clearSecrets completely purges in-memory keys and custom profile', async (
     protocol: 'chat_completions',
     presets: [],
   };
+  manager.formBaseUrl.value = manager.serverConfig.value.default_base_url;
   manager.formApiKey.value = 'sk-confidential-user-key';
   manager.formDataProcessingAccepted.value = true;
   manager.formProviderType.value = 'custom';

@@ -142,7 +142,7 @@ systemctl reload nginx
 | 推荐 | `DIRECTMAIL_REGION`、`DIRECTMAIL_FROM_ALIAS`、`TRUSTED_PROXY_CIDRS` | 邮件区域默认 `cn-hangzhou`，发件别名默认 `维权咨询助手`。代理只信任回环和实际代理来源，Docker 桥接范围按生产网络核对。 |
 | 推荐 | `ROLLOUT_STAGE`、`PUBLIC_LAUNCH_APPROVED`、`NEW_WORK_ENABLED` | 先设 `internal` 或 `invited` 验收，批准公网开放后同时设 `ROLLOUT_STAGE=public`、`PUBLIC_LAUNCH_APPROVED=true`。正常受理设置 `NEW_WORK_ENABLED=true`。 |
 | 推荐 | `INVITED_USER_LIMIT`、`REGISTRATION_CAPACITY_LIMIT`、`SESSION_RETENTION_DAYS` | 按批准的规模设置人数，模板两个上限均为 `1001`。会话保留默认且最多 `30` 天。 |
-| 推荐 | `REGISTERED_DAILY_TOKEN_QUOTA`、`PLATFORM_DAILY_TOKEN_QUOTA`、`DAILY_SPEND_LIMIT_USD`、`DOCUMENT_GENERATION_ATTEMPT_LIMIT_PER_DAY` | 模板依次为 `100000`、`1000000`、`5.0`、`30`。按实际预算核对。 |
+| 推荐 | `REGISTERED_DAILY_TOKEN_QUOTA`、`PLATFORM_DAILY_TOKEN_QUOTA`、`DAILY_SPEND_LIMIT_USD`、`DOCUMENT_GENERATION_ATTEMPT_LIMIT_PER_DAY` | 模板依次为 `10000000`、`1000000`、`5.0`、`30`。按实际预算核对。 |
 | 可选 | `PLATFORM_MAX_USD_PER_MILLION_TOKENS`、`DEEPSEEK_PRICE_INPUT_PER_MILLION`、`DEEPSEEK_PRICE_OUTPUT_PER_MILLION` | 可设置每百万 token 的美元单价上限。DeepSeek 输入、输出价均须配置或均留空。 |
 | 可选 | `ANONYMOUS_TRIAL_ENABLED`、`TRIAL_LLM_PROVIDER`、`OPENROUTER_API_KEY`、`SILICONFLOW_TRIAL_API_KEY`、`KADO_TRIAL_API_KEY`、`TRIAL_ALLOW_PAID_DEEPSEEK` | 生产匿名试用仅在 `public` 且 `PUBLIC_LAUNCH_APPROVED=true` 时开放。默认 `openrouter_free` 使用固定的 NVIDIA 免费模型并设置零价格上限。`siliconflow_free` 使用截至北京时间 2026 年 12 月 15 日的 Xing4.1-Preview 免费期。站点承担 DeepSeek 费用时，可同时设置 `TRIAL_LLM_PROVIDER=deepseek` 和 `TRIAL_ALLOW_PAID_DEEPSEEK=true`，提取、生成和内容核对均使用官方 Flash，计入现有试用及平台令牌限额。渠道切换后试用者需重新确认隐私说明。免费期结束、所选密钥缺失、选择未启用的渠道或显式关闭时，匿名试用关闭。 |
 | 可选 | `TRIAL_TOTAL_QUOTA`、`TRIAL_GLOBAL_DAILY_QUOTA` | 站内试用次数默认分别为 `5` 和 `50`，同时也是上限。一次咨询可能产生多次模型请求，服务商另行计算额度。 |

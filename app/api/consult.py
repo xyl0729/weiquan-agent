@@ -40,7 +40,7 @@ from app.deps import (
     get_quota_service,
     request_client_ip,
 )
-from app.limits.reservations import QuotaService, token_quota_scope
+from app.limits.reservations import QuotaService, account_billing
 from app.health.drain import require_accepting_new_work
 from app.health.system import require_new_work_capacity
 
@@ -221,7 +221,7 @@ async def _prepare_consult(
     async def run(progress: ProgressCallback | None) -> ConsultResponse:
         completed = False
         try:
-            with token_quota_scope(quota, principal.user_id if isinstance(principal, RegisteredPrincipal) and custom_provider is None else None):
+            async with account_billing(quota, principal.user_id if isinstance(principal, RegisteredPrincipal) and custom_provider is None else None):
                 extra_kwargs: dict = {}
                 if request_key is not None:
                     extra_kwargs["request_key"] = request_key

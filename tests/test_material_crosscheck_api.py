@@ -96,7 +96,7 @@ def test_fake_failure_preserves_usage_telemetry_without_http_quota(tmp_path):
     with TestClient(registered_app(pipeline, quota=quota)) as client:
         response = client.post('/api/tools/materials/crosscheck', json=BODY)
         assert response.status_code == 503
-    assert quota.registered_status('fixture-analysis-user').remaining_tokens == 100000
+    assert quota.registered_status('fixture-analysis-user').remaining_tokens == 10000000
     usage = store.get_usage(day=datetime.now(UTC).date(), client_hash=hash_client_identifier('0.0.0.0'), provider='qwen')
     assert usage.total_tokens == 17
 

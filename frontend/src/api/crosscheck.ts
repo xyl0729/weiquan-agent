@@ -337,10 +337,10 @@ export function validateCrosscheckResponse(data: unknown): CrosscheckResponse {
     }
     const suggestion = typeof rawIssue.suggestion === 'string' ? rawIssue.suggestion.trim() : '';
 
-    if (!Array.isArray(rawIssue.references) || rawIssue.references.length < 1 || rawIssue.references.length > 4) {
+    if (!Array.isArray(rawIssue.references) || rawIssue.references.length < 1 || rawIssue.references.length > 12) {
       throw new ApiError({
         code: 'provider_invalid_output',
-        message: `Issue at index ${i} references must be an array of 1..4 items`,
+        message: `Issue at index ${i} references must be an array of 1..12 items`,
         userMessage: '核验项缺少定位引用或引用数超出范围。',
       });
     }

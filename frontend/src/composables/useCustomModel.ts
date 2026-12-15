@@ -166,6 +166,21 @@ export function createCustomModelManager(options?: {
     }
   }
 
+  function endpointError(value: string): string {
+    const message = '请使用运营者许可域名的 HTTPS 地址及受支持的接口路径。';
+    try {
+      const url = new URL(value);
+      const path = url.pathname.replace(/\/+$/, '');
+      const validPath = ['', '/v1', '/api/v1'].includes(path) ||
+        (url.hostname === 'maas.qianwenaiapi.com' && path === '/compatible-mode/v1');
+      if (url.protocol !== 'https:' || !serverConfig.value?.allowed_hosts.includes(url.hostname) ||
+          url.username || url.password || url.port || url.search || url.hash || !validPath) return message;
+      return '';
+    } catch {
+      return message;
+    }
+  }
+
   async function testConnection(
     customTester?: (req: CustomProviderRequest) => Promise<{ connected: boolean; provider: string; model?: string }>
   ): Promise<boolean> {
@@ -192,6 +207,8 @@ export function createCustomModelManager(options?: {
       testError.value = '请填写完整的 Base URL、模型 ID 以及 API Key。';
       return false;
     }
+    testError.value = endpointError(baseUrl);
+    if (testError.value) return false;
     testing.value = true;
     try {
       const payload: CustomProviderRequest = {
@@ -252,6 +269,8 @@ export function createCustomModelManager(options?: {
     if (!baseUrl || !model || !apiKey) {
       return { success: false, error: '请填写完整的 Base URL、模型 ID 以及 API Key。' };
     }
+    const error = endpointError(baseUrl);
+    if (error) return { success: false, error };
     activeCustomProfile.value = {
       base_url: baseUrl,
       model,

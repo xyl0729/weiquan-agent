@@ -47,7 +47,7 @@ def test_synthetic_analysis_output_does_not_invent_upstream_usage(tmp_path,outco
             assert response.status_code==(200 if outcome=='ok' else 503),response.text
         except BaseException:
             assert outcome=='cancel'
-    assert quota.registered_status('fixture-analysis-user').remaining_tokens == 100000
+    assert quota.registered_status('fixture-analysis-user').remaining_tokens == 10000000
     reservations=list(quota.store._reservations.values())
     assert not reservations  # Metering is tested at the actual HTTP boundary.
 
@@ -109,7 +109,7 @@ def test_attempt_budget_is_shared_by_material_and_contract_and_persists(tmp_path
         with TestClient(registered_app(pipeline,quota=quota,settings=settings)) as client:
             response=client.post('/api/tools/'+('materials' if index%2 else 'contracts')+'/analyze',json={'text':TEXT,'provider_id':'qwen' if index%2 else 'deepseek'})
             assert response.status_code==(503 if index<2 else 429),response.text
-    assert len(calls)==2 and quota.registered_status('fixture-analysis-user').remaining_tokens == 100000
+    assert len(calls)==2 and quota.registered_status('fixture-analysis-user').remaining_tokens == 10000000
     usage=store.get_usage(day=datetime.now(UTC).date(),client_hash=hash_client_identifier('0.0.0.0'),provider='qwen')
     assert usage.total_tokens==60
 
