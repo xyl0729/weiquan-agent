@@ -210,3 +210,69 @@ def test_cancellation_after_measured_result_preserves_usage():
                 await provider.crosscheck_materials(prepare_crosscheck(copy.deepcopy(SOURCES)))
             assert exc.value.usage.total_tokens > 0
     asyncio.run(exercise())
+
+
+def test_single_source_support_requires_targeted_repair_without_relabeling():
+    packet = prepare_crosscheck(copy.deepcopy(SOURCES))
+    draft = prose()
+    issue = draft['issues'][0]
+    issue.update(kind='support', title='双方相互印证', references=issue['references'][:1])
+    with pytest.raises(ProviderOutputError) as error:
+        validate_crosscheck(json.dumps(draft), packet, allow_omissions=True)
+    assert 'support' in error.value.retry_hint and '不同材料' in error.value.retry_hint
+
+
+def test_many_paragraphs_keep_exact_references_without_authorizing_uncited_amounts():
+    sources = copy.deepcopy(SOURCES)
+    sources[0]['text'] += ''.join(f'\n补充条款{n}' for n in range(1, 12))
+    sources[1]['text'] += '\n另有押金900元'
+    packet = prepare_crosscheck(sources)
+    draft = prose()
+    refs = draft['issues'][0]['references']
+    refs.extend(dict(source_id='text-1', paragraph=n) for n in range(2, 12))
+    result = assemble_crosscheck(validate_crosscheck(json.dumps(draft), packet), packet)
+    assert len(result['issues'][0]['references']) == 12
+    assert result['issues'][0]['references'][-1]['quote'] == '补充条款10'
+    refs.append(dict(source_id='text-1', paragraph=12))
+    with pytest.raises(ProviderOutputError):
+        validate_crosscheck(json.dumps(draft), packet)
+    refs.pop()
+    draft['issues'][0]['question'] = '是否另有押金900元？'
+    with pytest.raises(ProviderOutputError):
+        validate_crosscheck(json.dumps(draft), packet)
+
+
+def test_exact_excerpt_only_adds_unique_paragraph_of_already_cited_material():
+    sources = copy.deepcopy(SOURCES)
+    sources[1]['text'] += '\n本页仅作课堂展示。'
+    draft = prose()
+    draft['issues'][0]['explanation'] += '备注写有“本页仅作课堂展示”。'
+    def references():
+        return validate_crosscheck(json.dumps(draft), prepare_crosscheck(sources)).issues[0].references
+    assert [(r.source_id, r.paragraph) for r in references()] == [('text-1', 1), ('text-2', 1), ('text-2', 2)]
+    sources[0]['text'] += '\n本页仅作课堂展示。'
+    assert len(references()) == 2
+    sources[0]['text'] = SOURCES[0]['text']
+    draft['issues'][0]['references'].pop()
+    with pytest.raises(ProviderOutputError):
+        references()
+
+
+def test_focused_request_keeps_full_sources_and_separates_the_question():
+    sources = copy.deepcopy(SOURCES)
+    sources[1]['text'] += '\n流水仅供课堂展示。'
+    packet = prepare_crosscheck(sources, '核对“付款”记载，不推算差额。')
+    seen = []
+
+    def respond(request):
+        seen.append(json.loads(request.content)['messages'][1]['content'])
+        return deepseek_response(json.dumps(prose()))
+
+    async def exercise():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+            return await QwenProvider(api_key='fixture', client=client).crosscheck_materials(packet)
+
+    asyncio.run(exercise())
+    goal, raw = seen[0].split('\n原始材料：')
+    assert json.loads(goal.split('\n核对目标：')[1]) == packet.focus
+    assert json.loads(raw)['sources'] == packet.model_dump()['sources']

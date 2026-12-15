@@ -163,7 +163,7 @@ def test_paid_failure_refunds_registered_quota(tmp_path):
     quota = QuotaService(InMemoryQuotaStore())
     with TestClient(registered_app(pipeline, quota=quota)) as client:
         assert client.post('/api/skills/analyze', json=body()).status_code == 503
-    assert quota.registered_status('fixture-analysis-user').remaining_tokens == 100000
+    assert quota.registered_status('fixture-analysis-user').remaining_tokens == 10000000
 
 
 def test_privacy_blocks_calls_and_byok_never_uses_platform_budget(tmp_path, monkeypatch):

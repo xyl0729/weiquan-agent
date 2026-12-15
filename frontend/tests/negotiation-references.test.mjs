@@ -200,8 +200,17 @@ test('Negotiation items refuse 13 references with clear limit message', () => {
   );
 });
 
+test('Reply analysis allows 12 references and rejects 13', () => {
+  const payload = makeOtherSkillPayload('reply-analysis', makeReferences(12));
+  payload.model = 'fixture';
+  const validate = () => practicalSkillsApi.validatePracticalSkillResponse(payload, { expectedSkillId: 'reply-analysis' });
+  assert.equal(validate().items[0].references.length, 12);
+  payload.items[0].references = makeReferences(13);
+  assert.throws(validate, /1\.\.12 items/);
+});
+
 test('Other skills strictly refuse 5 references (remain 1..4 limit)', () => {
-  const skills = ['timeline', 'issues', 'evidence-gaps', 'reply-analysis'];
+  const skills = ['timeline', 'issues', 'evidence-gaps'];
 
   for (const skillId of skills) {
     const payload = makeOtherSkillPayload(skillId, makeReferences(5));

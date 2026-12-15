@@ -93,7 +93,7 @@ const emit = defineEmits<{
 <style scoped>
 .live-feedback-region {
   position: fixed;
-  top: var(--space-4);
+  top: calc(var(--header-height, 52px) + var(--space-2));
   right: max(var(--space-4), env(safe-area-inset-right));
   z-index: var(--z-toast);
   display: flex;

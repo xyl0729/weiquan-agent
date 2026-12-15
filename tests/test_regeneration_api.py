@@ -41,13 +41,14 @@ def test_account_regeneration_uses_daily_token_quota_and_preserves_failed_origin
     provider.compose_grounded_answer = compose
     pipeline.provider = provider
     client = client_for(pipeline)
-    quota = QuotaService(InMemoryQuotaStore(), registered_daily_token_limit=limit)
+    quota = QuotaService(InMemoryQuotaStore(), registered_daily_token_limit=limit, platform_daily_token_limit=1000000)
     client.app.dependency_overrides[require_write_principal] = lambda: RegisteredPrincipal(owner, 'session', 'user')
     client.app.dependency_overrides[get_auth_service] = lambda: SimpleNamespace(requires_privacy_acceptance=lambda **kw:False)
     client.app.dependency_overrides[get_quota_service] = lambda: quota
     response = client.post(f'/api/sessions/{first.session_id}/turns/{first.turn_id}/regenerate')
     assert response.status_code == (200 if limit == 100000 else 429), response.text
-    assert quota.registered_status(owner).used_tokens == 500 * len(sent)
+    assert quota.registered_status(owner).used_tokens == (1000 if limit == 100000 else 0)
+    assert quota.platform_remaining_tokens() == (999000 if limit == 100000 else 999500)
     if limit == 2600:
         assert response.json()['detail']['code'] == 'daily_token_quota_exceeded'
         assert pipeline.store.list_turns(first.session_id, owner_id=owner)[0].response['degraded']

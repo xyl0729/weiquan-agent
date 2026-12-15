@@ -34,6 +34,7 @@ class QuotaBucketSpec(BaseModel):
     subject_key: str = Field(min_length=1, max_length=100)
     period_key: str = Field(min_length=1, max_length=20)
     limit: int = Field(ge=1)
+    admission_tokens: int | None = Field(default=None, ge=1)
     exceeded_code: str = Field(min_length=1, max_length=100)
     resets_at: datetime | None = None
 

@@ -100,7 +100,7 @@ def test_fake_skill_outcomes_do_not_invent_upstream_token_charges(tmp_path, outc
     with TestClient(registered_app(pipeline, quota=quota)) as client:
         response = client.post('/api/skills/analyze', json=body())
         assert response.status_code == code, response.text
-    assert quota.registered_status('fixture-analysis-user').remaining_tokens == 100000
+    assert quota.registered_status('fixture-analysis-user').remaining_tokens == 10000000
     assert not quota.store._reservations  # Fake output has no upstream token charge.
 
 

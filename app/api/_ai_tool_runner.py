@@ -28,7 +28,7 @@ from app.health.drain import require_accepting_new_work
 from app.health.system import require_new_work_capacity
 from app.limits.quota import RegisteredQuotaStatus
 from app.limits.rate_limit import DailyRateLimiter
-from app.limits.reservations import QuotaService, token_quota_scope
+from app.limits.reservations import QuotaService, account_billing
 from app.limits.usage import UsageTracker
 from app.tools.schemas import MaterialReviewRequest
 
@@ -194,7 +194,7 @@ async def execute_ai_tool_call(
             if isinstance(principal, RegisteredPrincipal) and not is_custom
             else None
         )
-        with token_quota_scope(quota, quota_user_id):
+        async with account_billing(quota, quota_user_id):
             composition = await invoke(provider)
         usage = await asyncio.to_thread(_record_usage_sync, composition.usage)
         usage_recorded = True

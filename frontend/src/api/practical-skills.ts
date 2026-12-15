@@ -938,7 +938,8 @@ export function validatePracticalSkillResponse<T = PracticalSkillItem>(
       const references = validateReferences(
         rawItem.references,
         i,
-        options?.expectedOpponentSourceId
+        options?.expectedOpponentSourceId,
+        12
       );
       items.push({
         statement,

@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import asyncio
+import logging
 import threading
 from collections.abc import Callable, Sequence
-from contextlib import contextmanager
+from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
 from typing import Literal, Protocol
@@ -13,6 +15,7 @@ from sqlalchemy import and_, insert, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Engine
 
+from app.agent.errors import SafeApplicationError
 from app.limits.quota import (
     QuotaBucketSpec,
     QuotaExceededError,
@@ -37,7 +40,35 @@ def token_quota_scope(service: 'QuotaService', user_id: str | None):
         active_token_quota.reset(token)
 
 
+# Collect only calls made by this operation. asyncio.to_thread copies the context.
+_attempt_ids: ContextVar[list[str] | None] = ContextVar('quota_attempt_ids', default=None)
+FAILED_REQUEST_CREDIT_LIMIT = 50_000
+
+
+@asynccontextmanager
+async def account_billing(service: 'QuotaService', user_id: str | None):
+    attempts: list[str] = []
+    token = _attempt_ids.set(attempts if user_id else None)
+    try:
+        with token_quota_scope(service, user_id):
+            yield
+    except SafeApplicationError as exc:
+        if user_id and attempts and exc.code in {
+            'content_review_required', 'content_review_unavailable',
+            'daily_token_quota_exceeded', 'platform_token_quota_exceeded',
+        }:
+            try:
+                await asyncio.shield(asyncio.to_thread(service.credit_failed_attempts, user_id, attempts))
+            except Exception:
+                logging.getLogger("weiquan.provider").error("provider.quota_credit_failed")
+        raise
+    finally:
+        _attempt_ids.reset(token)
+
+
 class QuotaStore(Protocol):
+    def credit_failed(self, account: QuotaBucketSpec, reservation_ids: list[str], *, now: datetime) -> int: ...
+
     def reserve(
         self,
         *,
@@ -130,7 +161,7 @@ class InMemoryQuotaStore:
             if existing_id is not None:
                 return self._reservations[existing_id]
             for spec in ordered:
-                if self._counts.get(spec.key, 0) + amount > spec.limit:
+                if self._counts.get(spec.key, 0) + (spec.admission_tokens or amount) > spec.limit:
                     raise QuotaExceededError(spec.exceeded_code)
             reservation = QuotaReservation(
                 id=str(uuid4()),
@@ -259,6 +290,25 @@ class InMemoryQuotaStore:
     ) -> QuotaReservation:
         with self._lock:
             return self._reservations[reservation_id]
+
+    def credit_failed(self, account, reservation_ids, *, now):
+        credit_key = ('failed_request_credit_day', account.subject_key, account.period_key)
+        with self._lock:
+            eligible = [
+                r for rid in set(reservation_ids)
+                if (r := self._reservations.get(rid)) is not None
+                and r.status == 'succeeded' and r.unit == 'tokens'
+                and account.key in r.bucket_keys and credit_key not in r.bucket_keys
+            ]
+            credited = self._counts.get(credit_key, 0)
+            amount = min(sum(r.amount for r in eligible), FAILED_REQUEST_CREDIT_LIMIT - credited)
+            if amount <= 0:
+                return 0
+            self._counts[account.key] -= amount
+            self._counts[credit_key] = credited + amount
+            for r in eligible:
+                self._reservations[r.id] = r.model_copy(update={'bucket_keys': (*r.bucket_keys, credit_key)})
+            return amount
 
     def bucket_count(self, spec: QuotaBucketSpec) -> int:
         with self._lock:
@@ -401,7 +451,7 @@ class PostgresQuotaStore:
             }
             for spec in ordered:
                 row = by_key[spec.key]
-                if int(row["used_count"]) + amount > spec.limit:
+                if int(row["used_count"]) + (spec.admission_tokens or amount) > spec.limit:
                     raise QuotaExceededError(spec.exceeded_code)
 
             inserted = connection.execute(
@@ -705,6 +755,55 @@ class PostgresQuotaStore:
             ).mappings().one()
             return self._reservation_from_row(connection, row)
 
+    def credit_failed(self, account, reservation_ids, *, now):
+        from app.db.tables import quota_buckets as buckets, quota_reservations as calls
+        from app.db.tables import quota_reservation_buckets as links
+
+        # Serialize with reservations and other credits for the same user and day.
+        with self._engine.begin() as connection:
+            day = select(buckets).where(
+                buckets.c.subject_key == account.subject_key,
+                buckets.c.period_key == account.period_key,
+            ).with_for_update()
+            personal = connection.execute(day.where(
+                buckets.c.bucket_type == account.bucket_type
+            )).mappings().first()
+            if personal is None:
+                return 0
+            credit_type = 'failed_request_credit_day'
+            credit = connection.execute(day.where(
+                buckets.c.bucket_type == credit_type
+            )).mappings().first()
+            credit_id = credit['id'] if credit else str(uuid4())
+            credited = credit['used_count'] if credit else 0
+            # A second link marks each settled attempt once. Original usage and
+            # platform charges stay auditable, including partially capped credits.
+            marked = select(links.c.reservation_id).where(links.c.bucket_id == credit_id)
+            eligible = connection.execute(
+                select(calls.c.id, calls.c.amount).join(links, links.c.reservation_id == calls.c.id)
+                .where(links.c.bucket_id == personal['id'], calls.c.id.in_(reservation_ids),
+                       calls.c.status == 'succeeded', calls.c.unit == 'tokens',
+                       calls.c.id.not_in(marked))
+            ).all()
+            amount = min(sum(row.amount for row in eligible), FAILED_REQUEST_CREDIT_LIMIT - credited)
+            if amount <= 0:
+                return 0
+            if credit:
+                connection.execute(update(buckets).where(buckets.c.id == credit_id)
+                                   .values(used_count=credited + amount, updated_at=now))
+            else:
+                connection.execute(insert(buckets).values(
+                    id=credit_id, bucket_type=credit_type, subject_key=account.subject_key,
+                    period_key=account.period_key, resets_at=account.resets_at,
+                    used_count=amount, limit_count=FAILED_REQUEST_CREDIT_LIMIT, updated_at=now,
+                ))
+            connection.execute(insert(links), [
+                dict(reservation_id=row.id, bucket_id=credit_id) for row in eligible
+            ])
+            connection.execute(update(buckets).where(buckets.c.id == personal['id'])
+                               .values(used_count=personal['used_count'] - amount, updated_at=now))
+            return amount
+
     def bucket_count(self, spec: QuotaBucketSpec) -> int:
         from app.db.tables import quota_buckets
 
@@ -873,7 +972,7 @@ class QuotaService:
         *,
         trial_total_limit: int = 5,
         trial_global_daily_limit: int = 50,
-        registered_daily_token_limit: int = 100000,
+        registered_daily_token_limit: int = 10000000,
         platform_daily_token_limit: int | None = None,
         stale_after: timedelta = STALE_AFTER,
         now: Callable[[], datetime] | None = None,
@@ -920,16 +1019,19 @@ class QuotaService:
         *,
         user_id: str | None,
         tokens: int,
+        account_estimate: int | None = None,
     ) -> QuotaReservation:
         current = _utc(self._now())
-        buckets = [self._registered_spec(user_id, current)] if user_id is not None else []
+        buckets = []
+        if user_id is not None:
+            buckets.append(self._registered_spec(user_id, current, account_estimate))
         if self.platform_daily_token_limit is not None:
             if self.platform_daily_token_limit == 0:
                 raise QuotaExceededError("platform_token_quota_exceeded")
             buckets.append(self._platform_spec(current))
         if not buckets:
             raise ValueError("模型调用缺少配额范围")
-        return self.store.reserve(
+        reservation = self.store.reserve(
             kind="registered",
             subject_id=user_id if user_id is not None else "platform",
             logical_call_id=str(uuid4()),
@@ -937,6 +1039,15 @@ class QuotaService:
             now=current,
             amount=tokens, unit='tokens',
         )
+
+        attempts = _attempt_ids.get()
+        if attempts is not None and user_id is not None:
+            attempts.append(reservation.id)
+        return reservation
+
+    def credit_failed_attempts(self, user_id: str, reservation_ids: list[str]) -> int:
+        current = _utc(self._now())
+        return self.store.credit_failed(self._registered_spec(user_id, current), reservation_ids, now=current)
 
     def platform_remaining_tokens(self) -> int | None:
         limit = self.platform_daily_token_limit
@@ -1083,6 +1194,7 @@ class QuotaService:
         self,
         user_id: str,
         now: datetime,
+        estimate: int | None = None,
     ) -> QuotaBucketSpec:
         day_key, day_reset = _beijing_day(now)
         return QuotaBucketSpec(
@@ -1090,6 +1202,7 @@ class QuotaService:
                 subject_key=user_id,
                 period_key=day_key,
                 limit=self.registered_daily_token_limit,
+                admission_tokens=estimate,
                 exceeded_code="daily_token_quota_exceeded",
                 resets_at=day_reset,
             )

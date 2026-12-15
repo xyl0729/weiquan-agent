@@ -239,15 +239,17 @@ def test_full_refund_mentioned_only_as_absent_context_is_allowed():
     assert validate_skill(json.dumps(raw, ensure_ascii=False), prepare_skill('issues', SOURCES))
 
 
-def test_explicit_caution_against_determining_full_refund_is_allowed():
+@pytest.mark.parametrize('verb', ['认定', '推定'])
+def test_explicit_caution_against_determining_full_refund_is_allowed(verb):
     raw = prose('issues')
-    raw['summary'] = '不能直接认定应全额退还或必须接受扣款，需要核对材料。'
+    raw['summary'] = f'不能直接{verb}应全额退还或必须接受扣款，需要核对材料。'
     assert validate_skill(json.dumps(raw, ensure_ascii=False), prepare_skill('issues', SOURCES))
 
 
-def test_double_negation_does_not_disguise_new_full_refund_claim():
+@pytest.mark.parametrize('verb', ['认定', '直接推定'])
+def test_double_negation_does_not_disguise_new_full_refund_claim(verb):
     raw = prose('issues')
-    raw['summary'] = '并不是不能认定应全额退还押金。'
+    raw['summary'] = f'并不是不能{verb}应全额退还押金。'
     with pytest.raises(ProviderOutputError):
         validate_skill(json.dumps(raw, ensure_ascii=False), prepare_skill('issues', SOURCES))
 
@@ -338,3 +340,31 @@ def test_locator_normalization_never_authorizes_fake_numbers_or_unknown_sources(
     raw = prose('issues'); raw['items'][0]['recorded_positions'] = [position]
     with pytest.raises(ProviderOutputError):
         validate_skill(json.dumps(raw, ensure_ascii=False), prepare_skill('issues', SOURCES))
+
+
+@pytest.mark.parametrize('repaired', [True, False])
+def test_reply_analysis_retries_omissions_once_and_reports_unresolved_items(repaired):
+    import asyncio
+    import httpx
+    from app.providers.qwen import QwenProvider
+    from tests.test_providers import deepseek_response
+
+    packet = prepare_skill('reply-analysis', SOURCES, opponent_source_id='text-2')
+    calls = []
+
+    def respond(request):
+        calls.append(json.loads(request.content))
+        draft = prose('reply-analysis') if repaired and len(calls) == 2 else mixed_reply()
+        return deepseek_response(json.dumps(draft))
+
+    async def exercise():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+            return await QwenProvider(api_key='fixture', client=client).analyze_skill(packet)
+
+    result = asyncio.run(exercise())
+    assert len(calls) == 2
+    assert '对方答复' in calls[1]['messages'][-1]['content']
+    assert result.usage.total_tokens == 40
+    assert result.omitted_items == (0 if repaired else 1)
+    assert len(result.analysis.items) == 1
+    assert '用户提到' not in result.analysis.items[0].statement
