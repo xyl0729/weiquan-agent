@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 @pytest.mark.parametrize('package,vulnerable,safe', [
-    ('pypdf', '6.21.3', '6.21.4'),
+    ('pypdf', '7.1.0', '7.2.0'),
     ('dnspython', '2.8.0', '2.9.0'),
     ('pillow', '12.3.0', '13.0.0'),
     ('aiohttp', '3.14.3', '3.14.4'),

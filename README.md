@@ -1,8 +1,8 @@
 # 维权作战 Agent
 
-把日常纠纷整理为证据固定清单、时效提示和逐步行动方案。
+遇到押金被扣、网购退货被拒或加班费拖欠，可以先用自己的话说清经过。维权助手会帮你整理事实、核对材料，列出还缺的证据和下一步可以做的事。
 
-> 当前为 **Vue 3 v2** 主干版本，接入 **DeepSeek + 千问（Qwen）双平台模型目录（5 个平台模型）** 与 **121 条核心人工核验法条 + 5,563 条扩充机器核验法库**。自动化测试基线覆盖 2,200+ 项 Python 后端/集成/安全/E2E 测试与 802 项 Node 前端测试。生产容器已采用 3 文件最小权限密钥隔离（见 `.env.production.example` 与 `deploy/compose.production.yml`）。本地演示默认离线运行，不发起外部模型请求。
+例如，转账记录写着 2,000 元，房东却说只收了 1,500 元。你可以用**交叉核对**找到两份材料里的金额差异，再用**维权作战包**整理时间线、证据目录和沟通提纲，导出为 Word。
 
 <p>
   <a href="https://github.com/xyl0729/weiquan-agent/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/xyl0729/weiquan-agent/actions/workflows/ci.yml/badge.svg"></a>
