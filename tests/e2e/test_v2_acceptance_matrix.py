@@ -262,6 +262,7 @@ def test_emergency_supersedes_old_case_summary(local_full_test_server, browser, 
         expect(page.locator('.plan-document-box')).to_be_visible(timeout=15000)
         send(page, '我现在呼吸困难，需要急救')
         expect(page.locator('.live-response[data-turn-kind="emergency_guidance"]')).to_be_visible(timeout=15000)
+        expect(page.locator('.live-active-turn')).to_have_count(0, timeout=15000)
         page.locator('.live-turn').last.scroll_into_view_if_needed()
         if width <= 900:
             page.get_by_role('button', name='查看案件资料').filter(visible=True).click()
