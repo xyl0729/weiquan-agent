@@ -45,7 +45,7 @@ import {
 import { resolveVerdictLabel } from '@/utils/labels';
 import { defineAsyncPanel } from '@/utils/asyncComponent';
 import type { RecoverableDocumentVersion, ToolsWorkspaceHandle } from '@/utils/toolHelpers';
-import { ArrowLeft, ArrowUp, FileText, ChevronLeft, ChevronRight, Plus, BookOpen, FileCheck, FileEdit, MessageSquare, Briefcase, ShieldCheck, LayoutGrid, Handshake, Monitor, Sun, Moon } from 'lucide-vue-next';
+import { ArrowLeft, ArrowUp, Paperclip, SquarePen, FileText, ChevronLeft, ChevronRight, BookOpen, FileCheck, FileEdit, MessageSquare, Briefcase, ShieldCheck, LayoutGrid, Handshake, Monitor, Sun, Moon } from 'lucide-vue-next';
 import { createThemeController, type ThemeMode } from './theme';
 import { isMaterialsGroup, isCommunicationGroup, isDocumentsGroup, isLawsGroup, isPracticalSkill, type ToolType } from '@/utils/workspace-groups';
 import { sharedMaterialStore } from '@/utils/shared-material';
@@ -1516,7 +1516,7 @@ function turnSourceText(index: number): string {
     <header class="live-header">
       <a href="#" class="live-brand" @click.prevent="requestNew">
         <BrandMark size="md" />
-        <span>维权助手<small>把事情说清，把下一步理清</small></span>
+        <span>维权助手</span>
       </a>
 
       <div class="live-header-center"></div>
@@ -1544,7 +1544,7 @@ function turnSourceText(index: number): string {
         </button>
         <button
           type="button"
-          class="live-text-button"
+          class="live-text-button live-mobile-only"
           :disabled="!initialized || locked"
           @click="requestNew"
         >
@@ -1572,78 +1572,8 @@ function turnSourceText(index: number): string {
       </nav>
     </header>
 
-    <!-- Main Layout: Icon rail + Sidebar + Main Area + Details -->
+    <!-- Main Layout: Sidebar + Main Area + Details -->
     <div class="live-layout" :class="{ 'has-conversation': hasConversation && currentView === 'consultation', 'details-collapsed': detailsCollapsed }">
-      <!-- Leftmost Fixed Narrow Icon Rail (Farui / Codex Style) -->
-      <nav class="sidebar-feature-nav live-icon-rail" aria-label="功能导航">
-        <button
-          type="button"
-          class="rail-item"
-          :class="{ 'is-active': currentView === 'consultation' }"
-          aria-label="智能咨询"
-          title="智能咨询"
-          @click="switchView('consultation')"
-        >
-          <MessageSquare :size="18" aria-hidden="true" />
-          <span class="rail-item-name">咨询</span>
-        </button>
-        <button
-          type="button"
-          class="rail-item"
-          :class="{ 'is-active': currentView === 'tools' && isMaterialsGroup(activeTool) }"
-          aria-label="材料分析"
-          title="材料分析"
-          @click="switchTool('materials')"
-        >
-          <FileCheck :size="18" aria-hidden="true" />
-          <span class="rail-item-name">材料</span>
-        </button>
-        <button
-          type="button"
-          class="rail-item"
-          :class="{ 'is-active': currentView === 'tools' && isCommunicationGroup(activeTool) }"
-          aria-label="沟通助手"
-          title="沟通助手"
-          @click="switchTool('negotiation')"
-        >
-          <Handshake :size="18" aria-hidden="true" />
-          <span class="rail-item-name">沟通</span>
-        </button>
-        <button
-          type="button"
-          class="rail-item"
-          :class="{ 'is-active': currentView === 'tools' && isDocumentsGroup(activeTool) }"
-          aria-label="文书起草"
-          title="文书起草"
-          @click="switchTool('documents')"
-        >
-          <FileEdit :size="18" aria-hidden="true" />
-          <span class="rail-item-name">文书</span>
-        </button>
-        <button
-          type="button"
-          class="rail-item"
-          :class="{ 'is-active': currentView === 'tools' && isLawsGroup(activeTool) }"
-          aria-label="法规查询"
-          title="法规查询"
-          @click="switchTool('laws')"
-        >
-          <BookOpen :size="18" aria-hidden="true" />
-          <span class="rail-item-name">法规</span>
-        </button>
-        <button
-          type="button"
-          class="rail-item secondary-rail-item"
-          :class="{ 'is-active': currentView === 'tools' && activeTool === 'skills' }"
-          aria-label="技能中心"
-          title="技能中心"
-          @click="switchTool('skills')"
-        >
-          <LayoutGrid :size="18" aria-hidden="true" />
-          <span class="rail-item-name">技能</span>
-        </button>
-      </nav>
-
       <!-- Column 1: History Sidebar (Desktop) -->
       <aside class="live-sidebar">
         <button
@@ -1652,9 +1582,78 @@ function turnSourceText(index: number): string {
           :disabled="!initialized || locked"
           @click="requestNew"
         >
-          <Plus :size="15" aria-hidden="true" />
-          <span>新建咨询</span>
+          <SquarePen :size="18" aria-hidden="true" />
+          <span>新咨询</span>
         </button>
+
+        <nav class="sidebar-feature-nav live-icon-rail" aria-label="功能导航">
+          <button
+            type="button"
+            class="rail-item"
+            :class="{ 'is-active': currentView === 'consultation' }"
+            aria-label="智能咨询"
+            title="智能咨询"
+            @click="switchView('consultation')"
+          >
+            <MessageSquare :size="18" aria-hidden="true" />
+            <span class="rail-item-name">法律咨询</span>
+          </button>
+          <button
+            type="button"
+            class="rail-item"
+            :class="{ 'is-active': currentView === 'tools' && isMaterialsGroup(activeTool) }"
+            aria-label="材料分析"
+            title="材料分析"
+            @click="switchTool('materials')"
+          >
+            <FileCheck :size="18" aria-hidden="true" />
+            <span class="rail-item-name">材料分析</span>
+          </button>
+          <button
+            type="button"
+            class="rail-item"
+            :class="{ 'is-active': currentView === 'tools' && isCommunicationGroup(activeTool) }"
+            aria-label="沟通助手"
+            title="沟通助手"
+            @click="switchTool('negotiation')"
+          >
+            <Handshake :size="18" aria-hidden="true" />
+            <span class="rail-item-name">沟通助手</span>
+          </button>
+          <button
+            type="button"
+            class="rail-item"
+            :class="{ 'is-active': currentView === 'tools' && isDocumentsGroup(activeTool) }"
+            aria-label="文书起草"
+            title="文书起草"
+            @click="switchTool('documents')"
+          >
+            <FileEdit :size="18" aria-hidden="true" />
+            <span class="rail-item-name">文书起草</span>
+          </button>
+          <button
+            type="button"
+            class="rail-item"
+            :class="{ 'is-active': currentView === 'tools' && isLawsGroup(activeTool) }"
+            aria-label="法规查询"
+            title="法规查询"
+            @click="switchTool('laws')"
+          >
+            <BookOpen :size="18" aria-hidden="true" />
+            <span class="rail-item-name">法规查询</span>
+          </button>
+          <button
+            type="button"
+            class="rail-item secondary-rail-item"
+            :class="{ 'is-active': currentView === 'tools' && activeTool === 'skills' }"
+            aria-label="技能中心"
+            title="技能中心"
+            @click="switchTool('skills')"
+          >
+            <LayoutGrid :size="18" aria-hidden="true" />
+            <span class="rail-item-name">技能</span>
+          </button>
+        </nav>
 
         <HistoryList
           :sessions="sessions"
@@ -1840,11 +1839,7 @@ function turnSourceText(index: number): string {
         <div v-if="!hasConversation" class="live-home-workspace live-home-wrap">
           <!-- Hero Heading -->
           <section class="live-home">
-            <p class="live-home-eyebrow">现行法规依据 · 结构化行动方案</p>
-            <h1>先把事情说清楚</h1>
-            <p class="live-home-intro">
-              直接说遇到了什么，不用写完整，也不用懂法律；缺少的信息可以在后面补充。
-            </p>
+            <h1>你遇到了什么问题？</h1>
           </section>
 
           <!-- Composer Section (Input Priority: DOM order before starters) -->
@@ -1857,7 +1852,7 @@ function turnSourceText(index: number): string {
                 v-model="draft"
                 rows="3"
                 :disabled="locked"
-                placeholder="简要描述你遇到的纠纷（例如：房东扣押金不退、买到假货、拖欠加班费…）"
+                placeholder="描述一下事情经过，或上传合同、聊天截图"
                 aria-describedby="live-compose-hint"
                 @compositionstart="onCompositionStart"
                 @compositionend="onCompositionEnd"
@@ -1865,7 +1860,6 @@ function turnSourceText(index: number): string {
                 @blur="resetComposition"
               />
 
-              <PiiMaskActions v-model="draft" :scope="piiMaskScope" :disabled="locked" />
               <div class="live-composer-toolbar">
                 <div class="live-composer-toolbar-left">
                   <ModelPicker
@@ -1894,72 +1888,39 @@ function turnSourceText(index: number): string {
                   />
                   <button
                     type="button"
-                    class="live-text-button live-upload-btn"
+                    class="live-text-button live-upload-btn" aria-label="上传材料（PDF 或图片）"
                     :disabled="locked || !canUseHistory || attachments.length >= 3"
                     @click="fileInput?.click()"
                   >
-                    上传材料<span class="live-upload-format"> · PDF / 图片</span>
+                    <Paperclip :size="17" aria-hidden="true" /><span>上传材料</span>
                   </button>
+                  <PiiMaskActions v-model="draft" :scope="piiMaskScope" :disabled="locked" />
                 </div>
 
                 <div class="live-send-actions">
-                  <span class="live-count">{{ draftLength }} / {{ maxLength }}</span>
+                  <span v-show="draftLength > 0" class="live-count">{{ draftLength }} / {{ maxLength }}</span>
                   <button type="submit" class="live-button live-primary live-send-btn" :disabled="Boolean(blockReason)">
-                    <span>{{ busy ? '处理中…' : '发送' }}</span>
-                    <ArrowUp v-if="!busy" :size="14" aria-hidden="true" />
+                    <span :class="{ 'live-visually-hidden': !busy }">{{ busy ? '处理中…' : '发送' }}</span>
+                    <ArrowUp v-if="!busy" :size="19" aria-hidden="true" />
                   </button>
                 </div>
               </div>
 
-              <p id="live-compose-hint" class="live-composer-hint">
-                <span v-if="initialized && identity === 'guest'">
-                  <template v-if="anonymousTrialEnabled">
-                    发送前可
-                    <button
-                      type="button"
-                      class="live-inline-action-link"
-                      :disabled="locked || !initialized"
-                      @click="openAuth"
-                    >
-                      登录账户
-                    </button>
-                    或
-                    <button
-                      type="button"
-                      class="live-inline-action-link"
-                      :disabled="locked || !initialized"
-                      @click="openPolicy('trial')"
-                    >
-                      开启免费试用
-                    </button>
-                    · 请隐去身份证号、银行卡号等无关敏感信息。
-                  </template>
-                  <template v-else>
-                    当前仅限受邀/已注册账户登录使用，发送前请
-                    <button
-                      type="button"
-                      class="live-inline-action-link"
-                      :disabled="locked || !initialized"
-                      @click="openAuth"
-                    >
-                      登录账户
-                    </button>
-                    · 请隐去身份证号、银行卡号等无关敏感信息。
-                  </template>
-                </span>
-                <template v-else>
-                  {{ blockReason || 'Enter 发送；Shift + Enter 换行。请隐去身份证号、银行卡号等无关敏感信息。' }}
-                </template>
-              </p>
             </form>
+            <p id="live-compose-hint" class="live-composer-hint">
+                {{ initialized && identity === 'guest'
+                  ? '请隐去身份证号、银行卡号等无关敏感信息。'
+                  : blockReason || 'Enter 发送，Shift + Enter 换行。请隐去无关敏感信息。' }}
+            </p>
 
             <!-- Identity Strip: placed cleanly beneath the composer so Hero retains top focus -->
             <div v-if="initialized && identity === 'guest'" class="live-identity-strip">
               <template v-if="anonymousTrialEnabled">
-                <p>未登录用户可免费试用，发送前需先确认隐私保护声明。</p>
+                <p>未登录用户可免费试用</p>
                 <div class="live-identity-actions">
                   <button
                     type="button"
+                    title="阅读并同意隐私政策后开启免费试用"
                     class="live-button live-button-sm"
                     :disabled="locked || !initialized"
                     @click="openPolicy('trial')"

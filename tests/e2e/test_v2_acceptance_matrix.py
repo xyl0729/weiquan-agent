@@ -315,10 +315,9 @@ def test_all_scenarios_preserve_draft_and_never_auto_send(local_full_test_server
         page.goto(legacy.BASE_URL)
         field = page.locator('#live-message')
         expect(field).to_be_enabled()
-        if width <= 900:
-            toggle = page.locator('.scenario-toggle-btn')
-            toggle.click()
-            expect(toggle).to_have_attribute('aria-expanded', 'true')
+        toggle = page.locator('.scenario-toggle-btn')
+        toggle.click()
+        expect(toggle).to_have_attribute('aria-expanded', 'true')
         starters = page.locator('.starter')
         expect(starters).to_have_count(9)
         for index in range(9):

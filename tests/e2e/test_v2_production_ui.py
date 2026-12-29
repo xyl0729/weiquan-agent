@@ -195,6 +195,8 @@ def test_long_home_scrolls_at_the_workspace_edge(public_beta_server, browser, st
             policy.get_by_role('button', name='同意并开始试用').click()
             expect(strip).to_contain_text('试用咨询不保存历史记录')
 
+        page.set_viewport_size({'width': 1920, 'height': 400})
+        page.locator('.scenario-toggle-btn').click()
         main = page.locator('#live-main')
         assert main.evaluate('element => element.scrollHeight > element.clientHeight')
         box = main.bounding_box()
