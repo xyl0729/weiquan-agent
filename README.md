@@ -229,13 +229,20 @@ flowchart TB
 
 ## 真实界面
 
+<details>
+<summary>查看手机端首页</summary>
+
+<img src="docs/assets/mobile-home.png" width="320" alt="手机端咨询首页和常见问题入口">
+
+</details>
+
 <table>
   <tr>
     <th>法条正文与权威来源</th>
-    <th>上传材料前逐页核对 OCR</th>
+    <th>发送前逐页核对材料</th>
   </tr>
   <tr>
-    <td><img src="docs/assets/verified-legal-source.png" alt="展开法条并查看全国人大权威来源"></td>
+    <td><img src="docs/assets/verified-legal-source.png" alt="查询租赁合同相关法条和权威出处"></td>
     <td><img src="docs/assets/attachment-ocr-review.png" alt="核对上传材料的逐页提取文字"></td>
   </tr>
 </table>

@@ -2711,7 +2711,8 @@ summary:focus-visible {
     padding-right: max(12px, env(safe-area-inset-right));
     gap: 8px;
   }
-  .live-brand { font-size: 15px; }
+  .live-brand { font-size: 14px; font-weight: 500; }
+  .live-header nav .live-header-auth-btn { font-weight: 400; }
 
   .live-header nav {
     gap: 4px;
@@ -2981,7 +2982,15 @@ summary:focus-visible {
     padding-left: max(14px, env(safe-area-inset-left));
     padding-right: max(14px, env(safe-area-inset-right));
   }
-  .live-home h1 { font-size: 22px; }
+  .live-home-composer-wrap .live-model-pill { max-width: 112px; }
+  .live-home { margin-bottom: 20px; }
+  .live-home h1 {
+    font-size: 19px;
+    font-weight: 500;
+    letter-spacing: normal;
+    color: var(--color-text);
+  }
+  .live-home-composer-wrap .live-composer textarea::placeholder { font-size: 14px; }
 
 }
 
